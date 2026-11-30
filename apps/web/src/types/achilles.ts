@@ -1,0 +1,345 @@
+export type AppMode = 'prototype' | 'docs';
+
+export type ModuleId =
+  | 'home'
+  | 'chat'
+  | 'calendar'
+  | 'meetings'
+  | 'workspace'
+  | 'tasks'
+  | 'approvals'
+  | 'contacts'
+  | 'mail'
+  | 'admin';
+
+export type PresenceStatus = 'available' | 'in_meeting' | 'busy' | 'ooo';
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  initials: string;
+  role: string;
+  departmentId: string;
+  departmentName: string;
+  email: string;
+  timezone: string;
+  workingHours: string;
+  status: PresenceStatus;
+  managerId?: string;
+  avatarColor: string;
+}
+
+export interface DepartmentNode {
+  id: string;
+  name: string;
+  headId: string;
+  parentId?: string;
+  memberCount: number;
+}
+
+export interface UserGroup {
+  id: string;
+  name: string;
+  handle: string;
+  description: string;
+  memberIds: string[];
+}
+
+export interface ExternalContact {
+  id: string;
+  name: string;
+  company: string;
+  email: string;
+  role: string;
+  sharedAssetsCount: number;
+}
+
+export type WorkspaceAssetType = 'doc' | 'sheet' | 'slide' | 'form' | 'base';
+
+export type DriveSection = 'all' | 'starred' | 'my-drive' | 'shared-with-me' | 'shared-drives' | 'wiki';
+
+export interface SharedGuest {
+  email: string;
+  name: string;
+  role: 'Viewer' | 'Commenter' | 'Editor';
+  external: boolean;
+}
+
+export interface WorkspaceAsset {
+  id: string;
+  title: string;
+  type: WorkspaceAssetType;
+  folder: string;
+  driveSection: 'my-drive' | 'shared-with-me' | 'shared-drives';
+  wikiSpace?: string;
+  ownerId: string;
+  updatedAt: string;
+  starred: boolean;
+  aiExcluded?: boolean;
+  linkAccess: 'private' | 'org' | 'guest';
+  disableDownload: boolean;
+  linkExpiryDays?: number;
+  guests: SharedGuest[];
+  description: string;
+  badge?: string;
+  backingBaseId?: string;
+}
+
+export interface ChatLinkPreview {
+  assetId: string;
+  title: string;
+  type: WorkspaceAssetType;
+  ownerName: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  channelId: string;
+  senderId: string;
+  timestamp: string;
+  content: string;
+  urgent?: boolean;
+  isSystem?: boolean;
+  reactions?: { emoji: string; count: number; reacted?: boolean }[];
+  linkPreview?: ChatLinkPreview;
+  approvalId?: string;
+  convertedTaskId?: string;
+  threadReplies?: number;
+}
+
+export interface ChatChannel {
+  id: string;
+  name: string;
+  kind: 'channel' | 'dm';
+  private?: boolean;
+  deptSynced?: boolean;
+  unread: number;
+  description: string;
+  memberIds: string[];
+  dmUserId?: string;
+  pinnedAssetId?: string;
+}
+
+export type CalendarLayer = 'personal' | 'team' | 'rooms';
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  layer: CalendarLayer;
+  dayIndex: number; // 0=Mon .. 4=Fri
+  startHour: number; // e.g. 9.5 = 09:30
+  durationHours: number;
+  location?: string;
+  meetingId?: string;
+  agendaDocId?: string;
+  attendeeIds: string[];
+  color: 'blue' | 'emerald' | 'amber' | 'sky';
+  isAiScheduled?: boolean;
+}
+
+export interface TranscriptEntry {
+  id: string;
+  speakerId: string;
+  timestamp: string;
+  text: string;
+}
+
+export interface MeetingActionItem {
+  id: string;
+  title: string;
+  assigneeId: string;
+  dueDate: string;
+  pushedTaskId?: string;
+}
+
+export interface MeetingRecord {
+  id: string;
+  title: string;
+  status: 'live' | 'recorded' | 'upcoming';
+  timeLabel: string;
+  hostId: string;
+  participantIds: string[];
+  duration: string;
+  transcript: TranscriptEntry[];
+  executiveSummary: string;
+  keyDecisions: string[];
+  actionItems: MeetingActionItem[];
+}
+
+export type TaskSourceType = 'personal' | 'chat' | 'meetings' | 'docs' | 'base' | 'mail';
+
+export type TaskStatus = 'todo' | 'in_progress' | 'done';
+
+export interface TaskProject {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+  memberIds: string[];
+}
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  completed: boolean;
+  status: TaskStatus;
+  dueDate: string;
+  bucket: 'today' | 'upcoming' | 'overdue';
+  priority: 'high' | 'medium' | 'low';
+  sourceType: TaskSourceType;
+  sourceLabel: string;
+  sourceModule: ModuleId;
+  sourceEntityId?: string;
+  assigneeId: string;
+  projectId?: string;
+  notes?: string;
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ApprovalChainStep {
+  approverId: string;
+  roleLabel: string;
+  state: 'approved' | 'current' | 'waiting' | 'rejected';
+  timestamp?: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  code: string;
+  title: string;
+  category: 'Purchase Request' | 'System Access' | 'Expense Claim' | 'Leave Request';
+  requesterId: string;
+  amount?: string;
+  summary: string;
+  submittedAt: string;
+  status: ApprovalStatus;
+  chain: ApprovalChainStep[];
+  chatChannelId: string;
+  baseRecordId: string;
+  decisionNote?: string;
+}
+
+export type BaseStage = 'Backlog' | 'In Progress' | 'Review' | 'Done';
+
+export type BaseTemplateId = 'blank' | 'project' | 'crm' | 'issues';
+
+export interface BaseRecord {
+  id: string;
+  tableId: string;
+  title: string;
+  ownerId: string;
+  department: string;
+  stage: BaseStage;
+  priority: 'P0' | 'P1' | 'P2';
+  budget: number;
+  targetDate: string;
+  score?: number;
+  notes: string;
+  aiFieldSummary: string;
+  aiFilled: boolean;
+}
+
+export type AiProviderMode = 'managed_cloud' | 'byok' | 'private_llm';
+
+export interface AiExcludedFolder {
+  id: string;
+  name: string;
+  department: string;
+  itemCount: number;
+  excluded: boolean;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  category: 'AUTH' | 'DLP' | 'PERMISSION' | 'APPROVAL' | 'AI_RAG';
+  action: string;
+  target: string;
+  status: 'ALLOWED' | 'BLOCKED' | 'RECORDED';
+  detail: string;
+}
+
+export interface CopilotCitation {
+  label: string;
+  module: ModuleId;
+  entityId?: string;
+}
+
+export interface CopilotActionProposal {
+  id: string;
+  kind: 'create_task' | 'schedule_meeting' | 'run_ai_fill';
+  label: string;
+  description: string;
+  payload: {
+    title: string;
+    dueDate?: string;
+    dayIndex?: number;
+    startHour?: number;
+  };
+  confirmed?: boolean;
+}
+
+export interface CopilotMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  citations?: CopilotCitation[];
+  actionProposal?: CopilotActionProposal;
+}
+
+export interface CopilotSession {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: CopilotMessage[];
+}
+
+export interface InboxNotification {
+  id: string;
+  kind: 'mention' | 'comment' | 'task' | 'meeting';
+  title: string;
+  preview: string;
+  actorId: string;
+  timestamp: string;
+  unread: boolean;
+  targetModule: ModuleId;
+  targetEntityId?: string;
+}
+
+export type MailFolder = 'inbox' | 'starred' | 'sent' | 'drafts' | 'archive';
+
+export interface EmailThreadReply {
+  id: string;
+  fromName: string;
+  fromEmail: string;
+  timestamp: string;
+  body: string;
+}
+
+export interface EmailMessage {
+  id: string;
+  folder: Exclude<MailFolder, 'starred'>;
+  fromName: string;
+  fromEmail: string;
+  toEmail: string;
+  subject: string;
+  preview: string;
+  body: string;
+  timestamp: string;
+  unread: boolean;
+  starred: boolean;
+  labels?: string[];
+  threadReplies?: EmailThreadReply[];
+  convertedTaskId?: string;
+}
+
+export interface ToastNotice {
+  id: string;
+  title: string;
+  description?: string;
+  tone?: 'info' | 'success' | 'ai';
+}

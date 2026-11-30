@@ -1,0 +1,93 @@
+import { Select as BaseSelect } from '@base-ui/react/select';
+import { Check, ChevronDown } from 'lucide-react';
+import { cn } from '../../lib/cn';
+
+export interface SelectOption<T extends string = string> {
+  value: T;
+  label: string;
+}
+
+export interface SelectProps<T extends string = string> {
+  value: T;
+  onValueChange: (value: T) => void;
+  options: ReadonlyArray<SelectOption<T>>;
+  placeholder?: string;
+  size?: 'sm' | 'md';
+  className?: string;
+  popupClassName?: string;
+  disabled?: boolean;
+  'aria-label'?: string;
+}
+
+export function Select<T extends string = string>({
+  value,
+  onValueChange,
+  options,
+  placeholder,
+  size = 'md',
+  className,
+  popupClassName,
+  disabled,
+  'aria-label': ariaLabel,
+}: SelectProps<T>) {
+  return (
+    <BaseSelect.Root
+      items={options}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => {
+        if (next !== null) {
+          onValueChange(next as T);
+        }
+      }}
+    >
+      <BaseSelect.Trigger
+        aria-label={ariaLabel}
+        className={cn(
+          'inline-flex items-center justify-between gap-2 rounded-md border border-border bg-background text-foreground select-none cursor-pointer transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
+          size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-sm',
+          className
+        )}
+      >
+        <BaseSelect.Value className="truncate text-left">
+          {(selectedValue) => {
+            const matched = options.find((opt) => opt.value === selectedValue);
+            return matched ? matched.label : placeholder ?? String(selectedValue ?? '');
+          }}
+        </BaseSelect.Value>
+        <BaseSelect.Icon className="shrink-0 text-muted-foreground">
+          <ChevronDown className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+        </BaseSelect.Icon>
+      </BaseSelect.Trigger>
+
+      <BaseSelect.Portal>
+        <BaseSelect.Positioner sideOffset={6} alignItemWithTrigger={false} className="z-50">
+          <BaseSelect.Popup
+            className={cn(
+              'min-w-[var(--anchor-width)] max-h-64 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none',
+              'origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
+              'data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96]',
+              'data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]',
+              popupClassName
+            )}
+          >
+            <BaseSelect.List className="space-y-0.5">
+              {options.map((opt) => (
+                <BaseSelect.Item
+                  key={opt.value}
+                  value={opt.value}
+                  className="flex items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-sm text-foreground cursor-pointer outline-none select-none data-[highlighted]:bg-accent data-[selected]:font-medium"
+                >
+                  <BaseSelect.ItemText className="truncate">{opt.label}</BaseSelect.ItemText>
+                  <BaseSelect.ItemIndicator className="shrink-0 text-primary">
+                    <Check className="h-3.5 w-3.5" />
+                  </BaseSelect.ItemIndicator>
+                </BaseSelect.Item>
+              ))}
+            </BaseSelect.List>
+          </BaseSelect.Popup>
+        </BaseSelect.Positioner>
+      </BaseSelect.Portal>
+    </BaseSelect.Root>
+  );
+}

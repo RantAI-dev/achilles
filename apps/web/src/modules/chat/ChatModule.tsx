@@ -1,0 +1,798 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Menu } from '@base-ui/react/menu';
+import {
+  BellRing,
+  Building2,
+  Check,
+  CheckCircle2,
+  CheckSquare,
+  ExternalLink,
+  Globe,
+  Lock,
+  Paperclip,
+  Pin,
+  Search,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { useAchilles } from '../../store/AchillesContext';
+import type { ChatLinkPreview } from '../../types/achilles';
+import { AssetIcon } from '../../components/ui/AssetBadge';
+import { Button } from '../../components/ui/button';
+import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { GroupAvatar } from '../../components/ui/GroupAvatar';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+
+export const ChatModule: React.FC = () => {
+  const {
+    currentUser,
+    users,
+    channels,
+    activeChannelId,
+    messages,
+    sendMessage,
+    toggleReaction,
+    convertMessageToTask,
+    getUserById,
+    assets,
+    openWorkspaceAsset,
+    approvals,
+    decideApproval,
+    summarizeActiveChatThread,
+    navigateToEntity,
+    openDmWithUser,
+    createGroupOpen,
+    setCreateGroupOpen,
+    createGroupPreselectedUserIds,
+    createGroupChat,
+    startDmOpen,
+    setStartDmOpen,
+    addMembersOpen,
+    setAddMembersOpen,
+    addMembersToChannel,
+  } = useAchilles();
+
+  const [draft, setDraft] = useState('');
+  const [urgent, setUrgent] = useState(false);
+  const [attachedAssetId, setAttachedAssetId] = useState<string | null>(null);
+
+  // Create Group Modal State
+  const [groupName, setGroupName] = useState('');
+  const [groupDesc, setGroupDesc] = useState('');
+  const [groupVisibility, setGroupVisibility] = useState<'public' | 'private' | 'org'>('public');
+  const [groupMemberSearch, setGroupMemberSearch] = useState('');
+  const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
+
+  // Start DM Modal State
+  const [dmSearch, setDmSearch] = useState('');
+
+  // Add Members Modal State
+  const [addMemberSearch, setAddMemberSearch] = useState('');
+  const [selectedAddMemberIds, setSelectedAddMemberIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (createGroupOpen) {
+      setGroupName('');
+      setGroupDesc('');
+      setGroupVisibility('public');
+      setGroupMemberSearch('');
+      setSelectedGroupMemberIds(createGroupPreselectedUserIds.filter((id) => id !== currentUser.id));
+    }
+  }, [createGroupOpen, createGroupPreselectedUserIds, currentUser.id]);
+
+  useEffect(() => {
+    if (startDmOpen) {
+      setDmSearch('');
+    }
+  }, [startDmOpen]);
+
+  useEffect(() => {
+    if (addMembersOpen) {
+      setAddMemberSearch('');
+      setSelectedAddMemberIds([]);
+    }
+  }, [addMembersOpen]);
+
+  const channel = channels.find((c) => c.id === activeChannelId) ?? channels[0];
+  const channelMessages = messages.filter((m) => m.channelId === channel.id);
+  const attachedAsset = attachedAssetId ? assets.find((a) => a.id === attachedAssetId) : undefined;
+
+  const otherUsers = useMemo(
+    () => users.filter((u) => u.id !== currentUser.id),
+    [users, currentUser.id]
+  );
+
+  const filteredGroupCandidates = useMemo(() => {
+    const q = groupMemberSearch.trim().toLowerCase();
+    if (!q) return otherUsers;
+    return otherUsers.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        u.departmentName.toLowerCase().includes(q)
+    );
+  }, [otherUsers, groupMemberSearch]);
+
+  const filteredDmCandidates = useMemo(() => {
+    const q = dmSearch.trim().toLowerCase();
+    if (!q) return otherUsers;
+    return otherUsers.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        u.departmentName.toLowerCase().includes(q)
+    );
+  }, [otherUsers, dmSearch]);
+
+  const addableMembers = useMemo(() => {
+    const q = addMemberSearch.trim().toLowerCase();
+    return otherUsers.filter((u) => {
+      if (channel.memberIds.includes(u.id)) return false;
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        u.departmentName.toLowerCase().includes(q)
+      );
+    });
+  }, [otherUsers, channel.memberIds, addMemberSearch]);
+
+  const handleSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft.trim() && !attachedAsset) return;
+    let preview: ChatLinkPreview | undefined;
+    if (attachedAsset) {
+      preview = {
+        assetId: attachedAsset.id,
+        title: attachedAsset.title,
+        type: attachedAsset.type,
+        ownerName: getUserById(attachedAsset.ownerId).name,
+        updatedAt: attachedAsset.updatedAt,
+      };
+    }
+    sendMessage(channel.id, draft, urgent, preview);
+    setDraft('');
+    setUrgent(false);
+    setAttachedAssetId(null);
+  };
+
+  const toggleGroupMember = (id: string) => {
+    setSelectedGroupMemberIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleAddMember = (id: string) => {
+    setSelectedAddMemberIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleCreateGroupSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!groupName.trim()) return;
+    createGroupChat({
+      name: groupName,
+      description: groupDesc,
+      memberIds: selectedGroupMemberIds,
+      isPrivate: groupVisibility === 'private',
+      deptSynced: groupVisibility === 'org',
+    });
+  };
+
+  return (
+    <div className="h-full flex flex-col bg-background">
+      {/* Flush h-14 Channel / DM Header */}
+      <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {channel.kind === 'channel' ? (
+            <GroupAvatar name={channel.name} id={channel.id} isPrivate={channel.private} size="sm" />
+          ) : (
+            <UserAvatar user={getUserById(channel.dmUserId ?? 'u-jordan')} size="sm" showPresence />
+          )}
+          <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
+            {channel.kind === 'channel' ? channel.name : getUserById(channel.dmUserId ?? 'u-jordan').name}
+          </h1>
+          {channel.deptSynced && (
+            <span className="hidden sm:inline-flex rounded bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 shrink-0">
+              Team Synced
+            </span>
+          )}
+          <span className="hidden md:inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground shrink-0">
+            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+            Internal Only
+          </span>
+          <span className="hidden xl:inline text-xs text-muted-foreground truncate">
+            · {channel.description}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {channel.pinnedAssetId && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="hidden md:inline-flex"
+              onClick={() => openWorkspaceAsset(channel.pinnedAssetId!)}
+            >
+              <Pin className="h-3.5 w-3.5 text-primary" />
+              Pinned Tab
+            </Button>
+          )}
+          <Button variant="copilot" size="sm" onClick={summarizeActiveChatThread}>
+            <Sparkles className="h-3.5 w-3.5 text-primary" />
+            Summarize Thread
+          </Button>
+          {channel.kind === 'channel' && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAddMembersOpen(true)}
+              title="Add members to this group"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              <span className="tabular-nums">{channel.memberIds.length}</span>
+            </Button>
+          )}
+          {channel.kind === 'dm' && (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 h-8 text-xs text-muted-foreground tabular-nums">
+              <Users className="h-3.5 w-3.5" />
+              {channel.memberIds.length}
+            </span>
+          )}
+        </div>
+      </header>
+
+      {/* Messages Feed */}
+      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5">
+        {channelMessages.map((msg) => {
+          if (msg.isSystem) {
+            return (
+              <div key={msg.id} className="flex justify-center py-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-3 py-1 text-xs text-muted-foreground">
+                  <Users className="h-3.5 w-3.5" />
+                  <span>{msg.content}</span>
+                  <span className="font-mono text-xs opacity-70 tabular-nums">{msg.timestamp}</span>
+                </span>
+              </div>
+            );
+          }
+
+          const sender = getUserById(msg.senderId);
+          const linkedApproval = msg.approvalId ? approvals.find((a) => a.id === msg.approvalId) : undefined;
+
+          return (
+            <div
+              key={msg.id}
+              className={`group relative flex items-start gap-3 rounded-lg p-3 -mx-3 transition-colors duration-150 ${
+                msg.urgent
+                  ? 'bg-amber-500/[0.08] border border-amber-500/30'
+                  : 'hover:bg-muted/45'
+              }`}
+            >
+              <UserAvatar user={sender} size="md" showPresence />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold text-foreground">{sender.name}</span>
+                    <span className="text-xs text-muted-foreground">{sender.role}</span>
+                    <span className="text-xs font-mono text-muted-foreground tabular-nums">
+                      {msg.timestamp}
+                    </span>
+                    {msg.urgent && (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        <BellRing className="h-3 w-3" />
+                        URGENT BUZZ
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Subtle Lark Hover Action Bar with touch & keyboard fallback */}
+                  <div className="flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150">
+                    <button
+                      onClick={() => toggleReaction(msg.id, '👍')}
+                      className="rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
+                      title="Quick React"
+                    >
+                      👍
+                    </button>
+                    <button
+                      onClick={() => convertMessageToTask(msg.id)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                        msg.convertedTaskId
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-primary'
+                      }`}
+                    >
+                      <CheckSquare className="h-3.5 w-3.5" />
+                      {msg.convertedTaskId ? 'Synced in Tasks' : 'Turn into Task'}
+                    </button>
+                  </div>
+                </div>
+
+                <p className="mt-1 text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap">
+                  {msg.content}
+                </p>
+
+                {/* Rich Workspace Link Preview */}
+                {msg.linkPreview && (
+                  <button
+                    onClick={() => openWorkspaceAsset(msg.linkPreview!.assetId)}
+                    className="mt-2.5 w-full max-w-md flex items-center justify-between gap-3 rounded-lg border border-border bg-card hover:border-primary/50 p-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <AssetIcon type={msg.linkPreview.type} size="md" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-foreground truncate">
+                          {msg.linkPreview.title}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {msg.linkPreview.type.toUpperCase()} · {msg.linkPreview.ownerName} · {msg.linkPreview.updatedAt}
+                        </p>
+                      </div>
+                    </div>
+                    <ExternalLink className="h-4 w-4 text-primary shrink-0" />
+                  </button>
+                )}
+
+                {/* Interactive Approval Card (Synced live with Approvals Inbox & Badge) */}
+                {linkedApproval && (
+                  <div className="mt-2.5 max-w-lg rounded-lg border border-border bg-card p-4">
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 className="h-4 w-4 text-amber-500" />
+                        <span className="text-xs font-semibold text-foreground">
+                          Approval Action Card · {linkedApproval.code}
+                        </span>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase ${
+                          linkedApproval.status === 'pending'
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            : linkedApproval.status === 'approved'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {linkedApproval.status}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 space-y-1">
+                      <p className="text-sm font-semibold text-foreground">{linkedApproval.title}</p>
+                      <p className="text-xs text-muted-foreground">{linkedApproval.summary}</p>
+                      {linkedApproval.amount && (
+                        <p className="text-sm font-mono font-semibold text-primary pt-1 tabular-nums">
+                          {linkedApproval.amount}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <button
+                        onClick={() => navigateToEntity('approvals', linkedApproval.id)}
+                        className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                      >
+                        View Approval Chain →
+                      </button>
+
+                      {linkedApproval.status === 'pending' ? (
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => decideApproval(linkedApproval.id, 'rejected')}
+                            className="hover:bg-rose-500/10 hover:text-rose-600"
+                          >
+                            <X className="h-3.5 w-3.5" /> Reject
+                          </Button>
+                          <Button
+                            variant="default"
+                            size="sm"
+                            onClick={() => decideApproval(linkedApproval.id, 'approved')}
+                          >
+                            <Check className="h-3.5 w-3.5" /> Approve
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground italic">
+                          Synced live with Approvals Inbox
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Reactions */}
+                {(msg.reactions?.length ?? 0) > 0 && (
+                  <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+                    {(msg.reactions ?? []).map((r) => (
+                      <button
+                        key={r.emoji}
+                        onClick={() => toggleReaction(msg.id, r.emoji)}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors cursor-pointer ${
+                          r.reacted
+                            ? 'border-primary/40 bg-primary/10 text-primary font-medium'
+                            : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <span>{r.emoji}</span>
+                        <span className="font-mono text-xs tabular-nums">{r.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Working Composer (bottom Copilot pill hidden on Chat) */}
+      <form onSubmit={handleSend} className="p-4 border-t border-border bg-card">
+        <div className="rounded-lg border border-input bg-background p-2.5 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+          {attachedAsset && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <AssetIcon type={attachedAsset.type} size="sm" />
+                <span className="text-sm font-medium text-foreground truncate">{attachedAsset.title}</span>
+                <span className="text-xs font-mono text-muted-foreground uppercase">
+                  {attachedAsset.type}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAttachedAssetId(null)}
+                className="p-1 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                aria-label="Remove attachment"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={`Message ${
+              channel.kind === 'channel'
+                ? channel.name
+                : getUserById(channel.dmUserId ?? 'u-jordan').name
+            }...`}
+            className="w-full h-9 px-2 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+          />
+          <div className="mt-1.5 pt-2 border-t border-border flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Menu.Root>
+                <Menu.Trigger
+                  type="button"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.97]"
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                  <span>Attach Workspace Asset</span>
+                </Menu.Trigger>
+                <Menu.Portal>
+                  <Menu.Positioner side="top" align="start" sideOffset={8} className="z-50">
+                    <Menu.Popup className="w-72 max-h-64 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1.5 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                      <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Link Workspace Asset
+                      </div>
+                      {assets.map((a) => (
+                        <Menu.Item
+                          key={a.id}
+                          onClick={() => setAttachedAssetId(a.id)}
+                          className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                        >
+                          <AssetIcon type={a.type} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium">{a.title}</p>
+                            <p className="text-xs text-muted-foreground truncate">{a.folder}</p>
+                          </div>
+                        </Menu.Item>
+                      ))}
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.Root>
+
+              <button
+                type="button"
+                onClick={() => setUrgent((u) => !u)}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
+                  urgent
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                }`}
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                {urgent ? 'Urgent Buzz ON' : 'Buzz'}
+              </button>
+
+              <span className="text-xs text-muted-foreground hidden md:inline">
+                Press Enter to send
+              </span>
+            </div>
+
+            <Button type="submit" size="sm">
+              <Send className="h-3.5 w-3.5" />
+              Send
+            </Button>
+          </div>
+        </div>
+      </form>
+
+      {/* CREATE GROUP MODAL */}
+      <Dialog open={createGroupOpen} onOpenChange={setCreateGroupOpen}>
+        <DialogContent
+          title="New Group Chat"
+          description="Create a team group conversation synced with Contacts."
+          className="max-w-lg p-0 overflow-hidden"
+        >
+          <form onSubmit={handleCreateGroupSubmit}>
+            <div className="p-5 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
+                  Group Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="e.g. q4-launch or design-reviews"
+                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
+                  Description (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={groupDesc}
+                  onChange={(e) => setGroupDesc(e.target.value)}
+                  placeholder="Purpose of this group..."
+                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
+                  Visibility
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'public', label: 'Public', Icon: Globe },
+                      { id: 'private', label: 'Private', Icon: Lock },
+                      { id: 'org', label: 'Team-Synced', Icon: Building2 },
+                    ] as const
+                  ).map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setGroupVisibility(id)}
+                      className={`flex items-center justify-center gap-1.5 rounded-md border h-9 text-xs font-medium transition-colors cursor-pointer ${
+                        groupVisibility === id
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-border text-muted-foreground hover:bg-accent'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Add Members ({selectedGroupMemberIds.length} selected)
+                  </label>
+                </div>
+
+                {selectedGroupMemberIds.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {selectedGroupMemberIds.map((uid) => {
+                      const u = getUserById(uid);
+                      return (
+                        <button
+                          key={uid}
+                          type="button"
+                          onClick={() => toggleGroupMember(uid)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 pl-1.5 pr-2.5 py-0.5 text-xs font-medium text-foreground hover:bg-accent cursor-pointer"
+                        >
+                          <UserAvatar user={u} size="xs" />
+                          <span>{u.name}</span>
+                          <X className="h-3.5 w-3.5 text-muted-foreground" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="relative mb-2">
+                  <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={groupMemberSearch}
+                    onChange={(e) => setGroupMemberSearch(e.target.value)}
+                    placeholder="Search Contacts by name, role, or department..."
+                    className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                  />
+                </div>
+
+                <div className="max-h-44 overflow-y-auto rounded-md border border-border divide-y divide-border">
+                  {filteredGroupCandidates.map((u) => {
+                    const selected = selectedGroupMemberIds.includes(u.id);
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => toggleGroupMember(u.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                          selected ? 'bg-primary/8' : 'hover:bg-accent/60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar user={u} size="sm" showPresence />
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
+                            <p className="text-xs text-muted-foreground truncate">
+                              {u.role} · {u.departmentName}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+                            selected
+                              ? 'bg-primary border-primary text-primary-foreground'
+                              : 'border-input'
+                          }`}
+                        >
+                          {selected && <Check className="h-3 w-3" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setCreateGroupOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={!groupName.trim()}>
+                Create Group
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* START NEW DM MODAL */}
+      <Dialog open={startDmOpen} onOpenChange={setStartDmOpen}>
+        <DialogContent
+          title="New Direct Message"
+          description="Select a colleague from Contacts to open a 1:1 conversation."
+          className="max-w-md p-0 overflow-hidden"
+        >
+          <div className="p-5 space-y-3">
+            <div className="relative">
+              <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                autoFocus
+                value={dmSearch}
+                onChange={(e) => setDmSearch(e.target.value)}
+                placeholder="Search colleagues..."
+                className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div className="max-h-64 overflow-y-auto rounded-md border border-border divide-y divide-border">
+              {filteredDmCandidates.map((u) => (
+                <button
+                  key={u.id}
+                  onClick={() => openDmWithUser(u.id)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-accent/70 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <UserAvatar user={u} size="sm" showPresence />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {u.role} · {u.departmentName}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-medium text-primary shrink-0">Message →</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ADD MEMBERS TO ACTIVE GROUP MODAL */}
+      <Dialog open={addMembersOpen} onOpenChange={setAddMembersOpen}>
+        <DialogContent
+          title={`Add Members to ${channel.name}`}
+          description="Invite additional colleagues from Contacts into this group."
+          className="max-w-md p-0 overflow-hidden"
+        >
+          <div className="p-5 space-y-3">
+            <div className="relative">
+              <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={addMemberSearch}
+                onChange={(e) => setAddMemberSearch(e.target.value)}
+                placeholder="Search Contacts..."
+                className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            {addableMembers.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                Everyone in Contacts is already in {channel.name}.
+              </p>
+            ) : (
+              <div className="max-h-56 overflow-y-auto rounded-md border border-border divide-y divide-border">
+                {addableMembers.map((u) => {
+                  const selected = selectedAddMemberIds.includes(u.id);
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => toggleAddMember(u.id)}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                        selected ? 'bg-primary/8' : 'hover:bg-accent/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <UserAvatar user={u} size="sm" showPresence />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
+                          <p className="text-xs text-muted-foreground truncate">{u.role}</p>
+                        </div>
+                      </div>
+                      <span
+                        className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+                          selected ? 'bg-primary border-primary text-primary-foreground' : 'border-input'
+                        }`}
+                      >
+                        {selected && <Check className="h-3 w-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setAddMembersOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={selectedAddMemberIds.length === 0}
+              onClick={() => addMembersToChannel(channel.id, selectedAddMemberIds)}
+            >
+              Add Selected ({selectedAddMemberIds.length})
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+};
