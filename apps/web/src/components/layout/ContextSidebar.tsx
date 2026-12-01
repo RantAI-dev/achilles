@@ -3,7 +3,6 @@ import { Menu } from '@base-ui/react/menu';
 import NumberFlow from '@number-flow/react';
 import {
   Archive,
-  ArrowLeft,
   Building2,
   Calendar as CalendarIcon,
   ChevronRight,
@@ -609,22 +608,12 @@ export const ContextSidebar: React.FC = () => {
 
         return (
           <div className="flex flex-col h-full overflow-hidden">
-            {/* Contextual Header: Back to Files */}
-            <div className="h-14 px-3 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setActiveAssetId(null);
-                  setBaseTableSearch('');
-                  setAddingBaseTable(false);
-                }}
-                className="h-8 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>All Files</span>
-              </Button>
-              <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {/* Contextual Header: Base Title */}
+            <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
+              <h2 className="text-sm font-semibold text-foreground truncate">
+                {activeBaseAsset.title}
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0">
                 <Database className="h-3 w-3" />
                 Base
               </span>

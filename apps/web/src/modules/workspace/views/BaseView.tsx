@@ -4,7 +4,6 @@ import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
 import { Drawer } from 'vaul';
 import {
-  ArrowLeft,
   ArrowRight,
   BarChart3,
   Building2,
@@ -81,8 +80,6 @@ function milestoneStatusClass(status: BaseMilestone['status']): string {
 
 export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
   const {
-    sidebarOpen,
-    setActiveAssetId,
     toggleStarAsset,
     setShareModalAssetId,
     baseRecords,
@@ -201,19 +198,8 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
     <div className="flex-1 flex flex-col bg-background overflow-hidden relative">
       {/* Bar 1 (h-12 / 48px): Unified Base Asset & Mode Header */}
       <div className="h-12 px-4 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
-        {/* Left: [Files back] + Icon + Crisp Title + Info Progressive Disclosure */}
+        {/* Left: Icon + Crisp Title + Info Progressive Disclosure */}
         <div className="flex items-center gap-2 min-w-0">
-          {!sidebarOpen && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setActiveAssetId(null)}
-              className="h-7 px-2 text-xs shrink-0"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Files
-            </Button>
-          )}
           <AssetIcon type="base" size="sm" />
           <h1 className="text-[14px] font-semibold leading-tight tracking-[-0.015em] text-foreground truncate">
             {asset.title}

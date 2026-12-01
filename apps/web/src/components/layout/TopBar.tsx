@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Layers,
   PanelLeft,
@@ -7,13 +9,19 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { useAchilles } from '../../store/AchillesContext';
-import type { ModuleId } from '../../types/achilles';
+import {
+  useAchilles,
+  type AdminTab,
+  type ContactsTab,
+} from '../../store/AchillesContext';
+import { canViewSpace } from '../../lib/permissions';
+import type { DriveSection, ModuleId } from '../../types/achilles';
 import { Button } from '../ui/button';
+import { Tooltip } from '../ui/tooltip';
 
 const MODULE_TITLES: Record<ModuleId, string> = {
   home: 'Home',
-  chat: 'Messenger',
+  chat: 'Chat',
   mail: 'Mail',
   calendar: 'Calendar',
   meetings: 'Meetings',
@@ -24,11 +32,48 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   admin: 'Admin',
 };
 
+const DRIVE_SECTION_LABELS: Record<DriveSection, string> = {
+  all: 'All Files',
+  starred: 'Starred',
+  'my-drive': 'My Drive',
+  'shared-with-me': 'Shared with Me',
+  'shared-drives': 'Shared Drives',
+  wiki: 'Spaces',
+};
+
+const ADMIN_TAB_LABELS: Record<AdminTab, string> = {
+  dlp: 'Security & DLP',
+  sso: 'SSO & Identity',
+  ai_gov: 'AI Governance',
+  audit: 'Audit Logs',
+  teams: 'Teams & Spaces',
+};
+
+const CONTACTS_TAB_LABELS: Record<ContactsTab, string> = {
+  org: 'Organization',
+  teams: 'Teams',
+  groups: 'Groups',
+  external: 'External',
+};
+
+interface BreadcrumbItem {
+  label: string;
+  onClick?: () => void;
+}
+
 export const TopBar: React.FC = () => {
   const {
     appMode,
     setAppMode,
+    docsTab,
     activeModule,
+    setActiveModule,
+    homeInConversation,
+    setHomeInConversation,
+    canGoBack,
+    canGoForward,
+    goBack,
+    goForward,
     sidebarOpen,
     setSidebarOpen,
     copilotOpen,
@@ -36,43 +81,305 @@ export const TopBar: React.FC = () => {
     triggerCopilotFocus,
     setSearchOpen,
     watermarkEnabled,
+    currentUser,
+    assets,
+    spaces,
+    teams,
+    activeAssetId,
+    setActiveAssetId,
+    selectedSpaceId,
+    setSelectedSpaceId,
+    driveSection,
+    setDriveSection,
+    taskScope,
+    setTaskScope,
+    activeProjectId,
+    projects,
+    setSelectedTaskId,
+    adminTab,
+    setAdminTab,
+    contactsTab,
+    setContactsTab,
   } = useAchilles();
 
   const isHomeInlineCopilot = appMode === 'prototype' && activeModule === 'home';
 
-  return (
-    <header className="h-14 shrink-0 border-b border-border bg-background/95 backdrop-blur-md px-4 flex items-center justify-between gap-3 z-30">
-      {/* Left: Sidebar Toggle (non-Home prototype only) + Brand & Module Breadcrumb */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        {appMode === 'prototype' && activeModule !== 'home' && (
-          <Button
-            variant="ghost"
-            size="iconSm"
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            title={sidebarOpen ? 'Hide module panel' : 'Show module panel'}
-            aria-label={sidebarOpen ? 'Hide module panel' : 'Show module panel'}
-          >
-            <PanelLeft className="h-4 w-4" />
-          </Button>
-        )}
+  const breadcrumbs = useMemo<BreadcrumbItem[]>(() => {
+    if (appMode === 'docs') {
+      return [
+        { label: 'Requirements & Architecture' },
+        { label: docsTab === 'requirements' ? 'REQUIREMENTS.md' : 'ARCHITECTURE.md' },
+      ];
+    }
 
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="h-7 w-7 rounded-md bg-[#050a30] text-white dark:bg-primary dark:text-primary-foreground flex items-center justify-center font-bold text-sm tracking-tight shrink-0">
+    if (activeModule === 'home') {
+      if (homeInConversation) {
+        return [
+          { label: 'Home', onClick: () => setHomeInConversation(false) },
+          { label: 'Copilot' },
+        ];
+      }
+      return [{ label: 'Home' }];
+    }
+
+    if (activeModule === 'workspace') {
+      const activeAsset = activeAssetId
+        ? assets.find((a) => a.id === activeAssetId) ?? null
+        : null;
+      const activeSpace = selectedSpaceId
+        ? spaces.find((s) => s.id === selectedSpaceId) ?? null
+        : null;
+
+      if (activeAsset) {
+        const assetSpace = activeAsset.spaceId
+          ? spaces.find((s) => s.id === activeAsset.spaceId) ?? null
+          : null;
+        const viewableAssetSpace =
+          assetSpace && canViewSpace(currentUser, assetSpace, teams) ? assetSpace : null;
+
+        const trail: BreadcrumbItem[] = [
+          {
+            label: 'Workspace',
+            onClick: () => {
+              setActiveAssetId(null);
+              setSelectedSpaceId(null);
+              setDriveSection('all');
+            },
+          },
+        ];
+
+        if (viewableAssetSpace) {
+          trail.push({
+            label: viewableAssetSpace.name,
+            onClick: () => {
+              setActiveAssetId(null);
+              setSelectedSpaceId(viewableAssetSpace.id);
+              setDriveSection('wiki');
+            },
+          });
+        }
+
+        trail.push({ label: activeAsset.title });
+        return trail;
+      }
+
+      if (activeSpace) {
+        return [
+          {
+            label: 'Workspace',
+            onClick: () => {
+              setSelectedSpaceId(null);
+              setDriveSection('all');
+            },
+          },
+          { label: activeSpace.name },
+        ];
+      }
+
+      if (driveSection !== 'all') {
+        return [
+          {
+            label: 'Workspace',
+            onClick: () => setDriveSection('all'),
+          },
+          { label: DRIVE_SECTION_LABELS[driveSection] },
+        ];
+      }
+
+      return [{ label: 'Workspace' }];
+    }
+
+    if (activeModule === 'tasks') {
+      const resetToMyTasks = () => {
+        setTaskScope('my');
+        setSelectedTaskId(null);
+      };
+
+      if (taskScope === 'project') {
+        const activeProject = projects.find((p) => p.id === activeProjectId);
+        if (activeProject) {
+          return [
+            { label: 'Tasks', onClick: resetToMyTasks },
+            { label: activeProject.name },
+          ];
+        }
+      }
+
+      if (taskScope === 'triage') {
+        return [
+          { label: 'Tasks', onClick: resetToMyTasks },
+          { label: 'Triage' },
+        ];
+      }
+
+      if (taskScope === 'reported') {
+        return [
+          { label: 'Tasks', onClick: resetToMyTasks },
+          { label: 'Reported by Me' },
+        ];
+      }
+
+      return [{ label: 'Tasks' }];
+    }
+
+    if (activeModule === 'admin') {
+      return [
+        { label: 'Admin', onClick: () => setAdminTab('dlp') },
+        { label: ADMIN_TAB_LABELS[adminTab] },
+      ];
+    }
+
+    if (activeModule === 'contacts') {
+      return [
+        { label: 'Contacts', onClick: () => setContactsTab('org') },
+        { label: CONTACTS_TAB_LABELS[contactsTab] },
+      ];
+    }
+
+    return [{ label: MODULE_TITLES[activeModule] }];
+  }, [
+    appMode,
+    docsTab,
+    activeModule,
+    homeInConversation,
+    setHomeInConversation,
+    activeAssetId,
+    assets,
+    selectedSpaceId,
+    spaces,
+    currentUser,
+    teams,
+    setActiveAssetId,
+    setSelectedSpaceId,
+    driveSection,
+    setDriveSection,
+    taskScope,
+    setTaskScope,
+    activeProjectId,
+    projects,
+    setSelectedTaskId,
+    adminTab,
+    setAdminTab,
+    contactsTab,
+    setContactsTab,
+  ]);
+
+  return (
+    <header className="h-14 shrink-0 border-b border-border bg-background/95 backdrop-blur-md px-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 z-30">
+      {/* Left: Logo + Global Back/Forward + Contextual Sidebar Toggle + Dynamic Clickable Breadcrumbs */}
+      <div className="min-w-0 flex items-center gap-2">
+        <Tooltip content="Achilles Home" side="bottom">
+          <button
+            type="button"
+            onClick={() => {
+              setAppMode('prototype');
+              setActiveModule('home');
+              setHomeInConversation(false);
+            }}
+            aria-label="Achilles Home"
+            className="h-7 w-7 rounded-md bg-[#050a30] text-white dark:bg-primary dark:text-primary-foreground flex items-center justify-center font-bold text-sm tracking-tight shrink-0 transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:opacity-90 active:scale-[0.95] cursor-pointer"
+          >
             A
-          </div>
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-semibold text-[15px] tracking-[-0.015em] text-foreground">
-              Achilles
-            </span>
-            <span className="text-muted-foreground/50 text-sm select-none">/</span>
-            <span className="text-sm font-medium text-muted-foreground truncate">
-              {appMode === 'prototype' ? MODULE_TITLES[activeModule] : 'Requirements & Architecture'}
-            </span>
-          </div>
+          </button>
+        </Tooltip>
+
+        {/* Global Back / Forward History Pair */}
+        <div
+          role="group"
+          aria-label="Navigation history"
+          className="inline-flex items-center gap-0.5 rounded-md border border-border bg-muted/50 p-0.5 shrink-0"
+        >
+          <Tooltip content="Back" shortcut="Alt+←" side="bottom" disabled={!canGoBack}>
+            <button
+              type="button"
+              onClick={goBack}
+              disabled={!canGoBack}
+              aria-label="Back"
+              className={`size-6 rounded-[5px] inline-flex items-center justify-center text-muted-foreground transition-[transform,background-color,color,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                canGoBack
+                  ? 'hover:bg-background hover:text-foreground active:scale-[0.95] cursor-pointer'
+                  : 'opacity-35 pointer-events-none'
+              }`}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip content="Forward" shortcut="Alt+→" side="bottom" disabled={!canGoForward}>
+            <button
+              type="button"
+              onClick={goForward}
+              disabled={!canGoForward}
+              aria-label="Forward"
+              className={`size-6 rounded-[5px] inline-flex items-center justify-center text-muted-foreground transition-[transform,background-color,color,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                canGoForward
+                  ? 'hover:bg-background hover:text-foreground active:scale-[0.95] cursor-pointer'
+                  : 'opacity-35 pointer-events-none'
+              }`}
+            >
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
         </div>
 
+        {appMode === 'prototype' && activeModule !== 'home' && (
+          <Tooltip content={sidebarOpen ? 'Hide module panel' : 'Show module panel'} side="bottom">
+            <Button
+              variant="ghost"
+              size="iconSm"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              aria-label={sidebarOpen ? 'Hide module panel' : 'Show module panel'}
+              className="shrink-0"
+            >
+              <PanelLeft className="h-4 w-4" />
+            </Button>
+          </Tooltip>
+        )}
+
+        {/* Dynamic Clickable Breadcrumbs */}
+        <nav aria-label="Breadcrumb" className="min-w-0 flex items-center gap-1 overflow-hidden">
+          {breadcrumbs.map((crumb, idx) => {
+            const isLeaf = idx === breadcrumbs.length - 1;
+            return (
+              <React.Fragment key={`${crumb.label}-${idx}`}>
+                {idx > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="text-muted-foreground/45 select-none shrink-0 text-xs sm:text-sm"
+                  >
+                    /
+                  </span>
+                )}
+                {isLeaf ? (
+                  <span
+                    title={crumb.label}
+                    className="px-1 text-xs sm:text-sm font-semibold text-foreground truncate max-w-[150px] xl:max-w-[220px]"
+                  >
+                    {crumb.label}
+                  </span>
+                ) : crumb.onClick ? (
+                  <button
+                    type="button"
+                    onClick={crumb.onClick}
+                    title={crumb.label}
+                    className="px-1.5 py-1 rounded-md text-xs sm:text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] truncate max-w-[120px] xl:max-w-[160px] cursor-pointer"
+                  >
+                    {crumb.label}
+                  </button>
+                ) : (
+                  <span
+                    title={crumb.label}
+                    className="px-1.5 py-1 text-xs sm:text-sm font-medium text-muted-foreground truncate max-w-[140px] xl:max-w-[200px]"
+                  >
+                    {crumb.label}
+                  </span>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </nav>
+
         {watermarkEnabled && (
-          <span className="hidden xl:inline-flex items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+          <span className="hidden xl:inline-flex items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300 shrink-0">
             <ShieldCheck className="h-3.5 w-3.5" />
             Watermark Active
           </span>
@@ -80,7 +387,7 @@ export const TopBar: React.FC = () => {
       </div>
 
       {/* Center: Monochrome Segmented Mode Switcher */}
-      <div className="flex items-center rounded-lg border border-border bg-muted/70 p-0.5">
+      <div className="shrink-0 flex items-center rounded-lg border border-border bg-muted/70 p-0.5">
         <button
           type="button"
           onClick={() => setAppMode('prototype')}
@@ -108,7 +415,7 @@ export const TopBar: React.FC = () => {
       </div>
 
       {/* Right: Compact Search (docs mode only) & Restrained Copilot Trigger (Cmd+J) */}
-      <div className="flex items-center gap-2">
+      <div className="min-w-0 flex items-center justify-end gap-2">
         {appMode === 'docs' && (
           <button
             type="button"

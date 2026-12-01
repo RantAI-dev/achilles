@@ -3,7 +3,6 @@ import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
 import NumberFlow from '@number-flow/react';
 import {
-  ArrowLeft,
   ExternalLink,
   FolderInput,
   Globe,
@@ -209,15 +208,6 @@ export const WorkspaceModule: React.FC = () => {
         {/* Unified Asset Header (flush h-14) */}
         <div className="h-14 px-5 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setActiveAssetId(null)}
-              className="shrink-0"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Files
-            </Button>
             <AssetIcon type={activeAsset.type} size="sm" />
             <div className="min-w-0 flex flex-col justify-center">
               <div className="flex items-center gap-2">

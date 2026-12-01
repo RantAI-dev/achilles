@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  ArrowLeft,
   BookOpen,
   Cpu,
   FileCode2,
@@ -14,7 +13,6 @@ import {
 import requirementsRaw from '../../content/REQUIREMENTS.md?raw';
 import archRaw from '../../content/ARCHITECTURE.md?raw';
 import { useAchilles } from '../../store/AchillesContext';
-import { Button } from '../../components/ui/button';
 import { MermaidDiagram } from './MermaidDiagram';
 
 interface TocItem {
@@ -67,7 +65,7 @@ function extractToc(markdown: string): TocItem[] {
 }
 
 export const DocsViewerModule: React.FC = () => {
-  const { docsTab, setDocsTab, setAppMode, docsScrollQuery, clearDocsScrollQuery } = useAchilles();
+  const { docsTab, setDocsTab, docsScrollQuery, clearDocsScrollQuery } = useAchilles();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [activeHeading, setActiveHeading] = useState<string>('');
 
@@ -219,18 +217,6 @@ export const DocsViewerModule: React.FC = () => {
             );
           })}
         </nav>
-
-        <div className="p-3 border-t border-border">
-          <Button
-            variant="outline"
-            size="md"
-            onClick={() => setAppMode('prototype')}
-            className="w-full"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Back to Live Prototype
-          </Button>
-        </div>
       </aside>
 
       {/* Main Document Content */}

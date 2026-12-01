@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import {
-  ArrowLeft,
   ArrowRight,
   ArrowUp,
   Bell,
@@ -84,6 +83,8 @@ export const HomeModule: React.FC = () => {
     meetings,
     getUserById,
     setActiveModule,
+    homeInConversation: inConversation,
+    setHomeInConversation: setInConversation,
     navigateToEntity,
     copilotSessions,
     activeCopilotSessionId,
@@ -104,7 +105,6 @@ export const HomeModule: React.FC = () => {
     toggleDnd,
   } = useAchilles();
 
-  const [inConversation, setInConversation] = useState(false);
   const [promptInput, setPromptInput] = useState('');
   const [railTab, setRailTab] = useState<RailTab>('inbox');
   const [inboxFilter, setInboxFilter] = useState<InboxSubFilter>('all');
@@ -1092,20 +1092,9 @@ export const HomeModule: React.FC = () => {
     <div className="h-full flex flex-col lg:flex-row bg-background overflow-y-auto lg:overflow-hidden">
       {/* LEFT ZONE (~62%): Inline Copilot Workspace */}
       <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-background">
-        {/* Top Header with <- Home */}
+        {/* Top Header */}
         <header className="h-14 px-6 border-b border-border flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setInConversation(false)}
-              className="h-7 px-2.5 rounded-md border border-border bg-background hover:bg-accent text-xs font-medium text-foreground inline-flex items-center gap-1.5 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Home</span>
-            </button>
-
-            <span className="text-muted-foreground/30 text-sm select-none shrink-0">/</span>
-
             <span className="h-6 w-6 rounded-md bg-primary/10 text-primary inline-flex items-center justify-center shrink-0">
               <Sparkles className="h-3 w-3" />
             </span>

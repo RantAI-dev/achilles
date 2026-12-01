@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   CURRENT_USER_ID,
@@ -109,6 +109,20 @@ export type TasksFilter = 'all' | 'today' | 'upcoming' | 'overdue' | 'completed'
 export type TaskScope = 'my' | 'project' | 'triage' | 'reported';
 export type ChatFilter = 'all' | 'unread' | 'groups' | 'dms';
 
+export interface NavSnapshot {
+  appMode: AppMode;
+  docsTab: DocsTab;
+  activeModule: ModuleId;
+  homeInConversation: boolean;
+  activeAssetId: string | null;
+  selectedSpaceId: string | null;
+  driveSection: DriveSection;
+  taskScope: TaskScope;
+  activeProjectId: string;
+  adminTab: AdminTab;
+  contactsTab: ContactsTab;
+}
+
 interface AchillesContextValue {
   // Shell & Theme
   darkMode: boolean;
@@ -123,6 +137,12 @@ interface AchillesContextValue {
 
   activeModule: ModuleId;
   setActiveModule: (mod: ModuleId) => void;
+  homeInConversation: boolean;
+  setHomeInConversation: (v: boolean) => void;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  goBack: () => void;
+  goForward: () => void;
   navExpanded: boolean;
   setNavExpanded: (expanded: boolean) => void;
   toggleNavExpanded: () => void;
@@ -702,6 +722,24 @@ function buildTemplateRecords(
   ];
 }
 
+const MAX_NAV_HISTORY = 50;
+
+function snapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
+  return (
+    a.appMode === b.appMode &&
+    a.docsTab === b.docsTab &&
+    a.activeModule === b.activeModule &&
+    a.homeInConversation === b.homeInConversation &&
+    a.activeAssetId === b.activeAssetId &&
+    a.selectedSpaceId === b.selectedSpaceId &&
+    a.driveSection === b.driveSection &&
+    a.taskScope === b.taskScope &&
+    a.activeProjectId === b.activeProjectId &&
+    a.adminTab === b.adminTab &&
+    a.contactsTab === b.contactsTab
+  );
+}
+
 export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [darkMode, setDarkMode] = useState(false);
   const [appMode, setAppMode] = useState<AppMode>('prototype');
@@ -709,6 +747,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [docsScrollQuery, setDocsScrollQuery] = useState<string | null>(null);
 
   const [activeModule, setActiveModuleState] = useState<ModuleId>('home');
+  const [homeInConversation, setHomeInConversation] = useState(false);
   const [navExpanded, setNavExpanded] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [copilotOpen, setCopilotOpen] = useState(false);
@@ -838,25 +877,6 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [darkMode]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setSearchOpen((prev) => !prev);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        if (appMode === 'prototype' && activeModule === 'home') {
-          setCopilotOpen(false);
-          setCopilotFocusTick((n) => n + 1);
-        } else {
-          setCopilotOpen((prev) => !prev);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [appMode, activeModule]);
-
   const showToast = useCallback((title: string, description?: string, tone: 'info' | 'success' | 'ai' = 'success') => {
     if (tone === 'success') {
       toast.success(title, description ? { description } : undefined);
@@ -918,6 +938,185 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (id: string) => users.find((u) => u.id === id) ?? users[0],
     [users]
   );
+
+  const currentSnapshot = useMemo<NavSnapshot>(
+    () => ({
+      appMode,
+      docsTab,
+      activeModule,
+      homeInConversation,
+      activeAssetId,
+      selectedSpaceId,
+      driveSection,
+      taskScope,
+      activeProjectId,
+      adminTab,
+      contactsTab,
+    }),
+    [
+      appMode,
+      docsTab,
+      activeModule,
+      homeInConversation,
+      activeAssetId,
+      selectedSpaceId,
+      driveSection,
+      taskScope,
+      activeProjectId,
+      adminTab,
+      contactsTab,
+    ]
+  );
+
+  const isTraversingHistoryRef = useRef(false);
+  const [historyState, setHistoryState] = useState<{ stack: NavSnapshot[]; index: number }>(() => ({
+    stack: [currentSnapshot],
+    index: 0,
+  }));
+  const historyRef = useRef(historyState);
+  historyRef.current = historyState;
+
+  useEffect(() => {
+    if (isTraversingHistoryRef.current) {
+      isTraversingHistoryRef.current = false;
+      setHistoryState((prev) => {
+        const active = prev.stack[prev.index];
+        if (active && snapshotsEqual(active, currentSnapshot)) {
+          return prev;
+        }
+        const nextStack = [...prev.stack];
+        nextStack[prev.index] = currentSnapshot;
+        const next = { stack: nextStack, index: prev.index };
+        historyRef.current = next;
+        return next;
+      });
+      return;
+    }
+
+    setHistoryState((prev) => {
+      const currentEntry = prev.stack[prev.index];
+      if (currentEntry && snapshotsEqual(currentEntry, currentSnapshot)) {
+        return prev;
+      }
+      const truncated = prev.stack.slice(0, prev.index + 1);
+      const appended = [...truncated, currentSnapshot];
+      const capped =
+        appended.length > MAX_NAV_HISTORY
+          ? appended.slice(appended.length - MAX_NAV_HISTORY)
+          : appended;
+      const next = {
+        stack: capped,
+        index: capped.length - 1,
+      };
+      historyRef.current = next;
+      return next;
+    });
+  }, [currentSnapshot, historyState.index]);
+
+  const restoreSnapshot = useCallback(
+    (target: NavSnapshot, nextIndex: number) => {
+      const safeModule: ModuleId =
+        target.activeModule === 'admin' && !canAccessAdminConsole(currentUser)
+          ? 'home'
+          : target.activeModule;
+
+      const targetSpace = target.selectedSpaceId
+        ? spaces.find((s) => s.id === target.selectedSpaceId)
+        : undefined;
+      const safeSpaceId =
+        targetSpace && canViewSpace(currentUser, targetSpace, teams)
+          ? targetSpace.id
+          : null;
+
+      const safeDriveSection: DriveSection =
+        target.driveSection === 'wiki' && !safeSpaceId ? 'all' : target.driveSection;
+
+      const targetAsset = target.activeAssetId
+        ? assets.find((a) => a.id === target.activeAssetId)
+        : undefined;
+      const safeAssetId =
+        targetAsset && canViewAsset(currentUser, targetAsset, spaces, teams)
+          ? targetAsset.id
+          : null;
+
+      isTraversingHistoryRef.current = true;
+      const nextHistory = { stack: historyRef.current.stack, index: nextIndex };
+      historyRef.current = nextHistory;
+      setHistoryState(nextHistory);
+
+      setAppMode(target.appMode);
+      setDocsTab(target.docsTab);
+      setActiveModuleState(safeModule);
+      setHomeInConversation(target.homeInConversation);
+      setActiveAssetId(safeAssetId);
+      setSelectedSpaceId(safeSpaceId);
+      setDriveSection(safeDriveSection);
+      setTaskScope(target.taskScope);
+      setActiveProjectId(target.activeProjectId);
+      setAdminTab(target.adminTab);
+      setContactsTab(target.contactsTab);
+    },
+    [currentUser, spaces, teams, assets]
+  );
+
+  const canGoBack = historyState.index > 0;
+  const canGoForward = historyState.index < historyState.stack.length - 1;
+
+  const goBack = useCallback(() => {
+    const { stack, index } = historyRef.current;
+    if (index <= 0) return;
+    const prevSnapshot = stack[index - 1];
+    if (!prevSnapshot) return;
+    restoreSnapshot(prevSnapshot, index - 1);
+  }, [restoreSnapshot]);
+
+  const goForward = useCallback(() => {
+    const { stack, index } = historyRef.current;
+    if (index >= stack.length - 1) return;
+    const nextSnapshot = stack[index + 1];
+    if (!nextSnapshot) return;
+    restoreSnapshot(nextSnapshot, index + 1);
+  }, [restoreSnapshot]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        if (appMode === 'prototype' && activeModule === 'home') {
+          setCopilotOpen(false);
+          setCopilotFocusTick((n) => n + 1);
+        } else {
+          setCopilotOpen((prev) => !prev);
+        }
+      } else if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      ) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const tag = activeEl?.tagName?.toLowerCase();
+        const isEditable =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          Boolean(activeEl?.isContentEditable) ||
+          activeEl?.getAttribute('contenteditable') === 'true';
+        if (isEditable) return;
+        e.preventDefault();
+        if (e.key === 'ArrowLeft') {
+          goBack();
+        } else {
+          goForward();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [appMode, activeModule, goBack, goForward]);
 
   const switchCurrentUser = useCallback(
     (userId: string) => {
@@ -3952,6 +4151,12 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     clearDocsScrollQuery,
     activeModule,
     setActiveModule,
+    homeInConversation,
+    setHomeInConversation,
+    canGoBack,
+    canGoForward,
+    goBack,
+    goForward,
     navExpanded,
     setNavExpanded,
     toggleNavExpanded,
