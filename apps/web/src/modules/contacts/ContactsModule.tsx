@@ -17,7 +17,7 @@ import { Button } from '../../components/ui/button';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { SpaceIcon } from '../../components/ui/SpaceIcon';
 import { STATUS_LABELS, UserAvatar } from '../../components/ui/UserAvatar';
-import { canManageTeam, canViewSpace } from '../../lib/permissions';
+import { canManageTeam, canViewSpace, getCollaboratorIdsForGuest } from '../../lib/permissions';
 
 export const ContactsModule: React.FC = () => {
   const {
@@ -26,6 +26,8 @@ export const ContactsModule: React.FC = () => {
     departments,
     selectedDepartmentId,
     users,
+    channels,
+    projects,
     teams,
     spaces,
     groups,
@@ -44,12 +46,27 @@ export const ContactsModule: React.FC = () => {
   const [search, setSearch] = useState('');
   const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
 
+  const isGuest = currentUser.orgRole === 'guest';
+  const effectiveTab =
+    isGuest && (contactsTab === 'teams' || contactsTab === 'groups')
+      ? 'org'
+      : contactsTab;
+
   const managingTeam = useMemo(
     () => (managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null),
     [managingTeamId, teams]
   );
 
+  const guestCollaboratorIds = useMemo(
+    () =>
+      isGuest
+        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+        : null,
+    [isGuest, currentUser, channels, projects, spaces, teams]
+  );
+
   const filteredTeams = useMemo(() => {
+    if (isGuest) return [];
     const q = search.trim().toLowerCase();
     if (!q) return teams;
     return teams.filter(
@@ -58,15 +75,20 @@ export const ContactsModule: React.FC = () => {
         t.handle.toLowerCase().includes(q) ||
         t.description.toLowerCase().includes(q)
     );
-  }, [teams, search]);
+  }, [teams, search, isGuest]);
 
   const activeDept = departments.find((d) => d.id === selectedDepartmentId) ?? departments[0];
 
   const deptMembers = useMemo(() => {
+    const internalUsers = users.filter((u) => {
+      if (u.orgRole === 'guest') return false;
+      if (guestCollaboratorIds) return guestCollaboratorIds.has(u.id);
+      return true;
+    });
     const base =
-      selectedDepartmentId === 'dept-root'
-        ? users
-        : users.filter((u) => u.departmentId === selectedDepartmentId);
+      selectedDepartmentId === 'dept-root' || guestCollaboratorIds
+        ? internalUsers
+        : internalUsers.filter((u) => u.departmentId === selectedDepartmentId);
     const q = search.trim().toLowerCase();
     if (!q) return base;
     return base.filter(
@@ -76,25 +98,49 @@ export const ContactsModule: React.FC = () => {
         u.email.toLowerCase().includes(q) ||
         u.departmentName.toLowerCase().includes(q)
     );
-  }, [users, selectedDepartmentId, search]);
+  }, [users, selectedDepartmentId, search, guestCollaboratorIds]);
+
+  const visibleExternalContacts = useMemo(() => {
+    const domain = currentUser.email.split('@')[1]?.toLowerCase();
+    const base = isGuest
+      ? externalContacts.filter(
+          (c) =>
+            c.email.toLowerCase() === currentUser.email.toLowerCase() ||
+            (domain ? c.email.toLowerCase().endsWith(`@${domain}`) : false)
+        )
+      : externalContacts;
+    const q = search.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.company.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.role.toLowerCase().includes(q)
+    );
+  }, [isGuest, externalContacts, currentUser.email, search]);
 
   const sectionTitle =
-    contactsTab === 'org'
-      ? 'Org Chart'
-      : contactsTab === 'teams'
+    effectiveTab === 'org'
+      ? isGuest
+        ? 'Shared Collaborators'
+        : 'Org Chart'
+      : effectiveTab === 'teams'
         ? 'Teams'
-        : contactsTab === 'groups'
+        : effectiveTab === 'groups'
           ? 'User Groups'
-          : 'External Contacts';
+          : isGuest
+            ? 'My Organization'
+            : 'External Contacts';
 
   const sectionCount =
-    contactsTab === 'org'
+    effectiveTab === 'org'
       ? deptMembers.length
-      : contactsTab === 'teams'
+      : effectiveTab === 'teams'
         ? filteredTeams.length
-        : contactsTab === 'groups'
+        : effectiveTab === 'groups'
           ? groups.length
-          : externalContacts.length;
+          : visibleExternalContacts.length;
 
   return (
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
@@ -116,40 +162,63 @@ export const ContactsModule: React.FC = () => {
             placeholder="Search contacts..."
             className="w-52 sm:w-56"
           />
-          <Button variant="default" size="md" onClick={() => openCreateGroupModal([])}>
-            <UserPlus className="h-4 w-4" />
-            New Group
-          </Button>
+          {!isGuest && (
+            <Button variant="default" size="md" onClick={() => openCreateGroupModal([])}>
+              <UserPlus className="h-4 w-4" />
+              New Group
+            </Button>
+          )}
         </div>
       </header>
 
       <div className="flex-1 overflow-y-auto p-6 pb-24">
         <div className="max-w-5xl mx-auto space-y-4">
-          {contactsTab === 'org' && (
+          {effectiveTab === 'org' && (
             <>
-              <div className="rounded-lg border border-border bg-card p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center">
-                    <Building2 className="h-5 w-5 text-primary" />
+              {isGuest ? (
+                <div className="rounded-lg border border-border bg-card p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-md bg-amber-500/10 border border-amber-500/25 flex items-center justify-center">
+                      <Users className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-semibold text-foreground">
+                        Shared Project Collaborators
+                      </h2>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Only workspace members who share a channel, project, or Space with you are visible here.
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h2 className="text-base font-semibold text-foreground">{activeDept.name}</h2>
-                    <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
-                      Department Head:{' '}
-                      <strong className="text-foreground">{getUserById(activeDept.headId).name}</strong> ·{' '}
-                      {activeDept.memberCount} org seats · Calendar-synced presence
-                    </p>
-                  </div>
+                  <span className="rounded-md bg-amber-500/10 border border-amber-500/25 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                    External Guest Scope
+                  </span>
                 </div>
-                <span className="rounded-md bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                  Synced Team Directory
-                </span>
-              </div>
+              ) : (
+                <div className="rounded-lg border border-border bg-card p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center">
+                      <Building2 className="h-5 w-5 text-primary" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-semibold text-foreground">{activeDept.name}</h2>
+                      <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                        Department Head:{' '}
+                        <strong className="text-foreground">{getUserById(activeDept.headId).name}</strong> ·{' '}
+                        {activeDept.memberCount} org seats · Calendar-synced presence
+                      </p>
+                    </div>
+                  </div>
+                  <span className="rounded-md bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                    Synced Team Directory
+                  </span>
+                </div>
+              )}
 
               <div className="rounded-lg border border-border bg-card overflow-hidden">
                 <div className="divide-y divide-border">
                   {deptMembers.map((member) => {
-                    const mgr = member.managerId ? getUserById(member.managerId) : null;
+                    const mgr = !isGuest && member.managerId ? getUserById(member.managerId) : null;
                     return (
                       <div
                         key={member.id}
@@ -163,7 +232,9 @@ export const ContactsModule: React.FC = () => {
                               <span className="rounded border border-border bg-muted/50 px-2 py-0.5 text-xs font-medium text-muted-foreground">
                                 {STATUS_LABELS[member.status]}
                               </span>
-                              <span className="text-xs text-muted-foreground">{member.departmentName}</span>
+                              {!isGuest && (
+                                <span className="text-xs text-muted-foreground">{member.departmentName}</span>
+                              )}
                             </div>
                             <p className="text-xs text-muted-foreground mt-0.5">
                               {member.role} · <span className="font-mono">{member.email}</span>
@@ -191,14 +262,16 @@ export const ContactsModule: React.FC = () => {
                             <MessageSquare className="h-3.5 w-3.5" />
                             Message
                           </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => openCreateGroupModal([member.id])}
-                          >
-                            <UserPlus className="h-3.5 w-3.5" />
-                            New Group
-                          </Button>
+                          {!isGuest && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openCreateGroupModal([member.id])}
+                            >
+                              <UserPlus className="h-3.5 w-3.5" />
+                              New Group
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             size="sm"
@@ -237,7 +310,7 @@ export const ContactsModule: React.FC = () => {
             </>
           )}
 
-          {contactsTab === 'teams' && (
+          {effectiveTab === 'teams' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -366,7 +439,7 @@ export const ContactsModule: React.FC = () => {
             </div>
           )}
 
-          {contactsTab === 'groups' && (
+          {effectiveTab === 'groups' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -417,44 +490,52 @@ export const ContactsModule: React.FC = () => {
             </div>
           )}
 
-          {contactsTab === 'external' && (
+          {effectiveTab === 'external' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Globe className="h-4 w-4 text-primary" />
                   <h2 className="text-base font-semibold text-foreground">
-                    External Contacts (Workspace Guests &amp; Vendors)
+                    {isGuest
+                      ? 'My External Organization'
+                      : 'External Contacts (Workspace Guests & Vendors)'}
                   </h2>
                 </div>
                 <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                  {externalContacts.length} external
+                  {visibleExternalContacts.length} external
                 </span>
               </div>
               <div className="rounded-lg border border-border bg-card divide-y divide-border">
-                {externalContacts.map((c) => (
-                  <div key={c.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-foreground">{c.name}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        {c.role} · <strong className="text-foreground">{c.company}</strong>
-                      </p>
-                      <p className="text-xs font-mono text-muted-foreground mt-0.5">{c.email}</p>
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                      <span className="rounded-md bg-amber-500/10 border border-amber-500/25 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300 tabular-nums">
-                        {c.sharedAssetsCount} Shared Guest Assets
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openComposeMail(c.email)}
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                        Email
-                      </Button>
-                    </div>
+                {visibleExternalContacts.length === 0 ? (
+                  <div className="py-10 text-center text-sm text-muted-foreground">
+                    No external contacts match &ldquo;{search}&rdquo;.
                   </div>
-                ))}
+                ) : (
+                  visibleExternalContacts.map((c) => (
+                    <div key={c.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-foreground">{c.name}</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {c.role} · <strong className="text-foreground">{c.company}</strong>
+                        </p>
+                        <p className="text-xs font-mono text-muted-foreground mt-0.5">{c.email}</p>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <span className="rounded-md bg-amber-500/10 border border-amber-500/25 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300 tabular-nums">
+                          {c.sharedAssetsCount} Shared Guest Assets
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openComposeMail(c.email)}
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          Email
+                        </Button>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}

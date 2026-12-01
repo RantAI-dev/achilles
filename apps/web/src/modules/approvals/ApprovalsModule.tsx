@@ -10,11 +10,19 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import {
+  canDecideApproval,
+  canViewApproval,
+  canViewAsset,
+  canViewChannel,
+  isApprovalPendingForUser,
+} from '../../lib/permissions';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { Button } from '../../components/ui/button';
 
 export const ApprovalsModule: React.FC = () => {
   const {
+    currentUser,
     approvals,
     approvalsFilter,
     selectedApprovalId,
@@ -23,20 +31,46 @@ export const ApprovalsModule: React.FC = () => {
     getUserById,
     navigateToEntity,
     openWorkspaceAsset,
+    assets,
+    channels,
+    spaces,
+    teams,
   } = useAchilles();
 
   const [note, setNote] = useState('');
 
+  const viewableApprovals = useMemo(
+    () => approvals.filter((a) => canViewApproval(currentUser, a)),
+    [approvals, currentUser]
+  );
+
   const filtered = useMemo(() => {
-    if (approvalsFilter === 'all') return approvals;
-    return approvals.filter((a) => a.status === approvalsFilter);
-  }, [approvals, approvalsFilter]);
+    if (approvalsFilter === 'all') return viewableApprovals;
+    if (approvalsFilter === 'pending') {
+      return viewableApprovals.filter((a) => isApprovalPendingForUser(currentUser, a));
+    }
+    return viewableApprovals.filter((a) => a.status === approvalsFilter);
+  }, [viewableApprovals, approvalsFilter, currentUser]);
 
   const active =
     filtered.find((a) => a.id === selectedApprovalId) ??
-    approvals.find((a) => a.id === selectedApprovalId) ??
+    viewableApprovals.find((a) => a.id === selectedApprovalId) ??
     filtered[0] ??
-    approvals[0];
+    viewableApprovals[0];
+
+  const canActOnActive = active ? canDecideApproval(currentUser, active) : false;
+  const activeCurrentStep = active?.chain.find((s) => s.state === 'current');
+
+  const activeChatChannel = active?.chatChannelId
+    ? channels.find((c) => c.id === active.chatChannelId)
+    : undefined;
+  const canViewActiveChat = activeChatChannel
+    ? canViewChannel(currentUser, activeChatChannel)
+    : false;
+  const archiveBaseAsset = assets.find((a) => a.id === 'asset-base-1');
+  const canViewArchiveBase = archiveBaseAsset
+    ? canViewAsset(currentUser, archiveBaseAsset, spaces, teams)
+    : false;
 
   return (
     <div className="h-full flex flex-col lg:flex-row bg-muted/25 overflow-hidden">
@@ -44,7 +78,11 @@ export const ApprovalsModule: React.FC = () => {
       <div className="w-full lg:w-[340px] shrink-0 border-b lg:border-b-0 lg:border-r border-border bg-card flex flex-col max-h-[38vh] lg:max-h-none">
         <div className="h-14 px-6 border-b border-border flex items-center justify-between shrink-0">
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground capitalize">
-            {approvalsFilter === 'all' ? 'All Approvals' : `${approvalsFilter} Approvals`}
+            {approvalsFilter === 'all'
+              ? 'All Approvals'
+              : approvalsFilter === 'pending'
+                ? 'Pending My Approval'
+                : `${approvalsFilter} Approvals`}
           </h1>
           <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
             <NumberFlow value={filtered.length} />
@@ -52,7 +90,11 @@ export const ApprovalsModule: React.FC = () => {
         </div>
         <div className="flex-1 overflow-y-auto pb-20 divide-y divide-border">
           {filtered.length === 0 ? (
-            <div className="p-6 text-center text-sm text-muted-foreground">No requests in this queue.</div>
+            <div className="p-6 text-center text-sm text-muted-foreground">
+              {approvalsFilter === 'pending'
+                ? `No requests waiting for ${currentUser.name.split(' ')[0]}’s approval.`
+                : 'No requests in this queue.'}
+            </div>
           ) : (
             filtered.map((a) => {
               const req = getUserById(a.requesterId);
@@ -140,24 +182,30 @@ export const ApprovalsModule: React.FC = () => {
                 <p className="text-sm text-muted-foreground leading-relaxed">{active.summary}</p>
 
                 {/* Cross-module Links */}
-                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => navigateToEntity('chat', active.chatChannelId)}
-                  >
-                    <MessageSquare className="h-3.5 w-3.5 text-primary" />
-                    View Synced Chat Card
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openWorkspaceAsset('asset-base-1')}
-                  >
-                    <Database className="h-3.5 w-3.5 text-primary" />
-                    Open Base Archive Record
-                  </Button>
-                </div>
+                {(canViewActiveChat || canViewArchiveBase) && (
+                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-border">
+                    {canViewActiveChat && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigateToEntity('chat', active.chatChannelId)}
+                      >
+                        <MessageSquare className="h-3.5 w-3.5 text-primary" />
+                        View Synced Chat Card
+                      </Button>
+                    )}
+                    {canViewArchiveBase && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openWorkspaceAsset('asset-base-1')}
+                      >
+                        <Database className="h-3.5 w-3.5 text-primary" />
+                        Open Base Archive Record
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Visual Approval Chain */}
@@ -168,6 +216,7 @@ export const ApprovalsModule: React.FC = () => {
                 <div className="space-y-3">
                   {active.chain.map((step, i) => {
                     const approver = getUserById(step.approverId);
+                    const isMyTurn = step.state === 'current' && step.approverId === currentUser.id;
                     return (
                       <div key={i} className="flex items-start gap-3">
                         <div className="flex flex-col items-center">
@@ -215,7 +264,11 @@ export const ApprovalsModule: React.FC = () => {
                                 step.state === 'current' ? 'text-primary' : 'text-muted-foreground'
                               }`}
                             >
-                              {step.state === 'current' ? 'Your Turn' : step.state}
+                              {isMyTurn
+                                ? 'Your Turn'
+                                : step.state === 'current'
+                                  ? 'Pending Review'
+                                  : step.state}
                             </span>
                             {step.timestamp && (
                               <p className="text-xs font-mono tabular-nums text-muted-foreground mt-0.5">
@@ -231,38 +284,55 @@ export const ApprovalsModule: React.FC = () => {
 
                 {/* Action Controls */}
                 {active.status === 'pending' ? (
-                  <div className="mt-5 pt-4 border-t border-border space-y-3">
-                    <input
-                      type="text"
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      placeholder="Optional decision note (will sync to Chat card & Base archive)..."
-                      className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                    />
-                    <div className="flex items-center justify-end gap-2">
-                      <Button
-                        variant="outline"
-                        size="md"
-                        onClick={() => {
-                          decideApproval(active.id, 'rejected', note || undefined);
-                          setNote('');
-                        }}
-                        className="hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
-                      >
-                        <X className="h-4 w-4" /> Reject
-                      </Button>
-                      <Button
-                        variant="default"
-                        size="md"
-                        onClick={() => {
-                          decideApproval(active.id, 'approved', note || undefined);
-                          setNote('');
-                        }}
-                      >
-                        <Check className="h-4 w-4" /> Approve &amp; Sync
-                      </Button>
+                  canActOnActive ? (
+                    <div className="mt-5 pt-4 border-t border-border space-y-3">
+                      <input
+                        type="text"
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        placeholder="Optional decision note (will sync to Chat card & Base archive)..."
+                        className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          variant="outline"
+                          size="md"
+                          onClick={() => {
+                            decideApproval(active.id, 'rejected', note || undefined);
+                            setNote('');
+                          }}
+                          className="hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                        >
+                          <X className="h-4 w-4" /> Reject
+                        </Button>
+                        <Button
+                          variant="default"
+                          size="md"
+                          onClick={() => {
+                            decideApproval(active.id, 'approved', note || undefined);
+                            setNote('');
+                          }}
+                        >
+                          <Check className="h-4 w-4" /> Approve &amp; Sync
+                        </Button>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="mt-5 pt-4 border-t border-border flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span>
+                        Waiting for{' '}
+                        <strong className="text-foreground">
+                          {activeCurrentStep
+                            ? getUserById(activeCurrentStep.approverId).name
+                            : 'current approver'}
+                        </strong>
+                        {activeCurrentStep ? ` (${activeCurrentStep.roleLabel})` : ''} to review.
+                      </span>
+                      <span className="rounded-md border border-border bg-muted/40 px-2 py-0.5 font-medium">
+                        Read-only
+                      </span>
+                    </div>
+                  )
                 ) : (
                   active.decisionNote && (
                     <div className="mt-4 rounded-md bg-muted/40 border border-border px-4 py-3 text-sm text-muted-foreground">

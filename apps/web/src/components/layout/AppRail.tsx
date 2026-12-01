@@ -58,6 +58,7 @@ const RBAC_PREVIEW_PERSONAS: Array<{ id: string; tag: string; detail: string }> 
   { id: 'u-jordan', tag: 'Team Lead', detail: 'Non-Admin · Eng Lead & Space Mgr' },
   { id: 'u-elena', tag: 'Team Lead', detail: 'Finance Lead + Private Exec Space' },
   { id: 'u-david', tag: 'Member', detail: 'Eng Only · No Admin / No Finance' },
+  { id: 'u-guest', tag: 'Guest', detail: 'External · Pilot Only / No Internal' },
 ];
 
 export const AppRail: React.FC = () => {
@@ -94,7 +95,9 @@ export const AppRail: React.FC = () => {
       ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/25'
       : personaBadge.kind === 'lead'
         ? 'bg-amber-500/12 text-amber-700 dark:text-amber-400 border-amber-500/25'
-        : 'bg-muted text-muted-foreground border-border';
+        : personaBadge.kind === 'guest'
+          ? 'border-dashed bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30'
+          : 'bg-muted text-muted-foreground border-border';
 
   const getBadge = (id: ModuleId): number | undefined => {
     if (id === 'chat' && unreadChatCount > 0) return unreadChatCount;
@@ -264,13 +267,15 @@ export const AppRail: React.FC = () => {
 
             <Menu.Separator className="my-1.5 border-t border-border" />
 
-            <Menu.Item
-              onClick={() => openCreateGroupModal([])}
-              className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-            >
-              <UsersRound className="h-4 w-4 text-primary shrink-0" />
-              <span>New Group Chat</span>
-            </Menu.Item>
+            {currentUser.orgRole !== 'guest' && (
+              <Menu.Item
+                onClick={() => openCreateGroupModal([])}
+                className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+              >
+                <UsersRound className="h-4 w-4 text-primary shrink-0" />
+                <span>New Group Chat</span>
+              </Menu.Item>
+            )}
             <Menu.Item
               onClick={() => openStartDmModal()}
               className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"

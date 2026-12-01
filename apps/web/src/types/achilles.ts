@@ -155,6 +155,7 @@ export interface WorkspaceAsset {
   description: string;
   badge?: string;
   backingBaseId?: string;
+  projectIds?: string[];
 }
 
 export interface ChatLinkPreview {
@@ -186,7 +187,7 @@ export interface ChatChannel {
   kind: 'channel' | 'dm';
   private?: boolean;
   deptSynced?: boolean;
-  unread: number;
+  unreadByUser: Record<string, number>;
   description: string;
   memberIds: string[];
   dmUserId?: string;
@@ -277,6 +278,8 @@ export interface TaskSprint {
   status: 'active' | 'planned' | 'completed';
 }
 
+export type ProjectVisibility = 'company' | 'team' | 'private';
+
 export interface TaskProject {
   id: string;
   key: string;
@@ -286,6 +289,35 @@ export interface TaskProject {
   leadId: string;
   memberIds: string[];
   ownerTeamId?: string;
+  visibility: ProjectVisibility;
+  defaultSpaceId?: string;
+  status?: 'active' | 'archived';
+}
+
+export type Project = TaskProject;
+
+export interface CreateProjectInput {
+  name: string;
+  key?: string;
+  description?: string;
+  color?: string;
+  ownerTeamId?: string;
+  visibility?: ProjectVisibility;
+  defaultSpaceId?: string;
+  memberIds?: string[];
+}
+
+export interface UpdateProjectInput {
+  name?: string;
+  key?: string;
+  description?: string;
+  color?: string;
+  ownerTeamId?: string;
+  visibility?: ProjectVisibility;
+  defaultSpaceId?: string;
+  memberIds?: string[];
+  leadId?: string;
+  status?: 'active' | 'archived';
 }
 
 export interface TaskItem {
@@ -486,6 +518,8 @@ export interface CopilotActionProposal {
     dayIndex?: number;
     startHour?: number;
     approvalId?: string;
+    location?: string;
+    attendeeIds?: string[];
   };
   confirmed?: boolean;
   cancelled?: boolean;
@@ -505,6 +539,8 @@ export interface CopilotSession {
   title: string;
   updatedAt: string;
   messages: CopilotMessage[];
+  projectId?: string;
+  ownerId?: string;
 }
 
 export interface InboxNotification {
@@ -513,6 +549,7 @@ export interface InboxNotification {
   title: string;
   preview: string;
   actorId: string;
+  recipientId?: string;
   timestamp: string;
   unread: boolean;
   targetModule: ModuleId;
@@ -531,6 +568,7 @@ export interface EmailThreadReply {
 
 export interface EmailMessage {
   id: string;
+  ownerId?: string;
   folder: Exclude<MailFolder, 'starred'>;
   fromName: string;
   fromEmail: string;

@@ -13,6 +13,7 @@ import {
   VideoOff,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import { canViewMeeting } from '../../lib/permissions';
 import { Button } from '../../components/ui/button';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -20,6 +21,7 @@ import { formatTaskDueDate } from '../../lib/taskDates';
 
 export const MeetingsModule: React.FC = () => {
   const {
+    currentUser,
     meetings,
     activeMeetingId,
     getUserById,
@@ -31,7 +33,16 @@ export const MeetingsModule: React.FC = () => {
   const [muted, setMuted] = useState(false);
   const [camOn, setCamOn] = useState(true);
 
-  const meeting = meetings.find((m) => m.id === activeMeetingId) ?? meetings[0];
+  const visibleMeetings = meetings.filter((m) => canViewMeeting(currentUser, m));
+  const meeting = visibleMeetings.find((m) => m.id === activeMeetingId) ?? visibleMeetings[0];
+
+  if (!meeting) {
+    return (
+      <div className="h-full flex items-center justify-center bg-muted/25 p-6 text-sm text-muted-foreground">
+        No active or recorded meetings for {currentUser.name}.
+      </div>
+    );
+  }
 
   return (
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">

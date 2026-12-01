@@ -13,6 +13,7 @@ import {
   Star,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import { canViewEmail, getCollaboratorIdsForGuest } from '../../lib/permissions';
 import type { MailFolder } from '../../types/achilles';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
@@ -48,6 +49,10 @@ export const MailModule: React.FC = () => {
     reportIssue,
     shareEmailToChat,
     users,
+    channels,
+    projects,
+    spaces,
+    teams,
     externalContacts,
     setCopilotOpen,
     sendCopilotPrompt,
@@ -72,9 +77,14 @@ export const MailModule: React.FC = () => {
     }
   }, [composeMailOpen, composeMailTo, composeMailSubject]);
 
+  const userEmails = useMemo(
+    () => emails.filter((e) => canViewEmail(currentUser, e)),
+    [emails, currentUser]
+  );
+
   const folderEmails = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
-    return emails.filter((e) => {
+    return userEmails.filter((e) => {
       const inFolder = mailFolder === 'starred' ? e.starred : e.folder === mailFolder;
       if (!inFolder) return false;
       if (!q) return true;
@@ -85,24 +95,69 @@ export const MailModule: React.FC = () => {
         e.preview.toLowerCase().includes(q)
       );
     });
-  }, [emails, mailFolder, listSearch]);
+  }, [userEmails, mailFolder, listSearch]);
 
   const activeEmail = useMemo(
-    () => emails.find((e) => e.id === activeEmailId) ?? folderEmails[0] ?? null,
-    [emails, activeEmailId, folderEmails]
+    () => userEmails.find((e) => e.id === activeEmailId) ?? folderEmails[0] ?? null,
+    [userEmails, activeEmailId, folderEmails]
+  );
+
+  const isGuest = currentUser.orgRole === 'guest';
+  const guestCollaboratorIds = useMemo(
+    () =>
+      isGuest
+        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+        : null,
+    [isGuest, currentUser, channels, projects, spaces, teams]
   );
 
   const contactSuggestions = useMemo(() => {
-    const all = [
-      ...users.map((u) => ({ name: u.name, email: u.email, tag: u.departmentName })),
-      ...externalContacts.map((c) => ({ name: c.name, email: c.email, tag: c.company })),
-    ];
+    const allowedUsers = guestCollaboratorIds
+      ? users.filter((u) => guestCollaboratorIds.has(u.id))
+      : users;
+    const domain = currentUser.email.split('@')[1]?.toLowerCase();
+    const allowedExternal = isGuest
+      ? externalContacts.filter(
+          (c) =>
+            c.email.toLowerCase() === currentUser.email.toLowerCase() ||
+            (domain ? c.email.toLowerCase().endsWith(`@${domain}`) : false)
+        )
+      : externalContacts;
+
+    const map = new Map<string, { name: string; email: string; tag: string }>();
+    for (const u of allowedUsers) {
+      map.set(u.email.toLowerCase(), { name: u.name, email: u.email, tag: u.departmentName });
+    }
+    for (const c of allowedExternal) {
+      const key = c.email.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { name: c.name, email: c.email, tag: c.company });
+      }
+    }
+    if (isGuest) {
+      for (const em of userEmails) {
+        if (em.fromEmail.toLowerCase() !== currentUser.email.toLowerCase()) {
+          const k = em.fromEmail.toLowerCase();
+          if (!map.has(k)) {
+            map.set(k, { name: em.fromName, email: em.fromEmail, tag: 'Mail Contact' });
+          }
+        }
+        if (em.toEmail.toLowerCase() !== currentUser.email.toLowerCase()) {
+          const k = em.toEmail.toLowerCase();
+          if (!map.has(k)) {
+            map.set(k, { name: em.toEmail, email: em.toEmail, tag: 'Mail Contact' });
+          }
+        }
+      }
+    }
+
+    const all = Array.from(map.values());
     const q = toInput.trim().toLowerCase();
     if (!q) return all.slice(0, 6);
     return all
       .filter((c) => c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q))
       .slice(0, 6);
-  }, [users, externalContacts, toInput]);
+  }, [users, externalContacts, guestCollaboratorIds, isGuest, currentUser.email, userEmails, toInput]);
 
   const handleReply = (e: React.FormEvent) => {
     e.preventDefault();

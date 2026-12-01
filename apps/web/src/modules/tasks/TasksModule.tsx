@@ -31,6 +31,7 @@ import {
   Play,
   Plus,
   Send,
+  Settings,
   Users,
   X,
   XCircle,
@@ -43,7 +44,12 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { canTriageProject } from '../../lib/permissions';
+import {
+  canManageProject,
+  canTriageProject,
+  canViewProject,
+  getCollaboratorIdsForGuest,
+} from '../../lib/permissions';
 import {
   WORKSPACE_TODAY_ISO,
   addDaysIso,
@@ -320,6 +326,8 @@ export const TasksModule: React.FC = () => {
   const {
     currentUser,
     teams,
+    channels,
+    spaces,
     tasks,
     projects,
     sprints,
@@ -327,6 +335,9 @@ export const TasksModule: React.FC = () => {
     taskScope,
     setTaskScope,
     activeProjectId,
+    activeProjectScope,
+    setActiveProjectScope,
+    openEditProjectDialog,
     selectedTaskId,
     setSelectedTaskId,
     tasksFilter,
@@ -410,9 +421,48 @@ export const TasksModule: React.FC = () => {
   const [reportEnvironment, setReportEnvironment] = useState('');
   const [reportSteps, setReportSteps] = useState('');
 
+  const isGuest = currentUser.orgRole === 'guest';
+
+  const viewableProjects = useMemo(
+    () =>
+      projects.filter(
+        (p) => p.status !== 'archived' && canViewProject(currentUser, p, teams)
+      ),
+    [projects, currentUser, teams]
+  );
+
+  const guestCollaboratorIds = useMemo(
+    () =>
+      isGuest
+        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+        : null,
+    [isGuest, currentUser, channels, projects, spaces, teams]
+  );
+
+  const scopedUsers = useMemo(
+    () =>
+      guestCollaboratorIds
+        ? users.filter((u) => u.id === currentUser.id || guestCollaboratorIds.has(u.id))
+        : users,
+    [users, currentUser.id, guestCollaboratorIds]
+  );
+
+  const scopedProject = useMemo(
+    () =>
+      activeProjectScope
+        ? viewableProjects.find((p) => p.id === activeProjectScope) ?? null
+        : null,
+    [viewableProjects, activeProjectScope]
+  );
+
   const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) ?? projects[0],
-    [projects, activeProjectId]
+    () => viewableProjects.find((p) => p.id === activeProjectId) ?? viewableProjects[0],
+    [viewableProjects, activeProjectId]
+  );
+
+  const canManageActiveProject = useMemo(
+    () => (activeProject ? canManageProject(currentUser, activeProject, teams) : false),
+    [activeProject, currentUser, teams]
   );
 
   const activeProjectTeam = useMemo(
@@ -447,37 +497,37 @@ export const TasksModule: React.FC = () => {
   );
 
   const assigneeOptions = useMemo<SelectOption[]>(
-    () => users.map((u) => ({ value: u.id, label: u.name })),
-    [users]
+    () => scopedUsers.map((u) => ({ value: u.id, label: u.name })),
+    [scopedUsers]
   );
 
   const projectOptions = useMemo<SelectOption[]>(
     () => [
       { value: '__none__', label: 'Personal (No project)' },
-      ...projects.map((p) => ({ value: p.id, label: `${p.key} · ${p.name}` })),
+      ...viewableProjects.map((p) => ({ value: p.id, label: `${p.key} · ${p.name}` })),
     ],
-    [projects]
+    [viewableProjects]
   );
 
   const projectOnlyOptions = useMemo<SelectOption[]>(
-    () => projects.map((p) => ({ value: p.id, label: `${p.key} · ${p.name}` })),
-    [projects]
+    () => viewableProjects.map((p) => ({ value: p.id, label: `${p.key} · ${p.name}` })),
+    [viewableProjects]
   );
 
   const reportProjectOptions = useMemo<SelectOption[]>(
     () => [
       { value: '__general__', label: 'General Triage (Auto-route)' },
-      ...projects.map((p) => ({ value: p.id, label: `${p.key} · ${p.name}` })),
+      ...viewableProjects.map((p) => ({ value: p.id, label: `${p.key} · ${p.name}` })),
     ],
-    [projects]
+    [viewableProjects]
   );
 
   const reportAssigneeOptions = useMemo<SelectOption[]>(
     () => [
       { value: '__auto__', label: 'Auto-route to Project Lead' },
-      ...users.map((u) => ({ value: u.id, label: u.name })),
+      ...scopedUsers.map((u) => ({ value: u.id, label: u.name })),
     ],
-    [users]
+    [scopedUsers]
   );
 
   const epicsById = useMemo(() => {
@@ -496,21 +546,36 @@ export const TasksModule: React.FC = () => {
     return map;
   }, [tasks]);
 
+  const viewableProjectIds = useMemo(
+    () => new Set(viewableProjects.map((p) => p.id)),
+    [viewableProjects]
+  );
+
   const allTriageIssues = useMemo(
-    () => tasks.filter((t) => t.status === 'triage'),
-    [tasks]
+    () =>
+      tasks.filter(
+        (t) =>
+          t.status === 'triage' &&
+          (!t.projectId
+            ? !isGuest || t.reporterId === currentUser.id
+            : viewableProjectIds.has(t.projectId)) &&
+          (!scopedProject || t.projectId === scopedProject.id)
+      ),
+    [tasks, isGuest, currentUser.id, viewableProjectIds, scopedProject]
   );
 
   const visibleTriageIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allTriageIssues.filter((t) => {
-      if (triageProjectFilter === '__general__' && t.projectId) return false;
-      if (
-        triageProjectFilter !== 'all' &&
-        triageProjectFilter !== '__general__' &&
-        t.projectId !== triageProjectFilter
-      ) {
-        return false;
+      if (!scopedProject) {
+        if (triageProjectFilter === '__general__' && t.projectId) return false;
+        if (
+          triageProjectFilter !== 'all' &&
+          triageProjectFilter !== '__general__' &&
+          t.projectId !== triageProjectFilter
+        ) {
+          return false;
+        }
       }
       if (q) {
         const matchTitle = t.title.toLowerCase().includes(q);
@@ -520,7 +585,7 @@ export const TasksModule: React.FC = () => {
       }
       return true;
     });
-  }, [allTriageIssues, triageProjectFilter, searchQuery]);
+  }, [allTriageIssues, scopedProject, triageProjectFilter, searchQuery]);
 
   const selectedTriageIssue = useMemo(
     () =>
@@ -533,7 +598,7 @@ export const TasksModule: React.FC = () => {
   useEffect(() => {
     if (!selectedTriageIssue) return;
     const resolvedProjId =
-      selectedTriageIssue.projectId ?? projects[0]?.id ?? 'proj-website';
+      selectedTriageIssue.projectId ?? viewableProjects[0]?.id ?? 'proj-website';
     const resolvedProj = projects.find((p) => p.id === resolvedProjId);
     const resolvedActiveSprint = sprints.find(
       (s) => s.projectId === resolvedProjId && s.status === 'active'
@@ -551,6 +616,7 @@ export const TasksModule: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     return tasks.filter((t) => {
       if (t.reporterId !== currentUser.id) return false;
+      if (scopedProject && t.projectId !== scopedProject.id) return false;
       if (q) {
         const matchTitle = t.title.toLowerCase().includes(q);
         const matchKey = t.key?.toLowerCase().includes(q) ?? false;
@@ -558,7 +624,7 @@ export const TasksModule: React.FC = () => {
       }
       return true;
     });
-  }, [tasks, currentUser.id, searchQuery]);
+  }, [tasks, currentUser.id, scopedProject, searchQuery]);
 
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -580,6 +646,12 @@ export const TasksModule: React.FC = () => {
         return t.projectId === activeProjectId;
       }
 
+      // My Tasks shows issues assigned specifically to the active persona
+      if (t.assigneeId !== currentUser.id) return false;
+
+      // My Tasks scope respects activeProjectScope when opted in
+      if (scopedProject && t.projectId !== scopedProject.id) return false;
+
       // My Tasks scope excludes Epic parent containers
       if (t.issueType === 'epic') return false;
       if (tasksFilter === 'completed') return t.completed;
@@ -596,6 +668,8 @@ export const TasksModule: React.FC = () => {
     assigneeFilter,
     taskScope,
     activeProjectId,
+    currentUser.id,
+    scopedProject,
     tasksFilter,
     myView,
   ]);
@@ -657,10 +731,25 @@ export const TasksModule: React.FC = () => {
     return { donePts, totalPts, pct };
   }, [tasks, activeSprint]);
 
-  const selectedTask = useMemo(
-    () => (selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) ?? null : null),
-    [tasks, selectedTaskId]
-  );
+  const selectedTask = useMemo(() => {
+    if (!selectedTaskId) return null;
+    const task = tasks.find((t) => t.id === selectedTaskId);
+    if (!task) return null;
+    if (task.projectId) {
+      const proj = projects.find((p) => p.id === task.projectId);
+      return proj && proj.status !== 'archived' && canViewProject(currentUser, proj, teams)
+        ? task
+        : null;
+    }
+    if (
+      task.assigneeId === currentUser.id ||
+      task.reporterId === currentUser.id ||
+      (task.status === 'triage' && !isGuest)
+    ) {
+      return task;
+    }
+    return null;
+  }, [tasks, selectedTaskId, projects, currentUser, teams, isGuest]);
 
   const selectedTaskSprints = useMemo(() => {
     if (!selectedTask?.projectId) return [];
@@ -696,7 +785,10 @@ export const TasksModule: React.FC = () => {
     setReportType('bug');
     setReportPriority('medium');
     setReportProjectId(
-      defaultProjId ?? (taskScope === 'project' ? activeProjectId : '__general__')
+      defaultProjId ??
+        (taskScope === 'project'
+          ? activeProjectId
+          : scopedProject?.id ?? '__general__')
     );
     setReportAssigneeId('__auto__');
     setReportDueDate('');
@@ -725,7 +817,10 @@ export const TasksModule: React.FC = () => {
   };
 
   const openCreateIssueDialog = () => {
-    const targetProjId = taskScope === 'project' ? activeProjectId : projects[0]?.id ?? 'proj-website';
+    const targetProjId =
+      taskScope === 'project'
+        ? activeProjectId
+        : scopedProject?.id ?? viewableProjects[0]?.id ?? 'proj-website';
     const projActiveSprint = sprints.find(
       (s) => s.projectId === targetProjId && s.status === 'active'
     );
@@ -751,16 +846,19 @@ export const TasksModule: React.FC = () => {
     const title = quickTitle.trim();
     if (!title) return;
 
+    const targetProj =
+      taskScope === 'project' ? activeProject : scopedProject ?? undefined;
+
     const id = addTask({
       title,
       issueType: 'task',
       priority: 'medium',
       status: 'todo',
-      storyPoints: taskScope === 'project' ? 2 : undefined,
+      storyPoints: targetProj ? 2 : undefined,
       sprintId: taskScope === 'project' ? activeSprint?.id : undefined,
-      projectId: taskScope === 'project' ? activeProjectId : undefined,
+      projectId: targetProj?.id,
       sourceType: 'personal',
-      sourceLabel: taskScope === 'project' && activeProject ? activeProject.name : 'Personal To-Do',
+      sourceLabel: targetProj ? targetProj.name : 'Personal To-Do',
     });
 
     if (taskScope === 'my' && tasksFilter === 'completed') {
@@ -770,8 +868,10 @@ export const TasksModule: React.FC = () => {
     setSelectedTaskId(id);
     showToast(
       'Issue created',
-      taskScope === 'project' && activeProject
-        ? `Added to ${activeProject.name}${activeSprint ? ` (${activeSprint.name})` : ''}.`
+      targetProj
+        ? `Added to ${targetProj.name}${
+            taskScope === 'project' && activeSprint ? ` (${activeSprint.name})` : ''
+          }.`
         : 'Added to My Tasks.',
       'success'
     );
@@ -977,7 +1077,20 @@ export const TasksModule: React.FC = () => {
             {items.length === 0 ? (
               <tr>
                 <td colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                  No issues match this view. Create one above or adjust your filters.
+                  {taskScope === 'my' && scopedProject ? (
+                    <div className="inline-flex flex-col items-center gap-2">
+                      <span>No tasks in {scopedProject.name} match this view.</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveProjectScope(null)}
+                        className="inline-flex items-center rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                      >
+                        Show all projects
+                      </button>
+                    </div>
+                  ) : (
+                    'No issues match this view. Create one above or adjust your filters.'
+                  )}
                 </td>
               </tr>
             ) : (
@@ -1323,7 +1436,7 @@ export const TasksModule: React.FC = () => {
               <span className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
                 <NumberFlow value={projectOpenIssuesCount} />
               </span>
-              {teams.length > 0 && (
+              {teams.length > 0 && canManageActiveProject ? (
                 <Tooltip
                   content={
                     activeProjectTeam
@@ -1353,6 +1466,23 @@ export const TasksModule: React.FC = () => {
                       )}
                     />
                   </div>
+                </Tooltip>
+              ) : activeProjectTeam && !isGuest ? (
+                <span className="hidden xl:inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground shrink-0">
+                  <Users className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{activeProjectTeam.name}</span>
+                </span>
+              ) : null}
+              {canManageActiveProject && (
+                <Tooltip content="Edit project">
+                  <button
+                    type="button"
+                    onClick={() => openEditProjectDialog(activeProject.id)}
+                    aria-label={`Edit ${activeProject.name}`}
+                    className="h-7 w-7 rounded-md border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent inline-flex items-center justify-center transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </button>
                 </Tooltip>
               )}
             </>
@@ -1581,54 +1711,76 @@ export const TasksModule: React.FC = () => {
       {/* Triage Project Filter Strip */}
       {taskScope === 'triage' && (
         <div className="px-6 py-2 border-b border-border bg-card/60 flex items-center gap-1.5 overflow-x-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => setTriageProjectFilter('all')}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0 ${
-              triageProjectFilter === 'all'
-                ? 'border-primary/40 bg-primary/10 text-primary'
-                : 'border-border bg-background text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <span>All Triage</span>
-            <span className="font-mono tabular-nums opacity-80">{allTriageIssues.length}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTriageProjectFilter('__general__')}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0 ${
-              triageProjectFilter === '__general__'
-                ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                : 'border-border bg-background text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <span>General Triage</span>
-            <span className="font-mono tabular-nums opacity-80">
-              {allTriageIssues.filter((t) => !t.projectId).length}
-            </span>
-          </button>
-          {projects.map((proj) => {
-            const count = allTriageIssues.filter((t) => t.projectId === proj.id).length;
-            return (
+          {scopedProject ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary shrink-0">
+                <span
+                  className="h-2 w-2 rounded-full shrink-0"
+                  style={{ backgroundColor: scopedProject.color }}
+                />
+                <span>Scoped to {scopedProject.key}</span>
+                <span className="font-mono tabular-nums opacity-80">{allTriageIssues.length}</span>
+              </span>
               <button
-                key={proj.id}
                 type="button"
-                onClick={() => setTriageProjectFilter(proj.id)}
+                onClick={() => setActiveProjectScope(null)}
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0"
+              >
+                Show all projects
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setTriageProjectFilter('all')}
                 className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0 ${
-                  triageProjectFilter === proj.id
+                  triageProjectFilter === 'all'
                     ? 'border-primary/40 bg-primary/10 text-primary'
                     : 'border-border bg-background text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <span
-                  className="h-2 w-2 rounded-full shrink-0"
-                  style={{ backgroundColor: proj.color }}
-                />
-                <span>{proj.key}</span>
-                <span className="font-mono tabular-nums opacity-80">{count}</span>
+                <span>All Triage</span>
+                <span className="font-mono tabular-nums opacity-80">{allTriageIssues.length}</span>
               </button>
-            );
-          })}
+              <button
+                type="button"
+                onClick={() => setTriageProjectFilter('__general__')}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0 ${
+                  triageProjectFilter === '__general__'
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <span>General Triage</span>
+                <span className="font-mono tabular-nums opacity-80">
+                  {allTriageIssues.filter((t) => !t.projectId).length}
+                </span>
+              </button>
+              {viewableProjects.map((proj) => {
+                const count = allTriageIssues.filter((t) => t.projectId === proj.id).length;
+                return (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    onClick={() => setTriageProjectFilter(proj.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0 ${
+                      triageProjectFilter === proj.id
+                        ? 'border-primary/40 bg-primary/10 text-primary'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: proj.color }}
+                    />
+                    <span>{proj.key}</span>
+                    <span className="font-mono tabular-nums opacity-80">{count}</span>
+                  </button>
+                );
+              })}
+            </>
+          )}
         </div>
       )}
 
@@ -1659,19 +1811,35 @@ export const TasksModule: React.FC = () => {
               {visibleTriageIssues.length === 0 ? (
                 <div className="py-14 px-6 text-center space-y-2.5">
                   <CheckCircle2 className="h-8 w-8 text-emerald-500/80 mx-auto" />
-                  <p className="text-sm font-semibold text-foreground">Triage queue is clear</p>
-                  <p className="text-xs text-muted-foreground">
-                    No incoming issues match this filter. Report a new issue or bug anytime.
+                  <p className="text-sm font-semibold text-foreground">
+                    {scopedProject
+                      ? `No triage issues in ${scopedProject.name}`
+                      : 'Triage queue is clear'}
                   </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openReportIssueDialog()}
-                    className="mt-1"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Report Issue</span>
-                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    {scopedProject
+                      ? 'Switch back to all projects or report a new issue for this project.'
+                      : 'No incoming issues match this filter. Report a new issue or bug anytime.'}
+                  </p>
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    {scopedProject && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setActiveProjectScope(null)}
+                      >
+                        <span>Show all projects</span>
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openReportIssueDialog()}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Report Issue</span>
+                    </Button>
+                  </div>
                 </div>
               ) : (
                 visibleTriageIssues.map((issue) => {
@@ -2121,20 +2289,34 @@ export const TasksModule: React.FC = () => {
                     <div className="py-14 px-6 text-center space-y-2.5">
                       <Flag className="h-8 w-8 text-muted-foreground/45 mx-auto" />
                       <p className="text-sm font-semibold text-foreground">
-                        No issues reported by you yet
+                        {scopedProject
+                          ? `No issues reported by you in ${scopedProject.name}`
+                          : 'No issues reported by you yet'}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        Report a bug or issue to track its triage decision and progress here.
+                        {scopedProject
+                          ? 'Switch back to all projects or report a new issue for this project.'
+                          : 'Report a bug or issue to track its triage decision and progress here.'}
                       </p>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => openReportIssueDialog()}
-                        className="mt-1"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>Report Issue</span>
-                      </Button>
+                      <div className="flex items-center justify-center gap-2 pt-1">
+                        {scopedProject && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setActiveProjectScope(null)}
+                          >
+                            <span>Show all projects</span>
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openReportIssueDialog()}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Report Issue</span>
+                        </Button>
+                      </div>
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
@@ -2514,7 +2696,9 @@ export const TasksModule: React.FC = () => {
                   placeholder={
                     taskScope === 'project' && activeProject
                       ? `Quick-add an issue to ${activeProject.name}...`
-                      : 'Add a task...'
+                      : taskScope === 'my' && scopedProject
+                        ? `Quick-add a task to ${scopedProject.name}...`
+                        : 'Add a task...'
                   }
                   className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
                 />

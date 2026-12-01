@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import {
   ArrowUp,
@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import { canViewCopilotSession, canViewProject } from '../../lib/permissions';
 import { Tooltip } from '../ui/tooltip';
 import { CopilotMessageList } from './CopilotMessageList';
 
@@ -26,6 +27,10 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
   const {
     appMode,
     activeModule,
+    currentUser,
+    teams,
+    projects,
+    activeProjectScope,
     copilotOpen,
     setCopilotOpen,
     copilotDockPosition,
@@ -46,8 +51,31 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
   const expandedInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  const scopedProject = useMemo(
+    () =>
+      activeProjectScope
+        ? projects.find(
+            (p) =>
+              p.id === activeProjectScope &&
+              p.status !== 'archived' &&
+              canViewProject(currentUser, p, teams)
+          ) ?? null
+        : null,
+    [activeProjectScope, projects, currentUser, teams]
+  );
+
+  const scopedSessions = useMemo(
+    () =>
+      copilotSessions.filter(
+        (s) =>
+          canViewCopilotSession(currentUser, s) &&
+          (s.projectId ?? null) === (scopedProject?.id ?? null)
+      ),
+    [copilotSessions, currentUser, scopedProject?.id]
+  );
+
   const activeSession =
-    copilotSessions.find((s) => s.id === activeCopilotSessionId) ?? copilotSessions[0];
+    scopedSessions.find((s) => s.id === activeCopilotSessionId) ?? scopedSessions[0];
 
   useEffect(() => {
     if (copilotOpen && !(appMode === 'prototype' && activeModule === 'home')) {
@@ -76,11 +104,15 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
   }
 
   const quickPrompts =
-    activeModule === 'chat'
-      ? ['Summarize #product & extract tasks', 'Find a 45m slot with Jordan, Maya & Chris']
-      : activeModule === 'workspace'
-        ? ['Explain Q4 Marketing Budget formula', 'Summarize Q4 Product Launch Plan']
-        : ['Give me today’s workspace brief', 'Schedule a 45m Q4 Launch & Budget sync'];
+    currentUser.orgRole === 'guest'
+      ? activeModule === 'chat'
+        ? ['Summarize my shared channels & next actions', 'Schedule a 45m sync with project contacts']
+        : ['Give me today’s workspace brief', 'Schedule a 45m sync with project contacts']
+      : activeModule === 'chat'
+        ? ['Summarize #product & extract tasks', 'Find a 45m slot with Jordan, Maya & Chris']
+        : activeModule === 'workspace'
+          ? ['Explain Q4 Marketing Budget formula', 'Summarize Q4 Product Launch Plan']
+          : ['Give me today’s workspace brief', 'Schedule a 45m Q4 Launch & Budget sync'];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +120,24 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
     if (!copilotOpen) setCopilotOpen(true);
     sendCopilotPrompt(input);
     setInput('');
+  };
+
+  const renderProjectScopePill = (side: 'top' | 'bottom' = 'bottom') => {
+    if (!scopedProject) return null;
+    return (
+      <Tooltip
+        content={scopedProject.description || 'Active project scope'}
+        side={side === 'top' ? 'top' : 'bottom'}
+      >
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground max-w-[110px] shrink-0">
+          <span
+            className="h-1.5 w-1.5 rounded-full shrink-0"
+            style={{ backgroundColor: scopedProject.color }}
+          />
+          <span className="truncate">{scopedProject.name}</span>
+        </span>
+      </Tooltip>
+    );
   };
 
   const renderHistoryMenu = (side: 'top' | 'bottom' = 'bottom') => (
@@ -108,59 +158,67 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
               className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-primary cursor-pointer outline-none data-[highlighted]:bg-accent"
             >
               <Plus className="h-4 w-4" />
-              <span>New chat</span>
+              <span>{scopedProject ? `New chat in ${scopedProject.name}` : 'New chat'}</span>
             </Menu.Item>
 
             <div className="my-1 border-t border-border" />
 
             <div className="max-h-60 overflow-y-auto space-y-0.5">
-              {copilotSessions.map((session) => {
-                const isActive = session.id === activeSession?.id;
-                return (
-                  <div
-                    key={session.id}
-                    className={`group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition-colors ${
-                      isActive ? 'bg-accent/80' : 'hover:bg-accent/60'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => selectCopilotSession(session.id)}
-                      className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
+              {scopedSessions.length === 0 ? (
+                <p className="px-2.5 py-3 text-xs text-muted-foreground text-center">
+                  {scopedProject
+                    ? `No chats in ${scopedProject.name} yet.`
+                    : 'No chats yet.'}
+                </p>
+              ) : (
+                scopedSessions.map((session) => {
+                  const isActive = session.id === activeSession?.id;
+                  return (
+                    <div
+                      key={session.id}
+                      className={`group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition-colors ${
+                        isActive ? 'bg-accent/80' : 'hover:bg-accent/60'
+                      }`}
                     >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                          isActive ? 'bg-primary' : 'bg-transparent'
-                        }`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`text-sm truncate ${
-                            isActive ? 'font-semibold text-foreground' : 'font-medium text-foreground'
+                      <button
+                        type="button"
+                        onClick={() => selectCopilotSession(session.id)}
+                        className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                            isActive ? 'bg-primary' : 'bg-transparent'
                           }`}
-                        >
-                          {session.title}
-                        </p>
-                        <p className="text-xs text-muted-foreground tabular-nums">
-                          {session.updatedAt}
-                        </p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteCopilotSession(session.id);
-                      }}
-                      aria-label={`Delete ${session.title}`}
-                      title="Delete chat"
-                      className="p-1.5 rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-background hover:text-destructive transition-[opacity,color,background-color] duration-150 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-sm truncate ${
+                              isActive ? 'font-semibold text-foreground' : 'font-medium text-foreground'
+                            }`}
+                          >
+                            {session.title}
+                          </p>
+                          <p className="text-xs text-muted-foreground tabular-nums">
+                            {session.updatedAt}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteCopilotSession(session.id);
+                        }}
+                        aria-label={`Delete ${session.title}`}
+                        title="Delete chat"
+                        className="p-1.5 rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-background hover:text-destructive transition-[opacity,color,background-color] duration-150 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </Menu.Popup>
         </Menu.Positioner>
@@ -176,9 +234,13 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
-            <p className="text-sm font-medium text-foreground">How can Copilot help?</p>
+            <p className="text-sm font-medium text-foreground">
+              {scopedProject ? `Copilot · ${scopedProject.name}` : 'How can Copilot help?'}
+            </p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Ask about docs, messages, budgets, or scheduling.
+              {scopedProject
+                ? 'Focused on files and tasks linked to this project.'
+                : 'Ask about docs, messages, budgets, or scheduling.'}
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-1.5 pt-1">
@@ -220,6 +282,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
               <Sparkles className="h-4 w-4" />
             </span>
             <span className="text-sm font-semibold text-foreground shrink-0">Copilot</span>
+            {renderProjectScopePill('bottom')}
             <span className="text-xs text-muted-foreground truncate">
               {activeSession?.title ?? 'New chat'}
             </span>
@@ -269,7 +332,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask Copilot..."
+              placeholder={scopedProject ? `Ask Copilot in ${scopedProject.name}...` : 'Ask Copilot...'}
               className="flex-1 h-8 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <button
@@ -304,7 +367,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
             value={input}
             onFocus={() => setCopilotOpen(true)}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask Copilot..."
+            placeholder={scopedProject ? `Ask Copilot in ${scopedProject.name}...` : 'Ask Copilot...'}
             className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none min-w-0"
           />
           <kbd className="hidden sm:inline-flex items-center rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground shrink-0">
@@ -326,6 +389,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
                 <Sparkles className="h-4 w-4" />
               </span>
               <span className="text-sm font-semibold text-foreground shrink-0">Copilot</span>
+              {renderProjectScopePill('top')}
               <span className="text-xs text-muted-foreground truncate">
                 {activeSession?.title ?? 'New chat'}
               </span>
@@ -380,7 +444,11 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask Copilot across Docs, Chat, Base..."
+            placeholder={
+              scopedProject
+                ? `Ask Copilot within ${scopedProject.name}...`
+                : 'Ask Copilot across Docs, Chat, Base...'
+            }
             className="flex-1 h-8 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           <button

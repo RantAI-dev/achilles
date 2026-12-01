@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Globe, Lock, Search, Trash2, Users } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { SpaceAccessLevel, SpaceVisibility, WorkspaceSpace } from '../../types/achilles';
-import { canManageSpace, isOrgAdmin } from '../../lib/permissions';
+import { canEditInSpace, canManageSpace, canViewSpace, isOrgAdmin } from '../../lib/permissions';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
@@ -57,7 +57,10 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
       setIcon(space.icon);
       setVisibility(space.visibility);
       setDefaultAccess(space.defaultAccess);
-      setTeamId(space.teamId ?? teams[0]?.id ?? '');
+      const firstEligibleTeam = teams.find(
+        (t) => isAdmin || t.leadId === currentUser.id || t.id === space.teamId
+      );
+      setTeamId(space.teamId ?? firstEligibleTeam?.id ?? '');
       setMemberIds(
         Array.from(
           new Set([
@@ -70,7 +73,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
       setConfirmDelete(false);
       setFallbackSpaceId('__my_drive__');
     }
-  }, [open, space, teams]);
+  }, [open, space, teams, isAdmin, currentUser.id]);
 
   const teamOptions = useMemo<SelectOption<string>[]>(() => {
     const eligibleTeams = isAdmin
@@ -83,7 +86,14 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
   }, [teams, isAdmin, currentUser.id, space?.teamId]);
 
   const fallbackOptions = useMemo<SelectOption<string>[]>(() => {
-    const others = space ? spaces.filter((s) => s.id !== space.id) : [];
+    const others = space
+      ? spaces.filter(
+          (s) =>
+            s.id !== space.id &&
+            canViewSpace(currentUser, s, teams) &&
+            canEditInSpace(currentUser, s, teams)
+        )
+      : [];
     return [
       { value: '__my_drive__', label: 'Keep files in My Drive' },
       ...others.map((s) => ({
@@ -91,7 +101,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
         label: `Move files to ${s.name}`,
       })),
     ];
-  }, [spaces, space]);
+  }, [spaces, space, currentUser, teams]);
 
   const filteredUsers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();

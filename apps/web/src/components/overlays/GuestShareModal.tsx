@@ -9,6 +9,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import { canShareAsset } from '../../lib/permissions';
 import { AssetIcon } from '../ui/AssetBadge';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent } from '../ui/dialog';
@@ -25,6 +26,9 @@ const GUEST_ROLE_OPTIONS: { value: GuestRole; label: string }[] = [
 
 export const GuestShareModal: React.FC = () => {
   const {
+    currentUser,
+    spaces,
+    teams,
     shareModalAssetId,
     setShareModalAssetId,
     assets,
@@ -38,10 +42,11 @@ export const GuestShareModal: React.FC = () => {
   const [copied, setCopied] = useState(false);
 
   const asset = assets.find((a) => a.id === shareModalAssetId);
+  const canShare = asset ? canShareAsset(currentUser, asset, spaces, teams) : false;
 
   const handleInvite = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!asset) return;
+    if (!asset || !canShare) return;
     const cleaned = email.trim();
     if (!cleaned || !cleaned.includes('@')) return;
     const nameGuess = cleaned.split('@')[0].replace(/[._]/g, ' ');
@@ -55,7 +60,7 @@ export const GuestShareModal: React.FC = () => {
   };
 
   const handleCopyLink = () => {
-    if (!asset) return;
+    if (!asset || !canShare) return;
     navigator.clipboard?.writeText(`https://acme.test/w/${asset.id}`).catch(() => undefined);
     setCopied(true);
     showToast('Share link copied', `Scoped ${asset.linkAccess.toUpperCase()} link ready to paste.`, 'info');
@@ -64,13 +69,13 @@ export const GuestShareModal: React.FC = () => {
 
   return (
     <Dialog
-      open={Boolean(asset)}
+      open={Boolean(asset && canShare)}
       onOpenChange={(open) => {
         if (!open) setShareModalAssetId(null);
       }}
     >
       <DialogContent className="max-w-lg p-0 overflow-hidden" showCloseButton={false}>
-        {asset && (
+        {asset && canShare && (
           <>
             <div className="px-5 py-4 border-b border-border flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">

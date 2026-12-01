@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Folder,
   FolderInput,
+  FolderKanban,
   Globe,
   Info,
   LayoutGrid,
@@ -21,7 +22,8 @@ import {
   Users,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
-import type { WorkspaceAsset, WorkspaceAssetType } from '../../types/achilles';
+import type { TaskProject, WorkspaceAsset, WorkspaceAssetType } from '../../types/achilles';
+import { LinkToProjectDialog } from '../../components/overlays/LinkToProjectDialog';
 import { MoveToSpaceDialog } from '../../components/overlays/MoveToSpaceDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
 import { ASSET_META, AssetIcon } from '../../components/ui/AssetBadge';
@@ -33,7 +35,15 @@ import { SpaceIcon } from '../../components/ui/SpaceIcon';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
-import { canEditInSpace, canManageSpace, canViewAsset } from '../../lib/permissions';
+import {
+  canEditAsset,
+  canEditInSpace,
+  canManageSpace,
+  canMoveAsset as canMoveAssetPermission,
+  canShareAsset,
+  canViewAsset,
+  canViewProject,
+} from '../../lib/permissions';
 import { AssetThumbnailPreview } from './components/AssetThumbnailPreview';
 import { BaseView } from './views/BaseView';
 import { DocView } from './views/DocView';
@@ -57,6 +67,9 @@ export const WorkspaceModule: React.FC = () => {
     baseRecords,
     spaces,
     teams,
+    projects,
+    activeProjectScope,
+    setActiveProjectScope,
     activeAssetId,
     setActiveAssetId,
     workspaceTypeFilter,
@@ -74,9 +87,29 @@ export const WorkspaceModule: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [spaceSettingsOpen, setSpaceSettingsOpen] = useState(false);
   const [movingAssetId, setMovingAssetId] = useState<string | null>(null);
+  const [linkingAssetId, setLinkingAssetId] = useState<string | null>(null);
 
   const activeAsset = activeAssetId ? assets.find((a) => a.id === activeAssetId) ?? null : null;
   const movingAsset = movingAssetId ? assets.find((a) => a.id === movingAssetId) ?? null : null;
+  const linkingAsset = linkingAssetId ? assets.find((a) => a.id === linkingAssetId) ?? null : null;
+
+  const viewableProjects = useMemo(
+    () =>
+      projects.filter(
+        (p) => p.status !== 'archived' && canViewProject(currentUser, p, teams)
+      ),
+    [projects, currentUser, teams]
+  );
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, TaskProject>();
+    for (const p of viewableProjects) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [viewableProjects]);
+
+  const scopedProject = activeProjectScope ? projectMap.get(activeProjectScope) ?? null : null;
 
   const activeSpace = useMemo(
     () => (selectedSpaceId ? spaces.find((s) => s.id === selectedSpaceId) ?? null : null),
@@ -110,18 +143,31 @@ export const WorkspaceModule: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     return assets.filter((a) => {
       if (!canViewAsset(currentUser, a, spaces, teams)) return false;
+      if (scopedProject && !a.projectIds?.includes(scopedProject.id)) return false;
       if (workspaceTypeFilter !== 'all' && a.type !== workspaceTypeFilter) return false;
       if (selectedSpaceId && a.spaceId !== selectedSpaceId) return false;
       if (driveSection === 'starred' && !a.starred) return false;
-      if (driveSection === 'my-drive' && a.driveSection !== 'my-drive') return false;
-      if (driveSection === 'shared-with-me' && a.driveSection !== 'shared-with-me') return false;
+      if (driveSection === 'my-drive' && (a.driveSection !== 'my-drive' || a.ownerId !== currentUser.id)) return false;
+      if (driveSection === 'shared-with-me') {
+        const isSharedWithCurrentUser = a.guests.some(
+          (g) => g.email.toLowerCase() === currentUser.email.toLowerCase()
+        );
+        const isUnownedSharedWithMe =
+          a.driveSection === 'shared-with-me' && a.ownerId !== currentUser.id;
+        if (!isSharedWithCurrentUser && !isUnownedSharedWithMe) return false;
+      }
       if (driveSection === 'shared-drives' && a.driveSection !== 'shared-drives') return false;
       if (q) {
         const spaceName = a.spaceId ? spaceNameMap.get(a.spaceId)?.name.toLowerCase() ?? '' : '';
+        const projectMatch = (a.projectIds ?? []).some((pid) => {
+          const p = projectMap.get(pid);
+          return p ? p.name.toLowerCase().includes(q) || p.key.toLowerCase().includes(q) : false;
+        });
         if (
           !a.title.toLowerCase().includes(q) &&
           !a.folder.toLowerCase().includes(q) &&
-          !spaceName.includes(q)
+          !spaceName.includes(q) &&
+          !projectMatch
         ) {
           return false;
         }
@@ -133,21 +179,21 @@ export const WorkspaceModule: React.FC = () => {
     currentUser,
     spaces,
     teams,
+    scopedProject,
     workspaceTypeFilter,
     driveSection,
     selectedSpaceId,
     searchQuery,
     spaceNameMap,
+    projectMap,
   ]);
 
-  const canMoveAsset = (a: WorkspaceAsset): boolean => {
-    if (!a.spaceId) return true;
-    const sp = spaceNameMap.get(a.spaceId);
-    return sp ? canEditInSpace(currentUser, sp, teams) : true;
-  };
+  const canMoveAsset = (a: WorkspaceAsset): boolean =>
+    canMoveAssetPermission(currentUser, a, spaces, teams);
 
   const renderAssetMoreMenu = (a: WorkspaceAsset, compact = false) => {
     const movable = canMoveAsset(a);
+    const shareable = canShareAsset(currentUser, a, spaces, teams);
     return (
       <Menu.Root>
         <Tooltip content="More actions">
@@ -160,7 +206,7 @@ export const WorkspaceModule: React.FC = () => {
         </Tooltip>
         <Menu.Portal>
           <Menu.Positioner sideOffset={4} align="end" className="z-50">
-            <Menu.Popup className="w-44 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+            <Menu.Popup className="w-48 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
               <Menu.Item
                 onClick={() => setActiveAssetId(a.id)}
                 className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
@@ -170,6 +216,15 @@ export const WorkspaceModule: React.FC = () => {
               </Menu.Item>
               {movable && (
                 <Menu.Item
+                  onClick={() => setLinkingAssetId(a.id)}
+                  className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                >
+                  <FolderKanban className="h-4 w-4 text-muted-foreground" />
+                  <span>Link to Project...</span>
+                </Menu.Item>
+              )}
+              {movable && (
+                <Menu.Item
                   onClick={() => setMovingAssetId(a.id)}
                   className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
                 >
@@ -177,13 +232,15 @@ export const WorkspaceModule: React.FC = () => {
                   <span>Move to Space...</span>
                 </Menu.Item>
               )}
-              <Menu.Item
-                onClick={() => setShareModalAssetId(a.id)}
-                className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-              >
-                <Share2 className="h-4 w-4 text-muted-foreground" />
-                <span>Share</span>
-              </Menu.Item>
+              {shareable && (
+                <Menu.Item
+                  onClick={() => setShareModalAssetId(a.id)}
+                  className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                >
+                  <Share2 className="h-4 w-4 text-muted-foreground" />
+                  <span>Share</span>
+                </Menu.Item>
+              )}
               <Menu.Item
                 onClick={() => toggleStarAsset(a.id)}
                 className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
@@ -211,9 +268,12 @@ export const WorkspaceModule: React.FC = () => {
     const activeAssetSpace = activeAsset.spaceId
       ? spaces.find((s) => s.id === activeAsset.spaceId)
       : undefined;
-    const canEditActiveAsset = activeAssetSpace
-      ? canEditInSpace(currentUser, activeAssetSpace, teams)
-      : true;
+    const canEditActiveAsset = canEditAsset(currentUser, activeAsset, spaces, teams);
+    const canMoveActiveAsset = canMoveAssetPermission(currentUser, activeAsset, spaces, teams);
+    const canShareActiveAsset = canShareAsset(currentUser, activeAsset, spaces, teams);
+    const activeAssetProjects = (activeAsset.projectIds ?? [])
+      .map((pid) => projectMap.get(pid))
+      .filter((p): p is TaskProject => Boolean(p));
 
     return (
       <div className="h-full flex flex-col bg-background overflow-hidden">
@@ -222,7 +282,7 @@ export const WorkspaceModule: React.FC = () => {
           <div className="flex items-center gap-3 min-w-0">
             <AssetIcon type={activeAsset.type} size="sm" />
             <div className="min-w-0 flex flex-col justify-center">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <h1 className="text-[15px] font-semibold leading-tight tracking-tight text-foreground truncate">
                   {activeAsset.title}
                 </h1>
@@ -236,6 +296,18 @@ export const WorkspaceModule: React.FC = () => {
                     <Lock className="h-3 w-3" /> Confidential
                   </span>
                 )}
+                {activeAssetProjects.slice(0, 2).map((proj) => (
+                  <span
+                    key={proj.id}
+                    className="hidden md:inline-flex items-center gap-1 rounded border border-border bg-muted/45 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-foreground shrink-0"
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: proj.color }}
+                    />
+                    {proj.key}
+                  </span>
+                ))}
               </div>
               <p className="text-xs leading-tight text-muted-foreground truncate tabular-nums mt-0.5">
                 {activeAssetSpace ? activeAssetSpace.name : 'My Drive'} · Updated {activeAsset.updatedAt}
@@ -244,7 +316,19 @@ export const WorkspaceModule: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {canEditActiveAsset && (
+            {canMoveActiveAsset && (
+              <Tooltip content="Link to Project">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => setLinkingAssetId(activeAsset.id)}
+                  aria-label="Link to Project"
+                >
+                  <FolderKanban className="h-4 w-4 text-muted-foreground" />
+                </Button>
+              </Tooltip>
+            )}
+            {canMoveActiveAsset && (
               <Tooltip content="Move to Space">
                 <Button
                   variant="outline"
@@ -270,15 +354,17 @@ export const WorkspaceModule: React.FC = () => {
                 />
               </Button>
             </Tooltip>
-            <Button
-              variant="default"
-              size="md"
-              onClick={() => setShareModalAssetId(activeAsset.id)}
-            >
-              <Share2 className="h-4 w-4" />
-              Share
-              {activeAsset.linkAccess === 'guest' && <Globe className="h-3.5 w-3.5 opacity-85" />}
-            </Button>
+            {canShareActiveAsset && (
+              <Button
+                variant="default"
+                size="md"
+                onClick={() => setShareModalAssetId(activeAsset.id)}
+              >
+                <Share2 className="h-4 w-4" />
+                Share
+                {activeAsset.linkAccess === 'guest' && <Globe className="h-3.5 w-3.5 opacity-85" />}
+              </Button>
+            )}
           </div>
         </div>
 
@@ -293,6 +379,14 @@ export const WorkspaceModule: React.FC = () => {
           open={Boolean(movingAsset)}
           onOpenChange={(open) => {
             if (!open) setMovingAssetId(null);
+          }}
+        />
+
+        <LinkToProjectDialog
+          asset={linkingAsset}
+          open={Boolean(linkingAsset)}
+          onOpenChange={(open) => {
+            if (!open) setLinkingAssetId(null);
           }}
         />
       </div>
@@ -514,8 +608,24 @@ export const WorkspaceModule: React.FC = () => {
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
         {filteredAssets.length === 0 ? (
-          <div className="py-16 text-center text-sm text-muted-foreground">
-            No files match this view. Try clearing your filter or switching folders.
+          <div className="py-16 text-center space-y-3">
+            <p className="text-sm text-muted-foreground">
+              {scopedProject
+                ? `No files linked to ${scopedProject.name} yet.`
+                : 'No files match this view. Try clearing your filter or switching folders.'}
+            </p>
+            {scopedProject && (
+              <div className="flex items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setActiveProjectScope(null)}
+                >
+                  Clear project filter
+                </Button>
+              </div>
+            )}
           </div>
         ) : layout === 'list' ? (
           <div className="w-full rounded-lg border border-border bg-card overflow-hidden">
@@ -523,6 +633,7 @@ export const WorkspaceModule: React.FC = () => {
               <thead>
                 <tr className="bg-muted/40 border-b border-border text-xs font-medium text-muted-foreground">
                   <th className="py-2.5 pl-4 pr-4 font-medium">Name</th>
+                  <th className="py-2.5 px-4 font-medium w-44 hidden lg:table-cell">Project</th>
                   <th className="py-2.5 px-4 font-medium w-48 hidden sm:table-cell">Owner</th>
                   <th className="py-2.5 px-4 font-medium w-36 hidden md:table-cell">Modified</th>
                   <th className="py-2.5 pl-4 pr-4 font-medium w-28 text-right">
@@ -536,6 +647,9 @@ export const WorkspaceModule: React.FC = () => {
                   const assetSpace = a.spaceId
                     ? spaces.find((s) => s.id === a.spaceId)
                     : undefined;
+                  const assetProjects = (a.projectIds ?? [])
+                    .map((pid) => projectMap.get(pid))
+                    .filter((p): p is TaskProject => Boolean(p));
                   const fallbackLocation =
                     a.driveSection === 'my-drive'
                       ? 'My Drive'
@@ -570,6 +684,30 @@ export const WorkspaceModule: React.FC = () => {
                           )}
                         </div>
                       </td>
+                      <td className="py-3 px-4 hidden lg:table-cell">
+                        {assetProjects.length > 0 ? (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {assetProjects.slice(0, 2).map((proj) => (
+                              <Tooltip key={proj.id} content={proj.name} side="top">
+                                <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/45 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-foreground shrink-0">
+                                  <span
+                                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: proj.color }}
+                                  />
+                                  <span>{proj.key}</span>
+                                </span>
+                              </Tooltip>
+                            ))}
+                            {assetProjects.length > 2 && (
+                              <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                                +{assetProjects.length - 2}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground/50">—</span>
+                        )}
+                      </td>
                       <td className="py-3 px-4 hidden sm:table-cell">
                         <div className="flex items-center gap-2 min-w-0">
                           <UserAvatar user={owner} size="xs" />
@@ -600,16 +738,18 @@ export const WorkspaceModule: React.FC = () => {
                               />
                             </button>
                           </Tooltip>
-                          <Tooltip content="Share">
-                            <button
-                              type="button"
-                              onClick={() => setShareModalAssetId(a.id)}
-                              aria-label="Share file"
-                              className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-                            >
-                              <Share2 className="h-4 w-4" />
-                            </button>
-                          </Tooltip>
+                          {canShareAsset(currentUser, a, spaces, teams) && (
+                            <Tooltip content="Share">
+                              <button
+                                type="button"
+                                onClick={() => setShareModalAssetId(a.id)}
+                                aria-label="Share file"
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                              >
+                                <Share2 className="h-4 w-4" />
+                              </button>
+                            </Tooltip>
+                          )}
                           {renderAssetMoreMenu(a)}
                         </div>
                       </td>
@@ -626,6 +766,9 @@ export const WorkspaceModule: React.FC = () => {
               const assetSpace = a.spaceId
                 ? spaces.find((s) => s.id === a.spaceId)
                 : undefined;
+              const assetProjects = (a.projectIds ?? [])
+                .map((pid) => projectMap.get(pid))
+                .filter((p): p is TaskProject => Boolean(p));
               const fallbackLocation =
                 a.driveSection === 'my-drive'
                   ? 'My Drive'
@@ -661,16 +804,18 @@ export const WorkspaceModule: React.FC = () => {
                           />
                         </button>
                       </Tooltip>
-                      <Tooltip content="Share">
-                        <button
-                          type="button"
-                          onClick={() => setShareModalAssetId(a.id)}
-                          aria-label="Share file"
-                          className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-                        >
-                          <Share2 className="h-3.5 w-3.5" />
-                        </button>
-                      </Tooltip>
+                      {canShareAsset(currentUser, a, spaces, teams) && (
+                        <Tooltip content="Share">
+                          <button
+                            type="button"
+                            onClick={() => setShareModalAssetId(a.id)}
+                            aria-label="Share file"
+                            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                          >
+                            <Share2 className="h-3.5 w-3.5" />
+                          </button>
+                        </Tooltip>
+                      )}
                       {renderAssetMoreMenu(a, true)}
                     </div>
                   </div>
@@ -687,7 +832,7 @@ export const WorkspaceModule: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="flex items-center">
+                    <div className="flex flex-wrap items-center gap-1">
                       {assetSpace ? (
                         <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground max-w-full">
                           <SpaceIcon icon={assetSpace.icon} className="h-2.5 w-2.5 shrink-0 opacity-75" />
@@ -699,6 +844,17 @@ export const WorkspaceModule: React.FC = () => {
                           <span className="truncate">{fallbackLocation}</span>
                         </span>
                       )}
+                      {assetProjects.slice(0, 2).map((proj) => (
+                        <Tooltip key={proj.id} content={proj.name} side="top">
+                          <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/45 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-foreground shrink-0">
+                            <span
+                              className="h-1.5 w-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: proj.color }}
+                            />
+                            <span>{proj.key}</span>
+                          </span>
+                        </Tooltip>
+                      ))}
                     </div>
 
                     <div className="pt-0.5 flex items-center justify-between gap-2">
@@ -731,6 +887,14 @@ export const WorkspaceModule: React.FC = () => {
         open={Boolean(movingAsset)}
         onOpenChange={(open) => {
           if (!open) setMovingAssetId(null);
+        }}
+      />
+
+      <LinkToProjectDialog
+        asset={linkingAsset}
+        open={Boolean(linkingAsset)}
+        onOpenChange={(open) => {
+          if (!open) setLinkingAssetId(null);
         }}
       />
     </div>

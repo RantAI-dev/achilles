@@ -16,6 +16,7 @@ import {
   Inbox,
   Lock,
   MessageSquarePlus,
+  Pencil,
   Plus,
   Sparkles,
   SquarePen,
@@ -31,7 +32,15 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { CopilotMessageList } from '../../components/overlays/CopilotMessageList';
 import { cn } from '../../lib/cn';
-import { canViewAsset } from '../../lib/permissions';
+import {
+  canManageProject,
+  canViewAsset,
+  canViewCopilotSession,
+  canViewMeeting,
+  canViewNotification,
+  canViewProject,
+  isApprovalPendingForUser,
+} from '../../lib/permissions';
 import {
   compareByDueDate,
   formatTaskDueDate,
@@ -72,6 +81,10 @@ export const HomeModule: React.FC = () => {
     assets,
     spaces,
     teams,
+    projects,
+    activeProjectScope,
+    setActiveProjectScope,
+    openEditProjectDialog,
     openWorkspaceAsset,
     createWorkspaceAsset,
     openBaseTemplateModal,
@@ -115,8 +128,37 @@ export const HomeModule: React.FC = () => {
   const overviewInboxRef = useRef<HTMLDivElement>(null);
   const overviewTodayRef = useRef<HTMLDivElement>(null);
 
+  const scopedProject = useMemo(
+    () =>
+      activeProjectScope
+        ? projects.find(
+            (p) =>
+              p.id === activeProjectScope &&
+              p.status !== 'archived' &&
+              canViewProject(currentUser, p, teams)
+          ) ?? null
+        : null,
+    [projects, activeProjectScope, currentUser, teams]
+  );
+
+  const canManageScopedProject = useMemo(
+    () => (scopedProject ? canManageProject(currentUser, scopedProject, teams) : false),
+    [scopedProject, currentUser, teams]
+  );
+
+  const scopedCopilotSessions = useMemo(
+    () =>
+      copilotSessions.filter(
+        (s) =>
+          canViewCopilotSession(currentUser, s) &&
+          (s.projectId ?? null) === (scopedProject?.id ?? null)
+      ),
+    [copilotSessions, currentUser, scopedProject]
+  );
+
   const activeSession =
-    copilotSessions.find((s) => s.id === activeCopilotSessionId) ?? copilotSessions[0];
+    scopedCopilotSessions.find((s) => s.id === activeCopilotSessionId) ??
+    scopedCopilotSessions[0];
 
   const firstName = currentUser.name.split(' ')[0];
 
@@ -145,23 +187,46 @@ export const HomeModule: React.FC = () => {
   }, [promptInput, inConversation]);
 
   const pendingApprovals = useMemo(
-    () => approvals.filter((a) => a.status === 'pending'),
-    [approvals]
+    () => approvals.filter((a) => isApprovalPendingForUser(currentUser, a)),
+    [approvals, currentUser]
+  );
+
+  const allOpenTasks = useMemo(
+    () =>
+      tasks
+        .filter((t) => {
+          if (
+            t.completed ||
+            t.issueType === 'epic' ||
+            t.status === 'triage' ||
+            t.status === 'declined' ||
+            t.assigneeId !== currentUser.id
+          ) {
+            return false;
+          }
+          if (t.projectId) {
+            const proj = projects.find((p) => p.id === t.projectId);
+            if (!proj || proj.status === 'archived' || !canViewProject(currentUser, proj, teams)) {
+              return false;
+            }
+          }
+          return true;
+        })
+        .sort(compareByDueDate),
+    [tasks, projects, currentUser, teams]
   );
 
   const openTasks = useMemo(
     () =>
-      tasks
-        .filter(
-          (t) =>
-            !t.completed &&
-            t.issueType !== 'epic' &&
-            t.status !== 'triage' &&
-            t.status !== 'declined'
-        )
-        .sort(compareByDueDate),
-    [tasks]
+      scopedProject
+        ? allOpenTasks.filter((t) => t.projectId === scopedProject.id)
+        : allOpenTasks,
+    [allOpenTasks, scopedProject]
   );
+
+  const hiddenTasksCount = scopedProject
+    ? allOpenTasks.length - openTasks.length
+    : 0;
 
   const overdueTaskCount = useMemo(
     () => openTasks.filter((t) => isTaskOverdue(t.dueDate, t.completed, t.status)).length,
@@ -169,31 +234,59 @@ export const HomeModule: React.FC = () => {
   );
 
   const liveMeeting = useMemo(
-    () => meetings.find((m) => m.status === 'live'),
-    [meetings]
+    () =>
+      meetings.find(
+        (m) => m.status === 'live' && canViewMeeting(currentUser, m)
+      ),
+    [meetings, currentUser]
   );
 
-  const todayEvents = useMemo(() => calendarEvents.slice(0, 4), [calendarEvents]);
+  const todayEvents = useMemo(
+    () =>
+      calendarEvents
+        .filter((e) => e.attendeeIds.includes(currentUser.id))
+        .slice(0, 4),
+    [calendarEvents, currentUser.id]
+  );
+
+  const allAccessibleAssets = useMemo(
+    () => assets.filter((a) => canViewAsset(currentUser, a, spaces, teams)),
+    [assets, currentUser, spaces, teams]
+  );
+
+  const scopedAccessibleAssets = useMemo(
+    () =>
+      scopedProject
+        ? allAccessibleAssets.filter((a) => a.projectIds?.includes(scopedProject.id))
+        : allAccessibleAssets,
+    [allAccessibleAssets, scopedProject]
+  );
 
   const recentAccessibleAssets = useMemo(
-    () =>
-      assets
-        .filter((a) => canViewAsset(currentUser, a, spaces, teams))
-        .slice(0, 6),
-    [assets, currentUser, spaces, teams]
+    () => scopedAccessibleAssets.slice(0, 6),
+    [scopedAccessibleAssets]
+  );
+
+  const hiddenAssetsCount = scopedProject
+    ? allAccessibleAssets.length - scopedAccessibleAssets.length
+    : 0;
+
+  const userNotifications = useMemo(
+    () => notifications.filter((n) => canViewNotification(currentUser, n)),
+    [notifications, currentUser]
   );
 
   const visibleNotifications = useMemo(() => {
     if (inboxFilter === 'approvals') return [];
     if (inboxFilter === 'mentions') {
-      return notifications.filter((n) => n.kind === 'mention' || n.kind === 'comment');
+      return userNotifications.filter((n) => n.kind === 'mention' || n.kind === 'comment');
     }
-    return notifications;
-  }, [notifications, inboxFilter]);
+    return userNotifications;
+  }, [userNotifications, inboxFilter]);
 
   const unreadCount = useMemo(
-    () => notifications.filter((n) => n.unread).length,
-    [notifications]
+    () => userNotifications.filter((n) => n.unread).length,
+    [userNotifications]
   );
 
   const inboxBadgeCount = unreadCount + pendingApprovals.length;
@@ -268,74 +361,82 @@ export const HomeModule: React.FC = () => {
             <div className="my-1 border-t border-border" />
 
             <div className="max-h-64 overflow-y-auto space-y-0.5">
-              {copilotSessions.map((session) => {
-                const isActive = session.id === activeSession?.id;
-                return (
-                  <div
-                    key={session.id}
-                    className={cn(
-                      'group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition-colors',
-                      isActive ? 'bg-accent/80' : 'hover:bg-accent/60'
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        selectCopilotSession(session.id);
-                        if (session.messages.length > 0) {
-                          setInConversation(true);
-                        } else {
-                          setInConversation(false);
-                          requestAnimationFrame(() => composerRef.current?.focus());
-                        }
-                      }}
-                      className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
+              {scopedCopilotSessions.length === 0 ? (
+                <p className="px-2.5 py-2 text-xs text-muted-foreground">
+                  {scopedProject ? `No chats in ${scopedProject.name} yet.` : 'No chats yet.'}
+                </p>
+              ) : (
+                scopedCopilotSessions.map((session) => {
+                  const isActive = session.id === activeSession?.id;
+                  return (
+                    <div
+                      key={session.id}
+                      className={cn(
+                        'group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition-colors',
+                        isActive ? 'bg-accent/80' : 'hover:bg-accent/60'
+                      )}
                     >
-                      <span
-                        className={cn(
-                          'h-1.5 w-1.5 rounded-full shrink-0',
-                          isActive ? 'bg-primary' : 'bg-transparent'
-                        )}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={cn(
-                            'text-sm truncate',
-                            isActive
-                              ? 'font-semibold text-foreground'
-                              : 'font-medium text-foreground'
-                          )}
-                        >
-                          {session.title}
-                        </p>
-                        <p className="text-xs text-muted-foreground tabular-nums">
-                          {session.updatedAt}
-                        </p>
-                      </div>
-                    </button>
-                    <Tooltip content="Delete chat" side="right">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (session.id === activeSession?.id) {
-                            const remaining = copilotSessions.filter((s) => s.id !== session.id);
-                            const nextSession = remaining[0];
-                            if (!nextSession || nextSession.messages.length === 0) {
-                              setInConversation(false);
-                            }
+                        onClick={() => {
+                          selectCopilotSession(session.id);
+                          if (session.messages.length > 0) {
+                            setInConversation(true);
+                          } else {
+                            setInConversation(false);
+                            requestAnimationFrame(() => composerRef.current?.focus());
                           }
-                          deleteCopilotSession(session.id);
                         }}
-                        aria-label={`Delete ${session.title}`}
-                        className="p-1.5 rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-background hover:text-destructive transition-[opacity,color,background-color] duration-150 cursor-pointer shrink-0"
+                        className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <span
+                          className={cn(
+                            'h-1.5 w-1.5 rounded-full shrink-0',
+                            isActive ? 'bg-primary' : 'bg-transparent'
+                          )}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={cn(
+                              'text-sm truncate',
+                              isActive
+                                ? 'font-semibold text-foreground'
+                                : 'font-medium text-foreground'
+                            )}
+                          >
+                            {session.title}
+                          </p>
+                          <p className="text-xs text-muted-foreground tabular-nums">
+                            {session.updatedAt}
+                          </p>
+                        </div>
                       </button>
-                    </Tooltip>
-                  </div>
-                );
-              })}
+                      <Tooltip content="Delete chat" side="right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (session.id === activeSession?.id) {
+                              const remaining = scopedCopilotSessions.filter(
+                                (s) => s.id !== session.id
+                              );
+                              const nextSession = remaining[0];
+                              if (!nextSession || nextSession.messages.length === 0) {
+                                setInConversation(false);
+                              }
+                            }
+                            deleteCopilotSession(session.id);
+                          }}
+                          aria-label={`Delete ${session.title}`}
+                          className="p-1.5 rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-background hover:text-destructive transition-[opacity,color,background-color] duration-150 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </Menu.Popup>
         </Menu.Positioner>
@@ -405,14 +506,18 @@ export const HomeModule: React.FC = () => {
               <Database className="h-4 w-4 text-foreground/75" />
               <span>New Base</span>
             </Menu.Item>
-            <div className="my-1 border-t border-border" />
-            <Menu.Item
-              onClick={() => openCreateGroupModal([])}
-              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-            >
-              <MessageSquarePlus className="h-4 w-4 text-primary" />
-              <span>New Group Chat</span>
-            </Menu.Item>
+            {currentUser.orgRole !== 'guest' && (
+              <>
+                <div className="my-1 border-t border-border" />
+                <Menu.Item
+                  onClick={() => openCreateGroupModal([])}
+                  className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                >
+                  <MessageSquarePlus className="h-4 w-4 text-primary" />
+                  <span>New Group Chat</span>
+                </Menu.Item>
+              </>
+            )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -553,6 +658,66 @@ export const HomeModule: React.FC = () => {
           </h1>
 
           {renderSummaryLine(true)}
+
+          {scopedProject && (
+            <div className="mt-3 flex justify-center">
+              <div className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-2xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <span
+                    className="h-2 w-2 rounded-full shrink-0"
+                    style={{ backgroundColor: scopedProject.color }}
+                  />
+                  <span>{scopedProject.name}</span>
+                  {scopedProject.visibility === 'private' && (
+                    <Lock className="h-3 w-3 text-muted-foreground shrink-0" />
+                  )}
+                </span>
+                <span aria-hidden="true" className="text-muted-foreground/40">
+                  ·
+                </span>
+                <span className="tabular-nums">
+                  {scopedAccessibleAssets.length}{' '}
+                  {scopedAccessibleAssets.length === 1 ? 'file' : 'files'}
+                </span>
+                <span aria-hidden="true" className="text-muted-foreground/40">
+                  ·
+                </span>
+                <span className="tabular-nums">
+                  {openTasks.length} open {openTasks.length === 1 ? 'task' : 'tasks'}
+                </span>
+                {canManageScopedProject && (
+                  <>
+                    <span aria-hidden="true" className="text-muted-foreground/40">
+                      ·
+                    </span>
+                    <Tooltip
+                      content={scopedProject.description || 'Edit project details'}
+                      side="bottom"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openEditProjectDialog(scopedProject.id)}
+                        className="inline-flex items-center gap-1 font-medium text-foreground/85 hover:text-primary transition-colors cursor-pointer"
+                      >
+                        <span>Edit</span>
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    </Tooltip>
+                  </>
+                )}
+                <Tooltip content="Show all projects" side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => setActiveProjectScope(null)}
+                    aria-label="Clear project scope"
+                    className="ml-0.5 size-4 rounded-full inline-flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Tooltip>
+              </div>
+            </div>
+          )}
 
           {/* Prominent Multi-Line Composer Card */}
           <form
@@ -860,8 +1025,21 @@ export const HomeModule: React.FC = () => {
                 {/* Open Tasks (up to 4) */}
                 <div className="divide-y divide-border">
                   {openTasks.length === 0 ? (
-                    <div className="px-4 py-4 text-sm text-muted-foreground">
-                      All tasks completed.
+                    <div className="px-4 py-4 text-sm text-muted-foreground flex items-center justify-between gap-2">
+                      <span>
+                        {scopedProject
+                          ? `No open tasks in ${scopedProject.name}.`
+                          : 'All tasks completed.'}
+                      </span>
+                      {scopedProject && hiddenTasksCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveProjectScope(null)}
+                          className="text-xs font-medium text-primary hover:underline cursor-pointer shrink-0"
+                        >
+                          Show all projects
+                        </button>
+                      )}
                     </div>
                   ) : (
                     openTasks.slice(0, 4).map((t) => {
@@ -929,6 +1107,20 @@ export const HomeModule: React.FC = () => {
                         </div>
                       );
                     })
+                  )}
+                  {scopedProject && openTasks.length > 0 && hiddenTasksCount > 0 && (
+                    <div className="px-4 py-2 bg-muted/20 text-xs text-muted-foreground flex items-center justify-between gap-2 tabular-nums">
+                      <span>
+                        {hiddenTasksCount} more {hiddenTasksCount === 1 ? 'task' : 'tasks'} in other projects
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveProjectScope(null)}
+                        className="font-medium text-primary hover:underline cursor-pointer shrink-0"
+                      >
+                        View all
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -1015,8 +1207,21 @@ export const HomeModule: React.FC = () => {
 
                 <div className="divide-y divide-border">
                   {recentAccessibleAssets.length === 0 ? (
-                    <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-                      No accessible files yet.
+                    <div className="px-4 py-6 text-center text-sm text-muted-foreground space-y-2">
+                      <p>
+                        {scopedProject
+                          ? `No files linked to ${scopedProject.name} yet.`
+                          : 'No accessible files yet.'}
+                      </p>
+                      {scopedProject && hiddenAssetsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveProjectScope(null)}
+                          className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                        >
+                          Show all projects
+                        </button>
+                      )}
                     </div>
                   ) : (
                     recentAccessibleAssets.slice(0, 4).map((asset) => {
@@ -1067,6 +1272,20 @@ export const HomeModule: React.FC = () => {
                       );
                     })
                   )}
+                  {scopedProject && recentAccessibleAssets.length > 0 && hiddenAssetsCount > 0 && (
+                    <div className="px-4 py-2 bg-muted/20 text-xs text-muted-foreground flex items-center justify-between gap-2 tabular-nums">
+                      <span>
+                        {hiddenAssetsCount} more {hiddenAssetsCount === 1 ? 'file' : 'files'} in other projects
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveProjectScope(null)}
+                        className="font-medium text-primary hover:underline cursor-pointer shrink-0"
+                      >
+                        View all
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1090,6 +1309,20 @@ export const HomeModule: React.FC = () => {
               <Sparkles className="h-3 w-3" />
             </span>
             <span className="text-sm font-semibold text-foreground shrink-0">Copilot</span>
+            {scopedProject && (
+              <Tooltip
+                content={scopedProject.description || 'Active project scope'}
+                side="bottom"
+              >
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-foreground shrink-0">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: scopedProject.color }}
+                  />
+                  <span className="truncate max-w-[120px]">{scopedProject.name}</span>
+                </span>
+              </Tooltip>
+            )}
             <span className="text-muted-foreground/40 text-sm select-none shrink-0">·</span>
             <span className="text-xs font-medium text-muted-foreground truncate">
               {activeSession?.title ?? 'Conversation'}
@@ -1440,8 +1673,21 @@ export const HomeModule: React.FC = () => {
 
                 <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
                   {openTasks.length === 0 ? (
-                    <div className="px-3.5 py-4 text-sm text-muted-foreground">
-                      All tasks completed.
+                    <div className="px-3.5 py-4 text-sm text-muted-foreground flex items-center justify-between gap-2">
+                      <span>
+                        {scopedProject
+                          ? `No open tasks in ${scopedProject.name}.`
+                          : 'All tasks completed.'}
+                      </span>
+                      {scopedProject && hiddenTasksCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveProjectScope(null)}
+                          className="text-xs font-medium text-primary hover:underline cursor-pointer shrink-0"
+                        >
+                          Show all
+                        </button>
+                      )}
                     </div>
                   ) : (
                     openTasks.slice(0, 6).map((t) => {
@@ -1509,6 +1755,20 @@ export const HomeModule: React.FC = () => {
                         </div>
                       );
                     })
+                  )}
+                  {scopedProject && openTasks.length > 0 && hiddenTasksCount > 0 && (
+                    <div className="px-3.5 py-2 bg-muted/20 text-xs text-muted-foreground flex items-center justify-between gap-2 tabular-nums">
+                      <span>
+                        {hiddenTasksCount} more in other projects
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveProjectScope(null)}
+                        className="font-medium text-primary hover:underline cursor-pointer shrink-0"
+                      >
+                        View all
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -1601,8 +1861,21 @@ export const HomeModule: React.FC = () => {
 
               <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
                 {recentAccessibleAssets.length === 0 ? (
-                  <div className="px-3.5 py-6 text-center text-sm text-muted-foreground">
-                    No accessible files yet.
+                  <div className="px-3.5 py-6 text-center text-sm text-muted-foreground space-y-2">
+                    <p>
+                      {scopedProject
+                        ? `No files linked to ${scopedProject.name} yet.`
+                        : 'No accessible files yet.'}
+                    </p>
+                    {scopedProject && hiddenAssetsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveProjectScope(null)}
+                        className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                      >
+                        Show all projects
+                      </button>
+                    )}
                   </div>
                 ) : (
                   recentAccessibleAssets.map((asset) => {
@@ -1652,6 +1925,20 @@ export const HomeModule: React.FC = () => {
                       </div>
                     );
                   })
+                )}
+                {scopedProject && recentAccessibleAssets.length > 0 && hiddenAssetsCount > 0 && (
+                  <div className="px-3.5 py-2 bg-muted/20 text-xs text-muted-foreground flex items-center justify-between gap-2 tabular-nums">
+                    <span>
+                      {hiddenAssetsCount} more in other projects
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveProjectScope(null)}
+                      className="font-medium text-primary hover:underline cursor-pointer shrink-0"
+                    >
+                      View all
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

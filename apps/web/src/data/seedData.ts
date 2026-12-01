@@ -131,6 +131,20 @@ export const SEED_USERS: UserProfile[] = [
     managerId: 'u-chris',
     avatarColor: '#6B6B9A',
   },
+  {
+    id: 'u-guest',
+    name: 'Taylor Scott',
+    initials: 'TS',
+    role: 'External Partner · Northstar',
+    orgRole: 'guest',
+    departmentId: 'dept-ext',
+    departmentName: 'Northstar Studio (External)',
+    email: 'taylor@northstar.test',
+    timezone: 'UTC+0',
+    workingHours: '09:00 – 17:30',
+    status: 'available',
+    avatarColor: '#64748B',
+  },
 ];
 
 export const SEED_DEPARTMENTS: DepartmentNode[] = [
@@ -244,6 +258,16 @@ export const INITIAL_SPACES: WorkspaceSpace[] = [
     memberIds: ['u-alex', 'u-elena'],
     icon: 'lock',
   },
+  {
+    id: 'space-pilot',
+    name: 'Enterprise Pilot (External)',
+    description: 'Isolated external workspace shared with Northstar Studio partners for SAML pilot onboarding',
+    visibility: 'private',
+    defaultAccess: 'edit',
+    managerIds: ['u-alex'],
+    memberIds: ['u-alex', 'u-jordan', 'u-guest'],
+    icon: 'lock',
+  },
 ];
 
 export const SEED_EXTERNAL_CONTACTS: ExternalContact[] = [
@@ -279,7 +303,7 @@ export const SEED_ASSETS: WorkspaceAsset[] = [
     title: 'Q4 Product Launch Plan',
     type: 'doc',
     folder: 'Product',
-    driveSection: 'my-drive',
+    driveSection: 'shared-drives',
     spaceId: 'space-product',
     wikiSpace: 'Product Docs',
     ownerId: 'u-alex',
@@ -287,10 +311,9 @@ export const SEED_ASSETS: WorkspaceAsset[] = [
     starred: true,
     linkAccess: 'org',
     disableDownload: false,
-    guests: [
-      { email: 'taylor@northstar.test', name: 'Taylor Scott', role: 'Commenter', external: true },
-    ],
+    guests: [],
     description: 'Launch checklist, rollout timeline, and embedded Product Roadmap table for Q4.',
+    projectIds: ['proj-launch'],
   },
   {
     id: 'asset-doc-2',
@@ -325,6 +348,7 @@ export const SEED_ASSETS: WorkspaceAsset[] = [
       { email: 'sam@brightline.test', name: 'Sam Rivera', role: 'Viewer', external: true },
     ],
     description: 'Quarterly campaign allocations, actual spend, and variance formulas.',
+    projectIds: ['proj-launch'],
   },
   {
     id: 'asset-slide-1',
@@ -344,6 +368,7 @@ export const SEED_ASSETS: WorkspaceAsset[] = [
       { email: 'taylor@northstar.test', name: 'Taylor Scott', role: 'Commenter', external: true },
     ],
     description: 'Team goals presentation with live KPI charts linked from Product Roadmap and Budget.',
+    projectIds: ['proj-launch', 'proj-website'],
   },
   {
     id: 'asset-form-1',
@@ -359,6 +384,7 @@ export const SEED_ASSETS: WorkspaceAsset[] = [
     guests: [],
     description: 'Public intake form that writes responses directly into the Customer Feedback Tracker.',
     backingBaseId: 'asset-base-2',
+    projectIds: ['proj-website'],
   },
   {
     id: 'asset-base-1',
@@ -375,6 +401,7 @@ export const SEED_ASSETS: WorkspaceAsset[] = [
     disableDownload: false,
     guests: [],
     description: 'Track upcoming initiatives across Grid, Kanban, Dashboard, and Automation views.',
+    projectIds: ['proj-launch', 'proj-pilot'],
   },
   {
     id: 'asset-base-2',
@@ -389,6 +416,7 @@ export const SEED_ASSETS: WorkspaceAsset[] = [
     disableDownload: false,
     guests: [],
     description: 'Central Base table receiving live Customer Feedback Survey submissions.',
+    projectIds: ['proj-website'],
   },
   {
     id: 'asset-doc-3',
@@ -422,6 +450,98 @@ export const SEED_ASSETS: WorkspaceAsset[] = [
     disableDownload: true,
     guests: [],
     description: 'Board packet summary, strategic partnerships, and confidential Q4 M&A briefing.',
+    projectIds: ['proj-launch'],
+  },
+  {
+    id: 'asset-doc-pilot',
+    title: 'Northstar Enterprise Pilot Scope & SAML Guide',
+    type: 'doc',
+    folder: 'Enterprise Pilot',
+    driveSection: 'shared-drives',
+    spaceId: 'space-pilot',
+    wikiSpace: 'Enterprise Pilot (External)',
+    ownerId: 'u-alex',
+    updatedAt: '28m ago',
+    starred: true,
+    linkAccess: 'guest',
+    disableDownload: false,
+    guests: [
+      { email: 'taylor@northstar.test', name: 'Taylor Scott', role: 'Editor', external: true },
+    ],
+    description: 'Shared deployment checklist, SAML IdP endpoints, and pilot success milestones for Northstar Studio.',
+    projectIds: ['proj-pilot'],
+  },
+  // Personal private My Drive files (strictly visible only to their respective owner — even Org Admins cannot view)
+  {
+    id: 'asset-my-alex',
+    title: 'Personal Q1 Leadership Scratchpad',
+    type: 'doc',
+    folder: 'My Drive',
+    driveSection: 'my-drive',
+    ownerId: 'u-alex',
+    updatedAt: '45m ago',
+    starred: false,
+    linkAccess: 'private',
+    disableDownload: false,
+    guests: [],
+    description: 'Private draft notes on Q1 product priorities and leadership coaching topics.',
+  },
+  {
+    id: 'asset-my-jordan',
+    title: 'Eng 1:1 Career Growth Notes (Private)',
+    type: 'doc',
+    folder: 'My Drive',
+    driveSection: 'my-drive',
+    ownerId: 'u-jordan',
+    updatedAt: '1h ago',
+    starred: true,
+    linkAccess: 'private',
+    disableDownload: false,
+    guests: [],
+    description: 'Private engineering 1:1 notes, promotion rubrics, and sprint retrospective thoughts.',
+  },
+  {
+    id: 'asset-my-elena',
+    title: 'Q4 Audit Prep Working Notes (Private)',
+    type: 'doc',
+    folder: 'My Drive',
+    driveSection: 'my-drive',
+    ownerId: 'u-elena',
+    updatedAt: '2h ago',
+    starred: true,
+    linkAccess: 'private',
+    disableDownload: true,
+    guests: [],
+    description: 'Private Finance working checklist before external vendor contract review.',
+  },
+  {
+    id: 'asset-my-david',
+    title: 'Frontend Performance Scratchpad',
+    type: 'doc',
+    folder: 'My Drive',
+    driveSection: 'my-drive',
+    ownerId: 'u-david',
+    updatedAt: '30m ago',
+    starred: false,
+    linkAccess: 'private',
+    disableDownload: false,
+    guests: [],
+    description: 'Personal benchmarks and bundle profiling notes for mobile checkout breakpoints.',
+  },
+  {
+    id: 'asset-my-guest',
+    title: 'Northstar Pilot Integration Checklist',
+    type: 'doc',
+    folder: 'My Drive',
+    driveSection: 'my-drive',
+    ownerId: 'u-guest',
+    updatedAt: '18m ago',
+    starred: true,
+    linkAccess: 'private',
+    disableDownload: false,
+    guests: [],
+    description: 'Private guest scratchpad tracking Northstar Studio SAML metadata verification steps.',
+    projectIds: ['proj-pilot'],
   },
 ];
 
@@ -430,7 +550,7 @@ export const SEED_CHANNELS: ChatChannel[] = [
     id: 'ch-product',
     name: 'Product Team',
     kind: 'channel',
-    unread: 3,
+    unreadByUser: { 'u-alex': 3, 'u-jordan': 1, 'u-david': 1 },
     description: 'Product launch coordination, roadmap updates, and weekly team check-ins.',
     memberIds: ['u-alex', 'u-jordan', 'u-maya', 'u-chris', 'u-david', 'u-hannah'],
     pinnedAssetId: 'asset-base-1',
@@ -439,17 +559,27 @@ export const SEED_CHANNELS: ChatChannel[] = [
     id: 'ch-general',
     name: 'General',
     kind: 'channel',
-    unread: 0,
+    unreadByUser: {},
     description: 'Company-wide announcements and team updates for Acme Workspace.',
     memberIds: ['u-alex', 'u-jordan', 'u-maya', 'u-chris', 'u-elena', 'u-david', 'u-hannah'],
     pinnedAssetId: 'asset-doc-2',
+  },
+  {
+    id: 'ch-eng',
+    name: 'Engineering',
+    kind: 'channel',
+    deptSynced: true,
+    unreadByUser: { 'u-alex': 1, 'u-jordan': 2, 'u-david': 2 },
+    description: 'Release readiness, PR reviews, frontend QA, and mobile beta deployments.',
+    memberIds: ['u-alex', 'u-jordan', 'u-david'],
+    pinnedAssetId: 'asset-doc-1',
   },
   {
     id: 'ch-design',
     name: 'Design',
     kind: 'channel',
     deptSynced: true,
-    unread: 1,
+    unreadByUser: { 'u-alex': 1, 'u-david': 1 },
     description: 'Design reviews, brand assets, and slide deck feedback.',
     memberIds: ['u-alex', 'u-maya', 'u-david', 'u-hannah'],
     pinnedAssetId: 'asset-slide-1',
@@ -458,17 +588,46 @@ export const SEED_CHANNELS: ChatChannel[] = [
     id: 'ch-marketing',
     name: 'Marketing',
     kind: 'channel',
-    unread: 2,
+    unreadByUser: { 'u-alex': 2, 'u-elena': 1 },
     description: 'Campaign budgets, customer newsletters, and launch announcements.',
     memberIds: ['u-alex', 'u-hannah', 'u-elena', 'u-chris'],
     pinnedAssetId: 'asset-sheet-1',
   },
   {
+    id: 'ch-finance',
+    name: 'Finance & Ops',
+    kind: 'channel',
+    private: true,
+    unreadByUser: { 'u-alex': 1, 'u-elena': 2 },
+    description: 'Private channel for budget reconciliations, vendor contracts, and quarterly close.',
+    memberIds: ['u-alex', 'u-elena', 'u-chris'],
+    pinnedAssetId: 'asset-sheet-1',
+  },
+  {
+    id: 'ch-leadership',
+    name: 'Leadership Sync',
+    kind: 'channel',
+    private: true,
+    unreadByUser: { 'u-alex': 1, 'u-jordan': 1, 'u-elena': 1 },
+    description: 'Private channel for leads coordinating quarterly goals, security reviews, and headcount.',
+    memberIds: ['u-alex', 'u-jordan', 'u-elena', 'u-chris'],
+  },
+  {
+    id: 'ch-pilot-ext',
+    name: 'Enterprise Pilot · External',
+    kind: 'channel',
+    private: true,
+    unreadByUser: { 'u-alex': 1, 'u-jordan': 1, 'u-guest': 2 },
+    description: 'External partner group with Northstar Studio for SAML SSO pilot milestones.',
+    memberIds: ['u-alex', 'u-jordan', 'u-guest'],
+    pinnedAssetId: 'asset-doc-pilot',
+  },
+  {
     id: 'dm-jordan',
     name: 'Jordan Lee',
     kind: 'dm',
-    unread: 1,
-    description: 'Direct message with Jordan Lee (Engineering Lead)',
+    unreadByUser: { 'u-alex': 1, 'u-jordan': 0 },
+    description: 'Direct message between Alex Morgan and Jordan Lee',
     memberIds: ['u-alex', 'u-jordan'],
     dmUserId: 'u-jordan',
   },
@@ -476,10 +635,55 @@ export const SEED_CHANNELS: ChatChannel[] = [
     id: 'dm-maya',
     name: 'Maya Patel',
     kind: 'dm',
-    unread: 0,
-    description: 'Direct message with Maya Patel (Design Lead)',
+    unreadByUser: {},
+    description: 'Direct message between Alex Morgan and Maya Patel',
     memberIds: ['u-alex', 'u-maya'],
     dmUserId: 'u-maya',
+  },
+  {
+    id: 'dm-jordan-david',
+    name: 'David Kim',
+    kind: 'dm',
+    unreadByUser: { 'u-jordan': 1, 'u-david': 0 },
+    description: 'Direct message between Jordan Lee and David Kim',
+    memberIds: ['u-jordan', 'u-david'],
+    dmUserId: 'u-david',
+  },
+  {
+    id: 'dm-elena-chris',
+    name: 'Chris Walker',
+    kind: 'dm',
+    unreadByUser: { 'u-elena': 1, 'u-chris': 0 },
+    description: 'Direct message between Elena Rossi and Chris Walker',
+    memberIds: ['u-elena', 'u-chris'],
+    dmUserId: 'u-chris',
+  },
+  {
+    id: 'dm-elena-alex',
+    name: 'Elena Rossi',
+    kind: 'dm',
+    unreadByUser: { 'u-alex': 0, 'u-elena': 0 },
+    description: 'Direct message between Alex Morgan and Elena Rossi',
+    memberIds: ['u-alex', 'u-elena'],
+    dmUserId: 'u-elena',
+  },
+  {
+    id: 'dm-david-maya',
+    name: 'Maya Patel',
+    kind: 'dm',
+    unreadByUser: { 'u-david': 1, 'u-maya': 0 },
+    description: 'Direct message between David Kim and Maya Patel',
+    memberIds: ['u-david', 'u-maya'],
+    dmUserId: 'u-maya',
+  },
+  {
+    id: 'dm-guest-alex',
+    name: 'Taylor Scott',
+    kind: 'dm',
+    unreadByUser: { 'u-alex': 0, 'u-guest': 1 },
+    description: 'Direct message between Alex Morgan and Taylor Scott (External)',
+    memberIds: ['u-alex', 'u-guest'],
+    dmUserId: 'u-guest',
   },
 ];
 
@@ -540,6 +744,24 @@ export const SEED_MESSAGES: ChatMessage[] = [
     reactions: [{ emoji: '🔥', count: 3, reacted: true }],
   },
   {
+    id: 'msg-eng-1',
+    channelId: 'ch-eng',
+    senderId: 'u-jordan',
+    timestamp: '09:18',
+    content:
+      'Release candidate `v2.14.0-rc2` is green on staging. @David can we double-check the mobile checkout sticky bar before 14:00?',
+    reactions: [{ emoji: '⚡', count: 2 }],
+  },
+  {
+    id: 'msg-eng-2',
+    channelId: 'ch-eng',
+    senderId: 'u-david',
+    timestamp: '09:44',
+    content:
+      'On it! Also submitted the staging GPU runner upgrade request so CI visual regression tests stop queuing:',
+    approvalId: 'apr-4',
+  },
+  {
     id: 'msg-5',
     channelId: 'ch-design',
     senderId: 'u-maya',
@@ -572,6 +794,40 @@ export const SEED_MESSAGES: ChatMessage[] = [
     approvalId: 'apr-2',
   },
   {
+    id: 'msg-fin-1',
+    channelId: 'ch-finance',
+    senderId: 'u-chris',
+    timestamp: '09:05',
+    content:
+      'CloudHost sent over the Q4 hosting renewal invoice ($3,840). Routed it to Approvals for Finance sign-off:',
+    approvalId: 'apr-5',
+  },
+  {
+    id: 'msg-fin-2',
+    channelId: 'ch-finance',
+    senderId: 'u-elena',
+    timestamp: '09:28',
+    content:
+      'Got it — checking against our Q4 Marketing & Infra forecast now. Also uploaded the board variance draft to Executive & HR Confidential.',
+    reactions: [{ emoji: '👍', count: 2 }],
+  },
+  {
+    id: 'msg-lead-1',
+    channelId: 'ch-leadership',
+    senderId: 'u-alex',
+    timestamp: '08:40',
+    content:
+      'Quick heads-up for leads: Enterprise Pilot (ENT) security review is scheduled with Jordan this Wednesday. Please keep board compensation notes inside the Private Exec Space.',
+  },
+  {
+    id: 'msg-lead-2',
+    channelId: 'ch-leadership',
+    senderId: 'u-elena',
+    timestamp: '08:52',
+    content:
+      'Confirmed — Finance & Exec docs are locked down and excluded from general workspace search.',
+  },
+  {
     id: 'msg-8',
     channelId: 'ch-general',
     senderId: 'u-chris',
@@ -595,6 +851,77 @@ export const SEED_MESSAGES: ChatMessage[] = [
     timestamp: 'Yesterday',
     content:
       'Just finished the updated onboarding guide illustrations—let me know if you want another slide added to the kickoff deck.',
+  },
+  {
+    id: 'msg-dm-jd-1',
+    channelId: 'dm-jordan-david',
+    senderId: 'u-david',
+    timestamp: '10:04',
+    content:
+      'Hey Jordan, PR #418 for the mobile checkout breakpoints is ready whenever you have 10 minutes to review.',
+  },
+  {
+    id: 'msg-dm-jd-2',
+    channelId: 'dm-jordan-david',
+    senderId: 'u-jordan',
+    timestamp: '10:08',
+    content:
+      'Nice, I will review right after standup and sign off on your staging runner approval too.',
+  },
+  {
+    id: 'msg-dm-ec-1',
+    channelId: 'dm-elena-chris',
+    senderId: 'u-chris',
+    timestamp: '09:46',
+    content:
+      'Elena, Sam from Brightline Legal sent redlines on the vendor contract — can we align before Tuesday’s audit call?',
+  },
+  {
+    id: 'msg-dm-ea-1',
+    channelId: 'dm-elena-alex',
+    senderId: 'u-elena',
+    timestamp: 'Yesterday',
+    content:
+      'Hi Alex, Q4 spend is $6,300 under plan so far. Let me know once you sign off on APR-2026-041 so Finance can close the PO.',
+  },
+  {
+    id: 'msg-dm-dm-1',
+    channelId: 'dm-david-maya',
+    senderId: 'u-maya',
+    timestamp: '09:58',
+    content:
+      'Hey David! I updated the card padding and button radii in Figma for the checkout review—ping me if anything looks off in dark mode.',
+  },
+  {
+    id: 'msg-pilot-1',
+    channelId: 'ch-pilot-ext',
+    senderId: 'u-alex',
+    timestamp: '09:30',
+    content:
+      'Welcome to the Enterprise Pilot external group, Taylor! We shared the SAML Guide in the Enterprise Pilot space so your team can validate SSO staging.',
+    linkPreview: {
+      assetId: 'asset-doc-pilot',
+      title: 'Northstar Enterprise Pilot Scope & SAML Guide',
+      type: 'doc',
+      ownerName: 'Alex Morgan',
+      updatedAt: '28m ago',
+    },
+  },
+  {
+    id: 'msg-pilot-2',
+    channelId: 'ch-pilot-ext',
+    senderId: 'u-jordan',
+    timestamp: '09:44',
+    content:
+      'Staging ACS URL and metadata certificate are live. Ping us here once Northstar Studio uploads the IdP XML so we can run a test login together.',
+  },
+  {
+    id: 'msg-dm-ga-1',
+    channelId: 'dm-guest-alex',
+    senderId: 'u-alex',
+    timestamp: '09:48',
+    content:
+      'Hi Taylor — thanks for reviewing the Q4 Team Kickoff Deck too! Everything for the Northstar pilot lives in the Enterprise Pilot space.',
   },
 ];
 
@@ -635,6 +962,43 @@ export const SEED_APPROVALS: ApprovalRequest[] = [
       { approverId: 'u-hannah', roleLabel: 'Requester · Marketing', state: 'approved', timestamp: '09:50' },
       { approverId: 'u-alex', roleLabel: 'Launch Coverage Sign-off', state: 'current' },
       { approverId: 'u-chris', roleLabel: 'Operations Manager', state: 'waiting' },
+    ],
+  },
+  {
+    id: 'apr-4',
+    code: 'APR-2026-043',
+    title: 'Staging CI Runner Upgrade ($620/mo)',
+    category: 'System Access',
+    requesterId: 'u-david',
+    amount: '$620 / month',
+    summary:
+      'Dedicated high-memory CI runner to eliminate Playwright visual regression queue delays before Mobile Beta.',
+    submittedAt: 'Today, 09:44',
+    status: 'pending',
+    chatChannelId: 'ch-eng',
+    baseRecordId: 'rec-1',
+    chain: [
+      { approverId: 'u-david', roleLabel: 'Requester · Engineering', state: 'approved', timestamp: '09:44' },
+      { approverId: 'u-jordan', roleLabel: 'Engineering Lead', state: 'current' },
+      { approverId: 'u-elena', roleLabel: 'Finance Manager', state: 'waiting' },
+    ],
+  },
+  {
+    id: 'apr-5',
+    code: 'APR-2026-044',
+    title: 'CloudHost Q4 Hosting Renewal ($3,840)',
+    category: 'Expense Claim',
+    requesterId: 'u-chris',
+    amount: '$3,840',
+    summary:
+      'Quarterly infrastructure hosting invoice #INV-2026-1142 for Acme Workspace production and staging environments.',
+    submittedAt: 'Today, 09:05',
+    status: 'pending',
+    chatChannelId: 'ch-finance',
+    baseRecordId: 'rec-4',
+    chain: [
+      { approverId: 'u-chris', roleLabel: 'Requester · Operations', state: 'approved', timestamp: '09:05' },
+      { approverId: 'u-elena', roleLabel: 'Finance Manager', state: 'current' },
     ],
   },
   {
@@ -704,6 +1068,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     startHour: 11,
     durationHours: 1,
     location: 'Video Call',
+    meetingId: 'mtg-3',
     attendeeIds: ['u-maya', 'u-david', 'u-alex'],
     color: 'blue',
   },
@@ -715,6 +1080,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     startHour: 15,
     durationHours: 1,
     location: 'Video Call',
+    meetingId: 'mtg-4',
     agendaDocId: 'asset-sheet-1',
     attendeeIds: ['u-elena', 'u-hannah', 'u-alex'],
     color: 'emerald',
@@ -729,6 +1095,100 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     location: 'Room B',
     attendeeIds: ['u-chris', 'u-alex', 'u-jordan'],
     color: 'amber',
+  },
+  {
+    id: 'ev-7',
+    title: 'Frontend Sprint 12 & Mobile Checkout QA',
+    layer: 'team',
+    dayIndex: 0,
+    startHour: 14,
+    durationHours: 1,
+    location: 'Video Call',
+    meetingId: 'mtg-3',
+    agendaDocId: 'asset-doc-1',
+    attendeeIds: ['u-jordan', 'u-david', 'u-maya'],
+    color: 'blue',
+  },
+  {
+    id: 'ev-8',
+    title: '1:1 Jordan / David',
+    layer: 'personal',
+    dayIndex: 3,
+    startHour: 11,
+    durationHours: 1,
+    location: 'Video Call',
+    attendeeIds: ['u-jordan', 'u-david'],
+    color: 'emerald',
+  },
+  {
+    id: 'ev-9',
+    title: 'Enterprise Pilot Security Review',
+    layer: 'team',
+    dayIndex: 2,
+    startHour: 15,
+    durationHours: 1,
+    location: 'Room B',
+    attendeeIds: ['u-jordan', 'u-alex'],
+    color: 'sky',
+  },
+  {
+    id: 'ev-10',
+    title: 'Monthly Close & Budget Variance',
+    layer: 'personal',
+    dayIndex: 0,
+    startHour: 13.5,
+    durationHours: 1.5,
+    location: 'Focus Time',
+    agendaDocId: 'asset-sheet-1',
+    attendeeIds: ['u-elena'],
+    color: 'emerald',
+  },
+  {
+    id: 'ev-11',
+    title: 'Vendor Audit Call w/ Brightline Legal',
+    layer: 'team',
+    dayIndex: 1,
+    startHour: 11,
+    durationHours: 1,
+    location: 'Video Call',
+    meetingId: 'mtg-4',
+    attendeeIds: ['u-elena', 'u-chris'],
+    color: 'blue',
+  },
+  {
+    id: 'ev-12',
+    title: 'Focus Block: Checkout Responsive QA',
+    layer: 'personal',
+    dayIndex: 1,
+    startHour: 10,
+    durationHours: 2,
+    location: 'Focus Time',
+    attendeeIds: ['u-david'],
+    color: 'emerald',
+  },
+  {
+    id: 'ev-13',
+    title: 'Frontend Guild Demo',
+    layer: 'team',
+    dayIndex: 4,
+    startHour: 14,
+    durationHours: 1,
+    location: 'Video Call',
+    attendeeIds: ['u-david', 'u-jordan', 'u-maya'],
+    color: 'sky',
+  },
+  {
+    id: 'ev-14',
+    title: 'Northstar Enterprise Pilot Kickoff',
+    layer: 'team',
+    dayIndex: 1,
+    startHour: 15,
+    durationHours: 1,
+    location: 'External Video Room',
+    meetingId: 'mtg-5',
+    agendaDocId: 'asset-doc-pilot',
+    attendeeIds: ['u-alex', 'u-jordan', 'u-guest'],
+    color: 'blue',
   },
 ];
 
@@ -796,6 +1256,92 @@ export const SEED_MEETINGS: MeetingRecord[] = [
     ],
   },
   {
+    id: 'mtg-3',
+    title: 'Frontend Sprint 12 & Mobile Checkout QA',
+    status: 'live',
+    timeLabel: 'Live Now · Started 14:10',
+    hostId: 'u-jordan',
+    participantIds: ['u-jordan', 'u-david', 'u-maya'],
+    duration: '18:40',
+    executiveSummary:
+      'Reviewed PR #418 responsive breakpoints for mobile checkout, verified dark-mode button tokens with Design, and aligned on upgrading the staging CI runner for faster Playwright runs.',
+    keyDecisions: [
+      'Merge PR #418 once sticky footer overlap on 375px viewports is verified.',
+      'Approve staging CI runner upgrade to cut visual regression wait time in half.',
+    ],
+    transcript: [
+      {
+        id: 'tr-7',
+        speakerId: 'u-jordan',
+        timestamp: '14:11:05',
+        text: 'David, walk us through the mobile checkout fixes on PR #418 before we cut rc3.',
+      },
+      {
+        id: 'tr-8',
+        speakerId: 'u-david',
+        timestamp: '14:13:20',
+        text: 'All tablet and 390px viewports pass now—just tightening the summary drawer spacing Maya flagged.',
+      },
+      {
+        id: 'tr-9',
+        speakerId: 'u-maya',
+        timestamp: '14:16:02',
+        text: 'Looks super crisp in both light and dark themes. Ready to sign off once the last snapshot turns green.',
+      },
+    ],
+    actionItems: [
+      {
+        id: 'mai-5',
+        title: 'Complete PR #418 review and tag v2.14.0-rc3',
+        assigneeId: 'u-jordan',
+        dueDate: '2026-12-01',
+      },
+      {
+        id: 'mai-6',
+        title: 'Fix 375px sticky checkout bar spacing in dark mode',
+        assigneeId: 'u-david',
+        dueDate: '2026-12-01',
+      },
+    ],
+  },
+  {
+    id: 'mtg-4',
+    title: 'Q4 Budget Close & Vendor Renewal Review',
+    status: 'recorded',
+    timeLabel: 'Today · 11:00',
+    hostId: 'u-elena',
+    participantIds: ['u-elena', 'u-chris', 'u-alex'],
+    duration: '31:10',
+    executiveSummary:
+      'Reconciled October marketing actuals ($6,300 remaining), reviewed CloudHost Q4 renewal invoice ($3,840), and confirmed Brightline Legal vendor contract redlines.',
+    keyDecisions: [
+      'Approve CloudHost invoice #INV-2026-1142 under Q4 Infrastructure budget.',
+      'Keep executive compensation sheets strictly inside Executive & HR Confidential Space.',
+    ],
+    transcript: [
+      {
+        id: 'tr-10',
+        speakerId: 'u-elena',
+        timestamp: '11:04:12',
+        text: 'October campaign spend came in under budget, leaving $6,300 buffer for December launch promos.',
+      },
+      {
+        id: 'tr-11',
+        speakerId: 'u-chris',
+        timestamp: '11:09:45',
+        text: 'CloudHost confirmed zero rate increase for Q4; the $3,840 invoice is in your Approvals queue.',
+      },
+    ],
+    actionItems: [
+      {
+        id: 'mai-7',
+        title: 'Sign off CloudHost Q4 hosting invoice (APR-2026-044)',
+        assigneeId: 'u-elena',
+        dueDate: '2026-12-01',
+      },
+    ],
+  },
+  {
     id: 'mtg-2',
     title: 'Team Onboarding & Ops Planning',
     status: 'recorded',
@@ -832,6 +1378,43 @@ export const SEED_MEETINGS: MeetingRecord[] = [
       },
     ],
   },
+  {
+    id: 'mtg-5',
+    title: 'Northstar Enterprise Pilot Kickoff',
+    status: 'recorded',
+    timeLabel: 'Yesterday · 15:00 – 15:35',
+    duration: '35m',
+    hostId: 'u-alex',
+    participantIds: ['u-alex', 'u-jordan', 'u-guest'],
+    executiveSummary:
+      'Aligned on Northstar Studio pilot milestones, provisioned staging SAML 2.0 ACS callback URL, and agreed on IdP validation by Wednesday.',
+    keyDecisions: [
+      'Keep all Northstar pilot files scoped inside the private Enterprise Pilot (External) space.',
+      'Taylor will upload Northstar staging Okta XML and verify SSO login with Jordan.',
+    ],
+    transcript: [
+      {
+        id: 'tr-pilot-1',
+        speakerId: 'u-alex',
+        timestamp: '15:02:10',
+        text: 'Thanks for joining, Taylor. We set up a dedicated Enterprise Pilot space so everything stays scoped cleanly.',
+      },
+      {
+        id: 'tr-pilot-2',
+        speakerId: 'u-guest',
+        timestamp: '15:05:40',
+        text: 'Appreciate the clean boundary! We will upload our Okta staging XML and test the login flow tomorrow morning.',
+      },
+    ],
+    actionItems: [
+      {
+        id: 'mai-8',
+        title: 'Validate SAML IdP metadata on Northstar staging',
+        assigneeId: 'u-guest',
+        dueDate: '2026-12-02',
+      },
+    ],
+  },
 ];
 
 export const SEED_PROJECTS: TaskProject[] = [
@@ -840,30 +1423,51 @@ export const SEED_PROJECTS: TaskProject[] = [
     key: 'WEB',
     name: 'Website Redesign',
     color: '#3A5A8C',
-    description: 'Refresh homepage messaging, pricing page, and checkout experience.',
+    description: 'Refresh homepage messaging, pricing page, self-serve onboarding, and mobile checkout.',
     leadId: 'u-alex',
     memberIds: ['u-alex', 'u-maya', 'u-david', 'u-hannah'],
     ownerTeamId: 'team-product',
+    visibility: 'team',
+    defaultSpaceId: 'space-product',
+    status: 'active',
   },
   {
     id: 'proj-launch',
     key: 'Q4L',
     name: 'Q4 Launch',
     color: '#4A6741',
-    description: 'Coordinate product announcement, help center updates, and customer rollout.',
+    description: 'Coordinate Dec 15 product launch, help center updates, marketing budget, and customer rollout.',
     leadId: 'u-jordan',
     memberIds: ['u-alex', 'u-jordan', 'u-hannah', 'u-elena'],
     ownerTeamId: 'team-eng',
+    visibility: 'company',
+    defaultSpaceId: 'space-product',
+    status: 'active',
   },
   {
     id: 'proj-onboarding',
     key: 'ONB',
     name: 'Team Onboarding',
     color: '#8B5E3C',
-    description: 'Keep handbooks, welcome templates, and day-one checklists current.',
+    description: 'Keep handbooks, welcome templates, and day-one checklists clear and up to date.',
     leadId: 'u-chris',
     memberIds: ['u-alex', 'u-chris', 'u-maya'],
     ownerTeamId: 'team-finance',
+    visibility: 'company',
+    defaultSpaceId: 'space-company',
+    status: 'active',
+  },
+  {
+    id: 'proj-pilot',
+    key: 'ENT',
+    name: 'Enterprise Pilot',
+    color: '#0f766e',
+    description: 'Restricted enterprise deployment pilot with Northstar Studio security review and SAML readiness milestones.',
+    leadId: 'u-alex',
+    memberIds: ['u-alex', 'u-jordan', 'u-guest'],
+    defaultSpaceId: 'space-pilot',
+    visibility: 'private',
+    status: 'active',
   },
 ];
 
@@ -1564,6 +2168,178 @@ export const SEED_TASKS: TaskItem[] = [
       },
     ],
   },
+  {
+    id: 'tsk-jordan-1',
+    key: 'ENT-101',
+    issueType: 'story',
+    title: 'Complete SOC2 SSO & SCIM readiness review for Enterprise Pilot',
+    completed: false,
+    status: 'in_progress',
+    startDate: '2026-11-30',
+    dueDate: '2026-12-01',
+    bucket: 'today',
+    priority: 'urgent',
+    storyPoints: 5,
+    labels: ['security', 'enterprise'],
+    reporterId: 'u-alex',
+    sourceType: 'personal',
+    sourceLabel: 'Enterprise Pilot',
+    sourceModule: 'tasks',
+    assigneeId: 'u-jordan',
+    projectId: 'proj-pilot',
+    notes: 'Verify SAML assertion expiry and audit log retention before Wednesday security sync.',
+  },
+  {
+    id: 'tsk-jordan-2',
+    key: 'Q4L-210',
+    issueType: 'task',
+    title: 'Review PR #418 responsive checkout fixes and tag v2.14.0-rc3',
+    completed: false,
+    status: 'todo',
+    startDate: '2026-12-01',
+    dueDate: '2026-12-01',
+    bucket: 'today',
+    priority: 'high',
+    storyPoints: 2,
+    labels: ['engineering', 'release'],
+    sprintId: 'spr-q4l-8',
+    reporterId: 'u-david',
+    sourceType: 'chat',
+    sourceLabel: '#Engineering',
+    sourceModule: 'chat',
+    sourceEntityId: 'ch-eng',
+    assigneeId: 'u-jordan',
+    projectId: 'proj-launch',
+  },
+  {
+    id: 'tsk-elena-1',
+    key: 'Q4L-207',
+    issueType: 'task',
+    title: 'Reconcile CloudHost Q4 renewal invoice ($3,840) against infra budget',
+    completed: false,
+    status: 'in_progress',
+    startDate: '2026-12-01',
+    dueDate: '2026-12-01',
+    bucket: 'today',
+    priority: 'high',
+    storyPoints: 2,
+    labels: ['finance', 'vendor'],
+    sprintId: 'spr-q4l-8',
+    reporterId: 'u-chris',
+    sourceType: 'mail',
+    sourceLabel: 'Mail · CloudHost Inc.',
+    sourceModule: 'mail',
+    assigneeId: 'u-elena',
+    projectId: 'proj-launch',
+  },
+  {
+    id: 'tsk-elena-2',
+    key: 'ONB-304',
+    issueType: 'task',
+    title: 'Finalize December new-hire hardware & payroll budget allocation',
+    completed: false,
+    status: 'todo',
+    startDate: '2026-12-01',
+    dueDate: '2026-12-03',
+    bucket: 'upcoming',
+    priority: 'medium',
+    storyPoints: 3,
+    labels: ['finance', 'ops'],
+    reporterId: 'u-chris',
+    sourceType: 'docs',
+    sourceLabel: 'Q4 Marketing Budget',
+    sourceModule: 'workspace',
+    sourceEntityId: 'asset-sheet-1',
+    assigneeId: 'u-elena',
+    projectId: 'proj-onboarding',
+  },
+  {
+    id: 'tsk-elena-3',
+    key: 'Q4L-208',
+    issueType: 'task',
+    title: 'Publish October marketing actuals variance sheet',
+    completed: true,
+    status: 'done',
+    startDate: '2026-11-27',
+    dueDate: '2026-11-30',
+    bucket: 'today',
+    priority: 'medium',
+    storyPoints: 2,
+    labels: ['finance'],
+    sprintId: 'spr-q4l-8',
+    reporterId: 'u-elena',
+    sourceType: 'docs',
+    sourceLabel: 'Q4 Marketing Budget',
+    sourceModule: 'workspace',
+    sourceEntityId: 'asset-sheet-1',
+    assigneeId: 'u-elena',
+    projectId: 'proj-launch',
+  },
+  {
+    id: 'tsk-david-1',
+    key: 'WEB-109',
+    issueType: 'bug',
+    title: 'Fix 375px sticky checkout bar spacing in dark mode (PR #418)',
+    completed: false,
+    status: 'in_progress',
+    startDate: '2026-12-01',
+    dueDate: '2026-12-01',
+    bucket: 'today',
+    priority: 'high',
+    storyPoints: 2,
+    labels: ['frontend', 'mobile'],
+    sprintId: 'spr-web-12',
+    reporterId: 'u-maya',
+    sourceType: 'meetings',
+    sourceLabel: 'Frontend Sprint 12 QA',
+    sourceModule: 'meetings',
+    sourceEntityId: 'mtg-3',
+    assigneeId: 'u-david',
+    projectId: 'proj-website',
+  },
+  {
+    id: 'tsk-david-2',
+    key: 'Q4L-209',
+    issueType: 'task',
+    title: 'Run Playwright visual regression suite on Mobile Beta build',
+    completed: false,
+    status: 'todo',
+    startDate: '2026-12-01',
+    dueDate: '2026-12-02',
+    bucket: 'upcoming',
+    priority: 'medium',
+    storyPoints: 3,
+    labels: ['qa', 'frontend'],
+    sprintId: 'spr-q4l-8',
+    reporterId: 'u-jordan',
+    sourceType: 'chat',
+    sourceLabel: '#Engineering',
+    sourceModule: 'chat',
+    sourceEntityId: 'ch-eng',
+    assigneeId: 'u-david',
+    projectId: 'proj-launch',
+  },
+  {
+    id: 'tsk-guest-1',
+    key: 'ENT-102',
+    issueType: 'task',
+    title: 'Validate SAML IdP metadata on Northstar staging',
+    completed: false,
+    status: 'in_progress',
+    startDate: '2026-12-01',
+    dueDate: '2026-12-02',
+    bucket: 'today',
+    priority: 'high',
+    storyPoints: 3,
+    labels: ['sso', 'pilot'],
+    reporterId: 'u-alex',
+    sourceType: 'meetings',
+    sourceLabel: 'Northstar Enterprise Pilot Kickoff',
+    sourceModule: 'meetings',
+    sourceEntityId: 'mtg-5',
+    assigneeId: 'u-guest',
+    projectId: 'proj-pilot',
+  },
 ];
 
 export const SEED_BASE_ACCOUNTS: BaseAccount[] = [
@@ -1928,20 +2704,25 @@ export const SEED_COPILOT_MESSAGES: CopilotMessage[] = [
 ];
 
 export const SEED_COPILOT_SESSIONS: CopilotSession[] = [
+  // Alex Morgan (Org Admin)
   {
     id: 'cs-new',
+    ownerId: 'u-alex',
     title: 'New chat',
     updatedAt: 'Just now',
     messages: [],
   },
   {
     id: 'cs-today',
+    ownerId: 'u-alex',
     title: 'Today’s Workspace Pulse',
     updatedAt: '09:00',
     messages: SEED_COPILOT_MESSAGES,
   },
   {
     id: 'cs-launch',
+    ownerId: 'u-alex',
+    projectId: 'proj-launch',
     title: 'Q4 Launch Plan Summary',
     updatedAt: '2h ago',
     messages: [
@@ -1966,6 +2747,7 @@ export const SEED_COPILOT_SESSIONS: CopilotSession[] = [
   },
   {
     id: 'cs-budget',
+    ownerId: 'u-alex',
     title: 'Marketing Budget Review',
     updatedAt: 'Yesterday',
     messages: [
@@ -1989,6 +2771,8 @@ export const SEED_COPILOT_SESSIONS: CopilotSession[] = [
   },
   {
     id: 'cs-onboarding',
+    ownerId: 'u-alex',
+    projectId: 'proj-onboarding',
     title: 'Draft Onboarding Checklist',
     updatedAt: 'Nov 28',
     messages: [
@@ -2011,13 +2795,143 @@ export const SEED_COPILOT_SESSIONS: CopilotSession[] = [
       },
     ],
   },
+
+  // Jordan Lee (Engineering Lead)
+  {
+    id: 'cs-jordan-new',
+    ownerId: 'u-jordan',
+    title: 'New chat',
+    updatedAt: 'Just now',
+    messages: [],
+  },
+  {
+    id: 'cs-jordan-release',
+    ownerId: 'u-jordan',
+    title: 'Mobile Beta & PR #418 Readiness',
+    updatedAt: '40m ago',
+    messages: [
+      {
+        id: 'cs-j-1',
+        role: 'user',
+        timestamp: '10:05',
+        content: 'What is blocking Mobile App Beta release v2.14.0-rc3?',
+      },
+      {
+        id: 'cs-j-2',
+        role: 'assistant',
+        timestamp: '10:05',
+        content:
+          '**Release v2.14.0-rc3 Checklist:**\n1. **PR #418 (David):** 375px sticky checkout bar spacing fix ready for your review.\n2. **CI Runner Upgrade (APR-2026-043):** Pending your Engineering Lead approval ($620/mo).\n3. **Enterprise Pilot (ENT-101):** SOC2 SSO & SCIM review due today.',
+        citations: [
+          { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
+          { label: 'Frontend Sprint 12 & Mobile Checkout QA', module: 'meetings', entityId: 'mtg-3' },
+        ],
+      },
+    ],
+  },
+
+  // Elena Rossi (Finance Manager)
+  {
+    id: 'cs-elena-new',
+    ownerId: 'u-elena',
+    title: 'New chat',
+    updatedAt: 'Just now',
+    messages: [],
+  },
+  {
+    id: 'cs-elena-close',
+    ownerId: 'u-elena',
+    title: 'Q4 Budget Variance & CloudHost Renewal',
+    updatedAt: '1h ago',
+    messages: [
+      {
+        id: 'cs-e-1',
+        role: 'user',
+        timestamp: '09:30',
+        content: 'Summarize remaining Q4 budget and pending Finance approvals.',
+      },
+      {
+        id: 'cs-e-2',
+        role: 'assistant',
+        timestamp: '09:30',
+        content:
+          '**Finance Snapshot:**\n1. **Q4 Marketing Budget:** **$6,300 remaining** out of $24,500 planned.\n2. **Pending Your Approval:** **APR-2026-044** — CloudHost Q4 Hosting Renewal (**$3,840**).\n3. **Private Space:** Board variance memo is safely stored inside **Executive & HR Confidential**.',
+        citations: [
+          { label: 'Q4 Marketing Budget', module: 'workspace', entityId: 'asset-sheet-1' },
+          { label: 'Approvals', module: 'approvals', entityId: 'apr-5' },
+        ],
+      },
+    ],
+  },
+
+  // David Kim (Frontend Engineer)
+  {
+    id: 'cs-david-new',
+    ownerId: 'u-david',
+    title: 'New chat',
+    updatedAt: 'Just now',
+    messages: [],
+  },
+  {
+    id: 'cs-david-qa',
+    ownerId: 'u-david',
+    title: 'Checkout Responsive QA Checklist',
+    updatedAt: '25m ago',
+    messages: [
+      {
+        id: 'cs-d-1',
+        role: 'user',
+        timestamp: '09:50',
+        content: 'Summarize my open sprint tasks and pending approval statuses.',
+      },
+      {
+        id: 'cs-d-2',
+        role: 'assistant',
+        timestamp: '09:50',
+        content:
+          '**Your Engineering Focus Today:**\n1. **WEB-109:** Fix 375px sticky checkout bar spacing in dark mode (PR #418).\n2. **Q4L-209:** Run Playwright visual regression suite on Mobile Beta build.\n3. **Submitted Requests:** Monitor purchase (**APR-2026-041**) is with Alex; CI runner upgrade (**APR-2026-043**) is with Jordan.',
+        citations: [
+          { label: 'Frontend Sprint 12 & Mobile Checkout QA', module: 'meetings', entityId: 'mtg-3' },
+          { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'cs-guest-1',
+    ownerId: 'u-guest',
+    title: 'Northstar Enterprise Pilot SAML Checklist',
+    projectId: 'proj-pilot',
+    updatedAt: '20m ago',
+    messages: [
+      {
+        id: 'cs-g-1',
+        role: 'user',
+        timestamp: '09:45',
+        content: 'What documents and next steps are shared with me for the Enterprise Pilot?',
+      },
+      {
+        id: 'cs-g-2',
+        role: 'assistant',
+        timestamp: '09:45',
+        content:
+          'You have **External Guest** access scoped strictly to your invited workspace items:\n1. **Northstar Enterprise Pilot Scope & SAML Guide** (in *Enterprise Pilot (External)*).\n2. **Q4 Team Kickoff Deck** (Commenter access via *Shared with Me*).\n3. **Open Task (`ENT-102`):** Validate SAML IdP metadata on Northstar staging (Due Dec 2).\n\nInternal Acme Workspace spaces, HR/Finance docs, and org directories remain protected.',
+        citations: [
+          { label: 'Northstar Enterprise Pilot Scope & SAML Guide', module: 'workspace', entityId: 'asset-doc-pilot' },
+          { label: 'Northstar Enterprise Pilot Kickoff', module: 'meetings', entityId: 'mtg-5' },
+        ],
+      },
+    ],
+  },
 ];
 
 export const SEED_NOTIFICATIONS: InboxNotification[] = [
+  // Alex Morgan
   {
     id: 'notif-1',
+    recipientId: 'u-alex',
     kind: 'mention',
-    title: 'Jordan Lee mentioned @Alex in #product',
+    title: 'Jordan Lee mentioned @Alex in #Product Team',
     preview: 'Added our engineering milestones to the Q4 Product Launch Plan doc.',
     actorId: 'u-jordan',
     timestamp: '10m ago',
@@ -2027,6 +2941,7 @@ export const SEED_NOTIFICATIONS: InboxNotification[] = [
   },
   {
     id: 'notif-2',
+    recipientId: 'u-alex',
     kind: 'comment',
     title: 'Maya Patel commented on Q4 Product Launch Plan',
     preview: 'Left notes on the embedded Product Roadmap timeline section.',
@@ -2038,9 +2953,10 @@ export const SEED_NOTIFICATIONS: InboxNotification[] = [
   },
   {
     id: 'notif-3',
+    recipientId: 'u-alex',
     kind: 'task',
-    title: 'Chris Walker assigned a task in Q4 Launch',
-    preview: 'Update Team Onboarding Guide equipment section · Due Fri, Dec 4',
+    title: 'Chris Walker assigned a task in Team Onboarding',
+    preview: 'Add IT setup steps to Team Onboarding Guide · Due Sat, Dec 5',
     actorId: 'u-chris',
     timestamp: '1h ago',
     unread: true,
@@ -2049,6 +2965,7 @@ export const SEED_NOTIFICATIONS: InboxNotification[] = [
   },
   {
     id: 'notif-4',
+    recipientId: 'u-alex',
     kind: 'meeting',
     title: 'Weekly Product Sync is live now',
     preview: 'Jordan, Maya, Chris, and Elena are in the room.',
@@ -2058,11 +2975,143 @@ export const SEED_NOTIFICATIONS: InboxNotification[] = [
     targetModule: 'meetings',
     targetEntityId: 'mtg-1',
   },
+
+  // Jordan Lee
+  {
+    id: 'notif-j-1',
+    recipientId: 'u-jordan',
+    kind: 'mention',
+    title: 'David Kim sent a DM about PR #418',
+    preview: 'PR #418 for mobile checkout breakpoints is ready for your review.',
+    actorId: 'u-david',
+    timestamp: '8m ago',
+    unread: true,
+    targetModule: 'chat',
+    targetEntityId: 'dm-jordan-david',
+  },
+  {
+    id: 'notif-j-2',
+    recipientId: 'u-jordan',
+    kind: 'task',
+    title: 'Alex Morgan assigned ENT-101 in Enterprise Pilot',
+    preview: 'Complete SOC2 SSO & SCIM readiness review · Due Today',
+    actorId: 'u-alex',
+    timestamp: '35m ago',
+    unread: true,
+    targetModule: 'tasks',
+    targetEntityId: 'tsk-jordan-1',
+  },
+  {
+    id: 'notif-j-3',
+    recipientId: 'u-jordan',
+    kind: 'meeting',
+    title: 'Frontend Sprint 12 & Mobile Checkout QA is live',
+    preview: 'David and Maya are waiting in the call.',
+    actorId: 'u-jordan',
+    timestamp: 'Now',
+    unread: false,
+    targetModule: 'meetings',
+    targetEntityId: 'mtg-3',
+  },
+
+  // Elena Rossi
+  {
+    id: 'notif-e-1',
+    recipientId: 'u-elena',
+    kind: 'mention',
+    title: 'Chris Walker posted in #Finance & Ops',
+    preview: 'CloudHost Q4 hosting renewal invoice ($3,840) routed for Finance sign-off.',
+    actorId: 'u-chris',
+    timestamp: '15m ago',
+    unread: true,
+    targetModule: 'chat',
+    targetEntityId: 'ch-finance',
+  },
+  {
+    id: 'notif-e-2',
+    recipientId: 'u-elena',
+    kind: 'comment',
+    title: 'Sam Rivera (Brightline Legal) sent vendor contract redlines',
+    preview: 'Check your Mail inbox before Tuesday’s Vendor Audit Call.',
+    actorId: 'u-chris',
+    timestamp: '42m ago',
+    unread: true,
+    targetModule: 'mail',
+    targetEntityId: 'mail-elena-1',
+  },
+
+  // David Kim
+  {
+    id: 'notif-d-1',
+    recipientId: 'u-david',
+    kind: 'mention',
+    title: 'Jordan Lee mentioned @David in #Engineering',
+    preview: 'Can we double-check the mobile checkout sticky bar before 14:00?',
+    actorId: 'u-jordan',
+    timestamp: '12m ago',
+    unread: true,
+    targetModule: 'chat',
+    targetEntityId: 'ch-eng',
+  },
+  {
+    id: 'notif-d-2',
+    recipientId: 'u-david',
+    kind: 'comment',
+    title: 'Maya Patel sent updated Figma spacing tokens',
+    preview: 'Ping me if anything looks off in dark mode for the checkout review.',
+    actorId: 'u-maya',
+    timestamp: '20m ago',
+    unread: true,
+    targetModule: 'chat',
+    targetEntityId: 'dm-david-maya',
+  },
+  {
+    id: 'notif-d-3',
+    recipientId: 'u-david',
+    kind: 'meeting',
+    title: 'Frontend Sprint 12 & Mobile Checkout QA is live',
+    preview: 'Jordan and Maya are in the room.',
+    actorId: 'u-jordan',
+    timestamp: 'Now',
+    unread: false,
+    targetModule: 'meetings',
+    targetEntityId: 'mtg-3',
+  },
+
+  // Taylor Scott (External Guest)
+  {
+    id: 'notif-g-1',
+    recipientId: 'u-guest',
+    kind: 'mention',
+    title: 'Jordan Lee posted in Enterprise Pilot · External',
+    preview: 'Staging ACS URL and metadata certificate are live for Northstar Studio.',
+    actorId: 'u-jordan',
+    timestamp: '16m ago',
+    unread: true,
+    targetModule: 'chat',
+    targetEntityId: 'ch-pilot-ext',
+  },
+  {
+    id: 'notif-g-2',
+    recipientId: 'u-guest',
+    kind: 'task',
+    title: 'Alex Morgan assigned ENT-102 in Enterprise Pilot',
+    preview: 'Validate SAML IdP metadata on Northstar staging · Due Wed, Dec 2',
+    actorId: 'u-alex',
+    timestamp: '30m ago',
+    unread: true,
+    targetModule: 'tasks',
+    targetEntityId: 'tsk-guest-1',
+  },
 ];
 
 export const SEED_EMAILS: EmailMessage[] = [
+  // =========================================================================
+  // ALEX MORGAN (Org Admin · Product Manager)
+  // =========================================================================
   {
     id: 'mail-1',
+    ownerId: 'u-alex',
     folder: 'inbox',
     fromName: 'Taylor Scott',
     fromEmail: 'taylor@northstar.test',
@@ -2097,6 +3146,7 @@ Brand Consultant · Northstar Studio`,
   },
   {
     id: 'mail-2',
+    ownerId: 'u-alex',
     folder: 'inbox',
     fromName: 'Casey Nguyen',
     fromEmail: 'casey@cloudhost.test',
@@ -2124,6 +3174,7 @@ Account Manager · CloudHost Inc.`,
   },
   {
     id: 'mail-3',
+    ownerId: 'u-alex',
     folder: 'inbox',
     fromName: 'Jordan Lee',
     fromEmail: 'jordan@acme.test',
@@ -2148,6 +3199,7 @@ Jordan`,
   },
   {
     id: 'mail-4',
+    ownerId: 'u-alex',
     folder: 'inbox',
     fromName: 'Elena Rossi',
     fromEmail: 'elena@acme.test',
@@ -2171,6 +3223,7 @@ Finance Manager`,
   },
   {
     id: 'mail-5',
+    ownerId: 'u-alex',
     folder: 'sent',
     fromName: 'Alex Morgan',
     fromEmail: 'alex@acme.test',
@@ -2191,6 +3244,7 @@ Alex Morgan`,
   },
   {
     id: 'mail-6',
+    ownerId: 'u-alex',
     folder: 'drafts',
     fromName: 'Alex Morgan',
     fromEmail: 'alex@acme.test',
@@ -2212,6 +3266,7 @@ Sharing our Q4 Launch kickoff notes:
   },
   {
     id: 'mail-7',
+    ownerId: 'u-alex',
     folder: 'archive',
     fromName: 'Acme Workspace Bot',
     fromEmail: 'notifications@acme.test',
@@ -2228,5 +3283,326 @@ Sharing our Q4 Launch kickoff notes:
     unread: false,
     starred: false,
     labels: ['Digest'],
+  },
+
+  // =========================================================================
+  // JORDAN LEE (Team Lead · Engineering)
+  // =========================================================================
+  {
+    id: 'mail-jordan-1',
+    ownerId: 'u-jordan',
+    folder: 'inbox',
+    fromName: 'CI Release Pipeline',
+    fromEmail: 'ci@acme.test',
+    toEmail: 'jordan@acme.test',
+    subject: '[PASSED] Release v2.14.0-rc2 staging checks & smoke tests',
+    preview:
+      'All 148 unit & integration checks passed on staging. Ready to promote after PR #418 merges.',
+    body: `Build Summary · v2.14.0-rc2
+
+- Status: PASSED (148/148 specs)
+- Bundle delta: -4.2 kB gzipped
+- Visual QA queue: Waiting on staging runner upgrade (APR-2026-043)
+
+Promote to Mobile Beta once checkout breakpoint fixes are merged.`,
+    timestamp: '10:15',
+    unread: true,
+    starred: true,
+    labels: ['Engineering', 'Release'],
+  },
+  {
+    id: 'mail-jordan-2',
+    ownerId: 'u-jordan',
+    folder: 'inbox',
+    fromName: 'David Kim',
+    fromEmail: 'david@acme.test',
+    toEmail: 'jordan@acme.test',
+    subject: 'PR #418 Ready for Review — Mobile Checkout Breakpoints',
+    preview:
+      'Hi Jordan, pushed the dark-mode sticky bar polish and updated Playwright snapshots for 375px viewports.',
+    body: `Hi Jordan,
+
+PR #418 is ready for review:
+- Fixed 375px sticky checkout bar spacing in dark mode
+- Verified tablet grid breakpoints with Maya's Figma tokens
+- Added regression tests for Checkout summary drawer
+
+Also submitted APR-2026-043 for the staging CI runner upgrade when you have a moment.
+
+Thanks,
+David`,
+    timestamp: '09:48',
+    unread: true,
+    starred: false,
+    labels: ['Code Review'],
+  },
+  {
+    id: 'mail-jordan-3',
+    ownerId: 'u-jordan',
+    folder: 'inbox',
+    fromName: 'Alex Morgan',
+    fromEmail: 'alex@acme.test',
+    toEmail: 'jordan@acme.test',
+    subject: 'Enterprise Pilot (ENT) — Wednesday Security Checklist',
+    preview:
+      'Sharing the customer security questionnaire ahead of our ENT-101 review on Wednesday at 15:00.',
+    body: `Hi Jordan,
+
+Ahead of Wednesday's Enterprise Pilot Security Review:
+1. Confirm SAML SSO assertion TTL and SCIM deprovisioning flow.
+2. Verify audit log export format for enterprise compliance teams.
+
+This stays scoped strictly inside our private Enterprise Pilot (ENT) project.
+
+Thanks,
+Alex`,
+    timestamp: 'Yesterday',
+    unread: false,
+    starred: true,
+    labels: ['Enterprise', 'Security'],
+  },
+  {
+    id: 'mail-jordan-4',
+    ownerId: 'u-jordan',
+    folder: 'sent',
+    fromName: 'Jordan Lee',
+    fromEmail: 'jordan@acme.test',
+    toEmail: 'david@acme.test',
+    subject: 'Re: Sprint 12 API latency benchmark results',
+    preview:
+      'P95 dropped from 240ms to 118ms after edge caching—great work ahead of Mobile Beta.',
+    body: `Nice work David,
+
+P95 latency dropped from 240ms to 118ms after enabling edge caching on the catalog endpoints. Let's call this out during Friday's Frontend Guild Demo.
+
+— Jordan`,
+    timestamp: 'Yesterday',
+    unread: false,
+    starred: false,
+    labels: ['Engineering'],
+  },
+
+  // =========================================================================
+  // ELENA ROSSI (Team Lead · Finance & Ops)
+  // =========================================================================
+  {
+    id: 'mail-elena-1',
+    ownerId: 'u-elena',
+    folder: 'inbox',
+    fromName: 'Sam Rivera',
+    fromEmail: 'sam@brightline.test',
+    toEmail: 'elena@acme.test',
+    subject: 'CONFIDENTIAL: Q4 Vendor Contract Redlines & Audit Prep',
+    preview:
+      'Hi Elena, attached are our legal redlines on the CloudHost renewal SLA and liability cap.',
+    body: `Hi Elena,
+
+Please find our marked-up redlines for the Q4 CloudHost Master Services Agreement:
+1. Updated uptime SLA credit tiers from 99.5% to 99.9%.
+2. Aligned data processing addendum with Acme's DLP policy.
+
+Happy to walk through these with you and Chris during Tuesday's Vendor Audit Call.
+
+Best regards,
+Sam Rivera
+External Counsel · Brightline Legal`,
+    timestamp: '10:05',
+    unread: true,
+    starred: true,
+    labels: ['Confidential', 'Legal'],
+  },
+  {
+    id: 'mail-elena-2',
+    ownerId: 'u-elena',
+    folder: 'inbox',
+    fromName: 'Casey Nguyen',
+    fromEmail: 'casey@cloudhost.test',
+    toEmail: 'elena@acme.test',
+    subject: 'Invoice #INV-2026-1142 — Acme Workspace Q4 Hosting ($3,840)',
+    preview:
+      'Quarterly infrastructure hosting invoice due Dec 15. Same rate as Q3; routed to Finance.',
+    body: `Hi Elena,
+
+Attached is Invoice #INV-2026-1142 for Acme Workspace's Q4 production & staging hosting:
+- Amount Due: $3,840.00
+- Terms: Net 15 (Due Dec 15, 2026)
+- Reference: APR-2026-044
+
+Let us know once Finance signs off.
+
+Best,
+Casey Nguyen
+CloudHost Inc.`,
+    timestamp: '09:02',
+    unread: true,
+    starred: false,
+    labels: ['Finance', 'Invoice'],
+  },
+  {
+    id: 'mail-elena-3',
+    ownerId: 'u-elena',
+    folder: 'inbox',
+    fromName: 'Chris Walker',
+    fromEmail: 'chris@acme.test',
+    toEmail: 'elena@acme.test',
+    subject: 'Board Packet & Executive Compensation Sheet Uploaded',
+    preview:
+      'Uploaded the Q4 board compensation tables to Executive & HR Confidential Space (restricted to us + Alex).',
+    body: `Hi Elena,
+
+I uploaded the updated Q4 board compensation bands to the private Executive & HR Confidential Space. Verified that Engineering and Marketing roles cannot view or query these files in Copilot.
+
+Best,
+Chris`,
+    timestamp: 'Yesterday',
+    unread: false,
+    starred: true,
+    labels: ['Private', 'Finance'],
+  },
+  {
+    id: 'mail-elena-4',
+    ownerId: 'u-elena',
+    folder: 'drafts',
+    fromName: 'Elena Rossi',
+    fromEmail: 'elena@acme.test',
+    toEmail: 'leadership@acme.test',
+    subject: 'Q4 Budget Variance & Runway Memo (Draft)',
+    preview:
+      'Draft: Marketing actuals are $6,300 under plan; Q4 hosting renewal ($3,840) tracks cleanly within infra budget...',
+    body: `Leadership Team,
+
+Summary of Q4 Finance close so far:
+- Marketing spend: $18,200 actual vs $24,500 budget ($6,300 remaining)
+- Hosting renewal: $3,840 pending final Finance approval
+
+[Draft — attach finalized variance table before sending]`,
+    timestamp: 'Today',
+    unread: false,
+    starred: false,
+    labels: ['Draft'],
+  },
+
+  // =========================================================================
+  // DAVID KIM (Member · Frontend Engineer)
+  // =========================================================================
+  {
+    id: 'mail-david-1',
+    ownerId: 'u-david',
+    folder: 'inbox',
+    fromName: 'Jordan Lee',
+    fromEmail: 'jordan@acme.test',
+    toEmail: 'david@acme.test',
+    subject: 'Sprint 12 Focus: Mobile Checkout QA & Monitor Follow-up',
+    preview:
+      'Great progress on the checkout breakpoints—let’s pair briefly after the 14:10 QA sync before cutting rc3.',
+    body: `Hey David,
+
+Appreciate the quick turnaround on the 375px checkout bar fixes.
+1. Let's review PR #418 right after today's Frontend Sprint 12 QA call.
+2. I pinged Alex on your 27" monitor request (APR-2026-041) and I'll approve your CI runner upgrade today.
+
+— Jordan`,
+    timestamp: '09:52',
+    unread: true,
+    starred: true,
+    labels: ['Engineering'],
+  },
+  {
+    id: 'mail-david-2',
+    ownerId: 'u-david',
+    folder: 'inbox',
+    fromName: 'Maya Patel',
+    fromEmail: 'maya@acme.test',
+    toEmail: 'david@acme.test',
+    subject: 'Updated Figma Tokens for Pricing & Checkout Cards',
+    preview:
+      'Published the finalized spacing & dark-mode border tokens so PR #418 matches the design review.',
+    body: `Hey David,
+
+I published the updated spacing tokens for the Checkout & Pricing cards in Figma:
+- Card padding: 16px on mobile, 24px on desktop
+- Dark mode border contrast bumped slightly for clarity
+
+Ping me in DM if you want to verify screenshots together!
+
+Best,
+Maya`,
+    timestamp: '09:15',
+    unread: false,
+    starred: false,
+    labels: ['Design'],
+  },
+  {
+    id: 'mail-david-3',
+    ownerId: 'u-david',
+    folder: 'sent',
+    fromName: 'David Kim',
+    fromEmail: 'david@acme.test',
+    toEmail: 'alex@acme.test',
+    subject: 'Equipment Request: 27" 4K Monitor for Frontend QA (APR-2026-041)',
+    preview:
+      'Hi Alex, submitted APR-2026-041 in Approvals for a 27" external monitor to speed up responsive UI QA.',
+    body: `Hi Alex,
+
+I submitted APR-2026-041 ($450) in Approvals for a 27" external monitor so I can test desktop and mobile responsive layouts side-by-side during the Q4 checkout rollout.
+
+Thanks!
+David Kim`,
+    timestamp: 'Today',
+    unread: false,
+    starred: false,
+    labels: ['Approvals'],
+  },
+
+  // =========================================================================
+  // TAYLOR SCOTT (External Guest · Northstar Studio)
+  // =========================================================================
+  {
+    id: 'mail-guest-1',
+    ownerId: 'u-guest',
+    folder: 'inbox',
+    fromName: 'Alex Morgan',
+    fromEmail: 'alex@acme.test',
+    toEmail: 'taylor@northstar.test',
+    subject: 'Welcome to the Acme × Northstar Enterprise Pilot Space',
+    preview:
+      'Hi Taylor, your External Guest access is now active for Enterprise Pilot (External) and the SAML staging checklist.',
+    body: `Hi Taylor,
+
+Your External Guest account for Acme Workspace is ready. You have direct access to:
+- Enterprise Pilot (External) space & SAML Guide
+- Q4 Team Kickoff Deck (Commenter access)
+- Enterprise Pilot · External group chat with Jordan and me
+
+Let us know as soon as Northstar's Okta staging XML is uploaded!
+
+Best,
+Alex Morgan`,
+    timestamp: '09:32',
+    unread: true,
+    starred: true,
+    labels: ['Enterprise Pilot'],
+  },
+  {
+    id: 'mail-guest-2',
+    ownerId: 'u-guest',
+    folder: 'sent',
+    fromName: 'Taylor Scott',
+    fromEmail: 'taylor@northstar.test',
+    toEmail: 'alex@acme.test',
+    subject: 'Re: Q4 Team Kickoff Deck — Brand Review Notes',
+    preview:
+      'Hi Alex, added my brand review comments directly on slides 3 and 5 of the Q4 Team Kickoff Deck.',
+    body: `Hi Alex,
+
+I left brand review comments directly on slides 3 and 5 of the Q4 Team Kickoff Deck. Looking forward to wrapping up the SAML staging test with Jordan tomorrow.
+
+Best,
+Taylor Scott
+Northstar Studio`,
+    timestamp: 'Yesterday',
+    unread: false,
+    starred: false,
+    labels: ['Brand Review'],
   },
 ];

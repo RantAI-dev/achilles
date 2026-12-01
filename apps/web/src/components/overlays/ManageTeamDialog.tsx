@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Lock, Search, Trash2, Users } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
-import { canDeleteOrCreateTeam } from '../../lib/permissions';
+import { canDeleteOrCreateTeam, canManageTeam, canViewSpace } from '../../lib/permissions';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
@@ -30,8 +30,9 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   open,
   onOpenChange,
 }) => {
-  const { currentUser, users, spaces, updateTeam, deleteTeam, getUserById } = useAchilles();
+  const { currentUser, users, spaces, teams, updateTeam, deleteTeam, getUserById } = useAchilles();
   const isOrgAdminUser = canDeleteOrCreateTeam(currentUser);
+  const canManage = team ? canManageTeam(currentUser, team) : false;
 
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
@@ -55,36 +56,43 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     }
   }, [open, team]);
 
+  const internalUsers = useMemo(
+    () => users.filter((u) => u.orgRole !== 'guest'),
+    [users]
+  );
+
   const userOptions = useMemo<SelectOption<string>[]>(
     () =>
-      users.map((u) => ({
+      internalUsers.map((u) => ({
         value: u.id,
         label: `${u.name} · ${u.role}`,
       })),
-    [users]
+    [internalUsers]
   );
 
   const spaceOptions = useMemo<SelectOption<string>[]>(
     () => [
       { value: '__none__', label: 'None (No default Space)' },
-      ...spaces.map((s) => ({
-        value: s.id,
-        label: `${s.name} (${s.visibility})`,
-      })),
+      ...spaces
+        .filter((s) => canViewSpace(currentUser, s, teams))
+        .map((s) => ({
+          value: s.id,
+          label: `${s.name} (${s.visibility})`,
+        })),
     ],
-    [spaces]
+    [spaces, currentUser, teams]
   );
 
   const filteredUsers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter(
+    if (!q) return internalUsers;
+    return internalUsers.filter(
       (u) =>
         u.name.toLowerCase().includes(q) ||
         u.role.toLowerCase().includes(q) ||
         u.departmentName.toLowerCase().includes(q)
     );
-  }, [users, memberSearch]);
+  }, [internalUsers, memberSearch]);
 
   const handleLeadChange = (nextLeadId: string) => {
     setLeadId(nextLeadId);
@@ -100,7 +108,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!team || !name.trim()) return;
+    if (!team || !name.trim() || !canManage) return;
     const cleanedHandle = normalizeHandleInput(handle).replace(/-+$/, '') || team.handle;
     updateTeam(team.id, {
       name: name.trim(),
@@ -123,7 +131,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const resolvedLead = leadId ? getUserById(leadId) : undefined;
 
   return (
-    <Dialog open={open && Boolean(team)} onOpenChange={onOpenChange}>
+    <Dialog open={open && Boolean(team) && canManage} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col"
         showCloseButton={false}

@@ -22,6 +22,7 @@ import {
   MessageSquarePlus,
   Plus,
   Send,
+  Settings,
   ShieldAlert,
   Star,
   Table2,
@@ -43,8 +44,18 @@ import { Tooltip } from '../ui/tooltip';
 import { UserAvatar } from '../ui/UserAvatar';
 import {
   canCreateSpace,
+  canManageProject,
+  canViewApproval,
   canViewAsset,
+  canViewChannel,
+  canViewEmail,
+  canViewMeeting,
+  canViewProject,
   canViewSpace,
+  getChannelUnreadCount,
+  getDmPartnerId,
+  isApprovalPendingForUser,
+  isTeamMember,
 } from '../../lib/permissions';
 import { getTaskDateBucket } from '../../lib/taskDates';
 
@@ -105,10 +116,12 @@ export const ContextSidebar: React.FC = () => {
     setTaskScope,
     activeProjectId,
     setActiveProjectId,
+    activeProjectScope,
+    openCreateProjectDialog,
+    openEditProjectDialog,
     setSelectedTaskId,
     tasksFilter,
     setTasksFilter,
-    createProject,
     // Approvals
     approvalsFilter,
     setApprovalsFilter,
@@ -127,9 +140,6 @@ export const ContextSidebar: React.FC = () => {
   } = useAchilles();
 
   const [chatSearch, setChatSearch] = useState('');
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState('');
-  const [newProjectTeamId, setNewProjectTeamId] = useState<string>('__none__');
   const [projectTeamFilter, setProjectTeamFilter] = useState<string>('all');
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const [baseTableSearch, setBaseTableSearch] = useState('');
@@ -158,11 +168,14 @@ export const ContextSidebar: React.FC = () => {
     const q = chatSearch.trim().toLowerCase();
     return channels
       .filter((ch) => {
-        if (chatFilter === 'unread' && ch.unread === 0) return false;
+        if (!canViewChannel(currentUser, ch)) return false;
+        if (chatFilter === 'unread' && getChannelUnreadCount(ch, currentUser.id) === 0) return false;
         if (chatFilter === 'groups' && ch.kind !== 'channel') return false;
         if (chatFilter === 'dms' && ch.kind !== 'dm') return false;
         if (q) {
-          const matchName = ch.name.toLowerCase().includes(q);
+          const peerId = ch.kind === 'dm' ? getDmPartnerId(ch, currentUser.id) : null;
+          const peerName = peerId ? getUserById(peerId).name.toLowerCase() : '';
+          const matchName = ch.name.toLowerCase().includes(q) || peerName.includes(q);
           const matchDesc = ch.description.toLowerCase().includes(q);
           return matchName || matchDesc;
         }
@@ -173,16 +186,17 @@ export const ContextSidebar: React.FC = () => {
         const lastMsg = chMessages[chMessages.length - 1];
         return { channel: ch, lastMsg };
       });
-  }, [channels, messages, chatFilter, chatSearch]);
+  }, [channels, messages, chatFilter, chatSearch, currentUser, getUserById]);
 
   if (!sidebarOpen || activeModule === 'home') return null;
 
+  const userEmails = emails.filter((e) => canViewEmail(currentUser, e));
   const mailCounts: Record<MailFolder, number> = {
-    inbox: emails.filter((e) => e.folder === 'inbox' && e.unread).length,
-    starred: emails.filter((e) => e.starred).length,
-    sent: emails.filter((e) => e.folder === 'sent').length,
-    drafts: emails.filter((e) => e.folder === 'drafts').length,
-    archive: emails.filter((e) => e.folder === 'archive').length,
+    inbox: userEmails.filter((e) => e.folder === 'inbox' && e.unread).length,
+    starred: userEmails.filter((e) => e.starred).length,
+    sent: userEmails.filter((e) => e.folder === 'sent').length,
+    drafts: userEmails.filter((e) => e.folder === 'drafts').length,
+    archive: userEmails.filter((e) => e.folder === 'archive').length,
   };
 
   return (
@@ -204,13 +218,15 @@ export const ContextSidebar: React.FC = () => {
               <Menu.Portal>
                 <Menu.Positioner sideOffset={6} align="end" className="z-50">
                   <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                    <Menu.Item
-                      onClick={() => openCreateGroupModal([])}
-                      className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                    >
-                      <UsersRound className="h-4 w-4 text-primary" />
-                      <span>New Group Chat</span>
-                    </Menu.Item>
+                    {currentUser.orgRole !== 'guest' && (
+                      <Menu.Item
+                        onClick={() => openCreateGroupModal([])}
+                        className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                      >
+                        <UsersRound className="h-4 w-4 text-primary" />
+                        <span>New Group Chat</span>
+                      </Menu.Item>
+                    )}
                     <Menu.Item
                       onClick={() => openStartDmModal()}
                       className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
@@ -256,7 +272,9 @@ export const ContextSidebar: React.FC = () => {
             ) : (
               filteredConversations.map(({ channel: ch, lastMsg }) => {
                 const active = activeChannelId === ch.id;
-                const peer = ch.kind === 'dm' ? getUserById(ch.dmUserId ?? 'u-jordan') : null;
+                const unreadCount = getChannelUnreadCount(ch, currentUser.id);
+                const peerId = ch.kind === 'dm' ? getDmPartnerId(ch, currentUser.id) : null;
+                const peer = peerId ? getUserById(peerId) : null;
                 const snippet = lastMsg
                   ? lastMsg.isSystem
                     ? lastMsg.content
@@ -290,7 +308,7 @@ export const ContextSidebar: React.FC = () => {
                       <div className="flex items-center justify-between gap-1.5">
                         <span
                           className={`text-sm truncate ${
-                            active || ch.unread > 0 ? 'font-semibold text-foreground' : 'font-medium text-foreground'
+                            active || unreadCount > 0 ? 'font-semibold text-foreground' : 'font-medium text-foreground'
                           }`}
                         >
                           {ch.kind === 'channel' ? ch.name : peer?.name ?? ch.name}
@@ -302,9 +320,9 @@ export const ContextSidebar: React.FC = () => {
 
                       <div className="flex items-center justify-between gap-1.5 mt-0.5">
                         <p className="text-xs text-muted-foreground truncate">{snippet}</p>
-                        {ch.unread > 0 && (
+                        {unreadCount > 0 && (
                           <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums inline-flex items-center justify-center">
-                            {ch.unread}
+                            {unreadCount}
                           </span>
                         )}
                       </div>
@@ -320,9 +338,11 @@ export const ContextSidebar: React.FC = () => {
       {/* MAIL SIDEBAR */}
       {activeModule === 'mail' && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Mail</h2>
-            <span className="text-xs text-muted-foreground">acme.test</span>
+          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
+            <h2 className="text-base font-semibold text-foreground shrink-0">Mail</h2>
+            <span className="text-xs text-muted-foreground truncate" title={currentUser.email}>
+              {currentUser.email}
+            </span>
           </div>
 
           <div className="flex-1 flex flex-col p-3 pb-20 overflow-y-auto">
@@ -430,13 +450,27 @@ export const ContextSidebar: React.FC = () => {
               Calendar Layers
             </p>
             <div className="space-y-0.5 mb-5">
-              {(
-                [
-                  { id: 'personal', label: 'Personal (Alex)', dot: 'bg-emerald-500' },
-                  { id: 'team', label: 'Team (Product & Design)', dot: 'bg-blue-500' },
-                  { id: 'rooms', label: 'Meeting Rooms', dot: 'bg-amber-500' },
-                ] as { id: CalendarLayer; label: string; dot: string }[]
-              ).map((layer) => (
+              {(() => {
+                const firstName = currentUser.name.split(' ')[0];
+                const isGuest = currentUser.orgRole === 'guest';
+                const primaryTeam = teams.find((t) => isTeamMember(currentUser.id, t));
+                const layerItems: { id: CalendarLayer; label: string; dot: string }[] = [
+                  { id: 'personal', label: `Personal (${firstName})`, dot: 'bg-emerald-500' },
+                  {
+                    id: 'team',
+                    label: isGuest
+                      ? 'Shared Syncs'
+                      : primaryTeam
+                        ? `Team (${primaryTeam.name})`
+                        : 'Team Syncs',
+                    dot: 'bg-blue-500',
+                  },
+                ];
+                if (!isGuest) {
+                  layerItems.push({ id: 'rooms', label: 'Meeting Rooms', dot: 'bg-amber-500' });
+                }
+                return layerItems;
+              })().map((layer) => (
                 <label
                   key={layer.id}
                   className="h-9 flex items-center gap-2.5 rounded-md px-3 text-sm text-foreground hover:bg-sidebar-accent cursor-pointer"
@@ -493,39 +527,41 @@ export const ContextSidebar: React.FC = () => {
               Active &amp; Recorded
             </p>
             <div className="space-y-2">
-              {meetings.map((m) => {
-                const active = activeMeetingId === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setActiveMeetingId(m.id)}
-                    className={`w-full text-left rounded-lg border p-3 transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                      active
-                        ? 'border-primary/40 bg-primary/10'
-                        : 'border-border bg-background/60 hover:bg-sidebar-accent'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 mb-1.5">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          m.status === 'live'
-                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                            : 'bg-muted text-muted-foreground'
-                        }`}
-                      >
-                        <Video className="h-3 w-3" />
-                        {m.status === 'live' ? 'LIVE' : 'RECORDED'}
-                      </span>
-                      <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                        {m.duration}
-                      </span>
-                    </div>
-                    <p className="text-sm font-semibold text-foreground line-clamp-2">{m.title}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{m.timeLabel}</p>
-                  </button>
-                );
-              })}
+              {meetings
+                .filter((m) => canViewMeeting(currentUser, m))
+                .map((m) => {
+                  const active = activeMeetingId === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setActiveMeetingId(m.id)}
+                      className={`w-full text-left rounded-lg border p-3 transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                        active
+                          ? 'border-primary/40 bg-primary/10'
+                          : 'border-border bg-background/60 hover:bg-sidebar-accent'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 mb-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            m.status === 'live'
+                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                              : 'bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          <Video className="h-3 w-3" />
+                          {m.status === 'live' ? 'LIVE' : 'RECORDED'}
+                        </span>
+                        <span className="text-xs font-mono text-muted-foreground tabular-nums">
+                          {m.duration}
+                        </span>
+                      </div>
+                      <p className="text-sm font-semibold text-foreground line-clamp-2">{m.title}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">{m.timeLabel}</p>
+                    </button>
+                  );
+                })}
             </div>
           </div>
         </div>
@@ -762,8 +798,12 @@ export const ContextSidebar: React.FC = () => {
               {visibleSpaces.map((space) => {
                 const active = selectedSpaceId === space.id;
                 const assetCount = assets.filter(
-                  (a) => a.spaceId === space.id && canViewAsset(currentUser, a, spaces, teams)
+                  (a) =>
+                    a.spaceId === space.id &&
+                    canViewAsset(currentUser, a, spaces, teams) &&
+                    (!activeProjectScope || Boolean(a.projectIds?.includes(activeProjectScope)))
                 ).length;
+                const dimmed = Boolean(activeProjectScope) && assetCount === 0 && !active;
                 return (
                   <button
                     key={space.id}
@@ -773,10 +813,12 @@ export const ContextSidebar: React.FC = () => {
                       setDriveSection('wiki');
                       setActiveAssetId(null);
                     }}
-                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
                         ? 'bg-primary/10 text-primary font-semibold'
-                        : 'text-foreground hover:bg-sidebar-accent'
+                        : dimmed
+                          ? 'text-foreground opacity-55 hover:opacity-100 hover:bg-sidebar-accent'
+                          : 'text-foreground hover:bg-sidebar-accent'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
@@ -808,13 +850,26 @@ export const ContextSidebar: React.FC = () => {
 
       {/* TASKS SIDEBAR */}
       {activeModule === 'tasks' && (() => {
-        const triageCount = tasks.filter((t) => t.status === 'triage').length;
-        const reportedByMeCount = tasks.filter((t) => t.reporterId === currentUser.id).length;
-        const activePersonalTasks = tasks.filter(
+        const allViewableProjects = projects.filter(
+          (p) => p.status !== 'archived' && canViewProject(currentUser, p, teams)
+        );
+        const viewableProjectIds = new Set(allViewableProjects.map((p) => p.id));
+        const scopedTasks = (
+          activeProjectScope
+            ? tasks.filter((t) => t.projectId === activeProjectScope)
+            : tasks
+        ).filter((t) => !t.projectId || viewableProjectIds.has(t.projectId));
+        const triageCount = scopedTasks.filter((t) => t.status === 'triage').length;
+        const reportedByMeCount = scopedTasks.filter((t) => t.reporterId === currentUser.id).length;
+        const activePersonalTasks = scopedTasks.filter(
           (t) =>
+            t.assigneeId === currentUser.id &&
             t.issueType !== 'epic' &&
             t.status !== 'triage' &&
             t.status !== 'declined'
+        );
+        const viewableProjects = allViewableProjects.filter(
+          (p) => projectTeamFilter === 'all' || p.ownerTeamId === projectTeamFilter
         );
 
         return (
@@ -942,28 +997,22 @@ export const ContextSidebar: React.FC = () => {
                 <p className="text-xs font-medium text-muted-foreground">
                   Projects
                 </p>
-                <Tooltip content="Create new project">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewProjectOpen((o) => {
-                        const next = !o;
-                        if (next && projectTeamFilter !== 'all') {
-                          setNewProjectTeamId(projectTeamFilter);
-                        }
-                        return next;
-                      });
-                    }}
-                    aria-label="New Project"
-                    className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>New</span>
-                  </button>
-                </Tooltip>
+                {currentUser.orgRole !== 'guest' && (
+                  <Tooltip content="Create new project">
+                    <button
+                      type="button"
+                      onClick={() => openCreateProjectDialog()}
+                      aria-label="New Project"
+                      className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>New</span>
+                    </button>
+                  </Tooltip>
+                )}
               </div>
 
-              {teams.length > 1 && (
+              {currentUser.orgRole !== 'guest' && teams.length > 1 && (
                 <div className="mb-2 px-1">
                   <Select
                     size="sm"
@@ -988,84 +1037,37 @@ export const ContextSidebar: React.FC = () => {
                 </div>
               )}
 
-              {newProjectOpen && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!newProjectName.trim()) return;
-                    const resolvedTeamId =
-                      newProjectTeamId !== '__none__'
-                        ? newProjectTeamId
-                        : projectTeamFilter !== 'all'
-                          ? projectTeamFilter
-                          : undefined;
-                    createProject({
-                      name: newProjectName.trim(),
-                      ownerTeamId: resolvedTeamId,
-                    });
-                    setNewProjectName('');
-                    setNewProjectTeamId('__none__');
-                    setNewProjectOpen(false);
-                    setSelectedTaskId(null);
-                  }}
-                  className="mb-2.5 px-1 space-y-1.5"
-                >
-                  <input
-                    type="text"
-                    autoFocus
-                    value={newProjectName}
-                    onChange={(e) => setNewProjectName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        setNewProjectOpen(false);
-                        setNewProjectName('');
-                      }
-                    }}
-                    placeholder="Project name + Enter"
-                    className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                  />
-                  {teams.length > 0 && (
-                    <Select
-                      size="sm"
-                      value={newProjectTeamId}
-                      onValueChange={setNewProjectTeamId}
-                      options={[
-                        { value: '__none__', label: 'No Owner Team (Cross-functional)' },
-                        ...teams.map((t): SelectOption => ({
-                          value: t.id,
-                          label: `Owner: ${t.name}`,
-                        })),
-                      ]}
-                      aria-label="New project owner team"
-                      className="w-full"
-                    />
-                  )}
-                </form>
-              )}
-
               <div className="space-y-0.5">
-                {projects
-                  .filter((p) => projectTeamFilter === 'all' || p.ownerTeamId === projectTeamFilter)
-                  .map((proj) => {
-                    const active = taskScope === 'project' && activeProjectId === proj.id;
-                    const ownerTeam = proj.ownerTeamId
-                      ? teams.find((t) => t.id === proj.ownerTeamId)
-                      : undefined;
-                    const openCount = tasks.filter(
-                      (t) =>
-                        !t.completed &&
-                        t.issueType !== 'epic' &&
-                        t.status !== 'triage' &&
-                        t.status !== 'declined' &&
-                        t.projectId === proj.id
-                    ).length;
-                    return (
+                {viewableProjects.map((proj) => {
+                  const active = taskScope === 'project' && activeProjectId === proj.id;
+                  const canManage = canManageProject(currentUser, proj, teams);
+                  const ownerTeam = proj.ownerTeamId
+                    ? teams.find((t) => t.id === proj.ownerTeamId)
+                    : undefined;
+                  const openCount = tasks.filter(
+                    (t) =>
+                      !t.completed &&
+                      t.issueType !== 'epic' &&
+                      t.status !== 'triage' &&
+                      t.status !== 'declined' &&
+                      t.projectId === proj.id
+                  ).length;
+                  return (
+                    <div
+                      key={proj.id}
+                      className={`group flex items-center gap-1 rounded-md pr-1 transition-[background-color,color] duration-150 ${
+                        active
+                          ? 'bg-primary/10 text-primary'
+                          : 'text-foreground hover:bg-sidebar-accent'
+                      }`}
+                    >
                       <Tooltip
-                        key={proj.id}
                         content={
                           ownerTeam
                             ? `Owned by ${ownerTeam.name} (@${ownerTeam.handle})`
-                            : 'Cross-functional project'
+                            : proj.visibility === 'private'
+                              ? 'Private project'
+                              : 'Cross-functional project'
                         }
                       >
                         <button
@@ -1075,10 +1077,8 @@ export const ContextSidebar: React.FC = () => {
                             setActiveProjectId(proj.id);
                             setSelectedTaskId(null);
                           }}
-                          className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                            active
-                              ? 'bg-primary/10 text-primary font-semibold'
-                              : 'text-foreground hover:bg-sidebar-accent'
+                          className={`flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-3 pr-1.5 text-sm transition-[transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                            active ? 'font-semibold' : ''
                           }`}
                         >
                           <span className="flex items-center gap-2 min-w-0">
@@ -1090,14 +1090,31 @@ export const ContextSidebar: React.FC = () => {
                               {proj.key}
                             </span>
                             <span className="truncate">{proj.name}</span>
+                            {proj.visibility === 'private' && (
+                              <Lock className="h-3 w-3 opacity-60 shrink-0" />
+                            )}
                           </span>
                           <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
                             {openCount}
                           </span>
                         </button>
                       </Tooltip>
-                    );
-                  })}
+
+                      {canManage && (
+                        <Tooltip content="Edit project" side="right">
+                          <button
+                            type="button"
+                            onClick={() => openEditProjectDialog(proj.id)}
+                            aria-label={`Edit ${proj.name}`}
+                            className="h-7 w-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background/80 opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 transition-[opacity,color,background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer shrink-0"
+                          >
+                            <Settings className="h-3.5 w-3.5" />
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1105,138 +1122,183 @@ export const ContextSidebar: React.FC = () => {
       })()}
 
       {/* APPROVALS SIDEBAR */}
-      {activeModule === 'approvals' && (
-        <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Approvals</h2>
-          </div>
-
-          <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              Queues
-            </p>
-            <div className="space-y-0.5 mb-5">
-              {(
-                [
-                  { id: 'pending', label: 'Pending My Approval', count: approvals.filter((a) => a.status === 'pending').length, Icon: Clock },
-                  { id: 'approved', label: 'Approved', count: approvals.filter((a) => a.status === 'approved').length, Icon: CheckCircle2 },
-                  { id: 'rejected', label: 'Rejected', count: approvals.filter((a) => a.status === 'rejected').length, Icon: XCircle },
-                  { id: 'all', label: 'All Requests', count: approvals.length, Icon: Inbox },
-                ] as const
-              ).map(({ id, label, count, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setApprovalsFilter(id)}
-                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                    approvalsFilter === id
-                      ? 'bg-primary/10 text-primary font-semibold'
-                      : 'text-foreground hover:bg-sidebar-accent'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <Icon className="h-4 w-4 opacity-75 shrink-0" />
-                    <span className="truncate">{label}</span>
-                  </span>
-                  <span className="font-mono text-xs tabular-nums shrink-0">{count}</span>
-                </button>
-              ))}
+      {activeModule === 'approvals' && (() => {
+        const viewableApprovals = approvals.filter((a) => canViewApproval(currentUser, a));
+        return (
+          <div className="flex flex-col h-full overflow-hidden">
+            <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
+              <h2 className="text-base font-semibold text-foreground">Approvals</h2>
             </div>
 
-            <div className="rounded-lg border border-border bg-background/70 p-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <Database className="h-4 w-4 text-primary" />
-                <span>Base Archive</span>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
-                Every decision is synced to Chat cards and logged in Base.
+            <div className="flex-1 p-3 pb-20 overflow-y-auto">
+              <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+                Queues
               </p>
-              <button
-                type="button"
-                onClick={() => openWorkspaceAsset('asset-base-1')}
-                className="mt-2.5 text-xs font-semibold text-primary hover:underline cursor-pointer"
-              >
-                Open Archive in Base →
-              </button>
+              <div className="space-y-0.5 mb-5">
+                {(
+                  [
+                    {
+                      id: 'pending',
+                      label: 'Pending My Approval',
+                      count: viewableApprovals.filter((a) => isApprovalPendingForUser(currentUser, a)).length,
+                      Icon: Clock,
+                    },
+                    {
+                      id: 'approved',
+                      label: 'Approved',
+                      count: viewableApprovals.filter((a) => a.status === 'approved').length,
+                      Icon: CheckCircle2,
+                    },
+                    {
+                      id: 'rejected',
+                      label: 'Rejected',
+                      count: viewableApprovals.filter((a) => a.status === 'rejected').length,
+                      Icon: XCircle,
+                    },
+                    {
+                      id: 'all',
+                      label: 'All Requests',
+                      count: viewableApprovals.length,
+                      Icon: Inbox,
+                    },
+                  ] as const
+                ).map(({ id, label, count, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setApprovalsFilter(id)}
+                    className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                      approvalsFilter === id
+                        ? 'bg-primary/10 text-primary font-semibold'
+                        : 'text-foreground hover:bg-sidebar-accent'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <Icon className="h-4 w-4 opacity-75 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    <span className="font-mono text-xs tabular-nums shrink-0">{count}</span>
+                  </button>
+                ))}
+              </div>
+
+              {(() => {
+                const archiveAsset = assets.find((a) => a.id === 'asset-base-1');
+                const canOpenArchive = Boolean(
+                  archiveAsset && canViewAsset(currentUser, archiveAsset, spaces, teams)
+                );
+                return (
+                  <div className="rounded-lg border border-border bg-background/70 p-3">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <Database className="h-4 w-4 text-primary" />
+                      <span>Base Archive</span>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
+                      Every decision is synced to Chat cards and logged in Base.
+                    </p>
+                    {canOpenArchive ? (
+                      <button
+                        type="button"
+                        onClick={() => openWorkspaceAsset('asset-base-1')}
+                        className="mt-2.5 text-xs font-semibold text-primary hover:underline cursor-pointer"
+                      >
+                        Open Archive in Base →
+                      </button>
+                    ) : (
+                      <p className="mt-2 text-[11px] text-muted-foreground/80">
+                        Archive access restricted to Roadmap Space members.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* CONTACTS SIDEBAR */}
-      {activeModule === 'contacts' && (
-        <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Contacts</h2>
-          </div>
+      {activeModule === 'contacts' && (() => {
+        const isGuest = currentUser.orgRole === 'guest';
+        const directoryTabs = isGuest
+          ? ([
+              { id: 'org', label: 'Collaborators', Icon: Users },
+              { id: 'external', label: 'My Organization', Icon: Globe },
+            ] as const)
+          : ([
+              { id: 'org', label: 'Org Chart', Icon: Building2 },
+              { id: 'teams', label: 'Teams', Icon: Users },
+              { id: 'groups', label: 'User Groups', Icon: UsersRound },
+              { id: 'external', label: 'External Contacts', Icon: Globe },
+            ] as const);
 
-          <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              Directory
-            </p>
-            <div className="space-y-0.5 mb-5">
-              {(
-                [
-                  { id: 'org', label: 'Org Chart', Icon: Building2 },
-                  { id: 'teams', label: 'Teams', Icon: Users },
-                  { id: 'groups', label: 'User Groups', Icon: UsersRound },
-                  { id: 'external', label: 'External Contacts', Icon: Globe },
-                ] as const
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setContactsTab(id)}
-                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                    contactsTab === id
-                      ? 'bg-primary/10 text-primary font-semibold'
-                      : 'text-foreground hover:bg-sidebar-accent'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 opacity-75" />
-                  <span>{label}</span>
-                </button>
-              ))}
+        return (
+          <div className="flex flex-col h-full overflow-hidden">
+            <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
+              <h2 className="text-base font-semibold text-foreground">Contacts</h2>
             </div>
 
-            {contactsTab === 'org' && (
-              <>
-                <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-                  Departments
-                </p>
-                <div className="space-y-0.5">
-                  {departments.map((dept) => {
-                    const isChild = Boolean(dept.parentId);
-                    const isGrandChild = dept.parentId === 'dept-eng';
-                    return (
-                      <button
-                        key={dept.id}
-                        type="button"
-                        onClick={() => setSelectedDepartmentId(dept.id)}
-                        className={`w-full h-9 flex items-center justify-between rounded-md pr-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                          isGrandChild ? 'pl-8' : isChild ? 'pl-5' : 'pl-3'
-                        } ${
-                          selectedDepartmentId === dept.id
-                            ? 'bg-primary/10 text-primary font-semibold'
-                            : 'text-foreground hover:bg-sidebar-accent'
-                        }`}
-                      >
-                        <span className="flex items-center gap-1.5 truncate">
-                          <ChevronRight className="h-3.5 w-3.5 opacity-50 shrink-0" />
-                          <span className="truncate">{dept.name}</span>
-                        </span>
-                        <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                          {dept.memberCount}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
+            <div className="flex-1 p-3 pb-20 overflow-y-auto">
+              <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+                Directory
+              </p>
+              <div className="space-y-0.5 mb-5">
+                {directoryTabs.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setContactsTab(id)}
+                    className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                      contactsTab === id
+                        ? 'bg-primary/10 text-primary font-semibold'
+                        : 'text-foreground hover:bg-sidebar-accent'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 opacity-75" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {!isGuest && contactsTab === 'org' && (
+                <>
+                  <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+                    Departments
+                  </p>
+                  <div className="space-y-0.5">
+                    {departments.map((dept) => {
+                      const isChild = Boolean(dept.parentId);
+                      const isGrandChild = dept.parentId === 'dept-eng';
+                      return (
+                        <button
+                          key={dept.id}
+                          type="button"
+                          onClick={() => setSelectedDepartmentId(dept.id)}
+                          className={`w-full h-9 flex items-center justify-between rounded-md pr-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                            isGrandChild ? 'pl-8' : isChild ? 'pl-5' : 'pl-3'
+                          } ${
+                            selectedDepartmentId === dept.id
+                              ? 'bg-primary/10 text-primary font-semibold'
+                              : 'text-foreground hover:bg-sidebar-accent'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 truncate">
+                            <ChevronRight className="h-3.5 w-3.5 opacity-50 shrink-0" />
+                            <span className="truncate">{dept.name}</span>
+                          </span>
+                          <span className="text-xs font-mono text-muted-foreground tabular-nums">
+                            {dept.memberCount}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ADMIN SIDEBAR */}
       {activeModule === 'admin' && (

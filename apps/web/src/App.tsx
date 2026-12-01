@@ -7,6 +7,7 @@ import { BaseTemplateModal } from './components/overlays/BaseTemplateModal';
 import { CommandPalette } from './components/overlays/CommandPalette';
 import { CopilotDrawer } from './components/overlays/CopilotDrawer';
 import { GuestShareModal } from './components/overlays/GuestShareModal';
+import { ProjectDialog } from './components/overlays/ProjectDialog';
 import { WatermarkOverlay } from './components/overlays/WatermarkOverlay';
 import { AdminModule } from './modules/admin/AdminModule';
 import { ApprovalsModule } from './modules/approvals/ApprovalsModule';
@@ -63,6 +64,7 @@ const AchillesShell: React.FC = () => {
       <CommandPalette />
       <GuestShareModal />
       <BaseTemplateModal />
+      <ProjectDialog />
       <WatermarkOverlay />
       <Toaster
         position="bottom-right"

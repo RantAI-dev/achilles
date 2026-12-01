@@ -21,6 +21,13 @@ import {
   X,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import {
+  canDecideApproval,
+  canViewAsset,
+  canViewChannel,
+  getCollaboratorIdsForGuest,
+  getDmPartnerId,
+} from '../../lib/permissions';
 import type { ChatLinkPreview } from '../../types/achilles';
 import { AssetIcon } from '../../components/ui/AssetBadge';
 import { Button } from '../../components/ui/button';
@@ -34,6 +41,9 @@ export const ChatModule: React.FC = () => {
     currentUser,
     users,
     channels,
+    projects,
+    spaces,
+    teams,
     activeChannelId,
     messages,
     sendMessage,
@@ -101,13 +111,56 @@ export const ChatModule: React.FC = () => {
     }
   }, [addMembersOpen]);
 
-  const channel = channels.find((c) => c.id === activeChannelId) ?? channels[0];
+  const isGuest = currentUser.orgRole === 'guest';
+
+  const visibleChannels = useMemo(
+    () => channels.filter((c) => canViewChannel(currentUser, c)),
+    [channels, currentUser]
+  );
+  const channel =
+    visibleChannels.find((c) => c.id === activeChannelId) ??
+    visibleChannels[0] ??
+    channels[0];
+  const dmPartnerId = getDmPartnerId(channel, currentUser.id);
+  const dmPartner = dmPartnerId ? getUserById(dmPartnerId) : null;
   const channelMessages = messages.filter((m) => m.channelId === channel.id);
-  const attachedAsset = attachedAssetId ? assets.find((a) => a.id === attachedAssetId) : undefined;
+
+  const attachableAssets = useMemo(
+    () => assets.filter((a) => canViewAsset(currentUser, a, spaces, teams)),
+    [assets, currentUser, spaces, teams]
+  );
+
+  const attachedAsset = attachedAssetId
+    ? attachableAssets.find((a) => a.id === attachedAssetId)
+    : undefined;
+
+  const pinnedAsset = channel.pinnedAssetId
+    ? attachableAssets.find((a) => a.id === channel.pinnedAssetId)
+    : undefined;
+
+  const hasExternalMember = useMemo(
+    () =>
+      channel.id === 'ch-pilot-ext' ||
+      channel.memberIds.some((uid) => getUserById(uid).orgRole === 'guest'),
+    [channel, getUserById]
+  );
+
+  const guestCollaboratorIds = useMemo(
+    () =>
+      isGuest
+        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+        : null,
+    [isGuest, currentUser, channels, projects, spaces, teams]
+  );
 
   const otherUsers = useMemo(
-    () => users.filter((u) => u.id !== currentUser.id),
-    [users, currentUser.id]
+    () =>
+      users.filter((u) => {
+        if (u.id === currentUser.id) return false;
+        if (guestCollaboratorIds) return guestCollaboratorIds.has(u.id);
+        return true;
+      }),
+    [users, currentUser.id, guestCollaboratorIds]
   );
 
   const filteredGroupCandidates = useMemo(() => {
@@ -196,32 +249,39 @@ export const ChatModule: React.FC = () => {
           {channel.kind === 'channel' ? (
             <GroupAvatar name={channel.name} id={channel.id} isPrivate={channel.private} size="sm" />
           ) : (
-            <UserAvatar user={getUserById(channel.dmUserId ?? 'u-jordan')} size="sm" showPresence />
+            <UserAvatar user={dmPartner ?? getUserById(channel.dmUserId ?? 'u-jordan')} size="sm" showPresence />
           )}
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-            {channel.kind === 'channel' ? channel.name : getUserById(channel.dmUserId ?? 'u-jordan').name}
+            {channel.kind === 'channel' ? channel.name : (dmPartner?.name ?? channel.name)}
           </h1>
           {channel.deptSynced && (
             <span className="hidden sm:inline-flex rounded bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 shrink-0">
               Team Synced
             </span>
           )}
-          <span className="hidden md:inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground shrink-0">
-            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-            Internal Only
-          </span>
+          {hasExternalMember ? (
+            <span className="hidden md:inline-flex items-center gap-1 rounded border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300 shrink-0">
+              <Globe className="h-3.5 w-3.5" />
+              External Guest
+            </span>
+          ) : (
+            <span className="hidden md:inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground shrink-0">
+              <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+              Internal Only
+            </span>
+          )}
           <span className="hidden xl:inline text-xs text-muted-foreground truncate">
             · {channel.description}
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {channel.pinnedAssetId && (
+          {pinnedAsset && (
             <Button
               variant="outline"
               size="sm"
               className="hidden md:inline-flex"
-              onClick={() => openWorkspaceAsset(channel.pinnedAssetId!)}
+              onClick={() => openWorkspaceAsset(pinnedAsset.id)}
             >
               <Pin className="h-3.5 w-3.5 text-primary" />
               Pinned Tab
@@ -231,7 +291,7 @@ export const ChatModule: React.FC = () => {
             <Sparkles className="h-3.5 w-3.5 text-primary" />
             Summarize Thread
           </Button>
-          {channel.kind === 'channel' && (
+          {channel.kind === 'channel' && !isGuest ? (
             <Tooltip content="Add members to this group">
               <Button
                 variant="outline"
@@ -242,8 +302,7 @@ export const ChatModule: React.FC = () => {
                 <span className="tabular-nums">{channel.memberIds.length}</span>
               </Button>
             </Tooltip>
-          )}
-          {channel.kind === 'dm' && (
+          ) : (
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 h-8 text-xs text-muted-foreground tabular-nums">
               <Users className="h-3.5 w-3.5" />
               {channel.memberIds.length}
@@ -424,23 +483,35 @@ export const ChatModule: React.FC = () => {
                       </button>
 
                       {linkedApproval.status === 'pending' ? (
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => decideApproval(linkedApproval.id, 'rejected')}
-                            className="hover:bg-rose-500/10 hover:text-rose-600"
-                          >
-                            <X className="h-3.5 w-3.5" /> Reject
-                          </Button>
-                          <Button
-                            variant="default"
-                            size="sm"
-                            onClick={() => decideApproval(linkedApproval.id, 'approved')}
-                          >
-                            <Check className="h-3.5 w-3.5" /> Approve
-                          </Button>
-                        </div>
+                        canDecideApproval(currentUser, linkedApproval) ? (
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => decideApproval(linkedApproval.id, 'rejected')}
+                              className="hover:bg-rose-500/10 hover:text-rose-600"
+                            >
+                              <X className="h-3.5 w-3.5" /> Reject
+                            </Button>
+                            <Button
+                              variant="default"
+                              size="sm"
+                              onClick={() => decideApproval(linkedApproval.id, 'approved')}
+                            >
+                              <Check className="h-3.5 w-3.5" /> Approve
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            Waiting on{' '}
+                            <strong className="font-medium text-foreground">
+                              {(() => {
+                                const step = linkedApproval.chain.find((s) => s.state === 'current');
+                                return step ? getUserById(step.approverId).name : 'approver';
+                              })()}
+                            </strong>
+                          </span>
+                        )
                       ) : (
                         <span className="text-xs text-muted-foreground italic">
                           Synced live with Approvals Inbox
@@ -528,7 +599,7 @@ export const ChatModule: React.FC = () => {
                       <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         Link Workspace Asset
                       </div>
-                      {assets.map((a) => (
+                      {attachableAssets.map((a) => (
                         <Menu.Item
                           key={a.id}
                           onClick={() => setAttachedAssetId(a.id)}
@@ -573,7 +644,7 @@ export const ChatModule: React.FC = () => {
       </form>
 
       {/* CREATE GROUP MODAL */}
-      <Dialog open={createGroupOpen} onOpenChange={setCreateGroupOpen}>
+      <Dialog open={createGroupOpen && !isGuest} onOpenChange={setCreateGroupOpen}>
         <DialogContent
           title="New Group Chat"
           description="Create a team group conversation synced with Contacts."
@@ -770,7 +841,7 @@ export const ChatModule: React.FC = () => {
       </Dialog>
 
       {/* ADD MEMBERS TO ACTIVE GROUP MODAL */}
-      <Dialog open={addMembersOpen} onOpenChange={setAddMembersOpen}>
+      <Dialog open={addMembersOpen && !isGuest} onOpenChange={setAddMembersOpen}>
         <DialogContent
           title={`Add Members to ${channel.name}`}
           description="Invite additional colleagues from Contacts into this group."

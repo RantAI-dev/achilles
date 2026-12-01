@@ -1,5 +1,12 @@
 import type {
   AiExcludedFolder,
+  ApprovalRequest,
+  CalendarEvent,
+  ChatChannel,
+  CopilotSession,
+  EmailMessage,
+  InboxNotification,
+  MeetingRecord,
   SpaceCreationPolicy,
   TaskProject,
   Team,
@@ -107,18 +114,157 @@ export function canViewAsset(
   spaces: WorkspaceSpace[],
   teams: Team[]
 ): boolean {
+  const isExplicitGuest = asset.guests.some(
+    (g) => g.email.toLowerCase() === user.email.toLowerCase()
+  );
+
+  // Personal My Drive files (not placed in a shared Space) are strictly private to their owner.
+  // Even Org Admins cannot browse another user's private My Drive.
+  if (!asset.spaceId && asset.driveSection === 'my-drive') {
+    return asset.ownerId === user.id || isExplicitGuest;
+  }
+
   if (asset.spaceId) {
     const space = spaces.find((s) => s.id === asset.spaceId);
     if (space) {
-      return canViewSpace(user, space, teams) || asset.ownerId === user.id;
+      return (
+        canViewSpace(user, space, teams) ||
+        asset.ownerId === user.id ||
+        isExplicitGuest
+      );
     }
-    return asset.ownerId === user.id || isOrgAdmin(user);
+    return asset.ownerId === user.id || isExplicitGuest;
   }
+
+  // Unspaced shared assets: external guests only see files explicitly shared with them
+  if (user.orgRole === 'guest') {
+    return asset.ownerId === user.id || isExplicitGuest;
+  }
+
+  return asset.ownerId === user.id || asset.driveSection !== 'my-drive';
+}
+
+function isExplicitGuestEditor(user: UserProfile, asset: WorkspaceAsset): boolean {
+  return asset.guests.some(
+    (g) => g.email.toLowerCase() === user.email.toLowerCase() && g.role === 'Editor'
+  );
+}
+
+export function canEditAsset(
+  user: UserProfile,
+  asset: WorkspaceAsset,
+  spaces: WorkspaceSpace[],
+  teams: Team[]
+): boolean {
+  if (!canViewAsset(user, asset, spaces, teams)) return false;
+
+  if (asset.spaceId) {
+    const space = spaces.find((s) => s.id === asset.spaceId);
+    if (space) {
+      return canEditInSpace(user, space, teams) || isExplicitGuestEditor(user, asset);
+    }
+    return asset.ownerId === user.id || isExplicitGuestEditor(user, asset);
+  }
+
+  // Unspaced assets: never blindly editable
+  if (asset.driveSection === 'my-drive' || asset.driveSection === 'shared-with-me') {
+    return asset.ownerId === user.id || isExplicitGuestEditor(user, asset);
+  }
+
+  // Unspaced shared-drives asset
   return (
     asset.ownerId === user.id ||
-    asset.driveSection !== 'my-drive' ||
-    isOrgAdmin(user)
+    (user.orgRole !== 'guest' && isOrgAdmin(user)) ||
+    isExplicitGuestEditor(user, asset)
   );
+}
+
+export function canMoveAsset(
+  user: UserProfile,
+  asset: WorkspaceAsset,
+  spaces: WorkspaceSpace[],
+  teams: Team[]
+): boolean {
+  if (!canViewAsset(user, asset, spaces, teams)) return false;
+
+  // External guests may only organize files they personally own, never shared/space files
+  if (user.orgRole === 'guest') {
+    return asset.ownerId === user.id;
+  }
+
+  if (asset.spaceId) {
+    const space = spaces.find((s) => s.id === asset.spaceId);
+    return space ? canEditInSpace(user, space, teams) : asset.ownerId === user.id;
+  }
+
+  if (asset.driveSection === 'shared-drives') {
+    return asset.ownerId === user.id || isOrgAdmin(user);
+  }
+
+  return asset.ownerId === user.id;
+}
+
+export function canShareAsset(
+  user: UserProfile,
+  asset: WorkspaceAsset,
+  spaces: WorkspaceSpace[],
+  teams: Team[]
+): boolean {
+  if (!canViewAsset(user, asset, spaces, teams)) return false;
+  if (asset.ownerId === user.id) return true;
+
+  // External guests cannot re-share or invite others to files they do not own
+  if (user.orgRole === 'guest') return false;
+
+  if (!asset.spaceId) {
+    if (asset.driveSection === 'shared-drives') {
+      return isOrgAdmin(user);
+    }
+    return false;
+  }
+
+  const space = spaces.find((s) => s.id === asset.spaceId);
+  if (!space) return false;
+  if (space.visibility === 'private') {
+    return canManageSpace(user, space, teams);
+  }
+  return canManageSpace(user, space, teams) || canEditInSpace(user, space, teams);
+}
+
+export function getCollaboratorIdsForGuest(
+  user: UserProfile,
+  channels: ChatChannel[],
+  projects: TaskProject[],
+  spaces: WorkspaceSpace[],
+  teams: Team[]
+): Set<string> {
+  const ids = new Set<string>();
+  for (const ch of channels) {
+    if (canViewChannel(user, ch)) {
+      for (const uid of ch.memberIds) {
+        if (uid !== user.id) ids.add(uid);
+      }
+    }
+  }
+  for (const proj of projects) {
+    if (proj.status !== 'archived' && canViewProject(user, proj, teams)) {
+      if (proj.leadId !== user.id) ids.add(proj.leadId);
+      for (const uid of proj.memberIds) {
+        if (uid !== user.id) ids.add(uid);
+      }
+    }
+  }
+  for (const sp of spaces) {
+    if (canViewSpace(user, sp, teams)) {
+      for (const uid of sp.managerIds) {
+        if (uid !== user.id) ids.add(uid);
+      }
+      for (const uid of sp.memberIds ?? []) {
+        if (uid !== user.id) ids.add(uid);
+      }
+    }
+  }
+  return ids;
 }
 
 export function canAiRetrieveAsset(
@@ -177,6 +323,159 @@ export function canTriageProject(
   }
   if (!project && isAnyTeamLead(user.id, teams)) return true;
   return false;
+}
+
+export function canViewProject(
+  user: UserProfile,
+  project: TaskProject,
+  teams: Team[]
+): boolean {
+  if (project.visibility === 'company') {
+    return user.orgRole !== 'guest';
+  }
+  if (project.visibility === 'private') {
+    return project.leadId === user.id || project.memberIds.includes(user.id);
+  }
+  // 'team' visibility
+  if (
+    isOrgAdmin(user) ||
+    project.leadId === user.id ||
+    project.memberIds.includes(user.id)
+  ) {
+    return true;
+  }
+  if (project.ownerTeamId) {
+    const team = teams.find((t) => t.id === project.ownerTeamId);
+    if (team && isTeamMember(user.id, team)) return true;
+  }
+  return false;
+}
+
+export function canManageProject(
+  user: UserProfile,
+  project: TaskProject,
+  teams: Team[]
+): boolean {
+  if (project.leadId === user.id) return true;
+  if (project.visibility === 'private') {
+    return isOrgAdmin(user) && project.memberIds.includes(user.id);
+  }
+  if (isOrgAdmin(user)) return true;
+  if (project.ownerTeamId) {
+    const team = teams.find((t) => t.id === project.ownerTeamId);
+    if (team && isTeamLead(user.id, team)) return true;
+  }
+  return false;
+}
+
+export function canViewChannel(user: UserProfile, channel: ChatChannel): boolean {
+  return channel.memberIds.includes(user.id);
+}
+
+export function getChannelUnreadCount(channel: ChatChannel, userId: string): number {
+  return channel.unreadByUser[userId] ?? 0;
+}
+
+export function getDmPartnerId(
+  channel: ChatChannel,
+  currentUserId: string
+): string | undefined {
+  if (channel.kind !== 'dm') return undefined;
+  return channel.memberIds.find((id) => id !== currentUserId) ?? channel.dmUserId;
+}
+
+export function canViewEmail(user: UserProfile, email: EmailMessage): boolean {
+  if (email.ownerId) {
+    return email.ownerId === user.id;
+  }
+  const userEmail = user.email.toLowerCase();
+  return (
+    email.toEmail.toLowerCase() === userEmail ||
+    email.fromEmail.toLowerCase() === userEmail
+  );
+}
+
+export type CalendarEventVisibility = 'full' | 'busy' | 'hidden';
+
+export function getCalendarEventVisibility(
+  user: UserProfile,
+  event: CalendarEvent,
+  teams: Team[] = []
+): CalendarEventVisibility {
+  if (event.attendeeIds.includes(user.id)) return 'full';
+  if (event.layer === 'rooms') {
+    return user.orgRole !== 'guest' ? 'full' : 'hidden';
+  }
+  // External guests never see internal teammates' Free/Busy schedules
+  if (user.orgRole === 'guest') return 'hidden';
+
+  // Teammates sharing a Team can see masked Free/Busy availability without private event details
+  const userTeams = teams.filter((t) => isTeamMember(user.id, t));
+  const sharesTeamWithAttendee = userTeams.some((team) =>
+    event.attendeeIds.some((attId) => isTeamMember(attId, team))
+  );
+  return sharesTeamWithAttendee ? 'busy' : 'hidden';
+}
+
+export function canViewCalendarEvent(
+  user: UserProfile,
+  event: CalendarEvent,
+  teams: Team[] = []
+): boolean {
+  return getCalendarEventVisibility(user, event, teams) !== 'hidden';
+}
+
+export function canViewMeeting(
+  user: UserProfile,
+  meeting: MeetingRecord
+): boolean {
+  return (
+    meeting.hostId === user.id || meeting.participantIds.includes(user.id)
+  );
+}
+
+export function canViewApproval(
+  user: UserProfile,
+  approval: ApprovalRequest
+): boolean {
+  if (isOrgAdmin(user)) return true;
+  if (approval.requesterId === user.id) return true;
+  return approval.chain.some((step) => step.approverId === user.id);
+}
+
+export function isApprovalPendingForUser(
+  user: UserProfile,
+  approval: ApprovalRequest
+): boolean {
+  return (
+    approval.status === 'pending' &&
+    approval.chain.some(
+      (step) => step.state === 'current' && step.approverId === user.id
+    )
+  );
+}
+
+export function canDecideApproval(
+  user: UserProfile,
+  approval: ApprovalRequest
+): boolean {
+  return isApprovalPendingForUser(user, approval);
+}
+
+export function canViewNotification(
+  user: UserProfile,
+  notification: InboxNotification
+): boolean {
+  // Fail-closed: notifications without an explicit recipientId are never exposed
+  return Boolean(notification.recipientId) && notification.recipientId === user.id;
+}
+
+export function canViewCopilotSession(
+  user: UserProfile,
+  session: CopilotSession
+): boolean {
+  // Fail-closed: Copilot threads without an explicit ownerId are never exposed
+  return Boolean(session.ownerId) && session.ownerId === user.id;
 }
 
 export function getPersonaRoleBadge(

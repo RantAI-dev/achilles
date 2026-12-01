@@ -28,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
+import { canShareAsset } from '../../../lib/permissions';
 import type {
   BaseAccount,
   BaseMilestone,
@@ -81,6 +82,9 @@ function milestoneStatusClass(status: BaseMilestone['status']): string {
 
 export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
   const {
+    currentUser,
+    spaces,
+    teams,
     toggleStarAsset,
     setShareModalAssetId,
     baseRecords,
@@ -465,15 +469,17 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
             </Button>
           </Tooltip>
 
-          <Button
-            variant="default"
-            size="md"
-            onClick={() => setShareModalAssetId(asset.id)}
-          >
-            <Share2 className="h-4 w-4" />
-            <span className="hidden sm:inline">Share</span>
-            {asset.linkAccess === 'guest' && <Globe className="h-3.5 w-3.5 opacity-85" />}
-          </Button>
+          {canShareAsset(currentUser, asset, spaces, teams) && (
+            <Button
+              variant="default"
+              size="md"
+              onClick={() => setShareModalAssetId(asset.id)}
+            >
+              <Share2 className="h-4 w-4" />
+              <span className="hidden sm:inline">Share</span>
+              {asset.linkAccess === 'guest' && <Globe className="h-3.5 w-3.5 opacity-85" />}
+            </Button>
+          )}
         </div>
       </div>
 

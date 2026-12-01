@@ -9,9 +9,19 @@ import {
   ShieldCheck,
   Sparkles,
   User,
+  X,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
-import { canViewAsset } from '../../lib/permissions';
+import {
+  canViewApproval,
+  canViewAsset,
+  canViewChannel,
+  canViewEmail,
+  canViewProject,
+  getChannelUnreadCount,
+  getDmPartnerId,
+} from '../../lib/permissions';
+import { TaskProject } from '../../types/achilles';
 import { AssetIcon } from '../ui/AssetBadge';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { GroupAvatar } from '../ui/GroupAvatar';
@@ -26,6 +36,9 @@ export const CommandPalette: React.FC = () => {
     assets,
     spaces,
     teams,
+    projects,
+    activeProjectScope,
+    setActiveProjectScope,
     channels,
     tasks,
     approvals,
@@ -52,11 +65,75 @@ export const CommandPalette: React.FC = () => {
     setSearchOpen(false);
   };
 
-  const unreadEmails = useMemo(() => emails.slice(0, 4), [emails]);
+  const viewableProjects = useMemo(
+    () =>
+      projects.filter(
+        (p) => p.status !== 'archived' && canViewProject(currentUser, p, teams)
+      ),
+    [projects, currentUser, teams]
+  );
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, TaskProject>();
+    for (const p of viewableProjects) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [viewableProjects]);
+
+  const scopedProject = useMemo(
+    () => (activeProjectScope ? projectMap.get(activeProjectScope) ?? null : null),
+    [activeProjectScope, projectMap]
+  );
+
+  const visibleChannels = useMemo(
+    () => channels.filter((c) => canViewChannel(currentUser, c)),
+    [channels, currentUser]
+  );
+
+  const unreadEmails = useMemo(
+    () => emails.filter((e) => canViewEmail(currentUser, e)).slice(0, 4),
+    [emails, currentUser]
+  );
+
+  const visibleApprovals = useMemo(
+    () => approvals.filter((a) => canViewApproval(currentUser, a)),
+    [approvals, currentUser]
+  );
+
   const visibleAssets = useMemo(
     () => assets.filter((a) => canViewAsset(currentUser, a, spaces, teams)),
     [assets, currentUser, spaces, teams]
   );
+
+  const orderedAssets = useMemo(() => {
+    if (!scopedProject) return visibleAssets;
+    const matches: typeof visibleAssets = [];
+    const rest: typeof visibleAssets = [];
+    for (const asset of visibleAssets) {
+      if (asset.projectIds?.includes(scopedProject.id)) {
+        matches.push(asset);
+      } else {
+        rest.push(asset);
+      }
+    }
+    return [...matches, ...rest];
+  }, [visibleAssets, scopedProject]);
+
+  const orderedTasks = useMemo(() => {
+    const viewable = tasks.filter((t) => !t.projectId || projectMap.has(t.projectId));
+    if (!scopedProject) return viewable;
+    const matches: typeof viewable = [];
+    const rest: typeof viewable = [];
+    for (const task of viewable) {
+      if (task.projectId === scopedProject.id) {
+        matches.push(task);
+      } else {
+        rest.push(task);
+      }
+    }
+    return [...matches, ...rest];
+  }, [tasks, projectMap, scopedProject]);
 
   return (
     <Dialog open={searchOpen} onOpenChange={handleOpenChange}>
@@ -78,6 +155,15 @@ export const CommandPalette: React.FC = () => {
               placeholder="Search Docs, Sheets, Base, Chat, Mail, Contacts, Approvals, or PRD..."
               className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
+            {scopedProject && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary shrink-0">
+                <span
+                  className="h-1.5 w-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: scopedProject.color }}
+                />
+                <span className="max-w-[110px] truncate">{scopedProject.name}</span>
+              </span>
+            )}
             <span className="hidden sm:inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
               <ShieldCheck className="h-3.5 w-3.5" />
               Permission-Filtered
@@ -111,7 +197,9 @@ export const CommandPalette: React.FC = () => {
                         Ask Copilot: &ldquo;{query}&rdquo;
                       </p>
                       <p className="text-xs text-muted-foreground truncate">
-                        Search and summarize across your authorized workspace files
+                        {scopedProject
+                          ? `Search within ${scopedProject.name} files and tasks`
+                          : 'Search and summarize across your authorized workspace files'}
                       </p>
                     </div>
                   </div>
@@ -123,61 +211,140 @@ export const CommandPalette: React.FC = () => {
             )}
 
             <Command.Group
-              heading="Workspace Assets"
+              heading="Project Scope"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
-              {visibleAssets.map((a) => (
+              {scopedProject && (
                 <Command.Item
-                  key={a.id}
-                  value={`${a.title} ${a.type} ${a.folder}`}
-                  onSelect={() => closeAnd(() => openWorkspaceAsset(a.id))}
+                  value="clear project scope all projects"
+                  onSelect={() => closeAnd(() => setActiveProjectScope(null))}
                   className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <AssetIcon type={a.type} size="sm" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">{a.title}</p>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {a.type.toUpperCase()} · {a.folder}
-                      </p>
-                    </div>
+                    <X className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <p className="text-sm font-medium text-foreground truncate">
+                      Clear project scope (All Projects)
+                    </p>
                   </div>
-                  <span className="shrink-0 text-xs font-mono text-muted-foreground tabular-nums">
-                    {a.updatedAt}
-                  </span>
+                  <span className="text-xs text-muted-foreground shrink-0">Reset</span>
                 </Command.Item>
-              ))}
+              )}
+              {viewableProjects.map((p) => {
+                const isActive = scopedProject?.id === p.id;
+                return (
+                  <Command.Item
+                    key={p.id}
+                    value={`scope project ${p.key} ${p.name}`}
+                    onSelect={() => closeAnd(() => setActiveProjectScope(p.id))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-foreground shrink-0">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: p.color }}
+                        />
+                        <span>{p.key}</span>
+                      </span>
+                      <p className="text-sm font-medium text-foreground truncate">{p.name}</p>
+                    </div>
+                    {isActive && (
+                      <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary shrink-0">
+                        Active
+                      </span>
+                    )}
+                  </Command.Item>
+                );
+              })}
+            </Command.Group>
+
+            <Command.Group
+              heading="Workspace Assets"
+              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+            >
+              {orderedAssets.map((a) => {
+                const linkedProjects = (a.projectIds ?? [])
+                  .map((id) => projectMap.get(id))
+                  .filter((p): p is TaskProject => Boolean(p));
+                return (
+                  <Command.Item
+                    key={a.id}
+                    value={`${a.title} ${a.type} ${a.folder} ${linkedProjects
+                      .map((p) => `${p.key} ${p.name}`)
+                      .join(' ')}`}
+                    onSelect={() => closeAnd(() => openWorkspaceAsset(a.id))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <AssetIcon type={a.type} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">{a.title}</p>
+                          {linkedProjects.slice(0, 2).map((proj) => (
+                            <span
+                              key={proj.id}
+                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-semibold shrink-0 ${
+                                scopedProject?.id === proj.id
+                                  ? 'border-primary/35 bg-primary/10 text-primary'
+                                  : 'border-border bg-muted/60 text-muted-foreground'
+                              }`}
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: proj.color }}
+                              />
+                              <span>{proj.key}</span>
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {a.type.toUpperCase()} · {a.folder}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-xs font-mono text-muted-foreground tabular-nums">
+                      {a.updatedAt}
+                    </span>
+                  </Command.Item>
+                );
+              })}
             </Command.Group>
 
             <Command.Group
               heading="Chats & Groups"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
-              {channels.map((c) => (
-                <Command.Item
-                  key={c.id}
-                  value={`chat ${c.name} ${c.description}`}
-                  onSelect={() => closeAnd(() => navigateToEntity('chat', c.id))}
-                  className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {c.kind === 'channel' ? (
-                      <GroupAvatar name={c.name} id={c.id} isPrivate={c.private} size="xs" />
-                    ) : (
-                      <UserAvatar user={getUserById(c.dmUserId ?? 'u-jordan')} size="xs" showPresence />
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">{c.name}</p>
-                      <p className="text-xs text-muted-foreground truncate">{c.description}</p>
+              {visibleChannels.map((c) => {
+                const unreadCount = getChannelUnreadCount(c, currentUser.id);
+                const peerId = c.kind === 'dm' ? getDmPartnerId(c, currentUser.id) : null;
+                const peer = peerId ? getUserById(peerId) : null;
+                const displayName = c.kind === 'channel' ? c.name : peer?.name ?? c.name;
+                return (
+                  <Command.Item
+                    key={c.id}
+                    value={`chat ${displayName} ${c.name} ${c.description}`}
+                    onSelect={() => closeAnd(() => navigateToEntity('chat', c.id))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {peer ? (
+                        <UserAvatar user={peer} size="xs" showPresence />
+                      ) : (
+                        <GroupAvatar name={c.name} id={c.id} isPrivate={c.private} size="xs" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{displayName}</p>
+                        <p className="text-xs text-muted-foreground truncate">{c.description}</p>
+                      </div>
                     </div>
-                  </div>
-                  {c.unread > 0 && (
-                    <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground tabular-nums">
-                      {c.unread}
-                    </span>
-                  )}
-                </Command.Item>
-              ))}
+                    {unreadCount > 0 && (
+                      <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground tabular-nums">
+                        {unreadCount}
+                      </span>
+                    )}
+                  </Command.Item>
+                );
+              })}
             </Command.Group>
 
             <Command.Group
@@ -211,32 +378,40 @@ export const CommandPalette: React.FC = () => {
               heading="Contacts"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
-              {users.map((u) => (
-                <Command.Item
-                  key={u.id}
-                  value={`contact ${u.name} ${u.role} ${u.departmentName} ${u.email}`}
-                  onSelect={() => closeAnd(() => openDmWithUser(u.id))}
-                  className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <User className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {u.role} · {u.departmentName}
-                      </p>
+              {users
+                .filter((u) => {
+                  if (u.id === currentUser.id) return false;
+                  if (currentUser.orgRole === 'guest') {
+                    return visibleChannels.some((ch) => ch.memberIds.includes(u.id));
+                  }
+                  return true;
+                })
+                .map((u) => (
+                  <Command.Item
+                    key={u.id}
+                    value={`contact ${u.name} ${u.role} ${u.departmentName} ${u.email}`}
+                    onSelect={() => closeAnd(() => openDmWithUser(u.id))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <User className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {u.role} · {u.departmentName}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <span className="text-xs text-muted-foreground">DM in Chat</span>
-                </Command.Item>
-              ))}
+                    <span className="text-xs text-muted-foreground">DM in Chat</span>
+                  </Command.Item>
+                ))}
             </Command.Group>
 
             <Command.Group
               heading="Approvals & Tasks"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
-              {approvals.map((ap) => (
+              {visibleApprovals.map((ap) => (
                 <Command.Item
                   key={ap.id}
                   value={`approval ${ap.code} ${ap.title} ${ap.category}`}
@@ -257,24 +432,46 @@ export const CommandPalette: React.FC = () => {
                 </Command.Item>
               ))}
 
-              {tasks.slice(0, 5).map((t) => (
-                <Command.Item
-                  key={t.id}
-                  value={`task ${t.title} ${t.sourceLabel}`}
-                  onSelect={() => closeAnd(() => navigateToEntity('tasks'))}
-                  className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <CheckSquare className="h-4 w-4 text-primary shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">{t.title}</p>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
-                      </p>
+              {orderedTasks.slice(0, 6).map((t) => {
+                const taskProj = t.projectId ? projectMap.get(t.projectId) : undefined;
+                return (
+                  <Command.Item
+                    key={t.id}
+                    value={`task ${t.title} ${t.sourceLabel} ${
+                      taskProj ? `${taskProj.key} ${taskProj.name}` : ''
+                    }`}
+                    onSelect={() => closeAnd(() => navigateToEntity('tasks'))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <CheckSquare className="h-4 w-4 text-primary shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">{t.title}</p>
+                          {taskProj && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-semibold shrink-0 ${
+                                scopedProject?.id === taskProj.id
+                                  ? 'border-primary/35 bg-primary/10 text-primary'
+                                  : 'border-border bg-muted/60 text-muted-foreground'
+                              }`}
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: taskProj.color }}
+                              />
+                              <span>{taskProj.key}</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                </Command.Item>
-              ))}
+                  </Command.Item>
+                );
+              })}
             </Command.Group>
 
             <Command.Group
