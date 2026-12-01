@@ -30,7 +30,10 @@ import {
 import {
   WORKSPACE_TODAY_ISO,
   addDaysIso,
+  compareByDueDate,
   getTaskDateBucket,
+  isTaskDueToday,
+  isTaskOverdue,
   normalizeTaskDate,
 } from '../lib/taskDates';
 import {
@@ -65,6 +68,7 @@ import type {
   ChatMessage,
   CopilotCitation,
   CopilotMessage,
+  CopilotScope,
   CopilotSession,
   CreateSpaceInput,
   CreateTeamInput,
@@ -446,12 +450,17 @@ interface AchillesContextValue {
   activeCopilotSessionId: string;
   copilotDockPosition: 'bottom' | 'right';
   setCopilotDockPosition: (pos: 'bottom' | 'right') => void;
+  copilotScope: CopilotScope;
+  setCopilotScope: (scope: CopilotScope) => void;
+  copilotFocusTick: number;
+  triggerCopilotFocus: () => void;
   selectCopilotSession: (id: string) => void;
   startNewCopilotSession: () => void;
   deleteCopilotSession: (id: string) => void;
   copilotMessages: CopilotMessage[];
-  sendCopilotPrompt: (prompt: string) => void;
+  sendCopilotPrompt: (prompt: string, scope?: CopilotScope) => void;
   confirmCopilotAction: (messageId: string) => void;
+  dismissCopilotAction: (messageId: string) => void;
   summarizeActiveChatThread: () => void;
 
   // Navigation & Toasts
@@ -813,6 +822,12 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     SEED_COPILOT_SESSIONS[0].id
   );
   const [copilotDockPosition, setCopilotDockPosition] = useState<'bottom' | 'right'>('bottom');
+  const [copilotScope, setCopilotScope] = useState<CopilotScope>('all');
+  const [copilotFocusTick, setCopilotFocusTick] = useState<number>(0);
+
+  const triggerCopilotFocus = useCallback(() => {
+    setCopilotFocusTick((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -830,12 +845,17 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setSearchOpen((prev) => !prev);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
-        setCopilotOpen((prev) => !prev);
+        if (appMode === 'prototype' && activeModule === 'home') {
+          setCopilotOpen(false);
+          setCopilotFocusTick((n) => n + 1);
+        } else {
+          setCopilotOpen((prev) => !prev);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [appMode, activeModule]);
 
   const showToast = useCallback((title: string, description?: string, tone: 'info' | 'success' | 'ai' = 'success') => {
     if (tone === 'success') {
@@ -3265,9 +3285,10 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const sendCopilotPrompt = useCallback(
-    (prompt: string) => {
+    (prompt: string, scopeOverride?: CopilotScope) => {
       const trimmed = prompt.trim();
       if (!trimmed) return;
+      const effectiveScope: CopilotScope = scopeOverride ?? copilotScope;
       const userMsg: CopilotMessage = {
         id: `cp-u-${Date.now()}`,
         role: 'user',
@@ -3284,22 +3305,20 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return canAiRetrieveAsset(currentUser, asset, spaces, teams, aiExcludedFolders).allowed;
         });
 
-      const personaBadge = getPersonaRoleBadge(currentUser, teams);
-
       const makeRefusal = (
         reason: 'no_space_access' | 'confidential_excluded' | 'folder_excluded'
       ): CopilotMessage => {
         const reasonDetail =
           reason === 'confidential_excluded'
-            ? 'The requested document is marked **AI-Excluded (Confidential)**, so Copilot RAG indexing cannot read or summarize its contents for any user.'
+            ? 'This file is marked confidential and isn’t available to Copilot.'
             : reason === 'folder_excluded'
-              ? 'The target knowledge folder is currently **Excluded from Copilot RAG** under Admin → AI Governance.'
-              : `Your current role (**${currentUser.name}** · ${personaBadge.label}) does not have Space or Team membership required to access those source documents.`;
+              ? 'This folder is excluded from Copilot search in your organization settings.'
+              : `You don’t have access to those files under **${currentUser.name}**’s workspace permissions.`;
         return {
           id: `cp-a-${Date.now() + 1}`,
           role: 'assistant',
           timestamp: nowTimeStr(),
-          content: `**Permission & AI Guardrail Blocked Retrieval**\n\n${reasonDetail}\n\nTo enforce zero-leak RBAC/ABAC boundaries, I cannot return summaries, figures, or citations from restricted sources. Try querying an accessible Space such as **Company Handbook** or your own Team Space.`,
+          content: `**Access Restricted**\n\n${reasonDetail}\n\nTry asking about files in **Company Handbook** or a Space you belong to.`,
           citations: [],
         };
       };
@@ -3336,10 +3355,51 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           asset: a,
           check: canAiRetrieveAsset(currentUser, a, spaces, teams, aiExcludedFolders),
         }));
-        const anyAllowed = checks.some((item) => item.check.allowed);
-        if (!anyAllowed) {
+        const allowedAssets = checks.filter((item) => item.check.allowed).map((item) => item.asset);
+        if (allowedAssets.length === 0) {
           blockedReason = checks[0].check.reason ?? 'no_space_access';
           reply = makeRefusal(blockedReason);
+        } else if (
+          lower.includes('summar') ||
+          lower.includes('review') ||
+          lower.includes('about') ||
+          lower.includes('explain') ||
+          effectiveScope === 'files'
+        ) {
+          const targetAsset = allowedAssets[0];
+          const owner = getUserById(targetAsset.ownerId);
+          const space = targetAsset.spaceId
+            ? spaces.find((s) => s.id === targetAsset.spaceId)
+            : undefined;
+          const extraDetail =
+            targetAsset.id === 'asset-base-1'
+              ? `\n\nCurrently tracking **${baseRecords.filter((r) => r.tableId === 'asset-base-1').length} initiatives** across Backlog, In Progress, Review, and Done.`
+              : targetAsset.id === 'asset-sheet-1'
+                ? '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).'
+                : targetAsset.id === 'asset-doc-1'
+                  ? '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.'
+                  : targetAsset.id === 'asset-slide-1'
+                    ? '\n\nIncludes live KPI charts linked to Product Roadmap and Budget, with cover notes from **Taylor Scott**.'
+                    : '';
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content: `**${targetAsset.title}**\n\n${targetAsset.description}${extraDetail}\n\nOwner: **${owner.name}** · Updated ${targetAsset.updatedAt}${space ? ` · Space: **${space.name}**` : ''}`,
+            citations: filterCitations([
+              { label: targetAsset.title, module: 'workspace', entityId: targetAsset.id },
+            ]),
+            actionProposal: {
+              id: `act-${Date.now()}`,
+              kind: 'create_task',
+              label: 'Create',
+              description: `Review ${targetAsset.title} and share follow-up notes`,
+              payload: {
+                title: `Review ${targetAsset.title}`,
+                dueDate: WORKSPACE_TODAY_ISO,
+              },
+            },
+          };
         }
       }
 
@@ -3357,7 +3417,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
-              '**Q4 Executive Strategy & M&A Brief (Verified Access):**\n1. Strategic partnership diligence is on schedule for Q4 board review.\n2. Access is restricted to **Executive & HR Confidential** Private Space members only (`Alex Morgan`, `Elena Rossi`).',
+              '**Q4 Executive Strategy & M&A Brief:**\n1. Strategic partnership diligence is on schedule for Q4 board review.\n2. Shared only with **Executive & HR Confidential** members (`Alex Morgan`, `Elena Rossi`).',
             citations: filterCitations([
               { label: execAsset.title, module: 'workspace', entityId: execAsset.id },
             ]),
@@ -3365,7 +3425,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
-      if (!reply && hasBudgetTopic) {
+      if (!reply && hasBudgetTopic && !lower.includes('launch update')) {
         const budgetAsset = assets.find((a) => a.id === 'asset-sheet-1');
         const budgetCheck = budgetAsset
           ? canAiRetrieveAsset(currentUser, budgetAsset, spaces, teams, aiExcludedFolders)
@@ -3388,7 +3448,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
-      if (!reply && hasProductAssetTopic) {
+      if (!reply && hasProductAssetTopic && !lower.includes('launch update')) {
         const prodDoc = assets.find((a) => a.id === 'asset-doc-1');
         const prodBase = assets.find((a) => a.id === 'asset-base-1');
         const docCheck = prodDoc
@@ -3404,7 +3464,191 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       if (!reply) {
-        if (
+        if (lower.includes('unread') || lower.includes('inbox')) {
+          const unreadNotifs = notifications.filter((n) => n.unread);
+          const unreadEmails = emails.filter((e) => e.folder === 'inbox' && e.unread);
+          const pendingAprs = approvals.filter((a) => a.status === 'pending');
+          const unreadChs = channels.filter((c) => c.unread > 0);
+
+          const notifLines = unreadNotifs
+            .slice(0, 3)
+            .map((n, idx) => `${idx + 1}. **${n.title}** — ${n.preview}`)
+            .join('\n');
+
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content:
+              `Here’s your unread summary (**${unreadNotifs.length} alert${unreadNotifs.length === 1 ? '' : 's'}**, **${unreadEmails.length} email${unreadEmails.length === 1 ? '' : 's'}**, **${unreadChs.reduce((s, c) => s + c.unread, 0)} unread chat messages**):\n\n` +
+              (notifLines ? `${notifLines}\n\n` : '') +
+              `Plus **${pendingAprs.length} approval${pendingAprs.length === 1 ? '' : 's'}** waiting on your sign-off (${pendingAprs.map((a) => a.title).join(', ') || 'none'}).`,
+            citations: filterCitations([
+              { label: '#Product Team', module: 'chat', entityId: 'ch-product' },
+              { label: 'Kickoff Deck Email', module: 'mail', entityId: 'mail-1' },
+              { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
+            ]),
+            actionProposal: {
+              id: `act-${Date.now()}`,
+              kind: 'create_task',
+              label: 'Create',
+              description: 'Reply to Taylor Scott on Q4 Team Kickoff Deck & clear inbox (Due Today)',
+              payload: {
+                title: 'Reply to Taylor Scott on Q4 Team Kickoff Deck',
+                dueDate: WORKSPACE_TODAY_ISO,
+              },
+            },
+          };
+        } else if (lower.includes('approval')) {
+          const pendingAprs = approvals.filter((a) => a.status === 'pending');
+          const matchedApr =
+            pendingAprs.find((a) => lower.includes(a.title.toLowerCase())) ?? pendingAprs[0];
+
+          if (!matchedApr) {
+            reply = {
+              id: `cp-a-${Date.now() + 1}`,
+              role: 'assistant',
+              timestamp: nowTimeStr(),
+              content:
+                'You’re all caught up — there are **no pending approvals** waiting on you right now.',
+              citations: [{ label: 'Approvals', module: 'approvals' }],
+            };
+          } else {
+            const reqUser = getUserById(matchedApr.requesterId);
+            const otherCount = pendingAprs.length - 1;
+            const summaryLines = pendingAprs
+              .map((a, idx) => {
+                const u = getUserById(a.requesterId);
+                return `${idx + 1}. **${a.title}** (${a.code}) — ${u.name}${a.amount ? ` · ${a.amount}` : ''}\n   ${a.summary}`;
+              })
+              .join('\n');
+            reply = {
+              id: `cp-a-${Date.now() + 1}`,
+              role: 'assistant',
+              timestamp: nowTimeStr(),
+              content:
+                `**${pendingAprs.length} pending approval${pendingAprs.length === 1 ? '' : 's'}** ready for your decision:\n\n${summaryLines}` +
+                (otherCount > 0 ? `\n\nI’ve queued **${matchedApr.title}** (${reqUser.name}) below if you want to approve it right away.` : ''),
+              citations: filterCitations([
+                { label: matchedApr.code, module: 'approvals', entityId: matchedApr.id },
+                { label: '#Product Team', module: 'chat', entityId: matchedApr.chatChannelId },
+              ]),
+              actionProposal: {
+                id: `act-${Date.now()}`,
+                kind: 'approve_request',
+                label: 'Approve',
+                description: `${matchedApr.title} · Requested by ${reqUser.name}${matchedApr.amount ? ` (${matchedApr.amount})` : ''}`,
+                payload: {
+                  title: matchedApr.title,
+                  approvalId: matchedApr.id,
+                },
+              },
+            };
+          }
+        } else if (
+          lower.includes('overdue') ||
+          lower.includes('task') ||
+          effectiveScope === 'tasks'
+        ) {
+          const openList = tasks
+            .filter(
+              (t) =>
+                !t.completed &&
+                t.issueType !== 'epic' &&
+                t.status !== 'triage' &&
+                t.status !== 'declined'
+            )
+            .sort(compareByDueDate);
+          const overdueList = openList.filter((t) =>
+            isTaskOverdue(t.dueDate, t.completed, t.status)
+          );
+          const todayList = openList.filter((t) =>
+            isTaskDueToday(t.dueDate, t.completed, t.status)
+          );
+
+          const lines = [
+            ...overdueList.map((t) => {
+              const u = getUserById(t.assigneeId);
+              return `• **${t.key ? `${t.key} ` : ''}${t.title}** — Overdue (${t.dueDate}) · ${u.name}`;
+            }),
+            ...todayList.slice(0, 3).map((t) => {
+              const u = getUserById(t.assigneeId);
+              return `• **${t.key ? `${t.key} ` : ''}${t.title}** — Due today · ${u.name}`;
+            }),
+          ].join('\n');
+
+          const topTask = overdueList[0] ?? todayList[0] ?? openList[0];
+
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content:
+              `You have **${overdueList.length} overdue** and **${todayList.length} due today** across open tasks:\n\n` +
+              (lines || 'All tasks are on schedule.'),
+            citations: filterCitations([
+              ...(topTask
+                ? [{ label: topTask.key ?? topTask.title, module: 'tasks' as ModuleId, entityId: topTask.id }]
+                : [{ label: 'Tasks', module: 'tasks' as ModuleId }]),
+              { label: 'Weekly Product Sync', module: 'meetings', entityId: 'mtg-1' },
+            ]),
+            actionProposal: topTask
+              ? {
+                  id: `act-${Date.now()}`,
+                  kind: 'schedule_meeting',
+                  label: 'Confirm',
+                  description: `Book a 30m check-in to unblock ${topTask.key ?? topTask.title}`,
+                  payload: {
+                    title: `Unblock: ${topTask.title}`,
+                    dayIndex: 3,
+                    startHour: 11,
+                  },
+                }
+              : undefined,
+          };
+        } else if (lower.includes('draft') || lower.includes('launch update')) {
+          const prodDoc = assets.find((a) => a.id === 'asset-doc-1');
+          const prodBase = assets.find((a) => a.id === 'asset-base-1');
+          const docAllowed = prodDoc
+            ? canAiRetrieveAsset(currentUser, prodDoc, spaces, teams, aiExcludedFolders).allowed
+            : false;
+          const baseAllowed = prodBase
+            ? canAiRetrieveAsset(currentUser, prodBase, spaces, teams, aiExcludedFolders).allowed
+            : false;
+
+          if (!docAllowed && !baseAllowed) {
+            blockedReason = 'no_space_access';
+            reply = makeRefusal(blockedReason);
+          } else {
+            reply = {
+              id: `cp-a-${Date.now() + 1}`,
+              role: 'assistant',
+              timestamp: nowTimeStr(),
+              content:
+                '**Draft: Q4 Product Launch Update**\n\n' +
+                'Hi team — here’s where we stand for Q4:\n' +
+                '• **Checkout Redesign:** Final mobile spacing review with Design wraps this week.\n' +
+                '• **Mobile App Beta:** iOS smoke test passed; final Android offline check in progress.\n' +
+                '• **Launch Readiness:** Help Center updates and customer newsletter are queued ahead of Tuesday’s rollout.\n\n' +
+                'Let me know if you want to adjust dates before we post to `#General`.',
+              citations: filterCitations([
+                { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
+                { label: 'Product Roadmap', module: 'workspace', entityId: 'asset-base-1' },
+                { label: 'Weekly Product Sync', module: 'meetings', entityId: 'mtg-1' },
+              ]),
+              actionProposal: {
+                id: `act-${Date.now()}`,
+                kind: 'create_task',
+                label: 'Create',
+                description: 'Publish Q4 Launch update to #General & customer newsletter',
+                payload: {
+                  title: 'Publish Q4 Launch update to #General',
+                  dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
+                },
+              },
+            };
+          }
+        } else if (
           lower.includes('schedule') ||
           lower.includes('calendar') ||
           lower.includes('slot') ||
@@ -3423,7 +3667,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             actionProposal: {
               id: `act-${Date.now()}`,
               kind: 'schedule_meeting',
-              label: 'Confirm & Schedule Meeting',
+              label: 'Confirm',
               description: 'Thu 11:00–12:00 · Q4 Launch & Check-in (with Jordan, Maya, Chris)',
               payload: {
                 title: 'Copilot Sync: Q4 Launch Check-in',
@@ -3436,22 +3680,24 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           lower.includes('email') ||
           lower.includes('mail') ||
           lower.includes('taylor') ||
-          lower.includes('deck')
+          lower.includes('deck') ||
+          effectiveScope === 'comms'
         ) {
           reply = {
             id: `cp-a-${Date.now() + 1}`,
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
-              '**Email Thread Digest:**\n1. **Taylor Scott (Northstar Studio)** left cover layout comments on the **Q4 Team Kickoff Deck**.\n2. **Maya Patel** confirmed she will review the slide comments after today’s Weekly Product Sync.\n3. Recommended action: finalize the launch headline before **Thursday 17:00**.',
+              '**Recent Messages & Mail:**\n1. **Taylor Scott (Northstar Studio)** left cover layout comments on the **Q4 Team Kickoff Deck**.\n2. **Maya Patel** confirmed she will review the slide comments after today’s Weekly Product Sync.\n3. **Jordan Lee** mentioned `@Alex` in `#Product Team` with updated engineering milestones.',
             citations: filterCitations([
               { label: 'Kickoff Deck Email', module: 'mail', entityId: 'mail-1' },
               { label: 'Q4 Team Kickoff Deck', module: 'workspace', entityId: 'asset-slide-1' },
+              { label: '#Product Team', module: 'chat', entityId: 'ch-product' },
             ]),
             actionProposal: {
               id: `act-${Date.now()}`,
               kind: 'create_task',
-              label: 'Confirm & Create Task',
+              label: 'Create',
               description: 'Finalize Q4 kickoff deck headline with Taylor Scott (Due Dec 3)',
               payload: {
                 title: 'Finalize Q4 kickoff deck headline with Northstar Studio',
@@ -3470,16 +3716,16 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
-              '**Thread Summary (`#product`):**\n1. **Maya Patel** shared the updated **Q4 Team Kickoff Deck** with live roadmap numbers.\n2. **Jordan Lee** added engineering milestones to **Q4 Product Launch Plan**.\n3. **David Kim** requested approval for a **New 27" Monitor ($450)**.\n4. **Chris Walker** confirmed **Customer Feedback Survey** responses are syncing into Base.',
+              '**Thread Summary (`#Product Team`):**\n1. **Maya Patel** shared the updated **Q4 Team Kickoff Deck** with live roadmap numbers.\n2. **Jordan Lee** added engineering milestones to **Q4 Product Launch Plan**.\n3. **David Kim** requested approval for a **New 27" Monitor ($450)**.\n4. **Chris Walker** confirmed **Customer Feedback Survey** responses are syncing into Base.',
             citations: filterCitations([
-              { label: '#product', module: 'chat', entityId: 'ch-product' },
+              { label: '#Product Team', module: 'chat', entityId: 'ch-product' },
               { label: 'Q4 Team Kickoff Deck', module: 'workspace', entityId: 'asset-slide-1' },
               { label: 'APR-2026-041', module: 'approvals', entityId: 'apr-1' },
             ]),
             actionProposal: {
               id: `act-${Date.now()}`,
               kind: 'create_task',
-              label: 'Confirm & Create Task',
+              label: 'Create',
               description: 'Review Q4 Product Launch Plan & monitor approval (Due Today)',
               payload: {
                 title: 'Review Q4 Product Launch Plan & pending monitor approval',
@@ -3491,26 +3737,36 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const accessibleWorkspaceAssets = assets.filter(
             (a) => canAiRetrieveAsset(currentUser, a, spaces, teams, aiExcludedFolders).allowed
           );
-          const candidateCitations: CopilotCitation[] = [
-            ...accessibleWorkspaceAssets.slice(0, 2).map((a) => ({
-              label: a.title,
-              module: 'workspace' as ModuleId,
-              entityId: a.id,
-            })),
-            { label: 'Weekly Product Sync', module: 'meetings', entityId: 'mtg-1' },
-          ];
+          const candidateCitations: CopilotCitation[] =
+            effectiveScope === 'files'
+              ? accessibleWorkspaceAssets.slice(0, 3).map((a) => ({
+                  label: a.title,
+                  module: 'workspace' as ModuleId,
+                  entityId: a.id,
+                }))
+              : [
+                  ...accessibleWorkspaceAssets.slice(0, 2).map((a) => ({
+                    label: a.title,
+                    module: 'workspace' as ModuleId,
+                    entityId: a.id,
+                  })),
+                  { label: 'Weekly Product Sync', module: 'meetings', entityId: 'mtg-1' },
+                ];
+          const pendingCount = approvals.filter((a) => a.status === 'pending').length;
           reply = {
             id: `cp-a-${Date.now() + 1}`,
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
-              `I checked your **${accessibleWorkspaceAssets.length} accessible workspace source(s)**, chats, and meetings under **${currentUser.name}** (${personaBadge.label}). Restricted Spaces and AI-excluded folders were filtered out automatically. Across active workflows, **${approvals.filter((a) => a.status === 'pending').length} approval(s)** are awaiting review.`,
+              effectiveScope === 'files'
+                ? `I searched across **${accessibleWorkspaceAssets.length} accessible file${accessibleWorkspaceAssets.length === 1 ? '' : 's'}** in your workspace. Most recent updates are in **${accessibleWorkspaceAssets[0]?.title ?? 'your shared docs'}**.`
+                : `I checked your **${accessibleWorkspaceAssets.length} accessible files**, recent messages, and meetings. You currently have **${pendingCount} pending approval${pendingCount === 1 ? '' : 's'}** waiting for review.`,
             citations: filterCitations(candidateCitations),
             actionProposal: {
               id: `act-${Date.now()}`,
               kind: 'create_task',
-              label: 'Confirm & Create Task',
-              description: `Follow up on "${trimmed.slice(0, 46)}" in My Tasks`,
+              label: 'Create',
+              description: `Follow up on "${trimmed.slice(0, 46)}" in Tasks`,
               payload: {
                 title: `Follow up: ${trimmed.slice(0, 64)}`,
                 dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
@@ -3548,19 +3804,26 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         appendAudit(
           'AI_RAG',
           'COPILOT_PROMPT_EXECUTED',
-          `Context: ${activeModule}`,
+          `Context: ${activeModule} (${effectiveScope})`,
           `Copilot response generated for ${currentUser.name}; ${reply.citations?.length ?? 0} verified source(s) cited.`,
           'ALLOWED'
         );
       }
     },
     [
+      copilotScope,
       assets,
       currentUser,
       spaces,
       teams,
       aiExcludedFolders,
       approvals,
+      notifications,
+      emails,
+      channels,
+      tasks,
+      baseRecords,
+      getUserById,
       activeModule,
       activeCopilotSession,
       activeCopilotSessionId,
@@ -3572,7 +3835,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (messageId: string) => {
       const target = copilotMessages.find((m) => m.id === messageId);
       const proposal = target?.actionProposal;
-      if (!proposal || proposal.confirmed) return;
+      if (!proposal || proposal.confirmed || proposal.cancelled) return;
 
       if (proposal.kind === 'create_task') {
         addTask({
@@ -3596,6 +3859,8 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           color: 'sky',
           isAiScheduled: true,
         });
+      } else if (proposal.kind === 'approve_request' && proposal.payload.approvalId) {
+        decideApproval(proposal.payload.approvalId, 'approved');
       }
 
       const targetSessionId = activeCopilotSession?.id ?? activeCopilotSessionId;
@@ -3619,9 +3884,30 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeCopilotSessionId,
       addTask,
       addCalendarEvent,
+      decideApproval,
       activeModule,
       showToast,
     ]
+  );
+
+  const dismissCopilotAction = useCallback(
+    (messageId: string) => {
+      const targetSessionId = activeCopilotSession?.id ?? activeCopilotSessionId;
+      setCopilotSessions((prev) =>
+        prev.map((session) => {
+          if (session.id !== targetSessionId) return session;
+          return {
+            ...session,
+            messages: session.messages.map((m) =>
+              m.id === messageId && m.actionProposal
+                ? { ...m, actionProposal: { ...m.actionProposal, cancelled: true } }
+                : m
+            ),
+          };
+        })
+      );
+    },
+    [activeCopilotSession, activeCopilotSessionId]
   );
 
   const summarizeActiveChatThread = useCallback(() => {
@@ -3854,12 +4140,17 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     activeCopilotSessionId,
     copilotDockPosition,
     setCopilotDockPosition,
+    copilotScope,
+    setCopilotScope,
+    copilotFocusTick,
+    triggerCopilotFocus,
     selectCopilotSession,
     startNewCopilotSession,
     deleteCopilotSession,
     copilotMessages,
     sendCopilotPrompt,
     confirmCopilotAction,
+    dismissCopilotAction,
     summarizeActiveChatThread,
     navigateToEntity,
     showToast,

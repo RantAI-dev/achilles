@@ -33,9 +33,12 @@ export const TopBar: React.FC = () => {
     setSidebarOpen,
     copilotOpen,
     setCopilotOpen,
+    triggerCopilotFocus,
     setSearchOpen,
     watermarkEnabled,
   } = useAchilles();
+
+  const isHomeInlineCopilot = appMode === 'prototype' && activeModule === 'home';
 
   return (
     <header className="h-14 shrink-0 border-b border-border bg-background/95 backdrop-blur-md px-4 flex items-center justify-between gap-3 z-30">
@@ -123,13 +126,20 @@ export const TopBar: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setCopilotOpen(!copilotOpen)}
+          onClick={() => {
+            if (isHomeInlineCopilot) {
+              setCopilotOpen(false);
+              triggerCopilotFocus();
+            } else {
+              setCopilotOpen(!copilotOpen);
+            }
+          }}
           className={`h-9 inline-flex items-center gap-1.5 rounded-lg px-3 text-sm font-medium border transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-            copilotOpen
+            copilotOpen && !isHomeInlineCopilot
               ? 'border-primary/35 bg-primary/10 text-primary'
               : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
           }`}
-          title="Toggle Achilles Copilot Drawer (Cmd+J)"
+          title={isHomeInlineCopilot ? 'Focus Copilot (Cmd+J)' : 'Toggle Achilles Copilot Drawer (Cmd+J)'}
         >
           <Sparkles className="h-4 w-4" />
           <span>Copilot</span>

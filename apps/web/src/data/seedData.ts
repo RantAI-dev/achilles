@@ -1929,9 +1929,15 @@ export const SEED_COPILOT_MESSAGES: CopilotMessage[] = [
 
 export const SEED_COPILOT_SESSIONS: CopilotSession[] = [
   {
+    id: 'cs-new',
+    title: 'New chat',
+    updatedAt: 'Just now',
+    messages: [],
+  },
+  {
     id: 'cs-today',
     title: 'Today’s Workspace Pulse',
-    updatedAt: 'Just now',
+    updatedAt: '09:00',
     messages: SEED_COPILOT_MESSAGES,
   },
   {

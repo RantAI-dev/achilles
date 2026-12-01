@@ -467,6 +467,8 @@ export interface AuditLogEntry {
   detail: string;
 }
 
+export type CopilotScope = 'all' | 'files' | 'tasks' | 'comms';
+
 export interface CopilotCitation {
   label: string;
   module: ModuleId;
@@ -475,7 +477,7 @@ export interface CopilotCitation {
 
 export interface CopilotActionProposal {
   id: string;
-  kind: 'create_task' | 'schedule_meeting' | 'run_ai_fill';
+  kind: 'create_task' | 'schedule_meeting' | 'run_ai_fill' | 'approve_request';
   label: string;
   description: string;
   payload: {
@@ -483,8 +485,10 @@ export interface CopilotActionProposal {
     dueDate?: string;
     dayIndex?: number;
     startHour?: number;
+    approvalId?: string;
   };
   confirmed?: boolean;
+  cancelled?: boolean;
 }
 
 export interface CopilotMessage {
