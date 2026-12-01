@@ -36,6 +36,7 @@ import type {
 } from '../../../types/achilles';
 import { AssetIcon } from '../../../components/ui/AssetBadge';
 import { Button } from '../../../components/ui/button';
+import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../../components/ui/select';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
@@ -196,12 +197,12 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
 
   return (
     <div className="flex-1 flex flex-col bg-background overflow-hidden relative">
-      {/* Bar 1 (h-12 / 48px): Unified Base Asset & Mode Header */}
-      <div className="h-12 px-4 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+      {/* Bar 1 (h-14): Unified Base Asset & Mode Header */}
+      <div className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
         {/* Left: Icon + Crisp Title + Info Progressive Disclosure */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <AssetIcon type="base" size="sm" />
-          <h1 className="text-[14px] font-semibold leading-tight tracking-[-0.015em] text-foreground truncate">
+          <h1 className="text-[15px] font-semibold leading-tight tracking-[-0.015em] text-foreground truncate">
             {asset.title}
           </h1>
           {asset.aiExcluded && (
@@ -278,64 +279,57 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           </Popover.Root>
         </div>
 
-        {/* Center: Primary View Switcher (Table, Board, Dashboard) + Active Secondary Pill + More ▾ */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
-            {PRIMARY_VIEWS.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setView(id);
-                  if (id !== 'board') setAddingItem(false);
-                }}
-                className={`inline-flex items-center gap-1.5 h-7 rounded-[5px] px-2.5 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
-                  view === id
-                    ? 'bg-background text-primary shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{label}</span>
-              </button>
-            ))}
-
-            {activeSecondaryView && (
-              <button
-                type="button"
-                onClick={() => setView(activeSecondaryView.id)}
-                className="inline-flex items-center gap-1.5 h-7 rounded-[5px] px-2.5 text-xs font-medium bg-background text-primary shadow-2xs transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-              >
-                <activeSecondaryView.Icon className="h-3.5 w-3.5" />
-                <span>{activeSecondaryView.label}</span>
-                {activeSecondaryView.id === 'apps' && apps.length > 0 && (
-                  <span className="rounded bg-primary/10 px-1 py-0.2 text-[10px] font-mono tabular-nums text-primary">
-                    {apps.length}
-                  </span>
-                )}
-              </button>
-            )}
-          </div>
+        {/* Right: Unified View Switcher (Table, Board, Dashboard) + More ▾ | Tools ▾, Star, Share */}
+        <div className="flex items-center gap-2 shrink-0">
+          <SegmentedControl<typeof view>
+            size="md"
+            value={view}
+            onValueChange={(next) => {
+              setView(next);
+              if (next !== 'board') setAddingItem(false);
+            }}
+            ariaLabel="Base view"
+            options={[
+              ...PRIMARY_VIEWS.map(({ id, label, Icon }) => ({
+                value: id,
+                label,
+                icon: <Icon className="h-4 w-4" />,
+              })),
+              ...(activeSecondaryView
+                ? [
+                    {
+                      value: activeSecondaryView.id,
+                      label: activeSecondaryView.label,
+                      icon: <activeSecondaryView.Icon className="h-4 w-4" />,
+                      count:
+                        activeSecondaryView.id === 'apps' && apps.length > 0
+                          ? apps.length
+                          : undefined,
+                    },
+                  ]
+                : []),
+            ]}
+          />
 
           <Menu.Root>
             <Menu.Trigger
               aria-label="More Base views"
-              className={`inline-flex items-center gap-1 h-7 rounded-md border px-2 text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
+              className={`inline-flex items-center gap-1.5 h-9 rounded-md border px-2.5 text-sm font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
                 activeSecondaryView
                   ? 'border-primary/30 bg-primary/8 text-primary'
-                  : 'border-border/80 bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                  : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
               }`}
             >
               <span>More</span>
               {apps.length > 0 && !activeSecondaryView && (
-                <span className="rounded bg-muted px-1 py-0.2 text-[10px] font-mono tabular-nums text-muted-foreground">
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-muted-foreground">
                   {apps.length}
                 </span>
               )}
-              <ChevronDown className="h-3 w-3 opacity-75" />
+              <ChevronDown className="h-3.5 w-3.5 opacity-75" />
             </Menu.Trigger>
             <Menu.Portal>
-              <Menu.Positioner sideOffset={6} align="center" className="z-50">
+              <Menu.Positioner sideOffset={6} align="end" className="z-50">
                 <Menu.Popup className="w-48 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0">
                   {SECONDARY_VIEWS.map(({ id, label, Icon }) => {
                     const isActive = view === id;
@@ -354,7 +348,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                         </span>
                         <span className="inline-flex items-center gap-1.5">
                           {id === 'apps' && apps.length > 0 && (
-                            <span className="rounded bg-muted px-1.5 py-0.2 text-[10px] font-mono tabular-nums text-muted-foreground">
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground">
                               {apps.length}
                             </span>
                           )}
@@ -367,18 +361,16 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
               </Menu.Positioner>
             </Menu.Portal>
           </Menu.Root>
-        </div>
 
-        {/* Right: Conditional + Add Row, Tools ▾, Star, Share */}
-        <div className="flex items-center gap-1.5 shrink-0">
+          <span aria-hidden="true" className="h-5 w-px bg-border shrink-0 hidden sm:block" />
+
           {view === 'board' && (
             <Button
               variant="outline"
-              size="sm"
-              className="h-7 px-2.5 text-xs"
+              size="md"
               onClick={() => setAddingItem((v) => !v)}
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4" />
               Add Row
             </Button>
           )}
@@ -386,11 +378,11 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           <Menu.Root>
             <Menu.Trigger
               aria-label="Base tools"
-              className="inline-flex items-center justify-center gap-1 h-7 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer select-none transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
+              className="inline-flex items-center justify-center gap-1.5 h-9 rounded-md border border-border bg-background px-2.5 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer select-none transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
             >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Tools</span>
-              <ChevronDown className="h-3 w-3 opacity-75 hidden md:inline" />
+              <MoreHorizontal className="h-4 w-4" />
+              <span className="hidden lg:inline">Tools</span>
+              <ChevronDown className="h-3.5 w-3.5 opacity-75 hidden lg:inline" />
             </Menu.Trigger>
             <Menu.Portal>
               <Menu.Positioner sideOffset={6} align="end" className="z-50">
@@ -413,7 +405,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                       </span>
                     </span>
                     {unfilledCount > 0 && (
-                      <span className="rounded bg-primary/10 px-1.5 py-0.2 text-[10px] font-mono tabular-nums text-primary">
+                      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-primary">
                         {unfilledCount}
                       </span>
                     )}
@@ -448,7 +440,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                       <span>Build App</span>
                     </span>
                     {apps.length > 0 && (
-                      <span className="rounded bg-muted px-1.5 py-0.2 text-[10px] font-mono tabular-nums text-muted-foreground">
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground">
                         {apps.length}
                       </span>
                     )}
@@ -461,13 +453,12 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           <Tooltip content={asset.starred ? 'Unstar Base' : 'Star Base'}>
             <Button
               variant="outline"
-              size="iconSm"
+              size="icon"
               onClick={() => toggleStarAsset(asset.id)}
               aria-label={asset.starred ? 'Unstar Base' : 'Star Base'}
-              className="h-7 w-7"
             >
               <Star
-                className={`h-3.5 w-3.5 ${
+                className={`h-4 w-4 ${
                   asset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'
                 }`}
               />
@@ -476,13 +467,12 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
 
           <Button
             variant="default"
-            size="sm"
+            size="md"
             onClick={() => setShareModalAssetId(asset.id)}
-            className="h-7 px-2.5 text-xs"
           >
-            <Share2 className="h-3.5 w-3.5" />
+            <Share2 className="h-4 w-4" />
             <span className="hidden sm:inline">Share</span>
-            {asset.linkAccess === 'guest' && <Globe className="h-3 w-3 opacity-85" />}
+            {asset.linkAccess === 'guest' && <Globe className="h-3.5 w-3.5 opacity-85" />}
           </Button>
         </div>
       </div>

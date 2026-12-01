@@ -26,6 +26,7 @@ import { AssetIcon } from '../../components/ui/AssetBadge';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
+import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 
 export const ChatModule: React.FC = () => {
@@ -231,15 +232,16 @@ export const ChatModule: React.FC = () => {
             Summarize Thread
           </Button>
           {channel.kind === 'channel' && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setAddMembersOpen(true)}
-              title="Add members to this group"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span className="tabular-nums">{channel.memberIds.length}</span>
-            </Button>
+            <Tooltip content="Add members to this group">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setAddMembersOpen(true)}
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span className="tabular-nums">{channel.memberIds.length}</span>
+              </Button>
+            </Tooltip>
           )}
           {channel.kind === 'dm' && (
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 h-8 text-xs text-muted-foreground tabular-nums">
@@ -296,14 +298,18 @@ export const ChatModule: React.FC = () => {
 
                   {/* Subtle Lark Hover Action Bar with touch & keyboard fallback */}
                   <div className="flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150">
+                    <Tooltip content="Quick react">
+                      <button
+                        type="button"
+                        onClick={() => toggleReaction(msg.id, '👍')}
+                        aria-label="Quick react"
+                        className="rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
+                      >
+                        👍
+                      </button>
+                    </Tooltip>
                     <button
-                      onClick={() => toggleReaction(msg.id, '👍')}
-                      className="rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
-                      title="Quick React"
-                    >
-                      👍
-                    </button>
-                    <button
+                      type="button"
                       onClick={() => convertMessageToTask(msg.id)}
                       className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                         msg.convertedTaskId
@@ -356,6 +362,7 @@ export const ChatModule: React.FC = () => {
                 {/* Rich Workspace Link Preview */}
                 {msg.linkPreview && (
                   <button
+                    type="button"
                     onClick={() => openWorkspaceAsset(msg.linkPreview!.assetId)}
                     className="mt-2.5 w-full max-w-md flex items-center justify-between gap-3 rounded-lg border border-border bg-card hover:border-primary/50 p-3 text-left transition-colors cursor-pointer"
                   >
@@ -409,6 +416,7 @@ export const ChatModule: React.FC = () => {
 
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <button
+                        type="button"
                         onClick={() => navigateToEntity('approvals', linkedApproval.id)}
                         className="text-xs font-medium text-primary hover:underline cursor-pointer"
                       >
@@ -448,6 +456,7 @@ export const ChatModule: React.FC = () => {
                     {(msg.reactions ?? []).map((r) => (
                       <button
                         key={r.emoji}
+                        type="button"
                         onClick={() => toggleReaction(msg.id, r.emoji)}
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors cursor-pointer ${
                           r.reacted
@@ -479,14 +488,16 @@ export const ChatModule: React.FC = () => {
                   {attachedAsset.type}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setAttachedAssetId(null)}
-                className="p-1 rounded text-muted-foreground hover:text-foreground cursor-pointer"
-                aria-label="Remove attachment"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <Tooltip content="Remove attachment">
+                <button
+                  type="button"
+                  onClick={() => setAttachedAssetId(null)}
+                  className="p-1 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                  aria-label="Remove attachment"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
             </div>
           )}
 
@@ -628,7 +639,7 @@ export const ChatModule: React.FC = () => {
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">
                     Add Members ({selectedGroupMemberIds.length} selected)
                   </label>
                 </div>
@@ -737,6 +748,7 @@ export const ChatModule: React.FC = () => {
               {filteredDmCandidates.map((u) => (
                 <button
                   key={u.id}
+                  type="button"
                   onClick={() => openDmWithUser(u.id)}
                   className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-accent/70 transition-colors cursor-pointer"
                 >
@@ -822,6 +834,7 @@ export const ChatModule: React.FC = () => {
               size="sm"
               disabled={selectedAddMemberIds.length === 0}
               onClick={() => addMembersToChannel(channel.id, selectedAddMemberIds)}
+              className="tabular-nums"
             >
               Add Selected ({selectedAddMemberIds.length})
             </Button>

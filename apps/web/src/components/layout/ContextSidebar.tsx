@@ -5,6 +5,7 @@ import {
   Archive,
   Building2,
   Calendar as CalendarIcon,
+  CheckCircle2,
   ChevronRight,
   Clock,
   Cpu,
@@ -19,9 +20,7 @@ import {
   KeyRound,
   Lock,
   MessageSquarePlus,
-  Pencil,
   Plus,
-  Search,
   Send,
   ShieldAlert,
   Star,
@@ -29,21 +28,21 @@ import {
   Users,
   UsersRound,
   Video,
+  XCircle,
 } from 'lucide-react';
 import { useAchilles, type ChatFilter } from '../../store/AchillesContext';
-import type { CalendarLayer, DriveSection, MailFolder, WorkspaceAssetType } from '../../types/achilles';
+import type { CalendarLayer, DriveSection, MailFolder } from '../../types/achilles';
 import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
-import { ASSET_META } from '../ui/AssetBadge';
-import { Button, buttonVariants } from '../ui/button';
+import { Button } from '../ui/button';
 import { GroupAvatar } from '../ui/GroupAvatar';
+import { SearchInput } from '../ui/SearchInput';
+import { SegmentedControl } from '../ui/SegmentedControl';
 import { Select, type SelectOption } from '../ui/select';
 import { SpaceIcon } from '../ui/SpaceIcon';
 import { Tooltip } from '../ui/tooltip';
 import { UserAvatar } from '../ui/UserAvatar';
-import { cn } from '../../lib/cn';
 import {
   canCreateSpace,
-  canEditInSpace,
   canViewAsset,
   canViewSpace,
 } from '../../lib/permissions';
@@ -67,7 +66,6 @@ export const ContextSidebar: React.FC = () => {
     emails,
     mailFolder,
     setMailFolder,
-    openComposeMail,
     openDocsSection,
     // Calendar
     calendarLayers,
@@ -88,8 +86,6 @@ export const ContextSidebar: React.FC = () => {
     driveSection,
     setDriveSection,
     setActiveAssetId,
-    createWorkspaceAsset,
-    openBaseTemplateModal,
     // Base contextual tables
     baseRecords,
     baseAccounts,
@@ -145,19 +141,9 @@ export const ContextSidebar: React.FC = () => {
     [spaces, currentUser, teams]
   );
 
-  const activeWorkspaceSpace = useMemo(
-    () => (selectedSpaceId ? spaces.find((s) => s.id === selectedSpaceId) ?? null : null),
-    [spaces, selectedSpaceId]
-  );
-
   const canCreateSpaceHere = useMemo(
     () => canCreateSpace(currentUser, teams, spaceCreationPolicy),
     [currentUser, teams, spaceCreationPolicy]
-  );
-
-  const canCreateInActiveSpace = useMemo(
-    () => (activeWorkspaceSpace ? canEditInSpace(currentUser, activeWorkspaceSpace, teams) : true),
-    [activeWorkspaceSpace, currentUser, teams]
   );
 
   const activeBaseAsset = useMemo(
@@ -239,46 +225,30 @@ export const ContextSidebar: React.FC = () => {
           </div>
 
           <div className="p-3 pb-2.5 border-b border-sidebar-border space-y-2.5 shrink-0">
-            {/* Search Conversations */}
-            <div className="relative">
-              <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={chatSearch}
-                onChange={(e) => setChatSearch(e.target.value)}
-                placeholder="Search conversations..."
-                className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-              />
-            </div>
+            <SearchInput
+              size="sm"
+              value={chatSearch}
+              onChange={setChatSearch}
+              placeholder="Search conversations..."
+            />
 
-            {/* Filter Tabs */}
-            <div className="grid grid-cols-4 gap-0.5 rounded-md bg-muted/70 p-0.5">
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'unread', label: 'Unread' },
-                  { id: 'groups', label: 'Groups' },
-                  { id: 'dms', label: 'DMs' },
-                ] as { id: ChatFilter; label: string }[]
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setChatFilter(tab.id)}
-                  className={`rounded-[5px] py-1 text-xs font-medium transition-colors duration-150 cursor-pointer ${
-                    chatFilter === tab.id
-                      ? 'bg-background text-foreground shadow-2xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<ChatFilter>
+              size="sm"
+              fullWidth
+              value={chatFilter}
+              onValueChange={setChatFilter}
+              ariaLabel="Filter conversations"
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'unread', label: 'Unread' },
+                { value: 'groups', label: 'Groups' },
+                { value: 'dms', label: 'DMs' },
+              ]}
+            />
           </div>
 
           {/* Unified Lark Conversation List */}
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
+          <div className="flex-1 overflow-y-auto p-2.5 pb-20 space-y-0.5">
             {filteredConversations.length === 0 ? (
               <div className="py-8 px-3 text-center text-sm text-muted-foreground">
                 No conversations match this filter.
@@ -298,7 +268,7 @@ export const ContextSidebar: React.FC = () => {
                     key={ch.id}
                     type="button"
                     onClick={() => setActiveChannelId(ch.id)}
-                    className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors duration-150 cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
                         ? 'bg-primary/10 text-foreground'
                         : 'hover:bg-sidebar-accent text-foreground'
@@ -355,19 +325,7 @@ export const ContextSidebar: React.FC = () => {
             <span className="text-xs text-muted-foreground">acme.test</span>
           </div>
 
-          <div className="flex-1 flex flex-col p-3 overflow-y-auto">
-            <div className="mb-5">
-              <Button
-                variant="default"
-                size="md"
-                className="w-full"
-                onClick={() => openComposeMail()}
-              >
-                <Pencil className="h-4 w-4" />
-                Compose Mail
-              </Button>
-            </div>
-
+          <div className="flex-1 flex flex-col p-3 pb-20 overflow-y-auto">
             <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
               Folders
             </p>
@@ -388,7 +346,7 @@ export const ContextSidebar: React.FC = () => {
                     key={id}
                     type="button"
                     onClick={() => setMailFolder(id)}
-                    className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-colors duration-150 cursor-pointer ${
+                    className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
                         ? 'bg-primary/10 text-primary font-semibold'
                         : 'text-foreground hover:bg-sidebar-accent'
@@ -439,7 +397,7 @@ export const ContextSidebar: React.FC = () => {
             <span className="text-xs text-muted-foreground tabular-nums">Nov 30 – Dec 4</span>
           </div>
 
-          <div className="flex-1 p-3 overflow-y-auto">
+          <div className="flex-1 p-3 pb-20 overflow-y-auto">
             <div className="mb-5 rounded-lg border border-border bg-background/70 p-3">
               <div className="flex items-center justify-between text-sm font-semibold text-foreground mb-2.5">
                 <span>December 2026</span>
@@ -504,7 +462,7 @@ export const ContextSidebar: React.FC = () => {
                   key={tz}
                   type="button"
                   onClick={() => setSecondaryTimezone(tz)}
-                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-colors cursor-pointer ${
+                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                     secondaryTimezone === tz
                       ? 'bg-primary/10 text-primary font-medium'
                       : 'text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
@@ -542,7 +500,7 @@ export const ContextSidebar: React.FC = () => {
                     key={m.id}
                     type="button"
                     onClick={() => setActiveMeetingId(m.id)}
-                    className={`w-full text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                    className={`w-full text-left rounded-lg border p-3 transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
                         ? 'border-primary/40 bg-primary/10'
                         : 'border-border bg-background/60 hover:bg-sidebar-accent'
@@ -610,7 +568,7 @@ export const ContextSidebar: React.FC = () => {
           <div className="flex flex-col h-full overflow-hidden">
             {/* Contextual Header: Base Title */}
             <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
-              <h2 className="text-sm font-semibold text-foreground truncate">
+              <h2 className="text-base font-semibold text-foreground truncate">
                 {activeBaseAsset.title}
               </h2>
               <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0">
@@ -621,21 +579,17 @@ export const ContextSidebar: React.FC = () => {
 
             {/* Search Tables */}
             <div className="px-3 pt-3 pb-2 shrink-0">
-              <div className="relative">
-                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={baseTableSearch}
-                  onChange={(e) => setBaseTableSearch(e.target.value)}
-                  placeholder="Search tables..."
-                  className="w-full h-8 rounded-md border border-input bg-background pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                />
-              </div>
+              <SearchInput
+                size="sm"
+                value={baseTableSearch}
+                onChange={setBaseTableSearch}
+                placeholder="Search tables..."
+              />
             </div>
 
             {/* Tables List */}
             <div className="flex-1 px-2.5 pb-20 overflow-y-auto">
-              <div className="px-2 py-1.5 flex items-center justify-between text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+              <div className="px-3 mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
                 <span>Tables</span>
                 <span className="font-mono tabular-nums">{allTables.length}</span>
               </div>
@@ -657,7 +611,7 @@ export const ContextSidebar: React.FC = () => {
                           setActiveBaseTableId(id);
                           setActiveBaseViewMode('table');
                         }}
-                        className={`w-full h-8.5 flex items-center justify-between gap-2 rounded-md px-2.5 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98] ${
+                        className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-2.5 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98] ${
                           isActive
                             ? 'bg-primary/10 text-primary font-semibold'
                             : isSelectedTable
@@ -674,7 +628,7 @@ export const ContextSidebar: React.FC = () => {
                           <span className="truncate text-[13px]">{name}</span>
                         </span>
                         <span
-                          className={`rounded px-1.5 py-0.2 text-[11px] font-mono tabular-nums shrink-0 ${
+                          className={`rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums shrink-0 ${
                             isActive
                               ? 'bg-primary/15 text-primary'
                               : 'bg-muted text-muted-foreground'
@@ -735,7 +689,7 @@ export const ContextSidebar: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setAddingBaseTable(true)}
-                      className="w-full h-8.5 flex items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98]"
+                      className="w-full h-9 flex items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98]"
                     >
                       <Plus className="h-3.5 w-3.5 shrink-0" />
                       <span>New Table</span>
@@ -755,71 +709,6 @@ export const ContextSidebar: React.FC = () => {
           </div>
 
           <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <div className="mb-5">
-              {canCreateInActiveSpace ? (
-                <Menu.Root>
-                  <Menu.Trigger
-                    className={cn(
-                      buttonVariants({ variant: 'default', size: 'md' }),
-                      'w-full justify-center'
-                    )}
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>New</span>
-                  </Menu.Trigger>
-                  <Menu.Portal>
-                    <Menu.Positioner sideOffset={6} align="start" className="z-50">
-                      <Menu.Popup className="w-56 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                        {(
-                          [
-                            { type: 'doc', label: 'Document' },
-                            { type: 'sheet', label: 'Spreadsheet' },
-                            { type: 'slide', label: 'Presentation' },
-                            { type: 'form', label: 'Form' },
-                          ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
-                        ).map(({ type, label }) => {
-                          const meta = ASSET_META[type];
-                          return (
-                            <Menu.Item
-                              key={type}
-                              onClick={() => createWorkspaceAsset(type)}
-                              className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                            >
-                              <meta.Icon className={`h-4 w-4 ${meta.colorClass}`} />
-                              <span>{label}</span>
-                            </Menu.Item>
-                          );
-                        })}
-                        <div className="my-1 border-t border-border" />
-                        <Menu.Item
-                          onClick={() => openBaseTemplateModal()}
-                          className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                        >
-                          <Database className="h-4 w-4 text-foreground/75" />
-                          <span>Base</span>
-                        </Menu.Item>
-                      </Menu.Popup>
-                    </Menu.Positioner>
-                  </Menu.Portal>
-                </Menu.Root>
-              ) : (
-                <Tooltip content="Read-only Space — contact a Space Manager or Admin to create files here">
-                  <span className="block w-full">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="md"
-                      disabled
-                      className="w-full justify-center"
-                    >
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>Read-only Space</span>
-                    </Button>
-                  </span>
-                </Tooltip>
-              )}
-            </div>
-
             <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
               Drive
             </p>
@@ -1197,20 +1086,13 @@ export const ContextSidebar: React.FC = () => {
                               className="h-2.5 w-2.5 rounded-full shrink-0"
                               style={{ backgroundColor: proj.color }}
                             />
-                            <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.2 text-[10px] font-mono font-semibold tracking-tight text-muted-foreground shrink-0">
+                            <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.5 text-[10px] font-mono font-semibold tracking-tight text-muted-foreground shrink-0">
                               {proj.key}
                             </span>
                             <span className="truncate">{proj.name}</span>
                           </span>
-                          <span className="flex items-center gap-1.5 shrink-0">
-                            {ownerTeam && (
-                              <span className="text-[10px] font-mono text-muted-foreground/80 hidden sm:inline">
-                                @{ownerTeam.handle}
-                              </span>
-                            )}
-                            <span className="text-xs font-mono opacity-75 tabular-nums">
-                              {openCount}
-                            </span>
+                          <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
+                            {openCount}
                           </span>
                         </button>
                       </Tooltip>
@@ -1236,27 +1118,27 @@ export const ContextSidebar: React.FC = () => {
             <div className="space-y-0.5 mb-5">
               {(
                 [
-                  { id: 'pending', label: 'Pending My Approval', count: approvals.filter((a) => a.status === 'pending').length },
-                  { id: 'approved', label: 'Approved', count: approvals.filter((a) => a.status === 'approved').length },
-                  { id: 'rejected', label: 'Rejected', count: approvals.filter((a) => a.status === 'rejected').length },
-                  { id: 'all', label: 'All Requests', count: approvals.length },
+                  { id: 'pending', label: 'Pending My Approval', count: approvals.filter((a) => a.status === 'pending').length, Icon: Clock },
+                  { id: 'approved', label: 'Approved', count: approvals.filter((a) => a.status === 'approved').length, Icon: CheckCircle2 },
+                  { id: 'rejected', label: 'Rejected', count: approvals.filter((a) => a.status === 'rejected').length, Icon: XCircle },
+                  { id: 'all', label: 'All Requests', count: approvals.length, Icon: Inbox },
                 ] as const
-              ).map((f) => (
+              ).map(({ id, label, count, Icon }) => (
                 <button
-                  key={f.id}
+                  key={id}
                   type="button"
-                  onClick={() => setApprovalsFilter(f.id)}
-                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-colors cursor-pointer ${
-                    approvalsFilter === f.id
+                  onClick={() => setApprovalsFilter(id)}
+                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    approvalsFilter === id
                       ? 'bg-primary/10 text-primary font-semibold'
                       : 'text-foreground hover:bg-sidebar-accent'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 truncate">
-                    <Inbox className="h-4 w-4 opacity-75 shrink-0" />
-                    <span className="truncate">{f.label}</span>
+                    <Icon className="h-4 w-4 opacity-75 shrink-0" />
+                    <span className="truncate">{label}</span>
                   </span>
-                  <span className="font-mono text-xs tabular-nums shrink-0">{f.count}</span>
+                  <span className="font-mono text-xs tabular-nums shrink-0">{count}</span>
                 </button>
               ))}
             </div>
@@ -1305,7 +1187,7 @@ export const ContextSidebar: React.FC = () => {
                   key={id}
                   type="button"
                   onClick={() => setContactsTab(id)}
-                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-colors cursor-pointer ${
+                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                     contactsTab === id
                       ? 'bg-primary/10 text-primary font-semibold'
                       : 'text-foreground hover:bg-sidebar-accent'
@@ -1331,7 +1213,7 @@ export const ContextSidebar: React.FC = () => {
                         key={dept.id}
                         type="button"
                         onClick={() => setSelectedDepartmentId(dept.id)}
-                        className={`w-full h-9 flex items-center justify-between rounded-md pr-3 text-sm transition-colors cursor-pointer ${
+                        className={`w-full h-9 flex items-center justify-between rounded-md pr-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                           isGrandChild ? 'pl-8' : isChild ? 'pl-5' : 'pl-3'
                         } ${
                           selectedDepartmentId === dept.id

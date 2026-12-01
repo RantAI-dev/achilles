@@ -12,7 +12,6 @@ import {
   Layers,
   Lock,
   Plus,
-  Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -25,6 +24,7 @@ import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { SearchInput } from '../../components/ui/SearchInput';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { SpaceIcon } from '../../components/ui/SpaceIcon';
 import { Switch } from '../../components/ui/switch';
@@ -177,11 +177,14 @@ export const AdminModule: React.FC = () => {
               <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
                 Teams &amp; Spaces
               </h1>
+              <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
+                {teams.length}
+              </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <Button
                 variant="outline"
-                size="sm"
+                size="md"
                 onClick={() => setCreateSpaceOpen(true)}
               >
                 <Layers className="h-4 w-4" />
@@ -189,7 +192,7 @@ export const AdminModule: React.FC = () => {
               </Button>
               <Button
                 variant="default"
-                size="sm"
+                size="md"
                 onClick={() => {
                   resetCreateTeamForm();
                   setCreateTeamOpen(true);
@@ -233,6 +236,9 @@ export const AdminModule: React.FC = () => {
             <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
               AI Governance &amp; Model Routing
             </h1>
+            <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
+              {aiExcludedFolders.length}
+            </span>
           </div>
         )}
 
@@ -243,18 +249,17 @@ export const AdminModule: React.FC = () => {
               <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
                 Security Audit Logs
               </h1>
+              <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
+                <NumberFlow value={filteredLogs.length} />
+              </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <div className="flex items-center gap-2 rounded-md border border-input bg-background px-3 h-9">
-                <Search className="h-4 w-4 text-muted-foreground shrink-0" />
-                <input
-                  type="text"
-                  value={auditQuery}
-                  onChange={(e) => setAuditQuery(e.target.value)}
-                  placeholder="Filter actions, targets..."
-                  className="bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none w-44 sm:w-52"
-                />
-              </div>
+              <SearchInput
+                value={auditQuery}
+                onChange={setAuditQuery}
+                placeholder="Filter actions, targets..."
+                className="w-48 sm:w-56"
+              />
               <Select
                 value={auditCategory}
                 onValueChange={setAuditCategory}
@@ -484,14 +489,9 @@ export const AdminModule: React.FC = () => {
                       Flat content containers holding Docs, Bases, Sheets, Slides, and Forms
                     </p>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCreateSpaceOpen(true)}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    New Space
-                  </Button>
+                  <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
+                    {spaces.length} {spaces.length === 1 ? 'space' : 'spaces'}
+                  </span>
                 </div>
                 <div className="divide-y divide-border">
                   {spaces.map((space) => {
@@ -718,6 +718,7 @@ export const AdminModule: React.FC = () => {
                   return (
                     <button
                       key={opt.id}
+                      type="button"
                       onClick={() => setAiProvider(opt.id)}
                       className={`text-left rounded-lg border p-4 transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] cursor-pointer ${
                         active

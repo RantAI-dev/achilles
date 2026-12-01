@@ -336,7 +336,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                                   {u.name}
                                 </span>
                                 {isManager && (
-                                  <span className="rounded border border-primary/30 bg-primary/10 px-1 py-0.2 text-[10px] font-semibold text-primary shrink-0">
+                                  <span className="rounded border border-primary/30 bg-primary/10 px-1 py-0.5 text-[10px] font-semibold text-primary shrink-0">
                                     Manager
                                   </span>
                                 )}

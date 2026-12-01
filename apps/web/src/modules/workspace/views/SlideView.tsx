@@ -4,6 +4,7 @@ import { Play, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
+import { Tooltip } from '../../../components/ui/tooltip';
 
 export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
   const { baseRecords, showToast } = useAchilles();
@@ -220,7 +221,7 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
 
       {/* Main Split: Thumbnails + Canvas + Speaker Notes */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-        <div className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-border bg-card p-3 flex md:flex-col gap-2 overflow-x-auto md:overflow-y-auto">
+        <div className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-border bg-card p-3 md:pb-24 flex md:flex-col gap-2 overflow-x-auto md:overflow-y-auto">
           {slides.map((s, idx) => (
             <button
               key={s.tag}
@@ -288,15 +289,17 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                 >
                   Next →
                 </Button>
-                <Button
-                  variant="secondary"
-                  size="iconSm"
-                  onClick={() => setPresenterMode(false)}
-                  aria-label="Exit presenter mode"
-                  className="bg-zinc-800 text-zinc-100 hover:bg-destructive hover:text-destructive-foreground border border-white/10"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
+                <Tooltip content="Exit presenter mode">
+                  <Button
+                    variant="secondary"
+                    size="iconSm"
+                    onClick={() => setPresenterMode(false)}
+                    aria-label="Exit presenter mode"
+                    className="bg-zinc-800 text-zinc-100 hover:bg-destructive hover:text-destructive-foreground border border-white/10"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </Tooltip>
               </div>
             </div>
             {renderSlideCanvas(activeSlide, true)}

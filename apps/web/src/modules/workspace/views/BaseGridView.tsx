@@ -1846,7 +1846,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               >
                 <Columns3 className="h-3.5 w-3.5" />
                 {hiddenCount > 0 && (
-                  <span className="rounded-full bg-primary/15 px-1.5 py-0.2 text-[10px] font-mono tabular-nums font-semibold text-primary">
+                  <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-mono tabular-nums font-semibold text-primary">
                     {hiddenCount}
                   </span>
                 )}
@@ -1906,7 +1906,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               >
                 <Filter className="h-3.5 w-3.5" />
                 {activeFilterCount > 0 && (
-                  <span className="rounded-full bg-primary/15 px-1.5 py-0.2 text-[10px] font-mono tabular-nums font-semibold text-primary">
+                  <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-mono tabular-nums font-semibold text-primary">
                     {activeFilterCount}
                   </span>
                 )}
@@ -2074,7 +2074,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               >
                 <ArrowUpDown className="h-3.5 w-3.5" />
                 {sortBy !== 'none' && (
-                  <span className="rounded-full bg-sky-500/15 px-1.5 py-0.2 text-[10px] font-mono tabular-nums font-semibold">
+                  <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-mono tabular-nums font-semibold">
                     1
                   </span>
                 )}
@@ -2161,17 +2161,19 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
                 aria-label="Search records"
                 className="h-7 w-44 rounded-md border border-input bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-[width,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
               />
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setSearchExpanded(false);
-                }}
-                aria-label="Close search"
-                className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <Tooltip content="Clear search">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchExpanded(false);
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
             </div>
           ) : (
             <Tooltip content="Search records">
@@ -2189,7 +2191,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
       </div>
 
       {/* Spreadsheet Grid Container */}
-      <div className="overflow-auto flex-1 pb-20">
+      <div className="overflow-auto flex-1 pb-24">
         {activeTable === 'initiatives' && (
           <table className="w-full border-separate border-spacing-0 text-left text-sm min-w-max">
             <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur-xs">
@@ -2303,12 +2305,14 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
                 {/* Rightmost "+" Add Field Column Header */}
                 <th className="w-11 min-w-[44px] border-b border-border/80 p-0 text-center">
                   <Popover.Root open={addFieldOpen} onOpenChange={setAddFieldOpen}>
-                    <Popover.Trigger
-                      aria-label="Add Field"
-                      className="w-full h-9 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Popover.Trigger>
+                    <Tooltip content="Add Field">
+                      <Popover.Trigger
+                        aria-label="Add Field"
+                        className="w-full h-9 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors cursor-pointer"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </Popover.Trigger>
+                    </Tooltip>
                     <Popover.Portal>
                       <Popover.Positioner sideOffset={6} align="end" className="z-50">
                         <Popover.Popup className={`w-72 ${POPOVER_SURFACE_CLASS}`}>
@@ -2772,11 +2776,6 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
             {visibleCount !== totalCount && (
               <span className="text-muted-foreground font-normal"> of {totalCount}</span>
             )}
-          </span>
-          <span className="hidden md:inline truncate text-muted-foreground/80">
-            {activeTable === 'initiatives'
-              ? 'Click any cell to edit inline · Enter commits · Esc cancels · Hover title for Open'
-              : 'Click any cell to edit inline · Enter commits · Esc cancels'}
           </span>
         </div>
 

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  BookOpen,
   Cpu,
   FileCode2,
   Layers,
@@ -13,6 +12,7 @@ import {
 import requirementsRaw from '../../content/REQUIREMENTS.md?raw';
 import archRaw from '../../content/ARCHITECTURE.md?raw';
 import { useAchilles } from '../../store/AchillesContext';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { MermaidDiagram } from './MermaidDiagram';
 
 interface TocItem {
@@ -172,28 +172,17 @@ export const DocsViewerModule: React.FC = () => {
           </div>
 
           {/* Document Switcher */}
-          <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/60 p-1">
-            <button
-              onClick={() => setDocsTab('requirements')}
-              className={`rounded-sm py-1.5 text-xs font-semibold transition-[background-color,color] duration-150 cursor-pointer ${
-                docsTab === 'requirements'
-                  ? 'bg-card text-primary shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              REQUIREMENTS
-            </button>
-            <button
-              onClick={() => setDocsTab('architecture')}
-              className={`rounded-sm py-1.5 text-xs font-semibold transition-[background-color,color] duration-150 cursor-pointer ${
-                docsTab === 'architecture'
-                  ? 'bg-card text-primary shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              ARCHITECTURE
-            </button>
-          </div>
+          <SegmentedControl<'requirements' | 'architecture'>
+            size="sm"
+            fullWidth
+            value={docsTab}
+            onValueChange={setDocsTab}
+            ariaLabel="Specification document"
+            options={[
+              { value: 'requirements', label: 'REQUIREMENTS' },
+              { value: 'architecture', label: 'ARCHITECTURE' },
+            ]}
+          />
         </div>
 
         <nav className="flex-1 overflow-y-auto p-3 space-y-0.5">
@@ -202,6 +191,7 @@ export const DocsViewerModule: React.FC = () => {
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => scrollToHeading(item.id)}
                 className={`w-full text-left rounded-md py-1.5 pr-2 text-xs transition-colors duration-150 cursor-pointer truncate ${
                   item.level === 3 ? 'pl-5 text-[11px]' : 'pl-2.5 font-medium'
@@ -210,7 +200,6 @@ export const DocsViewerModule: React.FC = () => {
                     ? 'bg-primary/10 text-primary font-semibold'
                     : 'text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                 }`}
-                title={item.text}
               >
                 {item.text}
               </button>
@@ -221,34 +210,25 @@ export const DocsViewerModule: React.FC = () => {
 
       {/* Main Document Content */}
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
-        <div className="max-w-5xl mx-auto px-4 sm:px-8 py-6 space-y-6">
-          {/* Document Switcher + Source Banner */}
+        <div className="max-w-5xl mx-auto px-4 sm:px-8 py-6 pb-24 space-y-6">
+          {/* Document Title / Mobile Switcher + Source Banner */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <div className="inline-flex rounded-md border border-border bg-card p-0.5 shadow-2xs">
-                <button
-                  onClick={() => setDocsTab('requirements')}
-                  className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                    docsTab === 'requirements'
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-                  }`}
-                >
-                  <BookOpen className="h-3.5 w-3.5" />
-                  Product Requirements (REQUIREMENTS.md)
-                </button>
-                <button
-                  onClick={() => setDocsTab('architecture')}
-                  className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                    docsTab === 'architecture'
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-                  }`}
-                >
-                  <Cpu className="h-3.5 w-3.5" />
-                  System Architecture (ARCHITECTURE.md)
-                </button>
-              </div>
+            <h1 className="hidden lg:block text-sm font-semibold text-foreground">
+              {docsTab === 'requirements'
+                ? 'Product Requirements (REQUIREMENTS.md)'
+                : 'System Architecture (ARCHITECTURE.md)'}
+            </h1>
+            <div className="lg:hidden">
+              <SegmentedControl<'requirements' | 'architecture'>
+                size="sm"
+                value={docsTab}
+                onValueChange={setDocsTab}
+                ariaLabel="Specification document"
+                options={[
+                  { value: 'requirements', label: 'REQUIREMENTS.md' },
+                  { value: 'architecture', label: 'ARCHITECTURE.md' },
+                ]}
+              />
             </div>
 
             <span className="text-[11px] font-mono text-muted-foreground">

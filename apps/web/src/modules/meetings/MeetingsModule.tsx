@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
 import { Button } from '../../components/ui/button';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
 
@@ -56,7 +57,7 @@ export const MeetingsModule: React.FC = () => {
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         {/* Left: Dark Studio Video Stage Preview */}
-        <div className="flex-1 flex flex-col min-w-0 p-5 overflow-y-auto">
+        <div className="flex-1 flex flex-col min-w-0 p-5 pb-24 overflow-y-auto">
           {/* Crisp Dark Studio Video Stage */}
           <div className="flex-1 min-h-[300px] rounded-lg bg-zinc-950 border border-border p-4 flex flex-col justify-between">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 flex-1">
@@ -134,31 +135,17 @@ export const MeetingsModule: React.FC = () => {
         {/* Right: Live Transcript & Copilot Minutes Panel */}
         <div className="w-full lg:w-[410px] shrink-0 border-t lg:border-t-0 lg:border-l border-border bg-card flex flex-col">
           <div className="p-3 border-b border-border">
-            <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/60 p-0.5">
-              <button
-                type="button"
-                onClick={() => setRightTab('minutes')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-sm font-medium transition-colors duration-150 cursor-pointer ${
-                  rightTab === 'minutes'
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <Sparkles className="h-4 w-4 text-primary" />
-                Copilot Minutes
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab('transcript')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-[5px] py-1.5 text-sm font-medium transition-colors duration-150 tabular-nums cursor-pointer ${
-                  rightTab === 'transcript'
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Live Transcript ({meeting.transcript.length})
-              </button>
-            </div>
+            <SegmentedControl<'minutes' | 'transcript'>
+              size="sm"
+              fullWidth
+              value={rightTab}
+              onValueChange={setRightTab}
+              ariaLabel="Meeting panel view"
+              options={[
+                { value: 'minutes', label: 'Copilot Minutes', icon: <Sparkles className="h-3.5 w-3.5" /> },
+                { value: 'transcript', label: 'Live Transcript', count: meeting.transcript.length },
+              ]}
+            />
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 pb-24 space-y-5">

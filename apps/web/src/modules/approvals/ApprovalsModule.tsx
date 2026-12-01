@@ -42,7 +42,7 @@ export const ApprovalsModule: React.FC = () => {
     <div className="h-full flex flex-col lg:flex-row bg-muted/25 overflow-hidden">
       {/* Left List */}
       <div className="w-full lg:w-[340px] shrink-0 border-b lg:border-b-0 lg:border-r border-border bg-card flex flex-col max-h-[38vh] lg:max-h-none">
-        <div className="h-14 px-5 border-b border-border flex items-center justify-between shrink-0">
+        <div className="h-14 px-6 border-b border-border flex items-center justify-between shrink-0">
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground capitalize">
             {approvalsFilter === 'all' ? 'All Approvals' : `${approvalsFilter} Approvals`}
           </h1>
@@ -60,8 +60,9 @@ export const ApprovalsModule: React.FC = () => {
               return (
                 <button
                   key={a.id}
+                  type="button"
                   onClick={() => setSelectedApprovalId(a.id)}
-                  className={`w-full px-4 py-3.5 text-left transition-colors duration-150 cursor-pointer ${
+                  className={`w-full px-4 py-3.5 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] cursor-pointer ${
                     isSelected
                       ? 'bg-primary/[0.07] border-l-2 border-l-primary'
                       : 'hover:bg-muted/40'

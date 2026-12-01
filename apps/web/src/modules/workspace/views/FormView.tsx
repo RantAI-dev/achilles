@@ -11,6 +11,7 @@ import {
 import { useAchilles } from '../../../store/AchillesContext';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
+import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../../components/ui/select';
 
 const DEPT_OPTIONS: SelectOption[] = [
@@ -43,31 +44,21 @@ export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
     <div className="flex-1 flex flex-col bg-muted/25 overflow-hidden">
       {/* Top Form Controls */}
       <div className="px-6 py-2.5 border-b border-border bg-card flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-md bg-muted/60 p-0.5">
-          <button
-            type="button"
-            onClick={() => setTab('builder')}
-            className={`rounded-[5px] px-3 py-1.5 text-sm font-medium transition-colors duration-150 cursor-pointer ${
-              tab === 'builder'
-                ? 'bg-background text-foreground shadow-2xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            Form Builder &amp; Branching
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('summary')}
-            className={`inline-flex items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-sm font-medium transition-colors duration-150 tabular-nums cursor-pointer ${
-              tab === 'summary'
-                ? 'bg-background text-foreground shadow-2xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <BarChart3 className="h-4 w-4" />
-            Summary (<NumberFlow value={feedbackRows.length} /> responses)
-          </button>
-        </div>
+        <SegmentedControl<'builder' | 'summary'>
+          size="sm"
+          value={tab}
+          onValueChange={setTab}
+          ariaLabel="Form view"
+          options={[
+            { value: 'builder', label: 'Form Builder & Branching' },
+            {
+              value: 'summary',
+              label: 'Summary',
+              icon: <BarChart3 className="h-3.5 w-3.5" />,
+              count: feedbackRows.length,
+            },
+          ]}
+        />
 
         <div className="flex items-center gap-2">
           <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">

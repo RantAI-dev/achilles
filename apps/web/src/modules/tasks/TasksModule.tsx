@@ -30,7 +30,6 @@ import {
   Minus,
   Play,
   Plus,
-  Search,
   Send,
   Users,
   X,
@@ -39,6 +38,8 @@ import {
 import { useAchilles } from '../../store/AchillesContext';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { SearchInput } from '../../components/ui/SearchInput';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -673,11 +674,14 @@ export const TasksModule: React.FC = () => {
     );
   }, [tasks, selectedTask]);
 
-  const hasActiveFilter =
-    tasksSourceFilter !== 'all' ||
-    issueTypeFilter !== 'all' ||
-    priorityFilter !== 'all' ||
-    assigneeFilter !== 'all';
+  const activeFilterCount = [
+    tasksSourceFilter !== 'all',
+    issueTypeFilter !== 'all',
+    priorityFilter !== 'all',
+    assigneeFilter !== 'all',
+  ].filter(Boolean).length;
+
+  const hasActiveFilter = activeFilterCount > 0;
 
   const filterLabelMap: Record<string, string> = {
     today: 'Today',
@@ -959,7 +963,7 @@ export const TasksModule: React.FC = () => {
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-border bg-muted/40 text-xs font-medium text-muted-foreground">
-              <th className="py-2.5 pl-4 pr-2 w-24">Key</th>
+              <th className="py-2.5 pl-4 pr-2 min-w-[116px] whitespace-nowrap">Key</th>
               <th className="py-2.5 px-2 w-12 text-center">Type</th>
               <th className="py-2.5 px-3">Title &amp; Epic</th>
               <th className="py-2.5 px-2 w-36">Status</th>
@@ -992,7 +996,7 @@ export const TasksModule: React.FC = () => {
                       isSelected ? 'bg-primary/[0.06]' : 'hover:bg-muted/35'
                     }`}
                   >
-                    <td className="py-2.5 pl-4 pr-2 align-middle">
+                    <td className="py-2.5 pl-4 pr-2 align-middle whitespace-nowrap">
                       <div className="flex items-center gap-2">
                         <Tooltip content={task.completed ? 'Mark incomplete' : 'Mark complete'}>
                           <button
@@ -1011,7 +1015,7 @@ export const TasksModule: React.FC = () => {
                             {task.completed && <Check className="h-3 w-3" />}
                           </button>
                         </Tooltip>
-                        <span className="text-xs font-mono text-muted-foreground tabular-nums">
+                        <span className="text-xs font-mono text-muted-foreground tabular-nums whitespace-nowrap">
                           {task.key ?? '—'}
                         </span>
                       </div>
@@ -1384,82 +1388,23 @@ export const TasksModule: React.FC = () => {
           )}
         </div>
 
-        {/* Center: View Tabs */}
-        {taskScope === 'project' ? (
-          <div className="h-9 hidden lg:flex items-center rounded-md border border-border bg-muted/60 p-0.5 shrink-0">
-            {(
-              [
-                { id: 'board', label: 'Board', Icon: Kanban },
-                { id: 'backlog', label: 'Backlog', Icon: Layers },
-                { id: 'list', label: 'List', Icon: List },
-                { id: 'timeline', label: 'Timeline', Icon: GitBranch },
-              ] as const
-            ).map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setProjectView(id)}
-                className={`h-full inline-flex items-center gap-1.5 px-3 rounded-[5px] text-sm font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
-                  projectView === id
-                    ? 'bg-background text-primary shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-        ) : taskScope === 'my' ? (
-          <div className="h-9 flex items-center rounded-md border border-border bg-muted/60 p-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setMyView('list')}
-              className={`h-full inline-flex items-center gap-1.5 px-3 rounded-[5px] text-sm font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
-                myView === 'list'
-                  ? 'bg-background text-primary shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <List className="h-3.5 w-3.5" />
-              <span>List</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMyView('board')}
-              className={`h-full inline-flex items-center gap-1.5 px-3 rounded-[5px] text-sm font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
-                myView === 'board'
-                  ? 'bg-background text-primary shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Kanban className="h-3.5 w-3.5" />
-              <span>Board</span>
-            </button>
-          </div>
-        ) : null}
-
-        {/* Right: Search, Filter Popover, Report/Create Issue */}
+        {/* Right: Search -> Sort -> Filter -> View Switcher -> Actions */}
         <div className="flex items-center gap-2 shrink-0">
-          <div className="relative hidden sm:block">
-            <Search className="h-4 w-4 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search key, title..."
-              className="h-9 w-44 rounded-md border border-input bg-background pl-8 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-            />
-          </div>
+          <SearchInput
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search key, title..."
+            className="hidden sm:block w-44"
+          />
 
           {(currentTabIsList || taskScope === 'my') && (
             <Select
-              size="sm"
+              size="md"
               value={sortBy}
               onValueChange={setSortBy}
               options={SORT_SELECT_OPTIONS}
               aria-label="Sort issues"
-              className="w-36 h-9"
+              className="w-36"
             />
           )}
 
@@ -1474,7 +1419,11 @@ export const TasksModule: React.FC = () => {
               >
                 <Filter className="h-4 w-4" />
                 <span className="hidden md:inline">Filter</span>
-                {hasActiveFilter && <span className="h-2 w-2 rounded-full bg-primary" />}
+                {hasActiveFilter && (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-primary/15 text-primary text-[11px] font-mono font-semibold tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
               </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Positioner sideOffset={6} align="end" className="z-50">
@@ -1577,12 +1526,38 @@ export const TasksModule: React.FC = () => {
             </Popover.Root>
           )}
 
+          {taskScope === 'project' ? (
+            <SegmentedControl<ProjectViewTab>
+              size="md"
+              value={projectView}
+              onValueChange={setProjectView}
+              ariaLabel="Project view"
+              className="hidden lg:inline-flex"
+              options={[
+                { value: 'board', label: 'Board', icon: <Kanban className="h-3.5 w-3.5" /> },
+                { value: 'backlog', label: 'Backlog', icon: <Layers className="h-3.5 w-3.5" /> },
+                { value: 'list', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
+                { value: 'timeline', label: 'Timeline', icon: <GitBranch className="h-3.5 w-3.5" /> },
+              ]}
+            />
+          ) : taskScope === 'my' ? (
+            <SegmentedControl<MyViewTab>
+              size="md"
+              value={myView}
+              onValueChange={setMyView}
+              ariaLabel="My tasks view"
+              options={[
+                { value: 'list', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
+                { value: 'board', label: 'Board', icon: <Kanban className="h-3.5 w-3.5" /> },
+              ]}
+            />
+          ) : null}
+
           {taskScope === 'project' && (
             <Button
               variant="outline"
-              size="sm"
+              size="md"
               onClick={() => openReportIssueDialog(activeProjectId)}
-              className="h-9"
             >
               <Bug className="h-3.5 w-3.5 text-rose-500" />
               <span className="hidden md:inline">Report Issue</span>
@@ -1590,12 +1565,12 @@ export const TasksModule: React.FC = () => {
           )}
 
           {taskScope === 'triage' || taskScope === 'reported' ? (
-            <Button size="sm" onClick={() => openReportIssueDialog()} className="h-9">
+            <Button size="md" onClick={() => openReportIssueDialog()}>
               <Plus className="h-4 w-4" />
               <span>Report Issue</span>
             </Button>
           ) : (
-            <Button size="sm" onClick={openCreateIssueDialog} className="h-9">
+            <Button size="md" onClick={openCreateIssueDialog}>
               <Plus className="h-4 w-4" />
               <span>Create Issue</span>
             </Button>
@@ -1659,29 +1634,19 @@ export const TasksModule: React.FC = () => {
 
       {/* Responsive Project View Bar for narrow screens */}
       {taskScope === 'project' && (
-        <div className="lg:hidden px-6 py-2 border-b border-border bg-card flex items-center gap-1 overflow-x-auto shrink-0">
-          {(
-            [
-              { id: 'board', label: 'Board', Icon: Kanban },
-              { id: 'backlog', label: 'Backlog', Icon: Layers },
-              { id: 'list', label: 'List', Icon: List },
-              { id: 'timeline', label: 'Timeline', Icon: GitBranch },
-            ] as const
-          ).map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setProjectView(id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-                projectView === id
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
+        <div className="lg:hidden px-6 py-2 border-b border-border bg-card flex items-center overflow-x-auto shrink-0">
+          <SegmentedControl<ProjectViewTab>
+            size="sm"
+            value={projectView}
+            onValueChange={setProjectView}
+            ariaLabel="Project view"
+            options={[
+              { value: 'board', label: 'Board', icon: <Kanban className="h-3.5 w-3.5" /> },
+              { value: 'backlog', label: 'Backlog', icon: <Layers className="h-3.5 w-3.5" /> },
+              { value: 'list', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
+              { value: 'timeline', label: 'Timeline', icon: <GitBranch className="h-3.5 w-3.5" /> },
+            ]}
+          />
         </div>
       )}
 
@@ -2172,121 +2137,123 @@ export const TasksModule: React.FC = () => {
                       </Button>
                     </div>
                   ) : (
-                    <div className="divide-y divide-border/80">
-                      <div className="grid grid-cols-[96px_1fr_145px_265px_90px_130px] gap-3 px-4 py-2.5 bg-muted/40 text-xs font-medium text-muted-foreground">
-                        <span>Key</span>
-                        <span>Issue</span>
-                        <span>Project</span>
-                        <span>Status &amp; Provenance</span>
-                        <span>Priority</span>
-                        <span className="text-right">Due / Reported</span>
-                      </div>
-                      {reportedByMeIssues.map((task) => {
-                        const project = task.projectId
-                          ? projects.find((p) => p.id === task.projectId)
-                          : undefined;
-                        const lead = project ? getUserById(project.leadId) : undefined;
-                        const triager = task.triagedById ? getUserById(task.triagedById) : undefined;
-                        const assignee = task.assigneeId ? getUserById(task.assigneeId) : undefined;
-                        const isSelected = selectedTaskId === task.id;
+                    <div className="overflow-x-auto">
+                      <div className="divide-y divide-border/80 min-w-[820px]">
+                        <div className="grid grid-cols-[96px_1fr_145px_265px_90px_130px] gap-3 px-4 py-2.5 bg-muted/40 text-xs font-medium text-muted-foreground">
+                          <span>Key</span>
+                          <span>Issue</span>
+                          <span>Project</span>
+                          <span>Status &amp; Provenance</span>
+                          <span>Priority</span>
+                          <span className="text-right">Due / Reported</span>
+                        </div>
+                        {reportedByMeIssues.map((task) => {
+                          const project = task.projectId
+                            ? projects.find((p) => p.id === task.projectId)
+                            : undefined;
+                          const lead = project ? getUserById(project.leadId) : undefined;
+                          const triager = task.triagedById ? getUserById(task.triagedById) : undefined;
+                          const assignee = task.assigneeId ? getUserById(task.assigneeId) : undefined;
+                          const isSelected = selectedTaskId === task.id;
 
-                        let provenanceText = '';
-                        if (task.status === 'triage') {
-                          provenanceText = lead ? `Waiting for ${lead.name}` : 'General Triage';
-                        } else if (task.status === 'declined') {
-                          const decisionLabel =
-                            task.triageDecision === 'duplicate' ? 'Duplicate' : 'Declined';
-                          provenanceText = triager
-                            ? `${decisionLabel} by ${triager.name}`
-                            : decisionLabel;
-                        } else if (triager && assignee) {
-                          provenanceText = `Accepted by ${triager.name} → ${assignee.name}`;
-                        } else if (assignee) {
-                          provenanceText = `Assigned to ${assignee.name}`;
-                        }
+                          let provenanceText = '';
+                          if (task.status === 'triage') {
+                            provenanceText = lead ? `Waiting for ${lead.name}` : 'General Triage';
+                          } else if (task.status === 'declined') {
+                            const decisionLabel =
+                              task.triageDecision === 'duplicate' ? 'Duplicate' : 'Declined';
+                            provenanceText = triager
+                              ? `${decisionLabel} by ${triager.name}`
+                              : decisionLabel;
+                          } else if (triager && assignee) {
+                            provenanceText = `Accepted by ${triager.name} → ${assignee.name}`;
+                          } else if (assignee) {
+                            provenanceText = `Assigned to ${assignee.name}`;
+                          }
 
-                        return (
-                          <div
-                            key={task.id}
-                            onClick={() => setSelectedTaskId(task.id)}
-                            className={`grid grid-cols-[96px_1fr_145px_265px_90px_130px] gap-3 px-4 py-3 items-center cursor-pointer transition-colors ${
-                              isSelected ? 'bg-primary/[0.06]' : 'hover:bg-muted/35'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <IssueTypeIcon type={task.issueType} />
-                              <span className="text-xs font-mono text-muted-foreground truncate">
-                                {task.key ?? '—'}
-                              </span>
-                            </div>
+                          return (
+                            <div
+                              key={task.id}
+                              onClick={() => setSelectedTaskId(task.id)}
+                              className={`grid grid-cols-[96px_1fr_145px_265px_90px_130px] gap-3 px-4 py-3 items-center cursor-pointer transition-colors ${
+                                isSelected ? 'bg-primary/[0.06]' : 'hover:bg-muted/35'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <IssueTypeIcon type={task.issueType} />
+                                <span className="text-xs font-mono text-muted-foreground tabular-nums truncate">
+                                  {task.key ?? '—'}
+                                </span>
+                              </div>
 
-                            <div className="min-w-0">
-                              <p
-                                className={`text-sm font-medium truncate ${
-                                  task.completed && task.status === 'done'
-                                    ? 'line-through text-muted-foreground'
-                                    : 'text-foreground'
-                                }`}
-                              >
-                                {task.title}
-                              </p>
-                              <p className="text-[11px] text-muted-foreground truncate">
-                                via {task.sourceLabel}
-                              </p>
-                            </div>
+                              <div className="min-w-0">
+                                <p
+                                  className={`text-sm font-medium truncate ${
+                                    task.completed && task.status === 'done'
+                                      ? 'line-through text-muted-foreground'
+                                      : 'text-foreground'
+                                  }`}
+                                >
+                                  {task.title}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground truncate">
+                                  via {task.sourceLabel}
+                                </p>
+                              </div>
 
-                            <div className="min-w-0">
-                              {project ? (
-                                <span className="inline-flex items-center gap-1.5 rounded border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground max-w-full">
-                                  <span
-                                    className="h-2 w-2 rounded-full shrink-0"
-                                    style={{ backgroundColor: project.color }}
+                              <div className="min-w-0">
+                                {project ? (
+                                  <span className="inline-flex items-center gap-1.5 rounded border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground max-w-full">
+                                    <span
+                                      className="h-2 w-2 rounded-full shrink-0"
+                                      style={{ backgroundColor: project.color }}
+                                    />
+                                    <span className="truncate">{project.name}</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+                                    General Triage
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium shrink-0 ${STATUS_BADGE_STYLES[task.status]}`}
+                                >
+                                  {task.status === 'declined' && task.triageDecision === 'duplicate'
+                                    ? 'Duplicate'
+                                    : STATUS_LABELS[task.status]}
+                                </span>
+                                {provenanceText && (
+                                  <span className="text-xs text-muted-foreground truncate">
+                                    {provenanceText}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div>
+                                <PriorityIndicator priority={task.priority} showLabel />
+                              </div>
+
+                              <div className="flex flex-col items-end gap-0.5 text-right">
+                                {task.dueDate && (
+                                  <TaskDueBadge
+                                    dueDate={task.dueDate}
+                                    completed={task.completed}
+                                    status={task.status}
+                                    compact
                                   />
-                                  <span className="truncate">{project.name}</span>
+                                )}
+                                <span className="text-[11px] font-mono text-muted-foreground tabular-nums truncate">
+                                  {task.reportedAt ??
+                                    (task.dueDate ? formatTaskDueDate(task.dueDate) : '—')}
                                 </span>
-                              ) : (
-                                <span className="inline-flex items-center rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
-                                  General Triage
-                                </span>
-                              )}
+                              </div>
                             </div>
-
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium shrink-0 ${STATUS_BADGE_STYLES[task.status]}`}
-                              >
-                                {task.status === 'declined' && task.triageDecision === 'duplicate'
-                                  ? 'Duplicate'
-                                  : STATUS_LABELS[task.status]}
-                              </span>
-                              {provenanceText && (
-                                <span className="text-xs text-muted-foreground truncate">
-                                  {provenanceText}
-                                </span>
-                              )}
-                            </div>
-
-                            <div>
-                              <PriorityIndicator priority={task.priority} showLabel />
-                            </div>
-
-                            <div className="flex flex-col items-end gap-0.5 text-right">
-                              {task.dueDate && (
-                                <TaskDueBadge
-                                  dueDate={task.dueDate}
-                                  completed={task.completed}
-                                  status={task.status}
-                                  compact
-                                />
-                              )}
-                              <span className="text-[11px] font-mono text-muted-foreground truncate">
-                                {task.reportedAt ??
-                                  (task.dueDate ? formatTaskDueDate(task.dueDate) : '—')}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>

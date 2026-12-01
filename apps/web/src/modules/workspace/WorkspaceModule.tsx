@@ -3,7 +3,10 @@ import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
 import NumberFlow from '@number-flow/react';
 import {
+  ChevronDown,
+  Database,
   ExternalLink,
+  Folder,
   FolderInput,
   Globe,
   Info,
@@ -11,7 +14,7 @@ import {
   List,
   Lock,
   MoreHorizontal,
-  Search,
+  Plus,
   Settings,
   Share2,
   Star,
@@ -21,13 +24,17 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { WorkspaceAsset, WorkspaceAssetType } from '../../types/achilles';
 import { MoveToSpaceDialog } from '../../components/overlays/MoveToSpaceDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
-import { AssetIcon } from '../../components/ui/AssetBadge';
-import { Button } from '../../components/ui/button';
+import { ASSET_META, AssetIcon } from '../../components/ui/AssetBadge';
+import { Button, buttonVariants } from '../../components/ui/button';
+import { SearchInput } from '../../components/ui/SearchInput';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { SpaceIcon } from '../../components/ui/SpaceIcon';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { cn } from '../../lib/cn';
 import { canEditInSpace, canManageSpace, canViewAsset } from '../../lib/permissions';
+import { AssetThumbnailPreview } from './components/AssetThumbnailPreview';
 import { BaseView } from './views/BaseView';
 import { DocView } from './views/DocView';
 import { FormView } from './views/FormView';
@@ -47,6 +54,7 @@ export const WorkspaceModule: React.FC = () => {
   const {
     currentUser,
     assets,
+    baseRecords,
     spaces,
     teams,
     activeAssetId,
@@ -57,6 +65,8 @@ export const WorkspaceModule: React.FC = () => {
     selectedSpaceId,
     toggleStarAsset,
     setShareModalAssetId,
+    createWorkspaceAsset,
+    openBaseTemplateModal,
     getUserById,
   } = useAchilles();
 
@@ -136,16 +146,18 @@ export const WorkspaceModule: React.FC = () => {
     return sp ? canEditInSpace(currentUser, sp, teams) : true;
   };
 
-  const renderAssetMoreMenu = (a: WorkspaceAsset) => {
+  const renderAssetMoreMenu = (a: WorkspaceAsset, compact = false) => {
     const movable = canMoveAsset(a);
     return (
       <Menu.Root>
-        <Menu.Trigger
-          aria-label="More actions"
-          className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </Menu.Trigger>
+        <Tooltip content="More actions">
+          <Menu.Trigger
+            aria-label="More actions"
+            className={`${compact ? 'h-7 w-7' : 'h-8 w-8'} inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]`}
+          >
+            <MoreHorizontal className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+          </Menu.Trigger>
+        </Tooltip>
         <Menu.Portal>
           <Menu.Positioner sideOffset={4} align="end" className="z-50">
             <Menu.Popup className="w-44 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
@@ -206,7 +218,7 @@ export const WorkspaceModule: React.FC = () => {
     return (
       <div className="h-full flex flex-col bg-background overflow-hidden">
         {/* Unified Asset Header (flush h-14) */}
-        <div className="h-14 px-5 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+        <div className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <AssetIcon type={activeAsset.type} size="sm" />
             <div className="min-w-0 flex flex-col justify-center">
@@ -316,8 +328,8 @@ export const WorkspaceModule: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
-      {/* Single-Bar Minimalist Header (h-14 flush with ContextSidebar) */}
-      <div className="h-14 px-6 border-b border-border bg-background flex items-center justify-between gap-3 shrink-0">
+      {/* Single-Bar Canonical Header (h-14 flush with ContextSidebar) */}
+      <div className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           {activeSpace && (
             <div className="h-7 w-7 rounded-md border border-border bg-muted/50 text-foreground flex items-center justify-center shrink-0">
@@ -413,16 +425,12 @@ export const WorkspaceModule: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="relative">
-            <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search files..."
-              className="h-9 w-48 sm:w-60 rounded-md border border-border bg-muted/40 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:bg-background focus:border-primary/60 transition-colors"
-            />
-          </div>
+          <SearchInput
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search files..."
+            className="w-44 sm:w-56"
+          />
 
           <Select
             value={workspaceTypeFilter}
@@ -432,37 +440,74 @@ export const WorkspaceModule: React.FC = () => {
             className="w-32 sm:w-36"
           />
 
-          {/* List / Grid Toggle */}
-          <div className="h-9 inline-flex items-center rounded-md border border-border bg-muted/60 p-0.5 shrink-0">
-            <Tooltip content="List view">
-              <button
-                type="button"
-                onClick={() => setLayout('list')}
-                aria-label="List view"
-                className={`h-full px-2.5 rounded-[5px] inline-flex items-center justify-center transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
-                  layout === 'list'
-                    ? 'bg-background text-primary shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
+          <SegmentedControl<'list' | 'grid'>
+            size="md"
+            value={layout}
+            onValueChange={setLayout}
+            ariaLabel="Layout view"
+            options={[
+              { value: 'list', label: 'List', icon: <List className="h-4 w-4" /> },
+              { value: 'grid', label: 'Grid', icon: <LayoutGrid className="h-4 w-4" /> },
+            ]}
+          />
+
+          {canEditActiveSpace ? (
+            <Menu.Root>
+              <Menu.Trigger
+                className={cn(
+                  buttonVariants({ variant: 'default', size: 'md' }),
+                  'shrink-0'
+                )}
               >
-                <List className="h-4 w-4" />
-              </button>
+                <Plus className="h-4 w-4" />
+                <span>New</span>
+                <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner sideOffset={6} align="end" className="z-50">
+                  <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                    {(
+                      [
+                        { type: 'doc', label: 'Document' },
+                        { type: 'sheet', label: 'Spreadsheet' },
+                        { type: 'slide', label: 'Presentation' },
+                        { type: 'form', label: 'Form' },
+                      ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
+                    ).map(({ type, label }) => {
+                      const meta = ASSET_META[type];
+                      return (
+                        <Menu.Item
+                          key={type}
+                          onClick={() => createWorkspaceAsset(type)}
+                          className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                        >
+                          <meta.Icon className={`h-4 w-4 ${meta.colorClass}`} />
+                          <span>{label}</span>
+                        </Menu.Item>
+                      );
+                    })}
+                    <div className="my-1 border-t border-border" />
+                    <Menu.Item
+                      onClick={() => openBaseTemplateModal()}
+                      className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                    >
+                      <Database className="h-4 w-4 text-foreground/75" />
+                      <span>Base</span>
+                    </Menu.Item>
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          ) : (
+            <Tooltip content="Read-only Space — contact a Space Manager or Admin to create files here">
+              <span>
+                <Button type="button" variant="outline" size="md" disabled>
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>Read-only</span>
+                </Button>
+              </span>
             </Tooltip>
-            <Tooltip content="Grid view">
-              <button
-                type="button"
-                onClick={() => setLayout('grid')}
-                aria-label="Grid view"
-                className={`h-full px-2.5 rounded-[5px] inline-flex items-center justify-center transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
-                  layout === 'grid'
-                    ? 'bg-background text-primary shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <LayoutGrid className="h-4 w-4" />
-              </button>
-            </Tooltip>
-          </div>
+          )}
         </div>
       </div>
 
@@ -473,14 +518,14 @@ export const WorkspaceModule: React.FC = () => {
             No files match this view. Try clearing your filter or switching folders.
           </div>
         ) : layout === 'list' ? (
-          <div className="w-full">
+          <div className="w-full rounded-lg border border-border bg-card overflow-hidden">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-border text-xs font-medium text-muted-foreground">
-                  <th className="py-2.5 pr-4 font-medium">Name</th>
+                <tr className="bg-muted/40 border-b border-border text-xs font-medium text-muted-foreground">
+                  <th className="py-2.5 pl-4 pr-4 font-medium">Name</th>
                   <th className="py-2.5 px-4 font-medium w-48 hidden sm:table-cell">Owner</th>
                   <th className="py-2.5 px-4 font-medium w-36 hidden md:table-cell">Modified</th>
-                  <th className="py-2.5 pl-4 font-medium w-28 text-right">
+                  <th className="py-2.5 pl-4 pr-4 font-medium w-28 text-right">
                     <span className="sr-only">Actions</span>
                   </th>
                 </tr>
@@ -491,22 +536,36 @@ export const WorkspaceModule: React.FC = () => {
                   const assetSpace = a.spaceId
                     ? spaces.find((s) => s.id === a.spaceId)
                     : undefined;
+                  const fallbackLocation =
+                    a.driveSection === 'my-drive'
+                      ? 'My Drive'
+                      : a.driveSection === 'shared-with-me'
+                        ? 'Shared with Me'
+                        : a.folder || 'Shared Drives';
                   return (
                     <tr
                       key={a.id}
                       onClick={() => setActiveAssetId(a.id)}
-                      className="group hover:bg-muted/40 transition-colors duration-150 cursor-pointer"
+                      className="group hover:bg-muted/35 transition-colors duration-150 cursor-pointer"
                     >
-                      <td className="py-3 pr-4">
+                      <td className="py-3 pl-4 pr-4">
                         <div className="flex items-center gap-3 min-w-0">
                           <AssetIcon type={a.type} size="sm" />
                           <span className="text-sm font-medium text-foreground truncate group-hover:text-primary transition-colors">
                             {a.title}
                           </span>
-                          {assetSpace && (
+                          {a.starred && (
+                            <Star className="h-3.5 w-3.5 text-amber-400 fill-amber-400 shrink-0" />
+                          )}
+                          {assetSpace ? (
                             <span className="hidden sm:inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0 max-w-[160px]">
                               <SpaceIcon icon={assetSpace.icon} className="h-3 w-3 shrink-0 opacity-75" />
                               <span className="truncate">{assetSpace.name}</span>
+                            </span>
+                          ) : (
+                            <span className="hidden sm:inline-flex items-center gap-1 rounded border border-border/80 bg-muted/35 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground/85 shrink-0 max-w-[160px]">
+                              <Folder className="h-3 w-3 shrink-0 opacity-70" />
+                              <span className="truncate">{fallbackLocation}</span>
                             </span>
                           )}
                         </div>
@@ -523,7 +582,7 @@ export const WorkspaceModule: React.FC = () => {
                         {a.updatedAt}
                       </td>
                       <td
-                        className="py-3 pl-4 text-right"
+                        className="py-3 pl-4 pr-4 text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150">
@@ -561,33 +620,42 @@ export const WorkspaceModule: React.FC = () => {
             </table>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filteredAssets.map((a) => {
               const owner = getUserById(a.ownerId);
               const assetSpace = a.spaceId
                 ? spaces.find((s) => s.id === a.spaceId)
                 : undefined;
+              const fallbackLocation =
+                a.driveSection === 'my-drive'
+                  ? 'My Drive'
+                  : a.driveSection === 'shared-with-me'
+                    ? 'Shared with Me'
+                    : a.folder || 'Shared Drives';
               return (
                 <div
                   key={a.id}
                   onClick={() => setActiveAssetId(a.id)}
-                  className="group rounded-lg border border-border bg-card hover:border-primary/45 p-4 flex flex-col justify-between gap-3.5 transition-[border-color,background-color] duration-150 cursor-pointer"
+                  className="group rounded-lg border border-border bg-card hover:border-primary/45 hover:shadow-xs overflow-hidden flex flex-col transition-[border-color,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <AssetIcon type={a.type} size="md" />
+                  {/* Thumbnail Preview Stage */}
+                  <div className="relative h-36 bg-muted/40 border-b border-border/70 px-3 pt-3 overflow-hidden">
+                    <AssetThumbnailPreview asset={a} baseRecords={baseRecords} />
+
+                    {/* Floating Hover Actions */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150"
+                      className="absolute top-2 right-2 flex items-center gap-0.5 rounded-lg border border-border/80 bg-background/95 backdrop-blur-sm p-0.5 shadow-xs opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150"
                     >
                       <Tooltip content={a.starred ? 'Unstar' : 'Star'}>
                         <button
                           type="button"
                           onClick={() => toggleStarAsset(a.id)}
                           aria-label={a.starred ? 'Unstar file' : 'Star file'}
-                          className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
                         >
                           <Star
-                            className={`h-4 w-4 ${
+                            className={`h-3.5 w-3.5 ${
                               a.starred ? 'text-amber-400 fill-amber-400' : ''
                             }`}
                           />
@@ -598,28 +666,42 @@ export const WorkspaceModule: React.FC = () => {
                           type="button"
                           onClick={() => setShareModalAssetId(a.id)}
                           aria-label="Share file"
-                          className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
                         >
-                          <Share2 className="h-4 w-4" />
+                          <Share2 className="h-3.5 w-3.5" />
                         </button>
                       </Tooltip>
-                      {renderAssetMoreMenu(a)}
+                      {renderAssetMoreMenu(a, true)}
                     </div>
                   </div>
 
-                  <div>
-                    <h3 className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                      {a.title}
-                    </h3>
-                    {assetSpace && (
-                      <div className="mt-1.5">
+                  {/* Uniform Card Metadata Footer */}
+                  <div className="p-3.5 flex flex-col gap-2 bg-card">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AssetIcon type={a.type} size="sm" />
+                      <h3 className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors truncate flex-1">
+                        {a.title}
+                      </h3>
+                      {a.starred && (
+                        <Star className="h-3.5 w-3.5 text-amber-400 fill-amber-400 shrink-0" />
+                      )}
+                    </div>
+
+                    <div className="flex items-center">
+                      {assetSpace ? (
                         <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground max-w-full">
                           <SpaceIcon icon={assetSpace.icon} className="h-2.5 w-2.5 shrink-0 opacity-75" />
                           <span className="truncate">{assetSpace.name}</span>
                         </span>
-                      </div>
-                    )}
-                    <div className="mt-2 flex items-center justify-between gap-2">
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded border border-border/80 bg-muted/35 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground/85 max-w-full">
+                          <Folder className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                          <span className="truncate">{fallbackLocation}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="pt-0.5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <UserAvatar user={owner} size="xs" />
                         <span className="text-xs text-muted-foreground truncate">

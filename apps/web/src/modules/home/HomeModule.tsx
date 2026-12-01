@@ -26,6 +26,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { CopilotScope, WorkspaceAssetType } from '../../types/achilles';
 import { ASSET_META, AssetIcon } from '../../components/ui/AssetBadge';
 import { Button, buttonVariants } from '../../components/ui/button';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { CopilotMessageList } from '../../components/overlays/CopilotMessageList';
@@ -312,25 +313,26 @@ export const HomeModule: React.FC = () => {
                         </p>
                       </div>
                     </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (session.id === activeSession?.id) {
-                          const remaining = copilotSessions.filter((s) => s.id !== session.id);
-                          const nextSession = remaining[0];
-                          if (!nextSession || nextSession.messages.length === 0) {
-                            setInConversation(false);
+                    <Tooltip content="Delete chat" side="right">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (session.id === activeSession?.id) {
+                            const remaining = copilotSessions.filter((s) => s.id !== session.id);
+                            const nextSession = remaining[0];
+                            if (!nextSession || nextSession.messages.length === 0) {
+                              setInConversation(false);
+                            }
                           }
-                        }
-                        deleteCopilotSession(session.id);
-                      }}
-                      aria-label={`Delete ${session.title}`}
-                      title="Delete chat"
-                      className="p-1.5 rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-background hover:text-destructive transition-[opacity,color,background-color] duration-150 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                          deleteCopilotSession(session.id);
+                        }}
+                        aria-label={`Delete ${session.title}`}
+                        className="p-1.5 rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-background hover:text-destructive transition-[opacity,color,background-color] duration-150 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </Tooltip>
                   </div>
                 );
               })}
@@ -655,32 +657,21 @@ export const HomeModule: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <h2 className="text-sm font-semibold text-foreground shrink-0">Inbox</h2>
-                  <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted/80 p-0.5">
-                    {(
-                      [
-                        { id: 'all', label: 'All' },
-                        { id: 'mentions', label: 'Mentions' },
-                        {
-                          id: 'approvals',
-                          label: `Approvals${pendingApprovals.length > 0 ? ` (${pendingApprovals.length})` : ''}`,
-                        },
-                      ] as { id: InboxSubFilter; label: string }[]
-                    ).map((sub) => (
-                      <button
-                        key={sub.id}
-                        type="button"
-                        onClick={() => setInboxFilter(sub.id)}
-                        className={cn(
-                          'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer tabular-nums',
-                          inboxFilter === sub.id
-                            ? 'bg-background text-foreground shadow-2xs'
-                            : 'text-muted-foreground hover:text-foreground'
-                        )}
-                      >
-                        {sub.label}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl<InboxSubFilter>
+                    size="sm"
+                    value={inboxFilter}
+                    onValueChange={setInboxFilter}
+                    ariaLabel="Filter inbox"
+                    options={[
+                      { value: 'all', label: 'All' },
+                      { value: 'mentions', label: 'Mentions' },
+                      {
+                        value: 'approvals',
+                        label: 'Approvals',
+                        count: pendingApprovals.length > 0 ? pendingApprovals.length : undefined,
+                      },
+                    ]}
+                  />
                 </div>
 
                 {unreadCount > 0 && (
@@ -1093,7 +1084,7 @@ export const HomeModule: React.FC = () => {
       {/* LEFT ZONE (~62%): Inline Copilot Workspace */}
       <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-background">
         {/* Top Header */}
-        <header className="h-14 px-6 border-b border-border flex items-center justify-between gap-3 shrink-0">
+        <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="h-6 w-6 rounded-md bg-primary/10 text-primary inline-flex items-center justify-center shrink-0">
               <Sparkles className="h-3 w-3" />
@@ -1198,37 +1189,21 @@ export const HomeModule: React.FC = () => {
         {/* Slim Rail Header */}
         <header className="h-14 px-4 border-b border-border flex items-center justify-between gap-2 shrink-0">
           {/* Compact Segmented Tabs */}
-          <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted/80 p-0.5">
-            {(
-              [
-                { id: 'inbox', label: 'Inbox', count: inboxBadgeCount },
-                { id: 'today', label: 'Today', count: 0 },
-                { id: 'files', label: 'Files', count: 0 },
-              ] as { id: RailTab; label: string; count: number }[]
-            ).map((tab) => {
-              const active = railTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setRailTab(tab.id)}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer',
-                    active
-                      ? 'bg-background text-foreground shadow-2xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <span>{tab.label}</span>
-                  {tab.count > 0 && (
-                    <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-primary/12 text-primary text-[11px] font-semibold tabular-nums">
-                      {tab.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl<RailTab>
+            size="sm"
+            value={railTab}
+            onValueChange={setRailTab}
+            ariaLabel="Right rail view"
+            options={[
+              {
+                value: 'inbox',
+                label: 'Inbox',
+                count: inboxBadgeCount > 0 ? inboxBadgeCount : undefined,
+              },
+              { value: 'today', label: 'Today' },
+              { value: 'files', label: 'Files' },
+            ]}
+          />
 
           {/* DND Toggle + + New Menu */}
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1265,32 +1240,21 @@ export const HomeModule: React.FC = () => {
           {railTab === 'inbox' && (
             <>
               <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1 rounded-lg bg-muted/70 p-0.5">
-                  {(
-                    [
-                      { id: 'all', label: 'All' },
-                      { id: 'mentions', label: 'Mentions' },
-                      {
-                        id: 'approvals',
-                        label: `Approvals${pendingApprovals.length > 0 ? ` (${pendingApprovals.length})` : ''}`,
-                      },
-                    ] as { id: InboxSubFilter; label: string }[]
-                  ).map((sub) => (
-                    <button
-                      key={sub.id}
-                      type="button"
-                      onClick={() => setInboxFilter(sub.id)}
-                      className={cn(
-                        'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer tabular-nums',
-                        inboxFilter === sub.id
-                          ? 'bg-background text-foreground shadow-2xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      {sub.label}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl<InboxSubFilter>
+                  size="sm"
+                  value={inboxFilter}
+                  onValueChange={setInboxFilter}
+                  ariaLabel="Filter inbox"
+                  options={[
+                    { value: 'all', label: 'All' },
+                    { value: 'mentions', label: 'Mentions' },
+                    {
+                      value: 'approvals',
+                      label: 'Approvals',
+                      count: pendingApprovals.length > 0 ? pendingApprovals.length : undefined,
+                    },
+                  ]}
+                />
 
                 {unreadCount > 0 && (
                   <button

@@ -1,0 +1,68 @@
+import React from 'react';
+import { Search, X } from 'lucide-react';
+import { cn } from '../../lib/cn';
+import { Tooltip } from './tooltip';
+
+export interface SearchInputProps {
+  value: string;
+  onChange: (val: string) => void;
+  placeholder: string;
+  size?: 'sm' | 'md';
+  className?: string;
+  inputClassName?: string;
+  ariaLabel?: string;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+}
+
+export const SearchInput: React.FC<SearchInputProps> = ({
+  value,
+  onChange,
+  placeholder,
+  size = 'md',
+  className,
+  inputClassName,
+  ariaLabel,
+  onKeyDown,
+}) => {
+  return (
+    <div className={cn('relative', className)}>
+      <Search
+        className={cn(
+          'text-muted-foreground absolute top-1/2 -translate-y-1/2 pointer-events-none',
+          size === 'md' ? 'h-4 w-4 left-3' : 'h-3.5 w-3.5 left-2.5'
+        )}
+      />
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        aria-label={ariaLabel ?? placeholder}
+        className={cn(
+          'w-full rounded-md border border-input bg-background text-foreground placeholder:text-muted-foreground',
+          'focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10',
+          'transition-[border-color,box-shadow] duration-150',
+          size === 'md' ? 'h-9 text-sm pl-9 pr-8' : 'h-8 text-xs pl-8 pr-7',
+          inputClassName
+        )}
+      />
+      {value.length > 0 && (
+        <Tooltip content="Clear search">
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            aria-label="Clear search"
+            className={cn(
+              'absolute right-1.5 top-1/2 -translate-y-1/2 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer',
+              'transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95]',
+              size === 'md' ? 'h-6 w-6' : 'h-5 w-5'
+            )}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  );
+};

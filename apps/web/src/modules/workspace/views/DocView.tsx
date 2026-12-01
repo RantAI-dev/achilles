@@ -13,6 +13,7 @@ import {
 import { useAchilles } from '../../../store/AchillesContext';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
+import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 
 export const DocView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
@@ -258,7 +259,7 @@ export const DocView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
             );
           })}
         </div>
-        <form onSubmit={handleAddComment} className="p-3 border-t border-border flex gap-2">
+        <form onSubmit={handleAddComment} className="p-3 pb-20 border-t border-border flex gap-2">
           <input
             type="text"
             value={newComment}
@@ -266,9 +267,11 @@ export const DocView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
             placeholder="Add anchored comment..."
             className="flex-1 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
           />
-          <Button type="submit" variant="default" size="icon" aria-label="Post comment">
-            <Send className="h-4 w-4" />
-          </Button>
+          <Tooltip content="Post comment">
+            <Button type="submit" variant="default" size="icon" aria-label="Post comment">
+              <Send className="h-4 w-4" />
+            </Button>
+          </Tooltip>
         </form>
       </aside>
     </div>

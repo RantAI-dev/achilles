@@ -417,43 +417,49 @@ export const TopBar: React.FC = () => {
       {/* Right: Compact Search (docs mode only) & Restrained Copilot Trigger (Cmd+J) */}
       <div className="min-w-0 flex items-center justify-end gap-2">
         {appMode === 'docs' && (
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="h-9 rounded-lg border border-border bg-muted/40 hover:bg-muted/70 px-2.5 flex items-center gap-2 text-sm text-muted-foreground transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
-            title="Search workspace & docs (⌘K)"
-          >
-            <Search className="h-4 w-4 shrink-0" />
-            <span className="hidden sm:inline">Search</span>
-            <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-background/80 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground shrink-0">
-              ⌘K
-            </kbd>
-          </button>
+          <Tooltip content="Search workspace & docs" shortcut="⌘K" side="bottom">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="h-9 rounded-lg border border-border bg-muted/40 hover:bg-muted/70 px-2.5 flex items-center gap-2 text-sm text-muted-foreground transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
+            >
+              <Search className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Search</span>
+              <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-background/80 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground shrink-0">
+                ⌘K
+              </kbd>
+            </button>
+          </Tooltip>
         )}
 
-        <button
-          type="button"
-          onClick={() => {
-            if (isHomeInlineCopilot) {
-              setCopilotOpen(false);
-              triggerCopilotFocus();
-            } else {
-              setCopilotOpen(!copilotOpen);
-            }
-          }}
-          className={`h-9 inline-flex items-center gap-1.5 rounded-lg px-3 text-sm font-medium border transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-            copilotOpen && !isHomeInlineCopilot
-              ? 'border-primary/35 bg-primary/10 text-primary'
-              : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
-          }`}
-          title={isHomeInlineCopilot ? 'Focus Copilot (Cmd+J)' : 'Toggle Achilles Copilot Drawer (Cmd+J)'}
+        <Tooltip
+          content={isHomeInlineCopilot ? 'Focus Copilot' : 'Toggle Achilles Copilot Drawer'}
+          shortcut="⌘J"
+          side="bottom"
         >
-          <Sparkles className="h-4 w-4" />
-          <span>Copilot</span>
-          <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-            ⌘J
-          </kbd>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isHomeInlineCopilot) {
+                setCopilotOpen(false);
+                triggerCopilotFocus();
+              } else {
+                setCopilotOpen(!copilotOpen);
+              }
+            }}
+            className={`h-9 inline-flex items-center gap-1.5 rounded-lg px-3 text-sm font-medium border transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
+              copilotOpen && !isHomeInlineCopilot
+                ? 'border-primary/35 bg-primary/10 text-primary'
+                : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>Copilot</span>
+            <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+              ⌘J
+            </kbd>
+          </button>
+        </Tooltip>
       </div>
     </header>
   );

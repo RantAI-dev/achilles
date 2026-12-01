@@ -12,6 +12,7 @@ import {
 import { useAchilles } from '../../store/AchillesContext';
 import type { CalendarEvent } from '../../types/achilles';
 import { Button } from '../../components/ui/button';
+import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 
 const DAYS = [
@@ -45,7 +46,7 @@ export const CalendarModule: React.FC = () => {
     addCalendarEvent,
     secondaryTimezone,
     getUserById,
-    setActiveModule,
+    navigateToEntity,
     openWorkspaceAsset,
   } = useAchilles();
 
@@ -116,7 +117,7 @@ export const CalendarModule: React.FC = () => {
       </header>
 
       {/* Multi-Timezone Work Week Grid */}
-      <div className="flex-1 overflow-auto relative bg-background pb-20">
+      <div className="flex-1 overflow-auto relative bg-background pb-24">
         <div className="min-w-[780px]">
           {/* Sticky Day Header */}
           <div className="sticky top-0 z-10 grid grid-cols-[112px_repeat(5,1fr)] border-b border-border bg-card/95 backdrop-blur-xs">
@@ -221,12 +222,14 @@ export const CalendarModule: React.FC = () => {
                                     {ev.title}
                                   </h3>
                                 </div>
-                                <Popover.Close
-                                  aria-label="Close event details"
-                                  className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.97]"
-                                >
-                                  <X className="h-4 w-4" />
-                                </Popover.Close>
+                                <Tooltip content="Close">
+                                  <Popover.Close
+                                    aria-label="Close event details"
+                                    className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.97]"
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </Popover.Close>
+                                </Tooltip>
                               </div>
 
                               <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
@@ -250,7 +253,7 @@ export const CalendarModule: React.FC = () => {
                                   className="flex-1"
                                   onClick={() => {
                                     setSelectedEventId(null);
-                                    setActiveModule('meetings');
+                                    navigateToEntity('meetings', ev.meetingId ?? 'mtg-1');
                                   }}
                                 >
                                   <Video className="h-3.5 w-3.5" />

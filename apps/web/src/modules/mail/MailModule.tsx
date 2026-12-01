@@ -8,7 +8,6 @@ import {
   MailOpen,
   Pencil,
   Reply,
-  Search,
   Send,
   Sparkles,
   Star,
@@ -17,6 +16,8 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { MailFolder } from '../../types/achilles';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { SearchInput } from '../../components/ui/SearchInput';
+import { Tooltip } from '../../components/ui/tooltip';
 
 const FOLDER_LABEL: Record<MailFolder, string> = {
   inbox: 'Inbox',
@@ -119,7 +120,7 @@ export const MailModule: React.FC = () => {
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
       {/* Flush h-14 Top Toolbar */}
-      <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+      <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <Mail className="h-5 w-5 text-primary shrink-0" />
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
@@ -131,17 +132,13 @@ export const MailModule: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="relative">
-            <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={listSearch}
-              onChange={(e) => setListSearch(e.target.value)}
-              placeholder="Search mail..."
-              className="h-9 w-48 sm:w-60 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-            />
-          </div>
-          <Button size="md" onClick={() => openComposeMail()}>
+          <SearchInput
+            value={listSearch}
+            onChange={setListSearch}
+            placeholder="Search mail..."
+            className="w-48 sm:w-56"
+          />
+          <Button variant="default" size="md" onClick={() => openComposeMail()}>
             <Pencil className="h-4 w-4" />
             Compose
           </Button>
@@ -171,14 +168,14 @@ export const MailModule: React.FC = () => {
                       setActiveEmailId(em.id);
                     }
                   }}
-                  className={`w-full px-4 py-3.5 text-left transition-colors cursor-pointer ${
+                  className={`w-full px-4 py-3.5 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] cursor-pointer ${
                     selected ? 'bg-primary/10' : 'hover:bg-accent/50'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       {em.unread && (
-                        <span className="h-2 w-2 rounded-full bg-primary shrink-0" title="Unread" />
+                        <span className="h-2 w-2 rounded-full bg-primary shrink-0" aria-label="Unread" />
                       )}
                       <span
                         className={`text-sm truncate ${
@@ -192,21 +189,23 @@ export const MailModule: React.FC = () => {
                       <span className="text-xs font-mono text-muted-foreground tabular-nums">
                         {em.timestamp}
                       </span>
-                      <button
-                        type="button"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          toggleStarEmail(em.id);
-                        }}
-                        className="p-1 rounded text-muted-foreground hover:text-amber-500 cursor-pointer"
-                        aria-label={em.starred ? 'Unstar email' : 'Star email'}
-                      >
-                        <Star
-                          className={`h-4 w-4 ${
-                            em.starred ? 'text-amber-400 fill-amber-400' : ''
-                          }`}
-                        />
-                      </button>
+                      <Tooltip content={em.starred ? 'Unstar' : 'Star'}>
+                        <button
+                          type="button"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            toggleStarEmail(em.id);
+                          }}
+                          className="p-1 rounded text-muted-foreground hover:text-amber-500 cursor-pointer"
+                          aria-label={em.starred ? 'Unstar email' : 'Star email'}
+                        >
+                          <Star
+                            className={`h-4 w-4 ${
+                              em.starred ? 'text-amber-400 fill-amber-400' : ''
+                            }`}
+                          />
+                        </button>
+                      </Tooltip>
                     </div>
                   </div>
 
@@ -313,43 +312,47 @@ export const MailModule: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => markEmailRead(activeEmail.id, !activeEmail.unread)}
-                    title={activeEmail.unread ? 'Mark as read' : 'Mark as unread'}
-                  >
-                    <Mail className="h-3.5 w-3.5" />
-                    {activeEmail.unread ? 'Mark Read' : 'Mark Unread'}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="iconSm"
-                    onClick={() => toggleStarEmail(activeEmail.id)}
-                    aria-label={activeEmail.starred ? 'Unstar email' : 'Star email'}
-                  >
-                    <Star
-                      className={`h-4 w-4 ${
-                        activeEmail.starred ? 'text-amber-400 fill-amber-400' : ''
-                      }`}
-                    />
-                  </Button>
-                  {activeEmail.folder !== 'archive' && (
+                  <Tooltip content={activeEmail.unread ? 'Mark as read' : 'Mark as unread'}>
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => archiveEmail(activeEmail.id)}
-                      title="Archive"
+                      onClick={() => markEmailRead(activeEmail.id, !activeEmail.unread)}
                     >
-                      <Archive className="h-3.5 w-3.5" />
-                      Archive
+                      <Mail className="h-3.5 w-3.5" />
+                      {activeEmail.unread ? 'Mark Read' : 'Mark Unread'}
                     </Button>
+                  </Tooltip>
+                  <Tooltip content={activeEmail.starred ? 'Unstar' : 'Star'}>
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      onClick={() => toggleStarEmail(activeEmail.id)}
+                      aria-label={activeEmail.starred ? 'Unstar email' : 'Star email'}
+                    >
+                      <Star
+                        className={`h-4 w-4 ${
+                          activeEmail.starred ? 'text-amber-400 fill-amber-400' : ''
+                        }`}
+                      />
+                    </Button>
+                  </Tooltip>
+                  {activeEmail.folder !== 'archive' && (
+                    <Tooltip content="Archive">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => archiveEmail(activeEmail.id)}
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        Archive
+                      </Button>
+                    </Tooltip>
                   )}
                 </div>
               </div>
 
               {/* Email Thread Body */}
-              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+              <div className="flex-1 overflow-y-auto px-6 py-5 pb-24 space-y-5">
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <h2 className="text-lg font-semibold tracking-tight text-foreground">
@@ -394,7 +397,7 @@ export const MailModule: React.FC = () => {
                 {/* Thread Replies */}
                 {(activeEmail.threadReplies?.length ?? 0) > 0 && (
                   <div className="space-y-3 pt-3 border-t border-border">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">
                       Thread Replies ({activeEmail.threadReplies?.length})
                     </p>
                     {activeEmail.threadReplies!.map((rep) => (
@@ -423,7 +426,7 @@ export const MailModule: React.FC = () => {
               </div>
 
               {/* Inline Quick Reply */}
-              <form onSubmit={handleReply} className="p-4 pb-16 border-t border-border bg-card">
+              <form onSubmit={handleReply} className="p-4 pb-20 border-t border-border bg-card">
                 <div className="rounded-lg border border-input bg-background p-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1.5">
                     <Reply className="h-3.5 w-3.5" />

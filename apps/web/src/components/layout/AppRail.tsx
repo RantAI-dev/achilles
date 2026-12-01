@@ -30,6 +30,7 @@ import {
 import { useAchilles } from '../../store/AchillesContext';
 import type { ModuleId, PresenceStatus } from '../../types/achilles';
 import { canAccessAdminConsole, getPersonaRoleBadge } from '../../lib/permissions';
+import { Tooltip } from '../ui/tooltip';
 import { STATUS_LABELS, UserAvatar } from '../ui/UserAvatar';
 
 interface NavItem {
@@ -105,13 +106,17 @@ export const AppRail: React.FC = () => {
 
   const presenceMenu = (
     <Popover.Root open={statusMenuOpen} onOpenChange={setStatusMenuOpen}>
-      <Popover.Trigger
-        aria-label="Profile status and RBAC persona switcher"
-        title={`${currentUser.name} · ${personaBadge.label} (${STATUS_LABELS[currentUser.status]})`}
-        className="p-0.5 rounded-full hover:ring-2 hover:ring-primary/30 transition-[transform,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      <Tooltip
+        content={`${currentUser.name} · ${personaBadge.label} (${STATUS_LABELS[currentUser.status]})`}
+        side="right"
       >
-        <UserAvatar user={currentUser} size="sm" showPresence />
-      </Popover.Trigger>
+        <Popover.Trigger
+          aria-label="Profile status and RBAC persona switcher"
+          className="p-0.5 rounded-full hover:ring-2 hover:ring-primary/30 transition-[transform,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <UserAvatar user={currentUser} size="sm" showPresence />
+        </Popover.Trigger>
+      </Tooltip>
 
       <Popover.Portal>
         <Popover.Positioner side="right" align="start" sideOffset={10} className="z-50">
@@ -207,15 +212,16 @@ export const AppRail: React.FC = () => {
 
   const quickCreateMenu = (
     <Menu.Root>
-      <Menu.Trigger
-        aria-label="Quick create"
-        title="Quick create"
-        className={`${
-          navExpanded ? 'h-8 w-8' : 'h-9 w-9'
-        } rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40`}
-      >
-        <PlusCircle className="h-[18px] w-[18px]" />
-      </Menu.Trigger>
+      <Tooltip content="Quick create" side="right">
+        <Menu.Trigger
+          aria-label="Quick create"
+          className={`${
+            navExpanded ? 'h-8 w-8' : 'h-9 w-9'
+          } rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40`}
+        >
+          <PlusCircle className="h-[18px] w-[18px]" />
+        </Menu.Trigger>
+      </Tooltip>
 
       <Menu.Portal>
         <Menu.Positioner side="right" align="start" sideOffset={8} className="z-50">
@@ -320,31 +326,31 @@ export const AppRail: React.FC = () => {
     }
 
     return (
-      <button
-        key={id}
-        type="button"
-        onClick={() => setActiveModule(id)}
-        title={label}
-        aria-label={label}
-        className={`relative h-10 w-10 mx-auto rounded-lg flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-          active
-            ? 'bg-primary/12 text-primary'
-            : 'text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground'
-        }`}
-      >
-        <Icon className="h-[19px] w-[19px] shrink-0" />
-        {badge !== undefined && (
-          <span
-            className={`absolute top-1 right-1 h-4 min-w-4 px-1 rounded-full text-[10px] font-semibold tabular-nums ring-2 ring-sidebar flex items-center justify-center ${
-              isAlertCounter
-                ? 'bg-destructive text-white'
-                : 'bg-foreground/15 text-foreground'
-            }`}
-          >
-            {badge}
-          </span>
-        )}
-      </button>
+      <Tooltip key={id} content={label} side="right">
+        <button
+          type="button"
+          onClick={() => setActiveModule(id)}
+          aria-label={label}
+          className={`relative h-10 w-10 mx-auto rounded-lg flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+            active
+              ? 'bg-primary/12 text-primary'
+              : 'text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground'
+          }`}
+        >
+          <Icon className="h-[19px] w-[19px] shrink-0" />
+          {badge !== undefined && (
+            <span
+              className={`absolute top-1 right-1 h-4 min-w-4 px-1 rounded-full text-[10px] font-semibold tabular-nums ring-2 ring-sidebar flex items-center justify-center ${
+                isAlertCounter
+                  ? 'bg-destructive text-white'
+                  : 'bg-foreground/15 text-foreground'
+              }`}
+            >
+              {badge}
+            </span>
+          )}
+        </button>
+      </Tooltip>
     );
   };
 
@@ -361,15 +367,16 @@ export const AppRail: React.FC = () => {
             {presenceMenu}
             <div className="flex items-center gap-1">
               {quickCreateMenu}
-              <button
-                type="button"
-                onClick={toggleNavExpanded}
-                title="Collapse sidebar"
-                aria-label="Collapse sidebar"
-                className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                <PanelLeftClose className="h-[18px] w-[18px]" />
-              </button>
+              <Tooltip content="Collapse sidebar" side="right">
+                <button
+                  type="button"
+                  onClick={toggleNavExpanded}
+                  aria-label="Collapse sidebar"
+                  className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  <PanelLeftClose className="h-[18px] w-[18px]" />
+                </button>
+              </Tooltip>
             </div>
           </div>
 
@@ -389,15 +396,16 @@ export const AppRail: React.FC = () => {
         <div className="px-2 pt-3 pb-2 flex flex-col items-center gap-2 shrink-0">
           {presenceMenu}
           {quickCreateMenu}
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            title="Search workspace (⌘K)"
-            aria-label="Search workspace"
-            className="h-9 w-9 rounded-lg border border-border bg-muted/50 hover:bg-muted/80 inline-flex items-center justify-center text-muted-foreground hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <Search className="h-4 w-4 shrink-0" />
-          </button>
+          <Tooltip content="Search workspace" shortcut="⌘K" side="right">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search workspace"
+              className="h-9 w-9 rounded-lg border border-border bg-muted/50 hover:bg-muted/80 inline-flex items-center justify-center text-muted-foreground hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            >
+              <Search className="h-4 w-4 shrink-0" />
+            </button>
+          </Tooltip>
         </div>
       )}
 
@@ -425,44 +433,53 @@ export const AppRail: React.FC = () => {
               </div>
               <span className="text-sm font-medium text-foreground truncate">Acme Workspace</span>
             </div>
-            <button
-              type="button"
-              onClick={toggleDarkMode}
-              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              className="h-7 w-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            <Tooltip
+              content={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              side="right"
             >
-              {darkMode ? (
-                <Sun className="h-4 w-4 text-amber-400" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={toggleDarkMode}
+                aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                className="h-7 w-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                {darkMode ? (
+                  <Sun className="h-4 w-4 text-amber-400" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+              </button>
+            </Tooltip>
           </div>
         ) : (
           <div className="flex flex-col items-center gap-1.5">
-            <button
-              type="button"
-              onClick={toggleDarkMode}
-              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            <Tooltip
+              content={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              side="right"
             >
-              {darkMode ? (
-                <Sun className="h-[18px] w-[18px] text-amber-400" />
-              ) : (
-                <Moon className="h-[18px] w-[18px]" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={toggleNavExpanded}
-              title="Expand sidebar"
-              aria-label="Expand sidebar"
-              className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            >
-              <PanelLeftOpen className="h-[18px] w-[18px]" />
-            </button>
+              <button
+                type="button"
+                onClick={toggleDarkMode}
+                aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                {darkMode ? (
+                  <Sun className="h-[18px] w-[18px] text-amber-400" />
+                ) : (
+                  <Moon className="h-[18px] w-[18px]" />
+                )}
+              </button>
+            </Tooltip>
+            <Tooltip content="Expand sidebar" side="right">
+              <button
+                type="button"
+                onClick={toggleNavExpanded}
+                aria-label="Expand sidebar"
+                className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                <PanelLeftOpen className="h-[18px] w-[18px]" />
+              </button>
+            </Tooltip>
           </div>
         )}
       </div>
