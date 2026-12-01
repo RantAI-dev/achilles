@@ -108,19 +108,19 @@ export const DocsViewerModule: React.FC = () => {
             icon: Layers,
             label: 'Unified Suite',
             value: 'Unified Workspace Hub',
-            sub: 'Drive, Wiki, Docs, Sheets, Slides, Forms & Base',
+            sub: 'Spaces, Drive, Docs, Sheets, Slides, Forms & Base',
           },
           {
             icon: Sparkles,
             label: 'Built-in AI',
             value: 'Permission-Aware Copilot',
-            sub: 'Scoped Search, Traceable Citations & HITL Actions',
+            sub: 'Project-Scoped RAG, Zero-Leak Citations & HITL',
           },
           {
             icon: Cpu,
             label: 'Execution Plan',
-            value: 'Wave 1 → Wave 5',
-            sub: 'Dogfooding → Enterprise Self-Host → Rust Mail',
+            value: 'Phase 14 → Wave 5',
+            sub: 'Opt-In Project Scope & RBAC → Rust Production',
           },
           {
             icon: ShieldCheck,
@@ -145,8 +145,8 @@ export const DocsViewerModule: React.FC = () => {
           {
             icon: ShieldCheck,
             label: 'Security & ACL',
-            value: 'Relationship ACL + RLS',
-            sub: 'PostgreSQL permission tuples + zero-leak AI context',
+            value: 'Centralized RBAC + ReBAC',
+            sub: 'Strict My Drive, Fail-Closed Scopes & Guest Isolation',
           },
           {
             icon: FileCode2,
@@ -167,7 +167,7 @@ export const DocsViewerModule: React.FC = () => {
               Specification Index
             </span>
             <span className="rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground">
-              ID · v1.3
+              ID · v1.4
             </span>
           </div>
 

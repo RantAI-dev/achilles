@@ -3,7 +3,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Product** | **Achilles** (All-in-One AI-Native Workspace Suite) |
-| **Document Status** | Draft v1.3 (Aligned with `REQUIREMENTS.md` v1.3, 3-Pillar Org Model & Frontend Design System) |
+| **Document Status** | Draft v1.4 (Aligned with `REQUIREMENTS.md` v1.4, Opt-In Project Scope & Centralized RBAC/ReBAC Engine) |
 | **Architecture Style** | **Rust Modular Monolith** (Single-Binary Ready → Microservice Splittable) + **Modular React SPA** |
 | **Core Tech Stack** | **Frontend:** Vite, React, TypeScript, WASM (`IronCalc`) · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `yrs`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
 | **Deployment Target** | *Cloud-First, Self-Host Ready* (1-Node Minimal hingga Multi-Node Enterprise Cluster) |
@@ -151,26 +151,49 @@ achilles/
 
 ## 4. Deep-Dive: Core Subsystems & Engines
 
-### 4.1 Multi-Tenant Isolation, Teams & 3-Pillar Model (`achilles-auth`, `achilles-core`)
+### 4.1 Multi-Tenant Isolation, 3-Pillar Model & Opt-In Project Scope (`achilles-auth`, `achilles-core`)
 - **Explicit Tenant Boundary:** Setiap request terautentikasi menghasilkan `RequestContext { user_id, org_id, org_role, team_ids[], is_guest, session_id }`.
-- **3-Pillar Domain Model (Max 3 Flat Layers):**
+- **3-Pillar Domain Model (Max 3 Flat Layers) + Opt-In Project Scope:**
   1. **Organization (`org_id`):** Batas isolasi tenant tingkat atas dengan kolom `org_id UUID NOT NULL`, **PostgreSQL Row-Level Security (RLS)** (`app.current_org_id`) sebagai *safety net* lapis kedua, serta kebijakan tingkat organisasi seperti **`SpaceCreationPolicy`** (`admins_only | admins_and_leads | all_members`).
   2. **Teams (`teams`):** Grup manusia & RBAC (`@handle`, `lead_id`, `member_ids[]`, `default_space_id?`) untuk routing Approvals, ownership Space, dan optional `owner_team_id` pada Projects. **Non-Admin Team Lead Self-Service:** Team Lead (`org_role = 'member'`) dapat mengelola anggota Tim mereka (`Contacts → Teams`) dan Space milik Tim mereka tanpa memperoleh akses ke **Enterprise Admin Console**, sementara perubahan `@handle`, penggantian `lead_id`, atau pembuatan/penghapusan Tim tetap dikunci khusus **Org Admin (`owner | admin`)**.
-  3. **Workspace Spaces (`workspace_spaces`):** Kontainer konten datar (`visibility: 'company' | 'team' | 'private'`, `default_access: 'view' | 'edit'`, `team_id?`, `manager_ids[]`, `member_ids[]`) yang mengelompokkan aset (`workspace_assets.space_id`) tanpa *nested sub-spaces* berlebih. **Private Spaces** membatasi visibilitas hanya pada `manager_ids[]` dan `member_ids[]` (strict ABAC/membership isolation).
-- **Guest Access Model (Workspace):** User eksternal tanpa keanggotaan penuh organisasi tetap memakai identitas Guest ringan (`org_role = 'guest'`) atau *signed scoped token* untuk public link / public Form yang hanya bisa mengakses resource yang secara eksplisit dibagikan kepadanya.
+  3. **Workspace Spaces (`workspace_spaces`):** Kontainer konten datar (`visibility: 'company' | 'team' | 'private'`, `default_access: 'view' | 'edit'`, `team_id?`, `manager_ids[]`, `member_ids[]`) yang mengelompokkan aset (`workspace_assets.space_id`) tanpa *nested sub-spaces* berlebih. **Private Spaces** membatasi visibilitas hanya pada `manager_ids[]` dan `member_ids[]` (strict ABAC/membership isolation). Aset di dalam Space bersifat umum/unlinked secara bawaan dan dapat ditautkan secara opsional ke proyek.
+  4. **Opt-In Project Scope (`task_projects` / `Project` & `project_assets`):**
+     - `TaskProject` / `Project` menyimpan `visibility: 'company' | 'team' | 'private'`, optional `owner_team_id?`, optional `default_space_id?`, `description` / `instructions?` (konteks Copilot level proyek), serta `status: 'active' | 'archived'`.
+     - **Many-to-Many Asset Linking (`WorkspaceAsset.projectIds[]`):** Satu aset Workspace dapat ditautkan ke nol, satu, atau banyak Project melalui dialog **`Link to Project...`**, sehingga struktur penyimpanan Space tetap bersih sementara proyek dapat mengumpulkan artefak lintas Space.
+     - **Global `activeProjectScope` & RBAC-Safe Navigation Snapshots:** `TopBar` mengatur `activeProjectScope` (`null` = *All Projects* vs `projectId`) yang memfilter **Home**, **Workspace**, **Tasks**, **Copilot (`⌘J`)**, dan **Global Search (`⌘K`)** secara sinkron. Baik `restoreSnapshot` (Back/Forward History `Alt+←`/`Alt+→`) maupun `switchCurrentUser` melakukan sanitasi otomatis terhadap `activeModule`, `selectedSpaceId`, `activeAssetId`, `activeProjectScope`, `activeChannelId`, `activeEmailId`, `activeMeetingId`, `selectedApprovalId`, dan `activeCopilotSessionId` agar perubahan persona atau traversal history tidak pernah menyisakan state tanpa izin.
+- **Guest Access Model (`org_role = 'guest'`):** User eksternal tanpa keanggotaan penuh organisasi memakai identitas Guest terisolasi atau *signed scoped token* yang dibatasi oleh `getCollaboratorIdsForGuest` dan kontrak izin per modul.
 
 ---
 
 ### 4.2 Centralized Hybrid RBAC + ABAC / ReBAC Permission Engine (`achilles-perm` & `src/lib/permissions.ts`)
-Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / OpenFGA dalam Rust + PostgreSQL, dan dicerminkan langsung oleh fungsi pure TypeScript `apps/web/src/lib/permissions.ts` untuk validasi client/prototype).
+Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / OpenFGA dalam Rust + PostgreSQL, dan dicerminkan 1:1 oleh fungsi pure TypeScript `apps/web/src/lib/permissions.ts` untuk validasi client/prototype).
 
-- **Model Evaluasi Hybrid RBAC + ABAC:**
-  - **RBAC (Organization Role):** `org_role` (`owner | admin | member | guest`) menentukan hak administratif global (`canAccessAdminConsole`, `canDeleteOrCreateTeam`, serta bypass akses pada Team Spaces non-private jika berstatus Admin).
-  - **ABAC / ReBAC (Attribute & Relationship Scopes):** Hak akses dievaluasi terhadap atribut & relasi resource lintas struktur 3-Pillar:
-    - `canCreateSpace(user, teams, policy)` → mengikuti `SpaceCreationPolicy` (`admins_only` / `admins_and_leads` / `all_members`).
-    - `canViewSpace` & `canEditInSpace` → mengevaluasi `visibility` (`company | team | private`), `default_access` (`view | edit`), `manager_ids[]`, `member_ids[]`, dan keanggotaan `Team`. Contoh: *Company Handbook* (`default_access = 'view'`) dapat dibaca semua non-guest namun hanya dapat diedit oleh Org Admin atau `manager_ids[]`; *Private Space* (`Executive & HR Confidential`) **tidak dapat dilihat maupun diindeks** oleh user di luar `manager_ids ∪ member_ids` (termasuk saat menguji peran Admin non-member jika tidak terdaftar secara eksplisit di Private Space).
-    - `canTriageProject(user, project, teams)` → mengizinkan Org Admin, Lead tim pemilik proyek (`owner_team_id`), atau anggota tim pemilik proyek untuk melakukan **Accept / Decline / Duplicate** di Triage, sementara pelapor non-pemilik tetap dapat mengirim laporan (`+ Report Issue`) dan memantau status di **Reported by Me** dalam mode *read-only* di layar Triage.
-    - `canAiRetrieveAsset(user, asset, spaces, folders, teams)` → gerbang tunggal untuk RAG & Search (`canViewAsset(user, asset) && !asset.aiExcluded && !folder.aiExcluded`).
+- **Kontrak Fungsi Otorisasi Terpusat (`permissions.ts` → Rust `achilles-perm`):**
+  1. **Spaces & Content:**
+     - `canCreateSpace(user, teams, policy)` → mengikuti `SpaceCreationPolicy` (`admins_only | admins_and_leads | all_members`; ditolak untuk `guest`).
+     - `canViewSpace(user, space, teams)` → `company` (semua non-guest), `team` (Org Admin, `managerIds`, atau anggota `teamId`), `private` (hanya `managerIds ∪ memberIds`).
+     - `canManageSpace(user, space, teams)` → `managerIds`, Org Admin (untuk non-private; untuk `private`, Org Admin wajib terdaftar di `memberIds`/`managerIds`), atau Team Lead pemilik Space.
+     - `canEditInSpace(user, space, teams)` *(konsep `canEditSpaceContent`)* → `canManageSpace` atau (`canViewSpace && space.defaultAccess === 'edit'`).
+  2. **Workspace Assets & Strict Personal `My Drive` Invariant:**
+     - `canViewAsset(user, asset, spaces, teams)` → **Invarian Privasi Ketat:** Jika `!asset.spaceId && asset.driveSection === 'my-drive'`, hanya `asset.ownerId === user.id` atau tamu yang diundang eksplisit (`asset.guests`) yang diizinkan — **Org Admin tidak memiliki bypass** atas `My Drive` pribadi pengguna lain. Untuk aset dalam Space, evaluasi mengikuti `canViewSpace` atau kepemilikan/undangan tamu.
+     - `canEditAsset(user, asset, spaces, teams)` → mewajibkan `canViewAsset`; aset dalam Space mengikuti `canEditInSpace` atau `isExplicitGuestEditor`; aset unspaced `my-drive` / `shared-with-me` hanya dapat diedit oleh owner atau explicit Editor guest.
+     - `canMoveAsset(user, asset, spaces, teams)` → External Guest hanya boleh memindahkan aset milik sendiri (`asset.ownerId === user.id`), tidak pernah file bersama/Space.
+     - `canShareAsset(user, asset, spaces, teams)` → External Guest dilarang me-reshare aset yang tidak dimilikinya (`orgRole === 'guest'` ditolak jika bukan owner); di dalam `private` Space hanya `canManageSpace` (atau owner) yang boleh membagikan aset.
+     - `canAiRetrieveAsset(user, asset, spaces, teams, aiExcludedFolders)` → gerbang tunggal RAG & Search: wajib lolos `canViewAsset` dan bebas dari flag `asset.aiExcluded` maupun folder `aiExcluded`.
+  3. **Projects & Triage:**
+     - `canViewProject(user, project, teams)` → `company` (non-guest), `private` (`leadId` atau `memberIds` — tanpa bypass Admin non-member), `team` (Org Admin, `leadId`, `memberIds`, atau anggota `ownerTeamId`).
+     - `canManageProject(user, project, teams)` → `leadId`, Org Admin (untuk `private`, tetap wajib terdaftar di `memberIds`), atau Team Lead `ownerTeamId`.
+     - `canTriageProject(user, project, teams)` → Org Admin, Project Lead, atau Team Lead `ownerTeamId`.
+  4. **Chat, Mail, Calendar, Meetings & Approvals:**
+     - `canViewChannel(user, channel)` & `getChannelUnreadCount(channel, userId)` → percakapan Lark-style bersifat *membership-only* (`channel.memberIds.includes(user.id)`) dengan unread tracking per pengguna di `channel.unreadByUser[userId]`.
+     - `canViewEmail(user, email)` → mengecek `email.ownerId === user.id` (atau kecocokan alamat email primer bila `ownerId` belum ditetapkan).
+     - `getCalendarEventVisibility(user, event, teams)` → mengembalikan `'full' | 'busy' | 'hidden'`: peserta langsung selalu `'full'`; layer `'rooms'` bersifat `'full'` untuk internal dan `'hidden'` bagi `guest`; `guest` tidak pernah melihat jadwal rekan internal (`'hidden'`); rekan satu `Team` melihat `'busy'` (Free/Busy masked block tanpa judul/lokasi/peserta/catatan).
+     - `canViewMeeting(user, meeting)` → hanya `meeting.hostId === user.id` atau `meeting.participantIds.includes(user.id)`.
+     - `canViewApproval(user, approval)` & `canDecideApproval(user, approval)` → visibility untuk Org Admin, `requesterId`, atau approver di `chain`; keputusan hanya boleh diambil oleh `approverId` pada step berstatus `'current'`.
+  5. **Fail-Closed User Scopes & External Guest Collaborator Graph:**
+     - `canViewNotification(user, notification)` → **fail-closed:** mewajibkan `Boolean(notification.recipientId) && notification.recipientId === user.id`.
+     - `canViewCopilotSession(user, session)` → **fail-closed:** mewajibkan `Boolean(session.ownerId) && session.ownerId === user.id`.
+     - `getCollaboratorIdsForGuest(user, channels, projects, spaces, teams)` → menghitung himpunan pengguna yang berbagi Channel, Project aktif, atau Space yang dapat diakses oleh Guest untuk membatasi Contacts, Chat member/DM picker, dan saran penerima Mail compose.
 - **Model Tuple Sederhana di PostgreSQL:**
   ```text
   (org_id, object_type, object_id, relation, subject_type, subject_id)
@@ -189,9 +212,9 @@ Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / 
 Satu koneksi WebSocket per tab browser (**multiplexed channel**) agar hemat resource baik di browser maupun di server Rust:
 
 - **Topik di dalam 1 koneksi WSS:**
-  - `chat:{channel_id}` → pesan baru, edit, reaction, typing indicator, read receipt.
+  - `chat:{channel_id}` → pesan baru, edit, reaction, typing indicator, dan per-user read/unread cursor (`unreadByUser[user_id]` — membaca/mengirim di satu akun hanya memperbarui cursor pengguna tersebut, tidak mengosongkan counter unread anggota lain).
   - `presence:{org_id}` → status online / in-meeting / OOO.
-  - `notify:{user_id}` → notifikasi inbox, mention, approval card, task update.
+  - `notify:{user_id}` → notifikasi inbox ber-`recipientId` eksplisit (fail-closed per user), mention, approval card, task update.
   - `crdt:{asset_id}` → binary frame Yjs/`yrs` untuk Docs, Slides, dan metadata Base.
   - `base:{table_id}` → delta update baris/view Base secara real-time.
 - **Pluggable Event Bus (`EventBus` Trait):**
@@ -285,23 +308,35 @@ flowchart LR
 ```
 
 - **Indexing Pipeline (Event-Driven):** Setiap perubahan pada Message, Docs, Sheets summary, Base records, atau Meeting Transcripts mengirim event ke `achilles-search` & `achilles-ai` (kecuali resource atau foldernya bertanda `ai_excluded = true`). Teks dipecah (*chunking*), diindeks ke **Tantivy**, dan *embedding*-nya disimpan ke **PostgreSQL `pgvector`** bersama metadata `(org_id, object_type, object_id, scope_id)`.
-- **Zero-Leak Security Guarantee (`canAiRetrieveAsset`):**
-  1. **Pre-filter:** Query Tantivy & `pgvector` hanya mencari pada `org_id` yang sama, `space_id` yang diizinkan user (`canViewSpace`), serta aset/folder yang tidak bertanda `ai_excluded`.
-  2. **Post-filter Verification & Zero-Leak Refusal:** Sebelum potongan teks (*chunk*) masuk ke prompt LLM, `achilles-perm` memverifikasi ulang hak akses objek secara real-time. Jika prompt menyasar dokumen yang ditolak oleh `canAiRetrieveAsset` (karena Private Space, Team Space lain, atau `ai_excluded`), sistem **menolak tanpa membocorkan judul, angka anggaran, ataupun sitasi**, dan langsung mencatat event audit **`COPILOT_RETRIEVAL_BLOCKED`** (`outcome: BLOCKED`).
+- **Zero-Leak Security Guarantee (`canAiRetrieveAsset` & `filterCitations`):**
+  1. **Pre-filter:** Query Tantivy & `pgvector` hanya mencari pada `org_id` yang sama, `space_id` yang diizinkan user (`canViewSpace`), kepemilikan pribadi (`My Drive` tanpa bypass Admin), serta aset/folder yang tidak bertanda `ai_excluded`. Bila **Opt-In Project Scope** aktif (`activeProjectScope`), retrieval memfilter aset (`projectIds`) dan task (`projectId`) sesuai proyek aktif.
+  2. **Post-filter Verification & Zero-Leak Refusal:** Sebelum potongan teks (*chunk*) masuk ke prompt LLM, `achilles-perm` memverifikasi ulang hak akses objek secara real-time. Jika prompt menyasar dokumen yang ditolak oleh `canAiRetrieveAsset` (karena Private Space, Team Space lain, `My Drive` pengguna lain, atau `ai_excluded`), sistem **menolak tanpa membocorkan judul, angka anggaran, ataupun sitasi**, dan langsung mencatat event audit **`COPILOT_RETRIEVAL_BLOCKED`** (`outcome: BLOCKED`).
+  3. **Cross-Module Citation Filter (`filterCitations`):** Sebelum respons Copilot dirender ke UI, setiap kandidat `CopilotCitation` divalidasi ulang per modul:
+     - `workspace` → cek `canAiRetrieveAsset` + kecocokan `scopedProject` (`asset.projectIds`)
+     - `tasks` → cek `canViewProject` + kecocokan `scopedProject` (`task.projectId`) atau kepemilikan/triage
+     - `chat` → cek `canViewChannel` (`memberIds.includes(user.id)`)
+     - `mail` → cek `canViewEmail`
+     - `approvals` → cek `canViewApproval`
+     - `meetings` → cek `canViewMeeting`
 - **Model Agnostic (`Rig` Rust Crate):**
   - Mendukung per-tenant LLM routing: **Achilles Managed Cloud**, **BYOK (OpenAI / Anthropic / Gemini API Key milik klien)**, atau **Private / Self-Hosted Endpoint (vLLM / Ollama OpenAI-compatible)** di jaringan internal enterprise.
-- **Tool Calling & Human-in-the-Loop (HITL):** Copilot dapat memanggil *internal tools* (misal `find_free_calendar_slot`, `create_task_draft`, `generate_base_schema`). Tool yang bersifat **read-only** berjalan otomatis, sedangkan tool yang **menulis/mengirim data** mengembalikan *Action Proposal Card* di UI agar user mengklik **Confirm** terlebih dahulu.
-- **Multi-Session Copilot History:** Percakapan Copilot disimpan per sesi (`copilot_sessions`, `copilot_messages` dengan isolasi `org_id` & `user_id`) sehingga user dapat berpindah antar-riwayat percakapan, memulai sesi baru (`+ New chat`), atau menghapus sesi lama baik dari **Home** maupun dari **Copilot Dock**.
+- **Tool Calling & Human-in-the-Loop (HITL):** Copilot dapat memanggil *internal tools* (misal `find_free_calendar_slot`, `create_task_draft`, `generate_base_schema`). Tool yang bersifat **read-only** berjalan otomatis, sedangkan tool yang **menulis/mengirim data** mengembalikan *Action Proposal Card* di UI agar user mengklik **Confirm** terlebih dahulu (dengan daftar peserta/lokasi rapat otomatis mematuhi isolasi External Guest).
+- **Fail-Closed & Project-Scoped Copilot History:** Percakapan Copilot disimpan per sesi (`copilot_sessions` dengan wajib `ownerId` + opsional `projectId` dan `copilot_messages`), divalidasi fail-closed oleh `canViewCopilotSession`, dan memanfaatkan `description` / `instructions` dari proyek yang sedang di-scope sehingga user dapat berpindah antar-riwayat percakapan yang terisolasi bersih per persona dan proyek.
 
 ---
 
 ### 4.9 Frontend Architecture (`apps/web` — Vite + React)
 - **Strict Module Isolation & Code Splitting:** Setiap modul di `src/modules/*` di-lazy-load via `React.lazy()`. User yang membuka **Message** hanya mengunduh bundle shell + message (~ringan dan cepat), tanpa memuat Canvas Sheets/Slides atau WASM `IronCalc`.
-- **Navigation Shell & AI Dock Architecture:**
-  - **Lark-Style Collapsible Navigation Sidebar (`220px` ↔ `64px`):** Menampung User Avatar/Presence, tombol `+` Quick Create, **Global Search (`⌘K`)**, daftar modul horizontal 1-klik, dan Workspace Footer card — sehingga `TopBar` tetap ramping tanpa duplikasi search bar.
-  - **Contextual Module Sidebar (`264px`, collapsible):** Panel sekunder khusus konteks modul (daftar chat, folder mail, **Drive & Flat Spaces**, scope Tasks/Projects dengan **Team Filter**, dan **Admin → Teams & Spaces**) dengan header `56px` sejajar rata (*flush*) dengan header modul.
+- **Navigation Shell, TopBar & AI Dock Architecture:**
+  - **Unified TopBar (`56px`):** Menampilkan tombol Home, **Global Back/Forward History (`Alt+←` / `Alt+→`)** berbasis `NavSnapshot` (maks. 50 item dengan `restoreSnapshot` sanitasi RBAC), **Dynamic Clickable Breadcrumbs**, **Mode Switcher** (`Live Prototype` ↔ `Requirements & Architecture`), **Opt-In Project Scope Switcher** (`All Projects` vs proyek aktif), serta tombol **Copilot (`⌘J`)**.
+  - **Lark-Style Collapsible Navigation Sidebar (`220px` ↔ `64px`):** Menampung User Avatar/Presence + **5-Persona Live RBAC Switcher** (`Org Admin`, `Team Lead · Eng`, `Team Lead · Finance`, `Member · Eng`, `External Guest`), tombol `+` Quick Create, **Global Search (`⌘K`)**, daftar modul 1-klik (Admin Console disembunyikan otomatis untuk non-admin), dan Workspace Footer card.
+  - **2-State Agentic-First Home (`HomeModule.tsx`):**
+    1. *Overview State:* Greeting, DND toggle, indikator & edit **Opt-In Project Scope**, inline Copilot prompt composer + Scope Selector (`All | Files | Tasks | Chat & Mail`) + History menu, serta panel *Inbox* (`All | Mentions | Approvals`), *Today* (Schedule & Tasks), dan *Recent Files*.
+    2. *Conversation State:* Kanvas chat Copilot inline berlayar penuh dengan *Overview Rail* ringkas di sisi kanan.
+  - **Contextual Module Sidebar (`264px`, collapsible):** Panel sekunder khusus konteks modul (daftar percakapan Lark-style Chat ber-`unreadByUser`, folder Mail, **Drive & Flat Spaces**, scope Tasks/Projects dengan **Team Filter**, dan **Admin → Teams & Spaces**) dengan header `56px` sejajar rata (*flush*) dengan header modul.
+  - **Workspace Live Card Thumbnails & Multi-Project Linking:** `AssetThumbnailPreview` merender cuplikan konten langsung di Grid view (termasuk blur + badge *Confidential* untuk aset `aiExcluded`), sementara `LinkToProjectDialog` mengelola relasi *many-to-many* `projectIds[]` tanpa memaksa file umum Space ditautkan ke proyek.
   - **2-Bar Minimalist Base Header & Progressive Disclosure:** Header `BaseView` dipadatkan menjadi 2 baris ringkas dengan metadata relasional, jumlah record, dan AI quick action diakses via hover `Info` Popover (`@base-ui/react/popover`).
-  - **Viewport-Centered Floating & Dockable Copilot (`bottom` ↔ `right`):** Default tampil sebagai *viewport-centered floating frosted-glass widget* terhadap area `<main>` (tersembunyi otomatis saat collapsed di `Home`/`Chat` agar tidak menghalangi input) dan dapat di-dock ke panel kanan `380px`.
+  - **Viewport-Centered Floating & Dockable Copilot (`bottom` ↔ `right`):** Di luar Home, tampil sebagai *viewport-centered floating frosted-glass widget* terhadap area `<main>` (tersembunyi otomatis saat collapsed di `Chat` agar tidak menghalangi input) dan dapat di-dock ke panel kanan `380px`.
 - **Design System & Accessibility Standards:**
   - **Typography & Density:** Font `Geist` (UI) & `Geist Mono` (angka tabular, shortcut, metadata); standar industri `14px` (`text-sm`) untuk body/list/sidebar/input, `12px` (`text-xs`) untuk metadata, `18px` (`text-lg`) untuk judul modul, dan tinggi kontrol standar `36px` (`h-9`).
   - **Monochrome-First + Single Steel-Blue Accent:** Permukaan netral tenang dengan satu aksen primer biru baja (*zero decorative purple/violet*), mendukung Light/Dark mode dengan `color-scheme` sinkron.
@@ -309,7 +344,7 @@ flowchart LR
 - **State Management Separation:**
   - *Server State (REST):* **TanStack Query** (caching, optimistic updates, invalidasi otomatis dari WebSocket event).
   - *Real-Time Collaborative State:* **Yjs** (Docs, Slides).
-  - *UI & Workspace State:* **Zustand** (navigasi sidebar, context panel, Copilot dock/sessions, DND state).
+  - *UI & Workspace State:* **Zustand** (navigasi sidebar, context panel, Copilot dock/sessions, `activeProjectScope`, DND state).
 - **Performance untuk Data Besar:**
   - *Message list*, *Drive file tree*, dan *Base Grid* wajib menggunakan **virtual scrolling** (`@tanstack/react-virtual` atau custom Canvas untuk Sheets/Base besar).
   - *Heavy Computation* (`IronCalc` WASM, Markdown/Mermaid parsing, client-side encryption/watermark) dijalankan di **Web Worker**.

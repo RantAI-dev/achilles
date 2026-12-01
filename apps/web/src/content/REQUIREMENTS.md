@@ -3,7 +3,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Product Name** | **Achilles** |
-| **Document Status** | Draft v1.3 (3-Pillar Organization Architecture, Triage Flow & UX Baseline) |
+| **Document Status** | Draft v1.4 (Opt-In Project Scope, Enterprise Per-Persona RBAC & External Guest Isolation) |
 | **Target Platform** | Web Application (Web-first) |
 | **Planned Tech Stack** | Frontend: Vite + React · Backend: Rust |
 | **Target Segment** | Internal Teams → Mid-Market → Enterprise |
@@ -60,58 +60,73 @@ Keputusan komersial (SaaS vs On-Premise) dapat difinalisasi belakangan, namun **
 
 ### 3.2 Struktur Navigasi Global (Web App)
 ```text
+[Global TopBar — 56px]
+├── Left Controls       → Logo Home + Back/Forward History (Alt+← / Alt+→) + Module Panel Toggle + Clickable Breadcrumbs + Watermark Indicator
+├── Mode Switcher       → Live Prototype ↔ Requirements & Architecture
+└── Right Controls      → Opt-In Project Scope Switcher (All Projects ↔ Scoped Project) + Global Search (Cmd/Ctrl + K di Docs) + Copilot Toggle (Cmd/Ctrl + J)
+
 [Primary Left Navigation Sidebar — Lark-Style Collapsible: 220px ↔ 64px]
-├── Top Controls        → User Avatar (Presence Status) + Tombol '+' Quick Create + Collapse Toggle
-├── Global Search       → Search Bar (Cmd/Ctrl + K) — Command Palette lintas semua modul
+├── Top Controls        → User Avatar (Presence + 5-Persona Live RBAC Switcher: Org Admin, Team Lead · Eng, Team Lead · Finance, Member · Eng, External Guest) + Tombol '+' Quick Create + Collapse Toggle
+├── Global Search       → Search Bar (Cmd/Ctrl + K) — Command Palette lintas semua modul (menghormati Project Scope & RBAC)
 ├── ─── Modules ───
-├── Home / Inbox        → Greeting + DND + Copilot History + Quick AI 1-baris, Unified Inbox (All/Mentions/Approvals), Recent Files, Today
-├── Chat (Messenger)    → DM, Group Chat (Monogram Avatar), Threads, Urgent/Buzz, Pinned Tabs
-├── Mail                → Email terintegrasi (Inbox, Sent, Archive, Compose)
-├── Calendar            → Personal, Team, Shared & Room Calendars + Dual Timezone
+├── Home / Inbox        → 2-State Agentic-First: (1) Overview (Greeting + DND + Inline Copilot + Multi-Session History + Inbox/Today/Files) ↔ (2) Full-Height Inline Copilot Conversation + Overview Rail
+├── Chat (Messenger)    → Lark-style Group Chat (Monogram Avatar) & DM dengan per-user unread tracking (unreadByUser), Threads, Urgent/Buzz, Pinned Tabs (tanpa Slack-style open "Browse Channels")
+├── Mail                → Email terintegrasi (Inbox, Starred, Sent, Drafts, Archive, Compose terscope & konversi ke Task/Chat)
+├── Calendar            → Personal, Team (Free/Busy teammate masking), & Room Calendars + Dual Timezone
 ├── Meetings            → Join/Create Meeting, Scheduled Meetings, Recordings & AI Minutes
-├── Workspace (Hub)     → 1 Pintu untuk Drive, Spaces (Company/Team/Private), Docs, Sheets, Slides, Forms, Base (2-Bar Minimalist Header + Schema ER + App Studio)
-├── Tasks               → 3 Scope: My Tasks (UTC-safe ISO Date Hub), Issues (Triage + Reported by Me), & Projects (Jira-Level Agile, optional Team Owner)
+├── Workspace (Hub)     → 1 Pintu untuk Drive, Spaces (Company/Team/Private), Docs, Sheets, Slides, Forms, Base + Live Card Thumbnail Previews + Multi-Project Linking (projectIds)
+├── Tasks               → 3 Scope: My Tasks (UTC-safe ISO Date Hub), Issues (Triage + Reported by Me), & Projects (Jira-Level Agile, visibility company/team/private, optional defaultSpaceId & Team Owner)
 ├── Approvals           → Dedicated Approval Inbox + Base-Backed Audit
-├── Contacts            → Org Chart / Internal Directory, Groups & External Contacts
+├── Contacts            → Org Chart / Internal Directory, Teams Self-Service, Groups & External Contacts (terisolasi untuk External Guest)
 ├── ───────────────
-├── Admin Console       → Teams & Spaces Directory, Enterprise Security, DLP/Watermark, SSO, AI Governance & Audit Logs
+├── Admin Console       → Teams & Spaces Directory, Enterprise Security, DLP/Watermark, SSO, AI Governance & Audit Logs (khusus Org Admin)
 └── Workspace Footer    → Active Workspace Card + Light/Dark Theme Toggle
 
 [Contextual Module Sidebar (264px, Collapsible via Top Bar)]
-└── Daftar percakapan Chat, folder Mail, kalender, Drive/Spaces, scope Tasks/Projects (filter by Team), & Admin nav (sembunyi otomatis di Home)
+└── Daftar percakapan Chat (hanya chat yang diikuti user), folder Mail, kalender, Drive/Spaces, scope Tasks/Projects (filter by Team), & Admin nav (sembunyi otomatis di Home)
 
 [Persistent Global AI Utility]
-└── Achilles AI Copilot Dock → Viewport-Centered Floating Glass Widget di area kerja <main> (expand ke atas, multi-session History, toggle Dock ke Right Sidebar, shortcut Cmd/Ctrl + J)
+└── Achilles AI Copilot Dock → Viewport-Centered Floating Glass Widget di area kerja <main> (expand ke atas, multi-session History terisolasi per ownerId & projectId, toggle Dock ke Right Sidebar, shortcut Cmd/Ctrl + J)
 ```
 
-### 3.3 Kebijakan Akses Eksternal (Phase Baseline)
-| Modul | Akses Eksternal (Luar Organisasi) | Catatan |
+### 3.3 Kebijakan Akses Eksternal (Phase Baseline — External Guest Isolation)
+Seluruh akun tamu eksternal (`orgRole: 'guest'`) beroperasi dalam mode **Zero-Leak Isolation** lintas modul:
+
+| Modul | Akses Eksternal (`orgRole: 'guest'`) | Batasan & Kontrol Keamanan |
 | :--- | :--- | :--- |
-| **Message** | **Internal Only** (Fase Awal) | *External Chat / Shared Channel* dengan vendor/klien masuk fase lanjut. |
-| **Meetings** | **Wajib Akun** (Fase Awal) | *Anonymous Guest Join* via link tanpa login masuk fase lanjut. |
-| **Workspace Hub** | **Guest Access Terbatas** (ala Google Workspace) | Mendukung *link sharing* / *guest invite* dengan role *Viewer / Commenter / Editor* (tunduk pada kebijakan Admin Org). **Forms** mendukung *Public Submission* tanpa login. |
-| **Calendar** | **Internal + External Invite (iCal/Email Invite)** | Mengundang eksternal ke event saat fitur email/SMTP notifikasi aktif. |
+| **Chat (Messenger)** | **Undangan Grup & DM Terbatas** | Tamu hanya melihat Group Chat & DM yang mengundangnya (`memberIds`); grup beranggotakan tamu ditandai badge **`External Guest`**; tidak bisa membuat grup internal; member picker & lampiran file otomatis dibatasi ke kolaborator & aset yang sah. |
+| **Mail** | **Mailbox Pribadi & Compose Ter-scope** | Hanya melihat email milik sendiri (`ownerId`) dan saran penerima compose dibatasi ke kolaborator yang relevan. |
+| **Contacts** | **Shared Collaborators & My Organization** | Hanya melihat rekan internal yang berbagi Channel, Project, atau Space dengannya (**Shared Collaborators**) serta kontak organisasi eksternalnya sendiri (**My Organization**). **Org Chart internal, Teams, User Groups, dan kontak klien lain disembunyikan total.** |
+| **Calendar** | **Event Terundang Saja** | Hanya melihat event yang mengundangnya (`attendeeIds`); kalender **Rooms** disembunyikan dan jadwal Free/Busy rekan internal tidak pernah diekspos. |
+| **Meetings** | **Wajib Akun & Peserta Terdaftar** | Hanya mengakses meeting di mana tamu terdaftar sebagai `hostId` atau `participantIds`. |
+| **Workspace Hub** | **Guest Access Terbatas** (ala Google Workspace) | Hanya melihat file/Space yang dibagikan secara eksplisit (*Viewer / Commenter / Editor*). **Tidak dapat** mengorganisasi/memindah file bersama (`canMoveAsset` hanya untuk file milik sendiri) maupun membagikan ulang (*re-share*) file milik organisasi (`canShareAsset` ditolak). **Forms** tetap mendukung *Public Submission* terkelola. |
+| **Tasks & Approvals** | **Project Terbatas & Tanpa Triage Internal** | Hanya melihat proyek & task di mana tamu menjadi anggota/reporter; hanya mengakses approval yang melibatkannya. |
+| **AI Copilot & Search** | **Permission-Scoped RAG** | Indeks `⌘K` dan sitasi Copilot hanya merujuk aset, chat, task, dan meeting yang sah untuk tamu tersebut. |
 
 ### 3.4 Arsitektur Organisasi 3-Pillar (`Organization → Teams / Spaces → Projects`)
-Untuk menjaga kesederhanaan navigasi (kombinasi terbaik Lark + Linear, maksimal **3 layer datar tanpa *nested sub-spaces* yang membingungkan**), Achilles memisahkan tiga konsep organisasi secara tegas:
+Untuk menjaga kesederhanaan navigasi (kombinasi terbaik Lark + Linear, maksimal **3 layer datar tanpa *nested sub-spaces* yang membingungkan**), Achilles memisahkan konsep organisasi dan inisiatif kerja secara tegas:
 
 | Pillar | Lokasi Utama | Fungsi & Batas Tanggung Jawab |
 | :--- | :--- | :--- |
 | **Organization (`Acme Workspace`)** | Top-level Tenant (`org_id`) | Batas isolasi keamanan, billing, SSO/SCIM, dan kebijakan DLP/AI Governance. |
 | **Team** (`@handle`, Lead, Members) | `Contacts → Teams` & `Admin → Teams & Spaces` | Grup manusia & hak akses (RBAC/ABAC) untuk `@mention`, routing **Approvals**, kepemilikan **Space**, dan `ownerTeamId` di **Projects**. Pembuatan Team menyertakan opsi default aktif `[✓] Auto-create linked Space in Workspace`. **Team Lead (`orgRole: 'member'`)** dapat mengelola anggota timnya di `Contacts → Teams` tanpa akses Admin Console, sementara edit `@handle`, penggantian Lead, dan pembuatan/penghapusan Team tetap khusus **Org Admin**. |
-| **Space** (`company \| team \| private`) | `Workspace → Spaces` | Kontainer konten persisten yang menyimpan **Docs, Wiki, Sheets, Slides, Forms, dan Base** (`spaceId`) dengan granularitas `defaultAccess` (`view \| edit`), `managerIds`, dan `memberIds` (untuk Private Spaces). Mendukung **Company Spaces** (*Company Handbook* `view`-default), **Team Spaces** (`teamId`), dan **Private Spaces** (*Executive & HR Confidential*). |
-| **Project** (`ownerTeamId?`) | `Tasks → Projects` | Inisiatif kerja terbatas waktu (*finite goal-driven initiative*) dengan Sprint/Board/Backlog/Timeline. Dapat dimiliki oleh satu Team (`ownerTeamId`) sambil tetap **cross-functional** bagi assignee dari Team mana saja; keputusan Triage mengikuti `canTriageProject`. |
+| **Space** (`company \| team \| private`) | `Workspace → Spaces` | Kontainer konten persisten yang menyimpan **Docs, Wiki, Sheets, Slides, Forms, dan Base** (`spaceId`) dengan granularitas `defaultAccess` (`view \| edit`), `managerIds`, dan `memberIds` (untuk Private Spaces). Mendukung **Company Spaces** (*Company Handbook* `view`-default), **Team Spaces** (`teamId`), dan **Private Spaces** (*Executive & HR Confidential*). File di dalam Space bersifat umum/unlinked secara default dan dapat ditautkan secara opsional ke satu atau banyak Project. |
+| **Project** (`Opt-In Project Scope`, `visibility`, `defaultSpaceId?`, `instructions?`, `ownerTeamId?`) | `TopBar Project Switcher` & `Tasks → Projects` | Inisiatif kerja terbatas waktu (*finite goal-driven initiative*) dengan Sprint/Board/Backlog/Timeline. Mendukung visibilitas **`company` \| `team` \| `private`**, opsional **`defaultSpaceId`** (penempatan default file baru saat scope proyek aktif), **`instructions` / `description`** untuk konteks Copilot level proyek, dan relasi *many-to-many* ke aset Workspace (`WorkspaceAsset.projectIds[]`). Dapat dimiliki oleh satu Team (`ownerTeamId`) sambil tetap **cross-functional**; keputusan Triage mengikuti `canTriageProject`. |
 
 ---
 
 ## 4. Functional Requirements (Detail per Modul)
 
-### 4.1 Platform Core & Identity
+### 4.1 Platform Core, Navigation History & Identity
 Fondasi lintas seluruh modul:
 - **Authentication:** Email/Password, Magic Link, MFA/2FA (TOTP/Passkey), serta Enterprise SSO (SAML 2.0, OIDC).
 - **Multi-Tenant Organization:** Satu akun dapat tergabung di satu atau beberapa organisasi (*workspace switcher*), dengan isolasi data ketat antar organisasi dan role organisasi (`owner | admin | member | guest`).
-- **Global Search (`Cmd/Ctrl + K`):** Pencarian instan & filter lintas Message, Contacts, Calendar Events, Meeting Transcripts, Docs, Sheets, Slides, Forms, Base records, dan Tasks — 100% menghormati *permission* user (`canViewAsset`, menyembunyikan aset Private Space / Team lain).
-- **Unified Notification Center:** Menggabungkan `@mentions`, balasan thread, komentar dokumen, undangan kalender, assignment task, dan permintaan approval dengan pengaturan *Do Not Disturb (DND)* dan preferensi per modul.
+- **Unified TopBar Navigation & Opt-In Project Scope:**
+  - **Global Back/Forward History (`Alt+←` / `Alt+→`):** Menyimpan riwayat navigasi lintas modul, Space, dokumen, tab Admin/Contacts, dan Project Scope (hingga 50 snapshot) dengan **RBAC-safe restoration** (otomatis membersihkan modul/Space/aset/project yang tidak lagi diizinkan apabila role atau persona berubah).
+  - **Clickable Breadcrumbs:** Menampilkan jalur konteks aktif (misal `Workspace / Product & Engineering / Q4 Roadmap`) agar user dapat melompat balik 1-klik.
+  - **Opt-In Project Scope Switcher:** Dropdown di kanan TopBar untuk beralih antara **`All Projects`** dan proyek aktif tertentu. Saat proyek dipilih, **Home** (Copilot, Inbox tasks, Recent Files), **Workspace**, **Tasks**, **Copilot (`⌘J`)**, dan **Global Search (`⌘K`)** otomatis terfilter ke proyek tersebut, sementara modul komunikasi/kalender global (**Chat, Mail, Calendar, Meetings, Approvals, Contacts**) tetap berjalan utuh tanpa terpotong.
+- **Global Search (`Cmd/Ctrl + K`):** Pencarian instan & filter lintas Message, Contacts, Calendar Events, Meeting Transcripts, Docs, Sheets, Slides, Forms, Base records, dan Tasks — 100% menghormati *permission* user (`canViewAsset`, menyembunyikan aset Private Space / `My Drive` orang lain / Team lain) serta memprioritaskan atau menyaring hasil sesuai **Project Scope** aktif.
+- **Fail-Closed Unified Notification Center:** Menggabungkan `@mentions`, balasan thread, komentar dokumen, undangan kalender, assignment task, dan permintaan approval dengan pengaturan *Do Not Disturb (DND)* dan preferensi per modul. Setiap notifikasi wajib memiliki `recipientId` eksplisit dan dievaluasi secara **fail-closed** (`canViewNotification`: notifikasi tanpa `recipientId` cocok tidak pernah terekspos ke user lain).
 
 ---
 
@@ -126,35 +141,42 @@ Menjadi *source of truth* identitas dan struktur pelaporan yang digunakan oleh M
   - Menampilkan daftar seluruh **Teams** organisasi (`@handle`, Team Lead, daftar anggota, serta tautan langsung ke linked **Space** jika user memiliki izin `canViewSpace`).
   - **Team Lead (`orgRole: 'member'`) & Org Admin** dapat membuka dialog **Manage Team** untuk menambah/mengeluarkan anggota tim. Bidang struktural sensitif (ubah `@handle`, ganti Team Lead, dan **Delete Team**) tetap dikunci khusus untuk **Org Admin**.
 - **Groups / User Groups & External Contacts:** Grup lintas departemen yang dapat di-`@mention` atau diberi akses massal, serta direktori kontak eksternal (klien, vendor, partner) untuk kolaborasi Guest dan undangan Calendar.
+- **External Guest Isolation (`orgRole: 'guest'`):** Tamu eksternal tidak melihat *Org Chart* internal, daftar *Teams*, *User Groups*, ataupun kontak klien/vendor eksternal lain. Tampilan Contacts untuk Guest otomatis dibatasi hanya pada **Shared Collaborators** (anggota internal yang berbagi Channel, Project, atau Space dengannya) dan **My Organization** (kontak dari domain email eksternal milik Guest sendiri).
 
 ---
 
-### 4.3 Message (Internal Communication Core)
-Sistem komunikasi real-time internal berkecepatan tinggi.
+### 4.3 Message (Lark-Style Group Chat & DM Core)
+Sistem komunikasi real-time internal dan kolaborasi tamu terisolasi berkecepatan tinggi.
 
-- **Tipe Percakapan:**
-  - *Direct Message (1:1)* dan *Group Chat* ad-hoc.
-  - *Channels* (Public & Private) berbasis topik, proyek, atau departemen; opsi *Department Channel* yang otomatis menyinkronkan anggota dari Contacts/Org Chart.
+- **Tipe Percakapan (Lark-Style — Tanpa Open "Browse Channels"):**
+  - *Direct Message (1:1)* dan *Group Chat* berbasis undangan keanggotaan eksplisit (`memberIds[]`) tanpa model Slack-style open *Browse Channels* agar batas privasi antar tim tetap bersih.
+  - *Team-Synced Group Chat* (`deptSynced`) yang menyinkronkan anggota dari Team / Contacts secara terkendali.
+- **Per-User Read/Unread Tracking (`unreadByUser`):**
+  - Status belum dibaca disimpan per pengguna (`unreadByUser[userId]`) — membaca atau mengirim pesan di satu akun tidak mengosongkan counter unread anggota lain.
+- **External Guest Isolation & Badge:**
+  - Grup yang mengikutsertakan akun tamu eksternal menampilkan badge **`External Guest`** di header dan daftar percakapan, serta membatasi pemilih anggota (*Add Members* / *New DM*) dan pemilih lampiran file hanya pada kolaborator & aset yang diizinkan (`getCollaboratorIdsForGuest`, `canViewAsset`). Tamu eksternal tidak dapat membuat grup chat internal.
 - **Fitur Pesan & Interaksi:**
-  - Rich text formatting, code block, `@mention` user/grup/all, `#channel` link, emoji reactions, quote/reply, dan **Threads** untuk menjaga channel tetap rapi.
+  - Rich text formatting, code block, `@mention` user/grup/all, link dokumen/grup, emoji reactions, quote/reply, dan **Threads** untuk menjaga percakapan tetap rapi.
   - **Rich Link Preview & Action Cards:** Menempel link Doc/Sheet/Slide/Form/Base otomatis menampilkan kartu preview interaktif (judul, pemilik, tombol minta akses jika belum punya akses). Mendukung kartu interaktif untuk *Approval* dan *Meeting Invite*.
   - **Urgent / Buzz Message:** Notifikasi prioritas tinggi dengan indikator baca (*read receipt* per anggota di grup/DM).
   - **File & Media Sharing:** Upload lampiran langsung ke chat, preview inline (gambar, PDF, video), serta opsi *"Save to Drive"*.
-  - **Pin, Bookmark & Chat Tabs:** Sematkan pesan penting dan sematkan *Pinned Tabs* di bagian atas grup/channel (misal: tautan langsung ke Base proyek atau Wiki tim).
+  - **Pin, Bookmark & Chat Tabs:** Sematkan pesan penting dan sematkan *Pinned Tabs* di bagian atas grup (misal: tautan langsung ke Base proyek atau Wiki tim).
 - **Integrasi & Otomasi:**
   - Incoming/Outgoing Webhooks & Custom Bots untuk notifikasi CI/CD, alert monitoring, atau integrasi internal.
   - Konversi pesan apa saja menjadi **Task** (1 klik) atau **Follow-up Calendar Event**.
 
 ---
 
-### 4.4 Calendar (Time & Resource Management)
+### 4.4 Calendar (Time, Free/Busy Masking & Resource Management)
 Pengelolaan jadwal individu, tim, dan aset organisasi.
 
 - **Multi-Calendar Views:** Day, Week, Work Week, Month, Agenda, serta dukungan *Multi-Timezone* (kolom zona waktu sekunder).
 - **Tipe Kalender:**
   - *Personal Calendar* & *Working Hours / OOO Status*.
   - *Team / Shared Calendar* (misal: jadwal rilis, jadwal cuti tim, jadwal on-call).
-  - *Resource / Room Calendar* (booking ruang rapat fisik atau perangkat kantor dengan deteksi konflik otomatis).
+  - *Resource / Room Calendar* (booking ruang rapat fisik atau perangkat kantor dengan deteksi konflik otomatis; disembunyikan otomatis dari akun *External Guest*).
+- **Free/Busy Teammate Visibility Masking (`getCalendarEventVisibility`):**
+  - Evaluasi visibilitas event menghasilkan tiga status tegas: **`full`** (peserta langsung atau *Room Calendar* untuk user internal), **`busy`** (rekan satu `Team` pada kalender internal melihat blok **`Busy · <Nama>`** dengan indikator kunci tanpa membocorkan judul rapat, lokasi, peserta lain, maupun catatan agenda), dan **`hidden`** (event di luar tim atau seluruh jadwal rekan internal bagi *External Guest*).
 - **Event & Scheduling:**
   - *Free/Busy Availability Checker* & *Find a Time* lintas peserta dari Contacts/Groups.
   - *Recurring Events* (pola fleksibel & edit *this / following / all events*).
@@ -169,7 +191,7 @@ Kolaborasi audio/video terintegrasi penuh dengan Calendar, Message, dan AI Copil
 
 - **Meeting Lifecycle:**
   - *Instant Meeting* (langsung dari DM/Channel atau halaman Meetings) dan *Scheduled Meeting* (terhubung dengan Calendar Event).
-  - *Access Control (Phase Baseline):* Peserta wajib login akun Achilles; Host memiliki kontrol *Lobby / Waiting Room*, *Lock Meeting*, dan *Mute All*.
+  - *Access Control (Phase Baseline):* Peserta wajib login akun Achilles; hanya `hostId` dan `participantIds` terdaftar yang dapat melihat riwayat rekaman/transkrip (`canViewMeeting`). Host memiliki kontrol *Lobby / Waiting Room*, *Lock Meeting*, dan *Mute All*.
 - **In-Meeting Experience:**
   - HD Audio & Video (adaptive bitrate), grid/speaker/spotlight layout, virtual background/blur.
   - *Screen Sharing* (seluruh layar, jendela, atau tab) + *Co-viewing / Live Collaboration* pada Doc/Slide/Base langsung di samping layar video.
@@ -184,17 +206,22 @@ Kolaborasi audio/video terintegrasi penuh dengan Calendar, Message, dan AI Copil
 ### 4.6 Workspace Hub (Unified Drive, Spaces, Office & Base)
 Satu hub navigasi dengan tipe aset yang jelas saat user klik **`+ New`**, sehingga tidak ada kebingungan antara fitur Office dan Base.
 
-#### A. Drive & Spaces (File Management & Knowledge Hub)
+#### A. Drive, Spaces, Strict My Drive Privacy & Project Linking
 - **Struktur Penyimpanan:** *All Files*, *My Drive* (pribadi), *Shared with Me*, *Starred*, dan *Trash/Recovery*.
+- **Strict Personal `My Drive` Privacy (Zero Admin Bypass):** Aset personal di `My Drive` yang tidak ditempatkan di Space (`!asset.spaceId && asset.driveSection === 'my-drive'`) bersifat **eksklusif milik pemilik (`ownerId`) dan tamu yang diundang eksplisit**. **Org Admin maupun Team Lead tidak memiliki akses bypass** untuk menelusuri atau mengindeks *My Drive* pribadi karyawan lain.
 - **Workspace Spaces (`company | team | private`) & Access Granularity:** Kontainer konten datar (maksimal 3 layer: `Organization → Space → Asset`, tanpa sub-space berlapis) yang menyimpan Docs, Wiki, Sheets, Slides, Forms, dan Bases via `spaceId`, dilengkapi `defaultAccess: 'view' | 'edit'`, `managerIds[]`, dan `memberIds[]`:
   - **Company Spaces** (misal *Company Handbook*, `defaultAccess: 'view'`): terlihat oleh seluruh anggota non-guest, tetapi **read-only** bagi anggota biasa dan hanya dapat diedit/dikelola oleh Org Admin atau `managerIds[]` (tombol `+ New`, `Move to Space`, dan *Space Settings* otomatis terkunci sesuai izin).
   - **Team Spaces** (misal *Product & Engineering*, *Finance & Ops*): tertaut ke sebuah `Team` (`teamId`), hanya terlihat oleh anggota/lead Tim terkait (serta Org Admin) dan mendukung *auto-create* 1-klik saat membuat Team baru.
   - **Private Spaces** (misal *Executive & HR Confidential*): ruang isolasi ketat yang hanya terlihat dan dapat diakses oleh `managerIds[]` dan `memberIds[]` yang terdaftar secara eksplisit (termasuk dikelola langsung lewat checklist anggota pada *Space Settings* / *Create Space*).
   - **Org Space Creation Policy:** Tombol **`+ New Space`** di Workspace mengikuti kebijakan organisasi (`admins_only | admins_and_leads | all_members`, default `admins_and_leads`).
-  - Membuat aset baru (`+ New`) saat berada di dalam suatu Space yang dapat diedit (`canEditInSpace`) otomatis menempatkan aset tersebut di Space aktif.
+  - Membuat aset baru (`+ New`) saat berada di dalam suatu Space yang dapat diedit (`canEditInSpace`) otomatis menempatkan aset tersebut di Space aktif; bila sedang aktif di suatu **Opt-In Project Scope**, file baru otomatis ditautkan ke proyek tersebut dan diarahkan ke `defaultSpaceId` proyek jika diizinkan.
+- **General Unlinked Space Files & Multi-Project Linking (`projectIds[]`):**
+  - Dokumen di dalam Space bersifat umum (*unlinked*) secara bawaan sehingga tim tidak dipaksa menautkan setiap SOP atau catatan ke proyek.
+  - Melalui dialog **`Link to Project...`**, satu aset Workspace dapat ditautkan ke **nol, satu, atau banyak Project (`projectIds[]`)** sekaligus — memisahkan kepemilikan tempat penyimpanan (`Space`) dari konteks inisiatif lintas fungsi (`Project Scope`).
+- **Live Thumbnail Previews (Grid View):** Kartu aset di Workspace menampilkan pratinjau visual langsung (*live thumbnail preview*) sesuai tipe aset (cuplikan konten Doc dengan efek blur + badge *Confidential* untuk `aiExcluded`, mini-grid tabel Sheets, pratinjau slide dek, struktur Form, dan stage Base).
 - **Universal File Preview & Versioning:** Upload & preview file umum (PDF, gambar, video, audio, arsip) + *Version History* dengan kemampuan *compare & restore*.
 - **Sharing & Guest Permission (ala Google Workspace):**
-  - Role granular: *Viewer, Commenter, Editor, Manager/Owner*.
+  - Role granular: *Viewer, Commenter, Editor, Manager/Owner* yang ditegakkan oleh `canEditAsset`, `canMoveAsset`, dan `canShareAsset` (External Guest tidak dapat memindahkan file bersama maupun membagikan ulang file milik organisasi).
   - *Permission Inheritance* per Space/folder dengan kemampuan override di level file.
   - *Link Sharing:* Private, Anyone in Organization, atau **External Guest** (dengan opsi masa berlaku link, proteksi password, dan pembatasan download/copy sesuai kebijakan Admin).
 
@@ -280,8 +307,12 @@ Modul terpadu yang menyatukan daftar kerja pribadi lintas modul (**My Tasks**), 
 - **Scope 2 — Issues (`Triage` & `Reported by Me` — Linear/Jira Intake Flow):**
   - **Dedicated `Triage` Intake Queue & Triage Governance:** Menampung laporan bug/request dari user internal, **General Triage (Auto-route)**, serta intake langsung dari **Chat** (`Report to Triage`) & **Mail**. Keputusan **Accept / Decline / Duplicate** dibatasi oleh **`canTriageProject`** (hanya Org Admin, Team Lead, atau anggota Team pemilik proyek; pengguna di luar tim pemilik melihat peninjauan dalam mode *Read-only* sambil tetap dapat melapor via `+ Report Issue`).
   - **Reported by Me & Provenance Audit Trail:** Pelapor dapat memantau status seluruh isu yang pernah diajukan beserta riwayat *provenance* & `activityLog` yang mencatat asal laporan dan setiap perubahan status triage.
-- **Scope 3 — Projects (Jira-Level Agile Suite dengan Optional Team Ownership):**
-  - Daftar proyek di sidebar Tasks (misal: `WEB` *Website Redesign*, `Q4L` *Q4 Launch*, `ONB` *Team Onboarding*) dengan **Team Filter** (`All Teams` / per `Team`), tombol inline **`+ New Project`** (opsi pilih *Owner Team*), serta **Owner Team Selector** di header proyek (`ownerTeamId?`, tetap **cross-functional** untuk assignee dari Team mana saja).
+- **Scope 3 — Projects (Opt-In Project Scope & Jira-Level Agile Suite):**
+  - Daftar proyek di sidebar Tasks dan **TopBar Project Switcher** (misal: `WEB` *Website Redesign*, `Q4L` *Q4 Launch*, `ONB` *Team Onboarding*, `ENT` *Enterprise Pilot*) dengan **Team Filter** (`All Teams` / per `Team`), tombol **`+ New Project`**, serta dialog konfigurasi proyek (`ProjectDialog`) yang mengatur:
+    - **Visibility (`company | team | private`):** Kontrol visibilitas via `canViewProject` & `canManageProject` (*Company* untuk seluruh anggota non-guest, *Team* untuk tim pemilik/anggota/admin, *Private* hanya untuk Lead & anggota terpilih tanpa bypass Admin non-member).
+    - **Optional `defaultSpaceId`:** Space bawaan tempat file baru diarahkan saat membuat aset Workspace di dalam Project Scope aktif.
+    - **Project-Level Copilot `instructions` / `description`:** Deskripsi & instruksi konteks proyek yang diinjeksikan ke Copilot saat Project Scope aktif.
+    - **Optional `ownerTeamId?` & Archive/Restore:** Tetap **cross-functional** untuk assignee dari Team mana saja; proyek selesai dapat diarsipkan atau dipulihkan (*Archive / Restore*).
   - **Sequential Issue Keys & Issue Types:** Penomoran isu berurutan per proyek (misal `WEB-101`, `Q4L-201`) dengan tipe isu **`Epic`**, **`Story`**, **`Task`**, dan **`Bug`**.
   - **4 Tampilan Agile Terintegrasi:**
     1. **Active Sprint Board:** Papan Kanban 4 kolom (**To Do · In Progress · In Review · Done**) dengan header *Sprint Goal*, rentang tanggal sprint, total **Story Points**, progres penyelesaian, dan tombol **`Complete Sprint`**.
@@ -291,7 +322,7 @@ Modul terpadu yang menyatukan daftar kerja pribadi lintas modul (**My Tasks**), 
   - **Issue Detail Panel (Rich Inspector):** Panel detail di sisi kanan dengan dukungan **Subtasks** (checklist tambah & toggle progres), **Dependencies** (*Blocked-by* link ke Issue Key lain), **Comments Thread**, **Activity Log**, **Story Points**, **Labels**, **Reporter / Assignee**, relasi **Epic**, serta integrasi *time-blocking* ke **Calendar**.
 
 #### B. Approvals (Dedicated Inbox di Atas Engine Form + Base + Org Chart)
-- **UX Khusus Manager & Karyawan:** Menu **Approvals** dengan tab *Submit New*, *Pending My Approval*, *Submitted by Me*, dan *CC'd to Me*.
+- **UX Khusus Manager & Karyawan:** Menu **Approvals** dengan tab *Submit New*, *Pending My Approval*, *Submitted by Me*, dan *CC'd to Me* (dievaluasi ketat oleh `canViewApproval` & `canDecideApproval`).
 - **Approval Workflow Engine:**
   - Definisi formulir pengajuan menggunakan engine **Forms** (contoh template bawaan: Cuti, Reimburse, Purchase Request, Akses Sistem, Document Sign-off).
   - Routing dinamis berbasis **Org Chart (Contacts)** (misal: *Direct Manager → Department Head → Finance*), mendukung *Sequential*, *Parallel (All/Any)*, *Conditional Routing* (misal: nominal > Rp 10 juta naik ke VP), dan *Delegation* saat approver sedang OOO.
@@ -303,16 +334,17 @@ Modul terpadu yang menyatukan daftar kerja pribadi lintas modul (**My Tasks**), 
 ### 4.8 Achilles AI Copilot (Built-in Cross-Suite AI)
 
 #### A. Prinsip Arsitektur AI
-1. **Permission-Aware RAG & Zero-Leak Guardrail (`canAiRetrieveAsset`):** Copilot hanya boleh mengambil konteks dari chat, dokumen, meeting, dan Base yang secara sah dapat diakses oleh user yang sedang bertanya dan tidak bertanda `aiExcluded` (baik di level aset maupun folder). Jika user menanyakan aset di Private Space / Team Space tanpa izin atau aset rahasia `aiExcluded`, Copilot **wajib menolak tanpa membocorkan judul, angka, maupun sitasi**, dan mencatat peristiwa **`COPILOT_RETRIEVAL_BLOCKED`** (`outcome: BLOCKED`) ke Audit Log.
-2. **Traceable Citations:** Setiap jawaban Copilot yang merujuk data internal yang diizinkan wajib menyertakan tautan sumber yang bisa diklik (pesan chat, baris Base, timestamp transkrip meeting, atau paragraf Docs).
-3. **Human-in-the-Loop untuk Aksi Mutasi:** Copilot dapat mengusulkan aksi (mengirim pesan, membuat event kalender, mengubah data Base, membuat task), namun aksi tulis/kirim wajib mendapat konfirmasi user (*preview & confirm*) kecuali diizinkan secara eksplisit dalam *Base Automation*.
-4. **Model Agnostic & Privacy-First:** Arsitektur LLM terabstraksi sehingga mendukung cloud LLM, **BYOK (Bring Your Own Key)**, maupun **Self-Hosted / Private LLM** untuk enterprise, dengan jaminan *zero training on customer data*.
+1. **Permission-Aware RAG & Zero-Leak Guardrail (`canAiRetrieveAsset`):** Copilot hanya boleh mengambil konteks dari chat, dokumen, meeting, dan Base yang secara sah dapat diakses oleh user yang sedang bertanya (termasuk menghormati privasi personal `My Drive` tanpa bypass Admin) dan tidak bertanda `aiExcluded` (baik di level aset maupun folder). Jika user menanyakan aset di Private Space / Team Space tanpa izin atau aset rahasia `aiExcluded`, Copilot **wajib menolak tanpa membocorkan judul, angka, maupun sitasi**, dan mencatat peristiwa **`COPILOT_RETRIEVAL_BLOCKED`** (`outcome: BLOCKED`) ke Audit Log.
+2. **Fail-Closed Per-User & Project-Scoped Sessions (`canViewCopilotSession`):** Setiap thread Copilot wajib memiliki `ownerId` eksplisit dan opsional `projectId` (mengikuti **Opt-In Project Scope** aktif serta memakai project `instructions` / `description`). Sesi tanpa `ownerId` yang cocok tidak pernah ditampilkan atau dibagikan lintas pengguna.
+3. **Traceable & RBAC-Filtered Citations (`filterCitations`):** Setiap jawaban Copilot memvalidasi ulang seluruh kandidat sitasi lintas modul (**Workspace**, **Tasks**, **Chat**, **Mail**, **Approvals**, **Meetings**) terhadap izin pengguna aktif dan Project Scope sebelum ditampilkan sebagai tautan sumber yang bisa diklik.
+4. **Human-in-the-Loop untuk Aksi Mutasi:** Copilot dapat mengusulkan aksi (mengirim pesan, membuat event kalender dengan lokasi/peserta sesuai izin, mengubah data Base, membuat task), namun aksi tulis/kirim wajib mendapat konfirmasi user (*preview & confirm*) kecuali diizinkan secara eksplisit dalam *Base Automation*.
+5. **Model Agnostic & Privacy-First:** Arsitektur LLM terabstraksi sehingga mendukung cloud LLM, **BYOK (Bring Your Own Key)**, maupun **Self-Hosted / Private LLM** untuk enterprise, dengan jaminan *zero training on customer data*.
 
 #### B. Kapabilitas & Interaksi AI Copilot
 | Area | Kapabilitas Utama |
 | :--- | :--- |
-| **Global Copilot (Floating Dock / Side Panel)** | Tampil sebagai **viewport-centered floating glass widget** terhadap area kerja `<main>` (dapat di-expand ke atas atau di-**Dock ke Right Sidebar** kapan saja via `Cmd/Ctrl + J`), dilengkapi **Multi-Session Chat History** (daftar sesi sebelumnya, `+ New chat`, hapus sesi). Mendukung tanya-jawab lintas workspace, pencarian semantik, perbandingan dokumen, dan *daily briefing* (agenda hari ini + task mendesak + chat belum dibaca). |
-| **Message** | Ringkas channel/thread panjang yang belum dibaca; bantu *draft & polish* balasan; terjemahan real-time; ekstrak *action items* atau jadwal meeting dari percakapan. |
+| **Global Copilot (Home Inline & Floating Dock / Side Panel)** | Di **Home**, tampil sebagai pengalaman *2-state agentic-first* (Overview ↔ Full-Height Conversation); di modul lain tampil sebagai **viewport-centered floating glass widget** terhadap `<main>` yang dapat di-**Dock ke Right Sidebar** kapan saja via `Cmd/Ctrl + J`. Dilengkapi **Multi-Session Chat History** per user & Project Scope (`+ New chat`, hapus sesi), pencarian semantik, perbandingan dokumen, dan *daily briefing*. |
+| **Message** | Ringkas group chat/thread yang belum dibaca; bantu *draft & polish* balasan; terjemahan real-time; ekstrak *action items* atau jadwal meeting dari percakapan. |
 | **Meetings** | Live transcription & diarization; **AI Meeting Minutes** otomatis (ringkasan, keputusan, *action items* + PIC); Q&A terhadap rekaman rapat (*"Apa keberatan tim Finance soal budget tadi?"*). |
 | **Calendar** | *Smart Scheduling* berbasis bahasa natural (*"Jadwalkan 45 menit minggu ini dengan tim Desain & PM"*); **Pre-Meeting Brief** (otomatis merangkum dokumen, Base, dan chat terkait peserta sebelum rapat dimulai). |
 | **Docs** | Generate draft dari prompt atau dari *Meeting Minutes*; rewrite (lebih formal/ringkas); expand; translate; proofread; ekstrak poin kunci atau tabel. |
@@ -327,8 +359,13 @@ Modul terpadu yang menyatukan daftar kerja pribadi lintas modul (**My Tasks**), 
 Disusun mengikuti standar industri SaaS & Enterprise (*SOC 2 / ISO 27001 readiness*):
 
 - **Organization (`Teams & Spaces` & Space Governance Policy):** Kelola **Teams** (`@handle`, Team Lead, anggota, opsi *Auto-create linked Space in Workspace*) dan **Workspace Spaces** (`Company | Team | Private`, `defaultAccess`, dan jumlah Private Space), lengkap dengan panel **Workspace Governance Policy** (`SpaceCreationPolicy`: *Admins Only*, *Admins & Team Leads*, atau *All Members*) serta indikator status guardrail RAG AI Copilot.
-- **Identity, RBAC Console Guard & Live Persona Testing:** SSO (SAML 2.0 / OIDC), SCIM 2.0 auto-provisioning/deprovisioning dari IdP (Okta, Entra ID, Google Identity), sinkronisasi Org Chart, dan *Session Management*. Hanya **Org Admin (`owner | admin`)** yang dapat melihat dan mengakses **Admin Console** (`canAccessAdminConsole`); pada prototipe web tersedia **Live Persona Switcher** di menu profil untuk menguji real-time perbedaan perilaku **Org Admin**, **Non-Admin Team Lead**, **Finance/Exec Lead**, dan **Regular Member**.
-- **Access Control (Hybrid RBAC & ABAC):** Role organisasi (`owner | admin | member | guest`) dipadukan dengan aturan atribut Space/Team/AI (`defaultAccess`, `managerIds`, `memberIds`, `aiExcluded`), kebijakan akses eksternal per departemen/grup.
+- **Identity, RBAC Console Guard & 5-Persona Live Preview:** SSO (SAML 2.0 / OIDC), SCIM 2.0 auto-provisioning/deprovisioning dari IdP (Okta, Entra ID, Google Identity), sinkronisasi Org Chart, dan *Session Management*. Hanya **Org Admin (`owner | admin`)** yang dapat melihat dan mengakses **Admin Console** (`canAccessAdminConsole`); pada prototipe web tersedia **Live Persona Switcher (5 Persona)** di menu profil untuk menguji real-time perbedaan perilaku:
+  1. **Org Admin (`owner`)** — Akses Admin Console & seluruh Team/Company Spaces, tetapi tetap **tidak** menembus `My Drive` personal orang lain atau Private Space tanpa keanggotaan eksplisit.
+  2. **Team Lead · Eng (`member`)** — Mengelola anggota tim & Space Engineering tanpa akses Admin Console.
+  3. **Team Lead · Finance (`member`)** — Mengelola Finance + anggota eksplisit di *Private Executive Space*.
+  4. **Member · Eng (`member`)** — Akses standar Engineering (tanpa Admin Console, tanpa Finance Space, tanpa Private Exec Space).
+  5. **External Guest (`guest`)** — Isolasi penuh lintas modul (hanya Shared Collaborators, group chat berbadge `External Guest`, file dibagikan eksplisit, proyek terundang, tanpa akses `rooms` maupun Free/Busy internal).
+- **Access Control (Hybrid RBAC & ABAC):** Role organisasi (`owner | admin | member | guest`) dipadukan dengan aturan atribut Space/Team/Project/AI (`defaultAccess`, `managerIds`, `memberIds`, `aiExcluded`, `ownerId`, `recipientId`), kebijakan akses eksternal per departemen/grup.
 - **Data Security & DLP (Data Loss Prevention):**
   - Enkripsi *in-transit* (TLS 1.3) dan *at-rest* (AES-256).
   - *Dynamic Watermarking* (nama & email user) pada layar Docs/Sheets/Slides/Base/Meetings.
@@ -343,12 +380,12 @@ Disusun mengikuti standar industri SaaS & Enterprise (*SOC 2 / ISO 27001 readine
 ---
 
 ### 4.10 Email (Future Scope — Phase Akhir)
-Modul Email sengaja tidak dieksekusi di fase awal karena kompleksitas tinggi pada *deliverability* (reputasi IP, SPF/DKIM/DMARC, anti-spam/anti-phishing, *abuse prevention*) dan *security trust*.
+Modul Email untuk backend produksi penuh (deliverability, SMTP/JMAP/IMAP) dijadwalkan pada fase akhir, sementara prototipe web sudah memvalidasi UX inbox terintegrasi dengan isolasi mailbox per pengguna (`canViewEmail` berbasis `ownerId`/alamat email) dan saran penerima compose yang ter-scope bagi tamu eksternal (`getCollaboratorIdsForGuest`).
 
 - **Persiapan Arsitektur Sejak Awal (Low-Cost Hooks):**
   - Model identitas di **Contacts** menyimpan alamat email utama & alias.
   - Notification service memisahkan *transactional email* (undangan, reset password, alert) dari *native mailbox*.
-  - Desain *Unified Search* dan *AI Copilot RAG* bersifat modular agar sumber data `Email` dapat langsung dicolokkan di masa depan.
+  - Desain *Unified Search*, **My Tasks** (`convertEmailToTask`), **Chat** (`shareEmailToChat`), dan *AI Copilot RAG* bersifat modular agar sumber data `Email` langsung terhubung mulus ke mesin produksi nanti.
 - **Strategi Bertahap saat Dieksekusi Nanti:**
   1. *Tahap 1 (Email Client & Integration):* Integrasi OAuth Gmail & Microsoft 365 / IMAP-SMTP di dalam Achilles sehingga user bisa membaca, membalas, mengubah email jadi Task/Base, dan memakai AI Copilot di email tanpa Achilles harus menjadi mail server dulu.
   2. *Tahap 2 (Native Achilles Mail):* Layanan custom domain email penuh dengan anti-spam, DLP email, dan keamanan enterprise.
@@ -431,14 +468,21 @@ Prinsip **ATM** 100% aman secara hukum selama membedakan 2 kategori:
 
 ## 8. Suggested Phased Roadmap (High-Level)
 
-Meskipun seluruh fitur di atas adalah cetak biru penuh **Achilles**, eksekusi bertahap disarankan agar cepat dipakai secara internal (*dogfooding*) dan meminimalkan risiko:
+### 8.1 Web Prototype Milestones (UX & RBAC Validation)
+- **Phase 1–13 (Completed):** Core 10-module workspace shell (`Home`, `Chat`, `Mail`, `Calendar`, `Meetings`, `Workspace`, `Tasks`, `Approvals`, `Contacts`, `Admin`), 3-Pillar Org Model (`Teams`, `Spaces`, `Projects`), Agile Sprints & Triage, Base Multi-Table + Schema ER + App Studio, 2-State Agentic-First Home, Global TopBar History (`Alt+←`/`Alt+→`), and Live Workspace Card Thumbnail Previews.
+- **Phase 14 — Opt-In Project Scope & Enterprise Per-Persona RBAC Hardening (Completed):** Global TopBar Project Switcher (`All Projects` vs scoped project), project visibility (`company | team | private`), `defaultSpaceId` & project Copilot context, multi-project `projectIds[]` linking, strict personal `My Drive` privacy (zero Admin bypass), fail-closed Notifications & Copilot sessions, per-user Chat unread tracking (`unreadByUser`), Calendar Free/Busy teammate masking, and full **External Guest** isolation across all modules (5-persona live preview).
+- **Phase 15 — First-Class `Agents` Module (Upcoming):** Workspace khusus untuk mengelola, menjadwalkan, dan mengaudit AI Agents lintas modul (automation agents, triage assistant, recurring briefers) di atas permission engine `achilles-perm`.
+- **Phase 16 — Calendar Meeting Room Booking (Upcoming):** Alur reservasi ruang rapat fisik terintegrasi lengkap dengan deteksi konflik kapasitas, fasilitas ruangan, dan otorisasi booking internal.
+
+### 8.2 Production Backend Execution Waves (Rust + PostgreSQL)
+Meskipun seluruh fitur di atas adalah cetak biru penuh **Achilles**, eksekusi backend produksi disarankan bertahap agar cepat dipakai secara internal (*dogfooding*) dan meminimalkan risiko:
 
 1. **Wave 1 — Core Communication & Foundation:**
-   - Auth, Multi-tenant Org, Centralized Rust Permission Engine, **Contacts & Org Chart**, **Message** (internal), **Calendar** (dasar), **Meetings** (WebRTC SFU + recording + AI Live Transcript/Minutes), Global Search (`Tantivy` dasar).
+   - Auth, Multi-tenant Org, Centralized Rust Permission Engine (`achilles-perm`), **Contacts & Org Chart**, **Message** (internal + External Guest isolation), **Calendar** (Free/Busy masking + Room Booking), **Meetings** (WebRTC SFU + recording + AI Live Transcript/Minutes), Global Search (`Tantivy` dasar).
 2. **Wave 2 — Unified Workspace Core & Tasks:**
-   - **Workspace Hub** (**Drive & Wiki**, **Docs**, **Forms**, **Base** inti: Grid/Kanban/Calendar/Relations), **My Tasks** (sync lintas Message, Meetings, Docs, Base), **AI Copilot v1** (Permission-aware Global Q&A, Message summary, Docs assist, Meeting Minutes).
-3. **Wave 3 — Full Office Parity, Workflows & Deep AI:**
-   - **Sheets** penuh (`IronCalc` Rust/WASM + Canvas Grid), **Slides** penuh, **Base** lanjutan (Gantt, Dashboard, Automation, AI Field), **Approvals** (Org-Chart routing + Message Action Cards), **AI Copilot v2** (Sheets formula/analytics, Slides generator, Prompt-to-Base, Pre-Meeting Brief).
+   - **Workspace Hub** (**Drive & Spaces**, **Docs**, **Forms**, **Base** inti: Grid/Kanban/Calendar/Relations), **My Tasks** (sync lintas Message, Meetings, Docs, Base), **Opt-In Project Scope**, **AI Copilot v1** (Permission-aware Global Q&A, Message summary, Docs assist, Meeting Minutes).
+3. **Wave 3 — Full Office Parity, Workflows, Agents & Deep AI:**
+   - **Sheets** penuh (`IronCalc` Rust/WASM + Canvas Grid), **Slides** penuh, **Base** lanjutan (Gantt, Dashboard, Automation, AI Field, App Studio), **Approvals** (Org-Chart routing + Message Action Cards), **AI Copilot v2** & **First-Class Agents**.
 4. **Wave 4 — Enterprise Readiness & Expansion:**
    - Full **Admin Console** (SSO SAML/OIDC, SCIM, DLP/Watermarking, SIEM Audit Logs, AI Governance BYOK/Private LLM), Self-Hosted Enterprise packaging (single/minimal container Rust), External Guest Meetings & External Shared Channels.
 5. **Wave 5 — Email Ecosystem:**

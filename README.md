@@ -2,17 +2,20 @@
 
 One workspace for team messaging, documents, structured data, tasks, and an AI assistant.
 
-Achilles brings chat, mail, calendar, meetings, documents, spreadsheets, presentations, forms, relational databases, tasks, and approvals into a single web application. An AI assistant works across every module while respecting access permissions, and waits for a person to confirm before taking any write action.
+Achilles brings chat, mail, calendar, meetings, documents, spreadsheets, presentations, forms, relational databases, tasks, and approvals into a single web application. An AI assistant works across every module while enforcing per-user access permissions, and waits for human confirmation before taking any write action.
+
+**Live Demo:** https://achilles-dummy.vercel.app/
 
 ## What you can do with it
 
-- **Stay on top of work in Home:** Review mentions, notifications, inline approvals, recent files, and today's schedule in one inbox, with Do Not Disturb and a quick AI prompt bar.
-- **Communicate in Chat and Mail:** Run group conversations and direct messages with threads, pinned workspace tabs, link cards, message-to-task conversion, and integrated mail.
-- **Collaborate in Workspace:** Keep Drive and Wiki in one hub alongside **Docs**, **Sheets**, **Slides**, **Forms**, and **Base** (relational tables with templates, Grid, Kanban, Dashboard views, and automations).
-- **Track execution in Tasks and Approvals:** Manage personal work across modules in **My Tasks**, organize team **Projects** in List or Board views, and route approval requests through the org chart.
-- **Coordinate in Calendar and Meetings:** Manage personal, team, and room calendars across dual timezones, run meetings, and turn AI meeting minutes into tasks.
-- **Ask the assistant:** Open Achilles Copilot (`⌘J`) as a floating dock or side panel, switch across saved conversation history, and follow clickable citations back to source items.
-- **Govern access in Admin:** Manage org directory, groups, DLP and dynamic watermarking, SSO/Passkey policies, AI exclusion rules, and audit logs.
+- **Work from an Agentic-First Home & Unified Navigation:** Switch seamlessly between a calm 2-state Home (greeting, Do Not Disturb, inline AI Copilot with saved session history, unified Inbox, Today schedule & tasks, and recent files) and a full-height inline Copilot conversation view—backed by global TopBar Back/Forward history (`Alt+←` / `Alt+→`), clickable breadcrumbs, and `⌘K` Command Palette.
+- **Focus work with Opt-In Project Scope:** Use the TopBar Project Switcher (`All Projects` vs. any active project) to filter Home, Workspace, Tasks, Copilot (`⌘J`), and `⌘K` Command Palette without forcing every Space file into a project. Projects support `company`, `team`, or `private` visibility, optional `defaultSpaceId`, project-level Copilot `instructions` / context, and many-to-many Workspace asset linking (`projectIds`) alongside general unlinked Space files.
+- **Communicate in Chat and Mail:** Run Lark-style group chats and direct messages with per-user unread tracking (`unreadByUser`), threads, pinned workspace tabs, link cards, `External Guest` isolation badges, message-to-task conversion, and integrated Mail.
+- **Collaborate in Workspace:** Keep Drive and Spaces (`Company`, `Team`, `Private`) in one hub alongside **Docs**, **Sheets**, **Slides**, **Forms**, and **Base** (multi-table relational tables with templates, Grid, Kanban, Dashboard, Schema ER, App Studio, and automations) with live card thumbnail previews.
+- **Track execution in Tasks and Approvals:** Manage personal work across modules in **My Tasks**, triage incoming issue reports (`Triage` & `Reported by Me`), organize agile **Projects** (Sprint Board, Backlog, List, Epic Timeline), and route approval requests through the org chart.
+- **Coordinate in Calendar and Meetings:** Manage personal, team (with teammate Free/Busy masking that hides private event details), and room calendars across dual timezones, run meetings, and turn AI meeting minutes into tasks.
+- **Ask the assistant (`⌘J`):** Open Achilles Copilot as an inline Home experience, floating dock, or right side panel; switch across saved conversation history scoped per user and project; and follow permission-verified citations back to source items.
+- **Enforce Enterprise Multi-Persona RBAC & Privacy:** Preview 5 personas live (`Org Admin`, `Team Lead · Eng`, `Team Lead · Finance`, `Member · Eng`, `External Guest`) with strict personal `My Drive` privacy (no Org Admin bypass), fail-closed per-user notifications and Copilot sessions, External Guest isolation across modules, DLP and dynamic watermarking, SSO/Passkey policies, AI exclusion rules, and audit logs.
 
 Product scope and system architecture: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Both documents are also viewable inside the web app.
 
@@ -23,7 +26,7 @@ achilles/
 ├── apps/
 │   └── web/                # Vite, React, and TypeScript web application
 └── docs/
-    ├── REQUIREMENTS.md     # Product requirements (v1.3)
+    ├── REQUIREMENTS.md     # Product requirements (v1.4)
     └── ARCHITECTURE.md     # System architecture and planned Rust backend workspace
 ```
 
