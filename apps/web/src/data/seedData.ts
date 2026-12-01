@@ -690,6 +690,51 @@ export const SEED_CHANNELS: ChatChannel[] = [
     memberIds: ['u-alex', 'u-guest'],
     dmUserId: 'u-guest',
   },
+  {
+    id: 'dm-agent-u-alex-agent-personal-alex',
+    name: 'Personal Writing & Email Drafter',
+    kind: 'dm',
+    unreadByUser: { 'u-alex': 0 },
+    description: '@my-drafter · Private assistant grounded in Alex’s My Drive notes for leadership updates.',
+    memberIds: ['u-alex'],
+    agentDmId: 'agent-personal-alex',
+  },
+  {
+    id: 'dm-agent-u-elena-agent-finance',
+    name: 'Finance & Approval Reviewer',
+    kind: 'dm',
+    unreadByUser: { 'u-elena': 0 },
+    description: '@finance-reviewer · Reviews pending purchase approvals, Q4 budget variance, and vendor sign-offs.',
+    memberIds: ['u-elena'],
+    agentDmId: 'agent-finance',
+  },
+  {
+    id: 'dm-agent-u-jordan-agent-personal-jordan',
+    name: 'Eng Standup Prep',
+    kind: 'dm',
+    unreadByUser: { 'u-jordan': 0 },
+    description: '@standup-prep · Private standup and 1:1 prep built from Jordan’s My Drive notes.',
+    memberIds: ['u-jordan'],
+    agentDmId: 'agent-personal-jordan',
+  },
+  {
+    id: 'dm-agent-u-david-agent-policy',
+    name: 'Policy & Onboarding Helper',
+    kind: 'dm',
+    unreadByUser: { 'u-david': 0 },
+    description: '@policy-helper · Instant answers from Company Handbook, onboarding guides, and equipment workflows.',
+    memberIds: ['u-david'],
+    agentDmId: 'agent-policy',
+  },
+  {
+    id: 'dm-agent-u-guest-agent-pilot',
+    name: 'Client Pilot Assistant',
+    kind: 'dm',
+    unreadByUser: { 'u-guest': 0 },
+    description: '@pilot-assistant · External-safe assistant strictly scoped to Enterprise Pilot (Northstar Studio).',
+    memberIds: ['u-guest'],
+    agentDmId: 'agent-pilot',
+  },
 ];
 
 export const SEED_MESSAGES: ChatMessage[] = [
@@ -749,6 +794,39 @@ export const SEED_MESSAGES: ChatMessage[] = [
     reactions: [{ emoji: '🔥', count: 3, reacted: true }],
   },
   {
+    id: 'msg-product-agent-1',
+    channelId: 'ch-product',
+    senderId: 'u-jordan',
+    timestamp: '09:46',
+    content:
+      '@meeting-followup can you summarize the key launch action items from Weekly Product Sync and draft a release sign-off task?',
+  },
+  {
+    id: 'msg-product-agent-2',
+    channelId: 'ch-product',
+    senderId: 'u-alex',
+    senderAgentId: 'agent-meetings',
+    timestamp: '09:46',
+    content:
+      '**Weekly Product Sync — Launch Action Items:**\n\n• **Q4L-201 (Alex):** Lock final rollout dates in the launch timeline (in progress, due today).\n• **Q4L-204 (Jordan):** Complete Mobile App Beta smoke test across iOS & Android builds.\n• **Customer Feedback Tracker:** Survey responses now sync straight into Base for launch triage.\n\nDrafted a release sign-off task below for your confirmation.',
+    citations: [
+      { label: 'Q4L-201 · Launch Plan Timeline', module: 'tasks', entityId: 'tsk-2' },
+      { label: 'Q4L-204 · Mobile Beta Checklist', module: 'tasks', entityId: 'tsk-7' },
+      { label: 'Customer Feedback Tracker', module: 'workspace', entityId: 'asset-base-2' },
+    ],
+    proposedAction: {
+      id: 'chat-act-product-1',
+      kind: 'create_task',
+      label: 'Create Task',
+      description: 'Finalize Q4 launch readiness checklist',
+      payload: {
+        title: 'Finalize Q4 launch readiness checklist',
+        dueDate: '2026-12-03',
+        projectId: 'proj-launch',
+      },
+    },
+  },
+  {
     id: 'msg-eng-1',
     channelId: 'ch-eng',
     senderId: 'u-jordan',
@@ -765,6 +843,29 @@ export const SEED_MESSAGES: ChatMessage[] = [
     content:
       'On it! Also submitted the staging GPU runner upgrade request so CI visual regression tests stop queuing:',
     approvalId: 'apr-4',
+  },
+  {
+    id: 'msg-eng-agent-1',
+    channelId: 'ch-eng',
+    senderId: 'u-david',
+    timestamp: '09:48',
+    content:
+      "@sprint-triage what are our top high-priority Q4 Launch items before Friday's code freeze?",
+  },
+  {
+    id: 'msg-eng-agent-2',
+    channelId: 'ch-eng',
+    senderId: 'u-jordan',
+    senderAgentId: 'agent-triage',
+    timestamp: '09:48',
+    content:
+      '**Top Q4 Launch Items Before Code Freeze:**\n\n• **Q4L-204 (Urgent · In Review):** Verify Mobile App Beta release checklist — Android APK offline sync check remaining (Jordan Lee).\n• **Q4L-210 (High · Due Today):** Review PR #418 responsive checkout fixes and tag v2.14.0-rc3 (Jordan Lee).\n• **Q4L-201 (High · Due Today):** Review Q4 Product Launch Plan timeline section and lock Sprint 8 freeze dates (Alex Morgan).',
+    citations: [
+      { label: 'Q4L-204 · Mobile Beta Checklist', module: 'tasks', entityId: 'tsk-7' },
+      { label: 'Q4L-210 · PR #418 & rc3', module: 'tasks', entityId: 'tsk-jordan-2' },
+      { label: 'Q4L-201 · Launch Plan Timeline', module: 'tasks', entityId: 'tsk-2' },
+      { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
+    ],
   },
   {
     id: 'msg-5',
@@ -921,12 +1022,149 @@ export const SEED_MESSAGES: ChatMessage[] = [
       'Staging ACS URL and metadata certificate are live. Ping us here once Northstar Studio uploads the IdP XML so we can run a test login together.',
   },
   {
+    id: 'msg-pilot-agent-1',
+    channelId: 'ch-pilot-ext',
+    senderId: 'u-guest',
+    timestamp: '09:50',
+    content:
+      '@pilot-assistant can you recap our Enterprise Pilot deliverables and current milestones?',
+  },
+  {
+    id: 'msg-pilot-agent-2',
+    channelId: 'ch-pilot-ext',
+    senderId: 'u-alex',
+    senderAgentId: 'agent-pilot',
+    timestamp: '09:50',
+    rbacFilterNotice: 'Scoped to Enterprise Pilot space · External Guest safe',
+    content:
+      '**Northstar Enterprise Pilot — Deliverables & Milestones:**\n\n• **SAML 2.0 Staging Guide:** Deployment checklist, ACS callback URL, and IdP metadata steps are published in the Enterprise Pilot space.\n• **ENT-101 (In Progress · Jordan Lee):** Complete SOC2 SSO & SCIM readiness review.\n• **ENT-102 (In Progress · Taylor Scott):** Validate SAML IdP metadata on Northstar staging (due Dec 2).',
+    citations: [
+      { label: 'Northstar Enterprise Pilot Scope & SAML Guide', module: 'workspace', entityId: 'asset-doc-pilot' },
+      { label: 'ENT-101 · SOC2 SSO & SCIM Review', module: 'tasks', entityId: 'tsk-jordan-1' },
+      { label: 'ENT-102 · Validate SAML IdP Metadata', module: 'tasks', entityId: 'tsk-guest-1' },
+    ],
+  },
+  {
     id: 'msg-dm-ga-1',
     channelId: 'dm-guest-alex',
     senderId: 'u-alex',
     timestamp: '09:48',
     content:
       'Hi Taylor — thanks for reviewing the Q4 Team Kickoff Deck too! Everything for the Northstar pilot lives in the Enterprise Pilot space.',
+  },
+  // Per-Persona 1-on-1 Agent DM Exchanges
+  {
+    id: 'msg-dm-agent-alex-1',
+    channelId: 'dm-agent-u-alex-agent-personal-alex',
+    senderId: 'u-alex',
+    timestamp: '09:52',
+    content:
+      'Polish an executive Q4 launch & Q1 priorities note based on my private My Drive scratchpad.',
+  },
+  {
+    id: 'msg-dm-agent-alex-2',
+    channelId: 'dm-agent-u-alex-agent-personal-alex',
+    senderId: 'u-alex',
+    senderAgentId: 'agent-personal-alex',
+    timestamp: '09:52',
+    content:
+      '**Draft Executive Launch & Q1 Note (from your My Drive):**\n\n• **Q4 Launch Alignment:** Timeline updates (Q4L-201) are synced for Sprint 8 freeze ahead of Mobile App Beta rollout.\n• **Q1 Priorities (from Scratchpad):** Focus leadership coaching on cross-team handoffs between Product, Engineering, and Design.\n• **Next Step:** Ready to share a tightened version with Leadership once launch dates lock.',
+    citations: [
+      { label: 'Personal Q1 Leadership Scratchpad', module: 'workspace', entityId: 'asset-my-alex' },
+      { label: 'Q4L-201 · Launch Plan Timeline', module: 'tasks', entityId: 'tsk-2' },
+    ],
+  },
+  {
+    id: 'msg-dm-agent-elena-1',
+    channelId: 'dm-agent-u-elena-agent-finance',
+    senderId: 'u-elena',
+    timestamp: '09:54',
+    content:
+      'Summarize pending spend approvals and Q4 budget impact for Finance review.',
+  },
+  {
+    id: 'msg-dm-agent-elena-2',
+    channelId: 'dm-agent-u-elena-agent-finance',
+    senderId: 'u-elena',
+    senderAgentId: 'agent-finance',
+    timestamp: '09:54',
+    rbacFilterNotice: '1 AI-excluded doc (HR Compensation Guidelines) omitted by confidentiality guardrail.',
+    content:
+      '**Finance & Pending Approvals Summary:**\n\n• **APR-2026-044 ($3,840 · Pending You):** CloudHost Q4 Hosting Renewal invoice #INV-2026-1142 tracks within Q4 infrastructure plan.\n• **APR-2026-041 ($450 · Pending Alex, then Finance):** David Kim’s 27" workstation monitor request.\n• **Q4 Marketing Budget:** **$18,200** actual spend vs **$24,500** planned (**$6,300 remaining**), leaving clean buffer before Q4 close.',
+    citations: [
+      { label: 'APR-2026-044 · CloudHost Renewal', module: 'approvals', entityId: 'apr-5' },
+      { label: 'APR-2026-041 · 27" Monitor', module: 'approvals', entityId: 'apr-1' },
+      { label: 'Q4 Marketing Budget', module: 'workspace', entityId: 'asset-sheet-1' },
+      { label: 'Q4 Executive Strategy & M&A Brief', module: 'workspace', entityId: 'asset-doc-4' },
+    ],
+  },
+  {
+    id: 'msg-dm-agent-jordan-1',
+    channelId: 'dm-agent-u-jordan-agent-personal-jordan',
+    senderId: 'u-jordan',
+    timestamp: '09:56',
+    content:
+      'Prep my engineering standup brief from active sprint tasks and my private notes.',
+  },
+  {
+    id: 'msg-dm-agent-jordan-2',
+    channelId: 'dm-agent-u-jordan-agent-personal-jordan',
+    senderId: 'u-jordan',
+    senderAgentId: 'agent-personal-jordan',
+    timestamp: '09:56',
+    content:
+      '**Engineering Standup & 1:1 Brief:**\n\n• **Today’s Release Focus:** Review David’s PR #418 checkout breakpoint fixes and tag **v2.14.0-rc3** (Q4L-210), plus finish Android offline cache check on Mobile Beta (Q4L-204).\n• **Enterprise Pilot:** Complete SOC2 SSO & SCIM readiness review ahead of Wednesday’s sync (ENT-101).\n• **Private 1:1 Notes:** Highlight David’s latency caching win and sprint retro follow-ups from your My Drive notes.',
+    citations: [
+      { label: 'Eng 1:1 Career Growth Notes (Private)', module: 'workspace', entityId: 'asset-my-jordan' },
+      { label: 'Q4L-210 · PR #418 & rc3', module: 'tasks', entityId: 'tsk-jordan-2' },
+      { label: 'Q4L-204 · Mobile Beta Checklist', module: 'tasks', entityId: 'tsk-7' },
+      { label: 'ENT-101 · SOC2 SSO & SCIM Review', module: 'tasks', entityId: 'tsk-jordan-1' },
+    ],
+  },
+  {
+    id: 'msg-dm-agent-david-1',
+    channelId: 'dm-agent-u-david-agent-policy',
+    senderId: 'u-david',
+    timestamp: '09:58',
+    content:
+      'How do I submit an equipment purchase request for a second monitor?',
+  },
+  {
+    id: 'msg-dm-agent-david-2',
+    channelId: 'dm-agent-u-david-agent-policy',
+    senderId: 'u-david',
+    senderAgentId: 'agent-policy',
+    timestamp: '09:58',
+    content:
+      '**Equipment Purchase Workflow (Company Handbook):**\n\n• **How to Submit:** Open **Approvals → New Request**, choose **Purchase Request**, and attach the vendor quote and desk specs.\n• **Approval Chain:** Requests under $1,000 route to your lead/Product review and then Finance Manager sign-off.\n• **Your Active Request:** **APR-2026-041** (New 27" Monitor · $450) is currently at Product Lead Review with Alex Morgan.',
+    citations: [
+      { label: 'Team Onboarding Guide', module: 'workspace', entityId: 'asset-doc-2' },
+      { label: 'APR-2026-041 · 27" Monitor', module: 'approvals', entityId: 'apr-1' },
+      { label: 'ONB-302 · IT Setup Steps', module: 'tasks', entityId: 'tsk-8' },
+    ],
+  },
+  {
+    id: 'msg-dm-agent-guest-1',
+    channelId: 'dm-agent-u-guest-agent-pilot',
+    senderId: 'u-guest',
+    timestamp: '10:00',
+    content:
+      'Where can I review the pilot kickoff scope and timeline?',
+  },
+  {
+    id: 'msg-dm-agent-guest-2',
+    channelId: 'dm-agent-u-guest-agent-pilot',
+    senderId: 'u-guest',
+    senderAgentId: 'agent-pilot',
+    timestamp: '10:00',
+    rbacFilterNotice: 'Scoped to Enterprise Pilot space · External Guest safe',
+    content:
+      '**Enterprise Pilot Scope & Timeline:**\n\n• **Scope & SAML Guide:** Review the shared deployment checklist and ACS endpoints in **Northstar Enterprise Pilot Scope & SAML Guide**.\n• **Kickoff Summary:** Notes and key decisions from the **Northstar Enterprise Pilot Kickoff** call are available in Meetings.\n• **Your Next Milestone (ENT-102):** Upload and validate Northstar staging Okta XML by **Dec 2**.',
+    citations: [
+      { label: 'Northstar Enterprise Pilot Scope & SAML Guide', module: 'workspace', entityId: 'asset-doc-pilot' },
+      { label: 'Northstar Enterprise Pilot Kickoff', module: 'meetings', entityId: 'mtg-5' },
+      { label: 'ENT-102 · Validate SAML IdP Metadata', module: 'tasks', entityId: 'tsk-guest-1' },
+    ],
   },
 ];
 

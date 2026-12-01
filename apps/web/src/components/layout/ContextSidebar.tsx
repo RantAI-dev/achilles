@@ -196,23 +196,15 @@ export const ContextSidebar: React.FC = () => {
     const q = chatSearch.trim().toLowerCase();
     return channels
       .filter((ch) => {
+        if (ch.agentDmId) return false;
         if (!canViewChannel(currentUser, ch)) return false;
-        if (ch.agentDmId) {
-          const ag = agents.find((a) => a.id === ch.agentDmId);
-          if (!ag || !canViewAgent(currentUser, ag, teams, projects)) return false;
-        }
         if (chatFilter === 'unread' && getChannelUnreadCount(ch, currentUser.id) === 0) return false;
         if (chatFilter === 'groups' && ch.kind !== 'channel') return false;
         if (chatFilter === 'dms' && ch.kind !== 'dm') return false;
         if (q) {
-          const dmAgent = ch.agentDmId ? agents.find((a) => a.id === ch.agentDmId) : null;
-          const peerId =
-            ch.kind === 'dm' && !ch.agentDmId ? getDmPartnerId(ch, currentUser.id) : null;
+          const peerId = ch.kind === 'dm' ? getDmPartnerId(ch, currentUser.id) : null;
           const peerName = peerId ? getUserById(peerId).name.toLowerCase() : '';
-          const agentMatch = dmAgent
-            ? dmAgent.name.toLowerCase().includes(q) || dmAgent.handle.toLowerCase().includes(q)
-            : false;
-          const matchName = ch.name.toLowerCase().includes(q) || peerName.includes(q) || agentMatch;
+          const matchName = ch.name.toLowerCase().includes(q) || peerName.includes(q);
           const matchDesc = ch.description.toLowerCase().includes(q);
           return matchName || matchDesc;
         }
@@ -223,7 +215,42 @@ export const ContextSidebar: React.FC = () => {
         const lastMsg = chMessages[chMessages.length - 1];
         return { channel: ch, lastMsg };
       });
-  }, [channels, messages, chatFilter, chatSearch, currentUser, getUserById, agents, teams, projects]);
+  }, [channels, messages, chatFilter, chatSearch, currentUser, getUserById]);
+
+  const sidebarAgents = useMemo(() => {
+    if (chatFilter === 'groups') return [];
+    const q = chatSearch.trim().toLowerCase();
+    return viewablePublishedAgents
+      .map((ag) => {
+        const dmChannel =
+          channels.find(
+            (c) =>
+              c.kind === 'dm' &&
+              c.agentDmId === ag.id &&
+              c.memberIds.includes(currentUser.id)
+          ) ?? null;
+        const chMessages = dmChannel
+          ? messages.filter((m) => m.channelId === dmChannel.id)
+          : [];
+        const lastMsg = chMessages[chMessages.length - 1];
+        const unreadCount = dmChannel
+          ? getChannelUnreadCount(dmChannel, currentUser.id)
+          : 0;
+        return { agent: ag, dmChannel, lastMsg, unreadCount };
+      })
+      .filter(({ agent, lastMsg, unreadCount }) => {
+        if (chatFilter === 'unread' && unreadCount === 0) return false;
+        if (q) {
+          const matchName =
+            agent.name.toLowerCase().includes(q) ||
+            agent.handle.toLowerCase().includes(q) ||
+            agent.tagline.toLowerCase().includes(q);
+          const matchMsg = lastMsg?.content.toLowerCase().includes(q) ?? false;
+          return matchName || matchMsg;
+        }
+        return true;
+      });
+  }, [viewablePublishedAgents, channels, messages, currentUser.id, chatFilter, chatSearch]);
 
   if (!sidebarOpen || activeModule === 'home') return null;
 
@@ -302,127 +329,150 @@ export const ContextSidebar: React.FC = () => {
 
           {/* Unified Lark Conversation List + Agents Quick-DM */}
           <div className="flex-1 overflow-y-auto p-2.5 pb-20 space-y-0.5">
-            {filteredConversations.length === 0 ? (
+            {filteredConversations.length === 0 && sidebarAgents.length === 0 ? (
               <div className="py-8 px-3 text-center text-sm text-muted-foreground">
                 No conversations match this filter.
               </div>
             ) : (
-              filteredConversations.map(({ channel: ch, lastMsg }) => {
-                const active = activeChannelId === ch.id;
-                const unreadCount = getChannelUnreadCount(ch, currentUser.id);
-                const dmAgent = ch.agentDmId
-                  ? agents.find((a) => a.id === ch.agentDmId) ?? null
-                  : null;
-                const peerId =
-                  ch.kind === 'dm' && !ch.agentDmId ? getDmPartnerId(ch, currentUser.id) : null;
-                const peer = peerId ? getUserById(peerId) : null;
-                const snippet = lastMsg
-                  ? lastMsg.isSystem
-                    ? lastMsg.content
-                    : lastMsg.senderAgentId
-                      ? `@${agents.find((a) => a.id === lastMsg.senderAgentId)?.handle ?? 'agent'}: ${lastMsg.content}`
-                      : `${ch.kind === 'channel' ? `${getUserById(lastMsg.senderId).name.split(' ')[0]}: ` : ''}${lastMsg.content}`
-                  : dmAgent
-                    ? `@${dmAgent.handle} · ${dmAgent.tagline}`
+              <>
+                {filteredConversations.map(({ channel: ch, lastMsg }) => {
+                  const active = activeChannelId === ch.id;
+                  const unreadCount = getChannelUnreadCount(ch, currentUser.id);
+                  const peerId = ch.kind === 'dm' ? getDmPartnerId(ch, currentUser.id) : null;
+                  const peer = peerId ? getUserById(peerId) : null;
+                  const cleanContent = lastMsg ? lastMsg.content.replace(/\*\*/g, '') : '';
+                  const snippet = lastMsg
+                    ? lastMsg.isSystem
+                      ? cleanContent
+                      : lastMsg.senderAgentId
+                        ? `@${agents.find((a) => a.id === lastMsg.senderAgentId)?.handle ?? 'agent'}: ${cleanContent}`
+                        : `${ch.kind === 'channel' ? `${getUserById(lastMsg.senderId).name.split(' ')[0]}: ` : ''}${cleanContent}`
                     : ch.description;
 
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => setActiveChannelId(ch.id)}
-                    className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                      active
-                        ? 'bg-primary/10 text-foreground'
-                        : 'hover:bg-sidebar-accent text-foreground'
-                    }`}
-                  >
-                    {dmAgent ? (
-                      <AgentAvatar
-                        icon={dmAgent.icon}
-                        tone={dmAgent.accentTone}
-                        size="sm"
-                      />
-                    ) : peer ? (
-                      <UserAvatar user={peer} size="sm" showPresence />
-                    ) : (
-                      <GroupAvatar
-                        name={ch.name}
-                        id={ch.id}
-                        isPrivate={ch.private}
-                        size="sm"
-                        active={active}
-                      />
-                    )}
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => setActiveChannelId(ch.id)}
+                      className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                        active
+                          ? 'bg-primary/10 text-foreground'
+                          : 'hover:bg-sidebar-accent text-foreground'
+                      }`}
+                    >
+                      {peer ? (
+                        <UserAvatar user={peer} size="sm" showPresence />
+                      ) : (
+                        <GroupAvatar
+                          name={ch.name}
+                          id={ch.id}
+                          isPrivate={ch.private}
+                          size="sm"
+                          active={active}
+                        />
+                      )}
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span
-                          className={`text-sm truncate ${
-                            active || unreadCount > 0 ? 'font-semibold text-foreground' : 'font-medium text-foreground'
-                          }`}
-                        >
-                          {dmAgent ? dmAgent.name : ch.kind === 'channel' ? ch.name : peer?.name ?? ch.name}
-                        </span>
-                        {dmAgent ? (
-                          <span className="rounded border border-border bg-background px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground shrink-0">
-                            AI
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className={`text-sm truncate ${
+                              active || unreadCount > 0 ? 'font-semibold text-foreground' : 'font-medium text-foreground'
+                            }`}
+                          >
+                            {ch.kind === 'channel' ? ch.name : peer?.name ?? ch.name}
                           </span>
-                        ) : (
                           <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
                             {lastMsg?.timestamp ?? ''}
                           </span>
-                        )}
-                      </div>
+                        </div>
 
-                      <div className="flex items-center justify-between gap-1.5 mt-0.5">
-                        <p className="text-xs text-muted-foreground truncate">{snippet}</p>
-                        {unreadCount > 0 && (
-                          <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums inline-flex items-center justify-center">
-                            {unreadCount}
-                          </span>
-                        )}
+                        <div className="flex items-center justify-between gap-1.5 mt-0.5">
+                          <p className="text-xs text-muted-foreground truncate">{snippet}</p>
+                          {unreadCount > 0 && (
+                            <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums inline-flex items-center justify-center">
+                              {unreadCount}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                );
-              })
-            )}
+                    </button>
+                  );
+                })}
 
-            {/* Quick-DM Agents Section */}
-            {viewablePublishedAgents.length > 0 && (
-              <div className="pt-3 mt-2 border-t border-sidebar-border/80 space-y-1">
-                <div className="px-2.5 py-1 flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Agents
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => openAgentsDirectory('directory')}
-                    className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                {/* Quick-DM Agents Section */}
+                {sidebarAgents.length > 0 && (
+                  <div
+                    className={`${
+                      filteredConversations.length > 0 ? 'pt-3 mt-2 border-t border-sidebar-border/80' : ''
+                    } space-y-1`}
                   >
-                    Directory
-                  </button>
-                </div>
-                {viewablePublishedAgents.map((ag) => (
-                  <button
-                    key={ag.id}
-                    type="button"
-                    onClick={() => openOrCreateAgentDm(ag.id)}
-                    className="w-full flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left hover:bg-sidebar-accent transition-colors duration-150 cursor-pointer"
-                  >
-                    <AgentAvatar icon={ag.icon} tone={ag.accentTone} size="xs" />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs font-medium text-foreground truncate">
-                        {ag.name}
-                      </div>
-                      <div className="text-[10px] font-mono text-muted-foreground truncate">
-                        @{ag.handle}
-                      </div>
+                    <div className="px-2.5 py-1 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Agents
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openAgentsDirectory('directory')}
+                        className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                      >
+                        Directory
+                      </button>
                     </div>
-                  </button>
-                ))}
-              </div>
+                    {sidebarAgents.map(({ agent: ag, dmChannel, lastMsg, unreadCount }) => {
+                      const active = Boolean(dmChannel && activeChannelId === dmChannel.id);
+                      const previewText = lastMsg
+                        ? lastMsg.content.replace(/\*\*/g, '')
+                        : `@${ag.handle}`;
+                      return (
+                        <button
+                          key={ag.id}
+                          type="button"
+                          onClick={() => openOrCreateAgentDm(ag.id)}
+                          className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                            active
+                              ? 'bg-primary/10 text-foreground'
+                              : 'hover:bg-sidebar-accent text-foreground'
+                          }`}
+                        >
+                          <AgentAvatar icon={ag.icon} tone={ag.accentTone} size="xs" />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span
+                                className={`text-xs truncate ${
+                                  active || unreadCount > 0
+                                    ? 'font-semibold text-foreground'
+                                    : 'font-medium text-foreground'
+                                }`}
+                              >
+                                {ag.name}
+                              </span>
+                              {lastMsg ? (
+                                <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">
+                                  {lastMsg.timestamp}
+                                </span>
+                              ) : (
+                                <span className="rounded border border-border bg-background px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground shrink-0">
+                                  AI
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between gap-1.5 mt-0.5">
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {previewText}
+                              </p>
+                              {unreadCount > 0 && (
+                                <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums inline-flex items-center justify-center">
+                                  {unreadCount}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
