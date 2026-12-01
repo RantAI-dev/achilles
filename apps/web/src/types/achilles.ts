@@ -169,7 +169,7 @@ export interface MeetingRecord {
 
 export type TaskSourceType = 'personal' | 'chat' | 'meetings' | 'docs' | 'base' | 'mail';
 
-export type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done';
+export type TaskStatus = 'triage' | 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | 'declined';
 
 export type TaskIssueType = 'epic' | 'story' | 'task' | 'bug';
 
@@ -185,6 +185,13 @@ export interface TaskComment {
   id: string;
   authorId: string;
   content: string;
+  timestamp: string;
+}
+
+export interface TaskActivityEntry {
+  id: string;
+  actorId: string;
+  text: string;
   timestamp: string;
 }
 
@@ -234,6 +241,13 @@ export interface TaskItem {
   assigneeId: string;
   projectId?: string;
   notes?: string;
+  triagedById?: string;
+  triagedAt?: string;
+  triageDecision?: 'pending' | 'accepted' | 'declined' | 'duplicate';
+  stepsToReproduce?: string;
+  environment?: string;
+  reportedAt?: string;
+  activityLog?: TaskActivityEntry[];
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';

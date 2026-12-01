@@ -15,6 +15,7 @@ import {
 import { useAchilles } from '../../store/AchillesContext';
 import { Button } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { formatTaskDueDate } from '../../lib/taskDates';
 
 export const MeetingsModule: React.FC = () => {
   const {
@@ -215,7 +216,7 @@ export const MeetingsModule: React.FC = () => {
                               <UserAvatar user={pic} size="xs" />
                               <span>{pic.name.split(' ')[0]}</span>
                               <span>·</span>
-                              <span>{item.dueDate}</span>
+                              <span>{formatTaskDueDate(item.dueDate)}</span>
                             </div>
                             <Button
                               variant={pushed ? 'outline' : 'default'}

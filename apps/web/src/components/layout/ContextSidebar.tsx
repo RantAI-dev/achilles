@@ -36,8 +36,10 @@ import type { CalendarLayer, DriveSection, MailFolder, WorkspaceAssetType } from
 import { ASSET_META } from '../ui/AssetBadge';
 import { Button, buttonVariants } from '../ui/button';
 import { GroupAvatar } from '../ui/GroupAvatar';
+import { Tooltip } from '../ui/tooltip';
 import { UserAvatar } from '../ui/UserAvatar';
 import { cn } from '../../lib/cn';
+import { getTaskDateBucket } from '../../lib/taskDates';
 
 export const ContextSidebar: React.FC = () => {
   const {
@@ -89,6 +91,7 @@ export const ContextSidebar: React.FC = () => {
     setActiveBaseViewMode,
     addBaseCustomTable,
     // Tasks
+    currentUser,
     tasks,
     projects,
     taskScope,
@@ -170,13 +173,14 @@ export const ContextSidebar: React.FC = () => {
           <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
             <h2 className="text-base font-semibold text-foreground">Messenger</h2>
             <Menu.Root>
-              <Menu.Trigger
-                aria-label="New conversation"
-                title="New Group Chat or Direct Message"
-                className="h-8 w-8 rounded-md border border-border bg-background hover:bg-accent text-foreground inline-flex items-center justify-center transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-              </Menu.Trigger>
+              <Tooltip content="New Group Chat or DM">
+                <Menu.Trigger
+                  aria-label="New conversation"
+                  className="h-8 w-8 rounded-md border border-border bg-background hover:bg-accent text-foreground inline-flex items-center justify-center transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                </Menu.Trigger>
+              </Tooltip>
               <Menu.Portal>
                 <Menu.Positioner sideOffset={6} align="end" className="z-50">
                   <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
@@ -606,7 +610,7 @@ export const ContextSidebar: React.FC = () => {
             </div>
 
             {/* Tables List */}
-            <div className="flex-1 px-2.5 pb-4 overflow-y-auto">
+            <div className="flex-1 px-2.5 pb-20 overflow-y-auto">
               <div className="px-2 py-1.5 flex items-center justify-between text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
                 <span>Tables</span>
                 <span className="font-mono tabular-nums">{allTables.length}</span>
@@ -629,7 +633,7 @@ export const ContextSidebar: React.FC = () => {
                           setActiveBaseTableId(id);
                           setActiveBaseViewMode('table');
                         }}
-                        className={`w-full h-8.5 flex items-center justify-between gap-2 rounded-md px-2.5 text-sm transition-colors duration-150 cursor-pointer active:scale-[0.98] ${
+                        className={`w-full h-8.5 flex items-center justify-between gap-2 rounded-md px-2.5 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98] ${
                           isActive
                             ? 'bg-primary/10 text-primary font-semibold'
                             : isSelectedTable
@@ -707,7 +711,7 @@ export const ContextSidebar: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setAddingBaseTable(true)}
-                      className="w-full h-8.5 flex items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-colors duration-150 cursor-pointer active:scale-[0.98]"
+                      className="w-full h-8.5 flex items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98]"
                     >
                       <Plus className="h-3.5 w-3.5 shrink-0" />
                       <span>New Table</span>
@@ -839,155 +843,230 @@ export const ContextSidebar: React.FC = () => {
       )}
 
       {/* TASKS SIDEBAR */}
-      {activeModule === 'tasks' && (
-        <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Tasks</h2>
-          </div>
+      {activeModule === 'tasks' && (() => {
+        const triageCount = tasks.filter((t) => t.status === 'triage').length;
+        const reportedByMeCount = tasks.filter((t) => t.reporterId === currentUser.id).length;
+        const activePersonalTasks = tasks.filter(
+          (t) =>
+            t.issueType !== 'epic' &&
+            t.status !== 'triage' &&
+            t.status !== 'declined'
+        );
 
-          <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              My Tasks
-            </p>
-            <div className="space-y-0.5 mb-5">
-              {(
-                [
-                  {
-                    id: 'today',
-                    label: 'Today',
-                    count: tasks.filter(
-                      (t) => !t.completed && t.issueType !== 'epic' && t.bucket === 'today'
-                    ).length,
-                  },
-                  {
-                    id: 'upcoming',
-                    label: 'Upcoming',
-                    count: tasks.filter(
-                      (t) => !t.completed && t.issueType !== 'epic' && t.bucket === 'upcoming'
-                    ).length,
-                  },
-                  {
-                    id: 'overdue',
-                    label: 'Overdue',
-                    count: tasks.filter(
-                      (t) => !t.completed && t.issueType !== 'epic' && t.bucket === 'overdue'
-                    ).length,
-                  },
-                  {
-                    id: 'completed',
-                    label: 'Completed',
-                    count: tasks.filter((t) => t.completed && t.issueType !== 'epic').length,
-                  },
-                ] as const
-              ).map((v) => {
-                const active = taskScope === 'my' && tasksFilter === v.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => {
-                      setTaskScope('my');
-                      setTasksFilter(v.id);
-                      setSelectedTaskId(null);
-                    }}
-                    className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-primary/10 text-primary font-semibold'
-                        : 'text-foreground hover:bg-sidebar-accent'
-                    }`}
-                  >
-                    <span>{v.label}</span>
-                    <span className="text-xs font-mono opacity-75 tabular-nums">{v.count}</span>
-                  </button>
-                );
-              })}
+        return (
+          <div className="flex flex-col h-full overflow-hidden">
+            <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
+              <h2 className="text-base font-semibold text-foreground">Tasks</h2>
             </div>
 
-            <div className="px-3 mb-1.5 flex items-center justify-between">
-              <p className="text-xs font-medium text-muted-foreground">
-                Projects
+            <div className="flex-1 p-3 pb-20 overflow-y-auto">
+              <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+                My Tasks
               </p>
-              <button
-                type="button"
-                onClick={() => setNewProjectOpen((o) => !o)}
-                className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1 cursor-pointer"
-                title="New Project"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>New</span>
-              </button>
-            </div>
+              <div className="space-y-0.5 mb-5">
+                {(
+                  [
+                    {
+                      id: 'today',
+                      label: 'Today',
+                      count: activePersonalTasks.filter(
+                        (t) => !t.completed && getTaskDateBucket(t.dueDate, t.completed, t.status) === 'today'
+                      ).length,
+                    },
+                    {
+                      id: 'upcoming',
+                      label: 'Upcoming',
+                      count: activePersonalTasks.filter(
+                        (t) => !t.completed && getTaskDateBucket(t.dueDate, t.completed, t.status) === 'upcoming'
+                      ).length,
+                    },
+                    {
+                      id: 'overdue',
+                      label: 'Overdue',
+                      count: activePersonalTasks.filter(
+                        (t) => !t.completed && getTaskDateBucket(t.dueDate, t.completed, t.status) === 'overdue'
+                      ).length,
+                    },
+                    {
+                      id: 'completed',
+                      label: 'Completed',
+                      count: activePersonalTasks.filter((t) => t.completed).length,
+                    },
+                  ] as const
+                ).map((v) => {
+                  const active = taskScope === 'my' && tasksFilter === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => {
+                        setTaskScope('my');
+                        setTasksFilter(v.id);
+                        setSelectedTaskId(null);
+                      }}
+                      className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                        active
+                          ? 'bg-primary/10 text-primary font-semibold'
+                          : 'text-foreground hover:bg-sidebar-accent'
+                      }`}
+                    >
+                      <span>{v.label}</span>
+                      <span className="text-xs font-mono opacity-75 tabular-nums">{v.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-            {newProjectOpen && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!newProjectName.trim()) return;
-                  createProject({ name: newProjectName.trim() });
-                  setNewProjectName('');
-                  setNewProjectOpen(false);
-                  setSelectedTaskId(null);
-                }}
-                className="mb-2 px-1"
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      setNewProjectOpen(false);
-                      setNewProjectName('');
-                    }
+              <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+                Issues
+              </p>
+              <div className="space-y-0.5 mb-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTaskScope('triage');
+                    setSelectedTaskId(null);
                   }}
-                  placeholder="Project name + Enter"
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                />
-              </form>
-            )}
+                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    taskScope === 'triage'
+                      ? 'bg-primary/10 text-primary font-semibold'
+                      : 'text-foreground hover:bg-sidebar-accent'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Inbox className="h-4 w-4 opacity-80 shrink-0" />
+                    <span className="truncate">Triage</span>
+                  </span>
+                  {triageCount > 0 ? (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono font-semibold tabular-nums ${
+                        taskScope === 'triage'
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      <NumberFlow value={triageCount} />
+                    </span>
+                  ) : (
+                    <span className="text-xs font-mono opacity-60 tabular-nums">0</span>
+                  )}
+                </button>
 
-            <div className="space-y-0.5">
-              {projects.map((proj) => {
-                const active = taskScope === 'project' && activeProjectId === proj.id;
-                const openCount = tasks.filter(
-                  (t) => !t.completed && t.issueType !== 'epic' && t.projectId === proj.id
-                ).length;
-                return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTaskScope('reported');
+                    setSelectedTaskId(null);
+                  }}
+                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    taskScope === 'reported'
+                      ? 'bg-primary/10 text-primary font-semibold'
+                      : 'text-foreground hover:bg-sidebar-accent'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Flag className="h-4 w-4 opacity-80 shrink-0" />
+                    <span className="truncate">Reported by Me</span>
+                  </span>
+                  <span className="text-xs font-mono opacity-75 tabular-nums">
+                    {reportedByMeCount}
+                  </span>
+                </button>
+              </div>
+
+              <div className="px-3 mb-1.5 flex items-center justify-between">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Projects
+                </p>
+                <Tooltip content="Create new project">
                   <button
-                    key={proj.id}
                     type="button"
-                    onClick={() => {
-                      setTaskScope('project');
-                      setActiveProjectId(proj.id);
-                      setSelectedTaskId(null);
-                    }}
-                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-primary/10 text-primary font-semibold'
-                        : 'text-foreground hover:bg-sidebar-accent'
-                    }`}
+                    onClick={() => setNewProjectOpen((o) => !o)}
+                    aria-label="New Project"
+                    className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
                   >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: proj.color }}
-                      />
-                      <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.2 text-[10px] font-mono font-semibold tracking-tight text-muted-foreground shrink-0">
-                        {proj.key}
-                      </span>
-                      <span className="truncate">{proj.name}</span>
-                    </span>
-                    <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
-                      {openCount}
-                    </span>
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>New</span>
                   </button>
-                );
-              })}
+                </Tooltip>
+              </div>
+
+              {newProjectOpen && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newProjectName.trim()) return;
+                    createProject({ name: newProjectName.trim() });
+                    setNewProjectName('');
+                    setNewProjectOpen(false);
+                    setSelectedTaskId(null);
+                  }}
+                  className="mb-2 px-1"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newProjectName}
+                    onChange={(e) => setNewProjectName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setNewProjectOpen(false);
+                        setNewProjectName('');
+                      }
+                    }}
+                    placeholder="Project name + Enter"
+                    className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                  />
+                </form>
+              )}
+
+              <div className="space-y-0.5">
+                {projects.map((proj) => {
+                  const active = taskScope === 'project' && activeProjectId === proj.id;
+                  const openCount = tasks.filter(
+                    (t) =>
+                      !t.completed &&
+                      t.issueType !== 'epic' &&
+                      t.status !== 'triage' &&
+                      t.status !== 'declined' &&
+                      t.projectId === proj.id
+                  ).length;
+                  return (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      onClick={() => {
+                        setTaskScope('project');
+                        setActiveProjectId(proj.id);
+                        setSelectedTaskId(null);
+                      }}
+                      className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                        active
+                          ? 'bg-primary/10 text-primary font-semibold'
+                          : 'text-foreground hover:bg-sidebar-accent'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: proj.color }}
+                        />
+                        <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.2 text-[10px] font-mono font-semibold tracking-tight text-muted-foreground shrink-0">
+                          {proj.key}
+                        </span>
+                        <span className="truncate">{proj.name}</span>
+                      </span>
+                      <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
+                        {openCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* APPROVALS SIDEBAR */}
       {activeModule === 'approvals' && (

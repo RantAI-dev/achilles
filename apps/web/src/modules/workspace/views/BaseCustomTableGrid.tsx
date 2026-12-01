@@ -15,6 +15,7 @@ import { useAchilles } from '../../../store/AchillesContext';
 import type { BaseCustomTable, BaseCustomTableColumn } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { Select, type SelectOption } from '../../../components/ui/select';
+import { Tooltip } from '../../../components/ui/tooltip';
 
 type RowHeight = 'short' | 'medium' | 'tall';
 
@@ -105,6 +106,7 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
   } = useAchilles();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchExpanded, setSearchExpanded] = useState(false);
   const [rowHeight, setRowHeight] = useState<RowHeight>('medium');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inlineNewTitle, setInlineNewTitle] = useState('');
@@ -172,35 +174,39 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-background">
-      {/* Airy Lark Action Toolbar */}
-      <div className="px-4 py-1.5 border-b border-border bg-card flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => inlineInputRef.current?.focus()}
-            className="h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Record
-          </Button>
+      {/* Bar 2 (h-10 / 40px): Unified Slim View & Action Toolbar */}
+      <div className="h-10 px-4 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
+          <Tooltip content="Add new record">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => inlineInputRef.current?.focus()}
+              className="h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add</span>
+            </Button>
+          </Tooltip>
 
-          <div className="h-3.5 w-px bg-border mx-1 hidden sm:block" />
+          <div className="h-3.5 w-px bg-border mx-1 shrink-0" />
 
-          <button
-            type="button"
-            onClick={cycleRowHeight}
-            className="inline-flex items-center gap-1.5 h-7 rounded-md border border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground select-none cursor-pointer transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
-          >
-            <AlignJustify className="h-3.5 w-3.5" />
-            <span>Row Height: {ROW_HEIGHT_LABEL[rowHeight]}</span>
-          </button>
+          <Tooltip content={`Row height: ${ROW_HEIGHT_LABEL[rowHeight]}`}>
+            <button
+              type="button"
+              onClick={cycleRowHeight}
+              aria-label={`Row height: ${ROW_HEIGHT_LABEL[rowHeight]}`}
+              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground select-none cursor-pointer transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] shrink-0"
+            >
+              <AlignJustify className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
 
           {selectedIds.length > 0 && (
             <Button
               variant="destructive"
               size="sm"
-              className="h-7 text-xs ml-1"
+              className="h-7 px-2 text-xs tabular-nums ml-1"
               onClick={() => {
                 deleteBaseCustomTableRows(table.id, selectedIds);
                 setSelectedIds([]);
@@ -212,30 +218,57 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
           )}
         </div>
 
-        <div className="relative flex items-center">
-          <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={`Search ${table.name}...`}
-            className="h-7 w-48 sm:w-56 rounded-md border border-input bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
-              className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+        <div className="flex items-center shrink-0">
+          {searchExpanded || searchQuery ? (
+            <div className="relative flex items-center">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
+              <input
+                type="text"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onBlur={() => {
+                  if (!searchQuery) setSearchExpanded(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    setSearchExpanded(false);
+                  }
+                }}
+                placeholder={`Search ${table.name}...`}
+                aria-label={`Search ${table.name}`}
+                className="h-7 w-44 sm:w-52 rounded-md border border-input bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-[width,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSearchExpanded(false);
+                }}
+                aria-label="Close search"
+                className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <Tooltip content={`Search ${table.name}`}>
+              <button
+                type="button"
+                onClick={() => setSearchExpanded(true)}
+                aria-label={`Search ${table.name}`}
+                className="inline-flex items-center justify-center h-7 w-7 rounded-md text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>
 
       {/* Spreadsheet Grid */}
-      <div className="overflow-auto flex-1">
+      <div className="overflow-auto flex-1 pb-20">
         <table className="w-full border-separate border-spacing-0 text-left text-sm min-w-max">
           <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur-xs">
             <tr className="h-9 text-xs font-medium text-muted-foreground">
@@ -273,15 +306,17 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
               {/* + Add Field Column */}
               <th className="w-11 min-w-[44px] bg-muted border-b border-border/80 p-0 text-center">
                 <Popover.Root open={addColOpen} onOpenChange={setAddColOpen}>
-                  <Popover.Trigger
-                    aria-label="Add field"
-                    className="w-full h-9 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </Popover.Trigger>
+                  <Tooltip content="Add field">
+                    <Popover.Trigger
+                      aria-label="Add field"
+                      className="w-full h-9 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </Popover.Trigger>
+                  </Tooltip>
                   <Popover.Portal>
                     <Popover.Positioner sideOffset={6} align="end" className="z-50">
-                      <Popover.Popup className="w-68 rounded-lg border border-border bg-popover p-3.5 text-popover-foreground shadow-lg outline-none">
+                      <Popover.Popup className="w-68 rounded-lg border border-border bg-popover p-3.5 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
                         <form onSubmit={handleAddColumn} className="space-y-3">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-semibold text-foreground">Add Field</span>

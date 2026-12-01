@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
+  Bug,
   CheckSquare,
   Forward,
   Mail,
@@ -43,6 +44,7 @@ export const MailModule: React.FC = () => {
     archiveEmail,
     markEmailRead,
     convertEmailToTask,
+    reportIssue,
     shareEmailToChat,
     users,
     externalContacts,
@@ -52,6 +54,7 @@ export const MailModule: React.FC = () => {
 
   const [listSearch, setListSearch] = useState('');
   const [replyDraft, setReplyDraft] = useState('');
+  const [reportedEmailIds, setReportedEmailIds] = useState<Record<string, boolean>>({});
 
   // Compose Modal state
   const [toInput, setToInput] = useState('');
@@ -263,6 +266,30 @@ export const MailModule: React.FC = () => {
                   >
                     <CheckSquare className="h-3.5 w-3.5" />
                     {activeEmail.convertedTaskId ? 'Synced in Tasks' : 'Turn into Task'}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      reportIssue({
+                        title: activeEmail.subject || `Issue from ${activeEmail.fromName}`,
+                        notes: activeEmail.body,
+                        issueType: 'bug',
+                        sourceType: 'mail',
+                        sourceLabel: `Mail: ${activeEmail.fromName}`,
+                        sourceModule: 'mail',
+                        sourceEntityId: activeEmail.id,
+                      });
+                      setReportedEmailIds((prev) => ({ ...prev, [activeEmail.id]: true }));
+                    }}
+                    className={
+                      reportedEmailIds[activeEmail.id]
+                        ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                        : ''
+                    }
+                  >
+                    <Bug className="h-3.5 w-3.5" />
+                    {reportedEmailIds[activeEmail.id] ? 'Sent to Triage' : 'Report Issue'}
                   </Button>
                   <Button
                     variant="outline"

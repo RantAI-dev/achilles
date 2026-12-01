@@ -20,6 +20,12 @@ import { ASSET_META, AssetIcon } from '../../components/ui/AssetBadge';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
+import {
+  compareByDueDate,
+  formatTaskDueDate,
+  isTaskDueToday,
+  isTaskOverdue,
+} from '../../lib/taskDates';
 
 type InboxTab = 'all' | 'mentions' | 'approvals';
 
@@ -60,7 +66,17 @@ export const HomeModule: React.FC = () => {
     [approvals]
   );
   const openTasks = useMemo(
-    () => tasks.filter((t) => !t.completed).slice(0, 3),
+    () =>
+      tasks
+        .filter(
+          (t) =>
+            !t.completed &&
+            t.issueType !== 'epic' &&
+            t.status !== 'triage' &&
+            t.status !== 'declined'
+        )
+        .sort(compareByDueDate)
+        .slice(0, 3),
     [tasks]
   );
   const todayEvents = useMemo(() => calendarEvents.slice(0, 3), [calendarEvents]);
@@ -89,7 +105,7 @@ export const HomeModule: React.FC = () => {
 
   return (
     <div className="h-full overflow-y-auto bg-muted/25">
-      <div className="max-w-5xl mx-auto px-6 py-7 pb-16 space-y-5">
+      <div className="max-w-5xl mx-auto px-6 py-7 pb-24 space-y-5">
         {/* Top Row: Greeting + 3 Clean Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-semibold tracking-[-0.02em] text-foreground">
@@ -502,22 +518,46 @@ export const HomeModule: React.FC = () => {
                     All tasks completed.
                   </div>
                 ) : (
-                  openTasks.map((t) => (
-                    <label
-                      key={t.id}
-                      className="px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-muted/35 transition-colors cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={t.completed}
-                        onChange={() => toggleTask(t.id)}
-                        className="h-4 w-4 rounded border-input accent-primary cursor-pointer shrink-0"
-                      />
-                      <span className="text-sm font-medium text-foreground truncate">
-                        {t.title}
-                      </span>
-                    </label>
-                  ))
+                  openTasks.map((t) => {
+                    const overdue = isTaskOverdue(t.dueDate, t.completed, t.status);
+                    const dueToday = isTaskDueToday(t.dueDate, t.completed, t.status);
+                    const dueLabel = formatTaskDueDate(t.dueDate, {
+                      completed: t.completed,
+                      status: t.status,
+                      includeOverduePrefix: true,
+                    });
+                    return (
+                      <label
+                        key={t.id}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-muted/35 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={t.completed}
+                            onChange={() => toggleTask(t.id)}
+                            className="h-4 w-4 rounded border-input accent-primary cursor-pointer shrink-0"
+                          />
+                          <span className="text-sm font-medium text-foreground truncate">
+                            {t.title}
+                          </span>
+                        </div>
+                        {t.dueDate && (
+                          <span
+                            className={`shrink-0 text-[11px] font-medium tabular-nums rounded px-1.5 py-0.5 ${
+                              overdue
+                                ? 'bg-red-500/12 text-red-600 dark:text-red-400'
+                                : dueToday
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'text-muted-foreground'
+                            }`}
+                          >
+                            {dueLabel}
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })
                 )}
               </div>
             </div>

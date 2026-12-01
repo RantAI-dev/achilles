@@ -19,6 +19,7 @@ import { MailModule } from './modules/mail/MailModule';
 import { MeetingsModule } from './modules/meetings/MeetingsModule';
 import { TasksModule } from './modules/tasks/TasksModule';
 import { WorkspaceModule } from './modules/workspace/WorkspaceModule';
+import { TooltipProvider } from './components/ui/tooltip';
 import { AchillesProvider, useAchilles } from './store/AchillesContext';
 
 const AchillesShell: React.FC = () => {
@@ -76,7 +77,9 @@ const AchillesShell: React.FC = () => {
 export function App() {
   return (
     <AchillesProvider>
-      <AchillesShell />
+      <TooltipProvider delay={350} closeDelay={80}>
+        <AchillesShell />
+      </TooltipProvider>
     </AchillesProvider>
   );
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import {
   BellRing,
+  Bug,
   Building2,
   Check,
   CheckCircle2,
@@ -37,6 +38,7 @@ export const ChatModule: React.FC = () => {
     sendMessage,
     toggleReaction,
     convertMessageToTask,
+    reportIssue,
     getUserById,
     assets,
     openWorkspaceAsset,
@@ -59,6 +61,7 @@ export const ChatModule: React.FC = () => {
   const [draft, setDraft] = useState('');
   const [urgent, setUrgent] = useState(false);
   const [attachedAssetId, setAttachedAssetId] = useState<string | null>(null);
+  const [reportedMsgIds, setReportedMsgIds] = useState<Record<string, boolean>>({});
 
   // Create Group Modal State
   const [groupName, setGroupName] = useState('');
@@ -310,6 +313,38 @@ export const ChatModule: React.FC = () => {
                     >
                       <CheckSquare className="h-3.5 w-3.5" />
                       {msg.convertedTaskId ? 'Synced in Tasks' : 'Turn into Task'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const snippet = msg.content.trim()
+                          ? msg.content.trim().length > 72
+                            ? `${msg.content.trim().slice(0, 69).trimEnd()}...`
+                            : msg.content.trim()
+                          : `Bug report from ${channel.kind === 'channel' ? '#' + channel.name : sender.name}`;
+                        reportIssue({
+                          title: snippet,
+                          notes: msg.content,
+                          issueType: 'bug',
+                          sourceType: 'chat',
+                          sourceLabel:
+                            channel.kind === 'channel'
+                              ? `#${channel.name}`
+                              : `DM: ${sender.name}`,
+                          sourceModule: 'chat',
+                          sourceEntityId: channel.id,
+                          reporterId: msg.senderId,
+                        });
+                        setReportedMsgIds((prev) => ({ ...prev, [msg.id]: true }));
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                        reportedMsgIds[msg.id]
+                          ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                          : 'border-border bg-card text-muted-foreground hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400'
+                      }`}
+                    >
+                      <Bug className="h-3.5 w-3.5" />
+                      {reportedMsgIds[msg.id] ? 'Sent to Triage' : 'Report Issue'}
                     </button>
                   </div>
                 </div>

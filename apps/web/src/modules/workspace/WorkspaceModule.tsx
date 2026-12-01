@@ -18,6 +18,7 @@ import type { WorkspaceAssetType } from '../../types/achilles';
 import { AssetIcon } from '../../components/ui/AssetBadge';
 import { Button } from '../../components/ui/button';
 import { Select, type SelectOption } from '../../components/ui/select';
+import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { BaseView } from './views/BaseView';
 import { DocView } from './views/DocView';
@@ -39,7 +40,6 @@ export const WorkspaceModule: React.FC = () => {
     assets,
     activeAssetId,
     setActiveAssetId,
-    sidebarOpen,
     workspaceTypeFilter,
     setWorkspaceTypeFilter,
     driveSection,
@@ -72,23 +72,28 @@ export const WorkspaceModule: React.FC = () => {
 
   // Active Asset Interactive Editor/Preview
   if (activeAsset) {
-    const showBackButton = activeAsset.type !== 'base' || !sidebarOpen;
+    if (activeAsset.type === 'base') {
+      return (
+        <div className="h-full flex flex-col bg-background overflow-hidden">
+          <BaseView asset={activeAsset} />
+        </div>
+      );
+    }
+
     return (
       <div className="h-full flex flex-col bg-background overflow-hidden">
         {/* Unified Asset Header (flush h-14) */}
         <div className="h-14 px-5 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            {showBackButton && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setActiveAssetId(null)}
-                className="shrink-0"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                Files
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setActiveAssetId(null)}
+              className="shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Files
+            </Button>
             <AssetIcon type={activeAsset.type} size="sm" />
             <div className="min-w-0 flex flex-col justify-center">
               <div className="flex items-center gap-2">
@@ -108,19 +113,20 @@ export const WorkspaceModule: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => toggleStarAsset(activeAsset.id)}
-              title="Toggle star"
-              aria-label="Toggle star"
-            >
-              <Star
-                className={`h-4 w-4 ${
-                  activeAsset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'
-                }`}
-              />
-            </Button>
+            <Tooltip content={activeAsset.starred ? 'Unstar file' : 'Star file'}>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => toggleStarAsset(activeAsset.id)}
+                aria-label={activeAsset.starred ? 'Unstar file' : 'Star file'}
+              >
+                <Star
+                  className={`h-4 w-4 ${
+                    activeAsset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'
+                  }`}
+                />
+              </Button>
+            </Tooltip>
             <Button
               variant="default"
               size="md"
@@ -138,7 +144,6 @@ export const WorkspaceModule: React.FC = () => {
         {activeAsset.type === 'sheet' && <SheetView asset={activeAsset} />}
         {activeAsset.type === 'slide' && <SlideView asset={activeAsset} />}
         {activeAsset.type === 'form' && <FormView asset={activeAsset} />}
-        {activeAsset.type === 'base' && <BaseView asset={activeAsset} />}
       </div>
     );
   }
@@ -190,30 +195,34 @@ export const WorkspaceModule: React.FC = () => {
 
           {/* List / Grid Toggle */}
           <div className="h-9 inline-flex items-center rounded-md border border-border bg-muted/60 p-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setLayout('list')}
-              aria-label="List view"
-              className={`h-full px-2.5 rounded-[5px] inline-flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
-                layout === 'list'
-                  ? 'bg-background text-primary shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <List className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setLayout('grid')}
-              aria-label="Grid view"
-              className={`h-full px-2.5 rounded-[5px] inline-flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
-                layout === 'grid'
-                  ? 'bg-background text-primary shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <LayoutGrid className="h-4 w-4" />
-            </button>
+            <Tooltip content="List view">
+              <button
+                type="button"
+                onClick={() => setLayout('list')}
+                aria-label="List view"
+                className={`h-full px-2.5 rounded-[5px] inline-flex items-center justify-center transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
+                  layout === 'list'
+                    ? 'bg-background text-primary shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <List className="h-4 w-4" />
+              </button>
+            </Tooltip>
+            <Tooltip content="Grid view">
+              <button
+                type="button"
+                onClick={() => setLayout('grid')}
+                aria-label="Grid view"
+                className={`h-full px-2.5 rounded-[5px] inline-flex items-center justify-center transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
+                  layout === 'grid'
+                    ? 'bg-background text-primary shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </button>
+            </Tooltip>
           </div>
         </div>
       </div>
@@ -270,32 +279,34 @@ export const WorkspaceModule: React.FC = () => {
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150">
-                          <button
-                            type="button"
-                            onClick={() => toggleStarAsset(a.id)}
-                            aria-label={a.starred ? 'Unstar file' : 'Star file'}
-                            title={a.starred ? 'Unstar' : 'Star'}
-                            className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.97]"
-                          >
-                            <Star
-                              className={`h-4 w-4 ${
-                                a.starred ? 'text-amber-400 fill-amber-400' : ''
-                              }`}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShareModalAssetId(a.id)}
-                            aria-label="Share file"
-                            title="Share"
-                            className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.97]"
-                          >
-                            <Share2 className="h-4 w-4" />
-                          </button>
+                          <Tooltip content={a.starred ? 'Unstar' : 'Star'}>
+                            <button
+                              type="button"
+                              onClick={() => toggleStarAsset(a.id)}
+                              aria-label={a.starred ? 'Unstar file' : 'Star file'}
+                              className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                            >
+                              <Star
+                                className={`h-4 w-4 ${
+                                  a.starred ? 'text-amber-400 fill-amber-400' : ''
+                                }`}
+                              />
+                            </button>
+                          </Tooltip>
+                          <Tooltip content="Share">
+                            <button
+                              type="button"
+                              onClick={() => setShareModalAssetId(a.id)}
+                              aria-label="Share file"
+                              className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                            >
+                              <Share2 className="h-4 w-4" />
+                            </button>
+                          </Tooltip>
                           <Menu.Root>
                             <Menu.Trigger
                               aria-label="More actions"
-                              className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.97]"
+                              className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
                             >
                               <MoreHorizontal className="h-4 w-4" />
                             </Menu.Trigger>
@@ -351,26 +362,30 @@ export const WorkspaceModule: React.FC = () => {
                       onClick={(e) => e.stopPropagation()}
                       className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150"
                     >
-                      <button
-                        type="button"
-                        onClick={() => toggleStarAsset(a.id)}
-                        aria-label={a.starred ? 'Unstar file' : 'Star file'}
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.95]"
-                      >
-                        <Star
-                          className={`h-4 w-4 ${
-                            a.starred ? 'text-amber-400 fill-amber-400' : ''
-                          }`}
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShareModalAssetId(a.id)}
-                        aria-label="Share file"
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.95]"
-                      >
-                        <Share2 className="h-4 w-4" />
-                      </button>
+                      <Tooltip content={a.starred ? 'Unstar' : 'Star'}>
+                        <button
+                          type="button"
+                          onClick={() => toggleStarAsset(a.id)}
+                          aria-label={a.starred ? 'Unstar file' : 'Star file'}
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                        >
+                          <Star
+                            className={`h-4 w-4 ${
+                              a.starred ? 'text-amber-400 fill-amber-400' : ''
+                            }`}
+                          />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content="Share">
+                        <button
+                          type="button"
+                          onClick={() => setShareModalAssetId(a.id)}
+                          aria-label="Share file"
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                        >
+                          <Share2 className="h-4 w-4" />
+                        </button>
+                      </Tooltip>
                     </div>
                   </div>
 

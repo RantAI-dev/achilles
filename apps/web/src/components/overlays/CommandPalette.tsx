@@ -15,6 +15,7 @@ import { AssetIcon } from '../ui/AssetBadge';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { GroupAvatar } from '../ui/GroupAvatar';
 import { UserAvatar } from '../ui/UserAvatar';
+import { formatTaskDueDate } from '../../lib/taskDates';
 
 export const CommandPalette: React.FC = () => {
   const {
@@ -260,7 +261,7 @@ export const CommandPalette: React.FC = () => {
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-foreground truncate">{t.title}</p>
                       <p className="text-xs text-muted-foreground truncate">
-                        {t.sourceLabel} · {t.dueDate}
+                        {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
                       </p>
                     </div>
                   </div>

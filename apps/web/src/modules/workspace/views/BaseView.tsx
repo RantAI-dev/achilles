@@ -1,21 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import { Menu } from '@base-ui/react/menu';
+import { Popover } from '@base-ui/react/popover';
 import { Drawer } from 'vaul';
 import {
+  ArrowLeft,
   ArrowRight,
   BarChart3,
   Building2,
   Check,
+  ChevronDown,
   ClipboardList,
   Database,
   Flag,
   GitFork,
+  Globe,
+  Info,
   Kanban,
   Layers,
+  Lock,
   MoreHorizontal,
   Plus,
+  Share2,
   Sparkles,
+  Star,
   Table2,
   X,
   Zap,
@@ -27,8 +35,10 @@ import type {
   BaseStage,
   WorkspaceAsset,
 } from '../../../types/achilles';
+import { AssetIcon } from '../../../components/ui/AssetBadge';
 import { Button } from '../../../components/ui/button';
 import { Select, type SelectOption } from '../../../components/ui/select';
+import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { BaseAppStudio } from './BaseAppStudio';
 import { BaseAutomationsView } from './BaseAutomationsView';
@@ -40,6 +50,18 @@ const STAGE_OPTIONS: SelectOption<BaseStage>[] = STAGES.map((st) => ({
   value: st,
   label: st,
 }));
+
+const PRIMARY_VIEWS = [
+  { id: 'table', label: 'Table', Icon: Table2 },
+  { id: 'board', label: 'Board', Icon: Kanban },
+  { id: 'dashboard', label: 'Dashboard', Icon: BarChart3 },
+] as const;
+
+const SECONDARY_VIEWS = [
+  { id: 'schema', label: 'Schema', Icon: GitFork },
+  { id: 'automations', label: 'Automations', Icon: Zap },
+  { id: 'apps', label: 'Apps', Icon: Layers },
+] as const;
 
 function nextMilestoneStatus(status: BaseMilestone['status']): BaseMilestone['status'] {
   if (status === 'Planned') return 'In Progress';
@@ -59,6 +81,10 @@ function milestoneStatusClass(status: BaseMilestone['status']): string {
 
 export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
   const {
+    sidebarOpen,
+    setActiveAssetId,
+    toggleStarAsset,
+    setShareModalAssetId,
     baseRecords,
     baseAccounts,
     baseMilestones,
@@ -152,6 +178,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
   const p0Count = rows.filter((r) => r.priority === 'P0').length;
   const enrichedCount = rows.filter((r) => r.aiFilled).length;
   const totalBudget = rows.reduce((sum, r) => sum + (r.budget || 0), 0);
+  const activeSecondaryView = SECONDARY_VIEWS.find((v) => v.id === view) ?? null;
 
   const handleAddRow = (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,51 +199,197 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
 
   return (
     <div className="flex-1 flex flex-col bg-background overflow-hidden relative">
-      {/* Top Sub-Navigation Strip: Clean View Switcher + Actions (Tables live in contextual left sidebar) */}
-      <div className="px-4 py-2 border-b border-border bg-card flex flex-wrap items-center justify-between gap-2 shrink-0">
-        {/* View Switcher */}
-        <div className="flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
-          {(
-            [
-              { id: 'table', label: 'Table', Icon: Table2 },
-              { id: 'board', label: 'Board', Icon: Kanban },
-              { id: 'dashboard', label: 'Dashboard', Icon: BarChart3 },
-              { id: 'schema', label: 'Schema', Icon: GitFork },
-              { id: 'automations', label: 'Automations', Icon: Zap },
-              { id: 'apps', label: 'Apps', Icon: Layers },
-            ] as const
-          ).map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setView(id);
-                if (id !== 'board') setAddingItem(false);
-              }}
-              className={`inline-flex items-center gap-1.5 h-7 rounded-[5px] px-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
-                view === id
-                  ? 'bg-background text-primary shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
+      {/* Bar 1 (h-12 / 48px): Unified Base Asset & Mode Header */}
+      <div className="h-12 px-4 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+        {/* Left: [Files back] + Icon + Crisp Title + Info Progressive Disclosure */}
+        <div className="flex items-center gap-2 min-w-0">
+          {!sidebarOpen && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setActiveAssetId(null)}
+              className="h-7 px-2 text-xs shrink-0"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Files
+            </Button>
+          )}
+          <AssetIcon type="base" size="sm" />
+          <h1 className="text-[14px] font-semibold leading-tight tracking-[-0.015em] text-foreground truncate">
+            {asset.title}
+          </h1>
+          {asset.aiExcluded && (
+            <Tooltip content="Confidential — excluded from AI indexing">
+              <span className="inline-flex items-center justify-center rounded border border-amber-500/25 bg-amber-500/10 p-1 text-amber-600 dark:text-amber-300 shrink-0">
+                <Lock className="h-3 w-3" />
+              </span>
+            </Tooltip>
+          )}
+
+          {/* Progressive Disclosure Info Popover */}
+          <Popover.Root>
+            <Popover.Trigger
+              openOnHover
+              delay={200}
+              closeDelay={120}
+              aria-label="Base details and stats"
+              className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted/80 hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
+            >
+              <Info className="h-3.5 w-3.5" />
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner sideOffset={6} align="start" className="z-50">
+                <Popover.Popup className="w-72 rounded-lg border border-border bg-popover p-3.5 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 space-y-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground truncate">
+                        {asset.title}
+                      </span>
+                      {asset.aiExcluded && (
+                        <span className="inline-flex items-center gap-1 rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300 shrink-0">
+                          <Lock className="h-2.5 w-2.5" /> Confidential
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      {asset.folder}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      Updated {asset.updatedAt}
+                      {asset.linkAccess === 'guest' ? ' · Public guest link' : ''}
+                    </p>
+                  </div>
+
+                  <div className="border-t border-border pt-2.5 grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-md bg-muted/50 px-2.5 py-1.5">
+                      <p className="text-[10px] text-muted-foreground">Initiatives</p>
+                      <p className="font-mono font-semibold text-foreground tabular-nums">
+                        {rows.length}
+                      </p>
+                    </div>
+                    <div className="rounded-md bg-muted/50 px-2.5 py-1.5">
+                      <p className="text-[10px] text-muted-foreground">Accounts</p>
+                      <p className="font-mono font-semibold text-foreground tabular-nums">
+                        {accounts.length}
+                      </p>
+                    </div>
+                    <div className="rounded-md bg-muted/50 px-2.5 py-1.5">
+                      <p className="text-[10px] text-muted-foreground">Milestones</p>
+                      <p className="font-mono font-semibold text-foreground tabular-nums">
+                        {milestones.length}
+                      </p>
+                    </div>
+                    <div className="rounded-md bg-muted/50 px-2.5 py-1.5">
+                      <p className="text-[10px] text-muted-foreground">Tables & Apps</p>
+                      <p className="font-mono font-semibold text-foreground tabular-nums">
+                        {3 + customTables.length} · {apps.length}
+                      </p>
+                    </div>
+                  </div>
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        </div>
+
+        {/* Center: Primary View Switcher (Table, Board, Dashboard) + Active Secondary Pill + More ▾ */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
+            {PRIMARY_VIEWS.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setView(id);
+                  if (id !== 'board') setAddingItem(false);
+                }}
+                className={`inline-flex items-center gap-1.5 h-7 rounded-[5px] px-2.5 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
+                  view === id
+                    ? 'bg-background text-primary shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            ))}
+
+            {activeSecondaryView && (
+              <button
+                type="button"
+                onClick={() => setView(activeSecondaryView.id)}
+                className="inline-flex items-center gap-1.5 h-7 rounded-[5px] px-2.5 text-xs font-medium bg-background text-primary shadow-2xs transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+              >
+                <activeSecondaryView.Icon className="h-3.5 w-3.5" />
+                <span>{activeSecondaryView.label}</span>
+                {activeSecondaryView.id === 'apps' && apps.length > 0 && (
+                  <span className="rounded bg-primary/10 px-1 py-0.2 text-[10px] font-mono tabular-nums text-primary">
+                    {apps.length}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+
+          <Menu.Root>
+            <Menu.Trigger
+              aria-label="More Base views"
+              className={`inline-flex items-center gap-1 h-7 rounded-md border px-2 text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
+                activeSecondaryView
+                  ? 'border-primary/30 bg-primary/8 text-primary'
+                  : 'border-border/80 bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
-              {id === 'apps' && apps.length > 0 && (
+              <span>More</span>
+              {apps.length > 0 && !activeSecondaryView && (
                 <span className="rounded bg-muted px-1 py-0.2 text-[10px] font-mono tabular-nums text-muted-foreground">
                   {apps.length}
                 </span>
               )}
-            </button>
-          ))}
+              <ChevronDown className="h-3 w-3 opacity-75" />
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner sideOffset={6} align="center" className="z-50">
+                <Menu.Popup className="w-48 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0">
+                  {SECONDARY_VIEWS.map(({ id, label, Icon }) => {
+                    const isActive = view === id;
+                    return (
+                      <Menu.Item
+                        key={id}
+                        onClick={() => {
+                          setView(id);
+                          setAddingItem(false);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Icon className={`h-3.5 w-3.5 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
+                          <span>{label}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          {id === 'apps' && apps.length > 0 && (
+                            <span className="rounded bg-muted px-1.5 py-0.2 text-[10px] font-mono tabular-nums text-muted-foreground">
+                              {apps.length}
+                            </span>
+                          )}
+                          {isActive && <Check className="h-3.5 w-3.5 text-primary" />}
+                        </span>
+                      </Menu.Item>
+                    );
+                  })}
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
         </div>
 
-        {/* Right Actions — Progressive disclosure (Tools Menu + single Build App CTA) */}
-        <div className="flex items-center gap-1.5">
+        {/* Right: Conditional + Add Row, Tools ▾, Star, Share */}
+        <div className="flex items-center gap-1.5 shrink-0">
           {view === 'board' && (
             <Button
               variant="outline"
               size="sm"
-              className="h-7 text-xs"
+              className="h-7 px-2.5 text-xs"
               onClick={() => setAddingItem((v) => !v)}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -227,14 +400,15 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           <Menu.Root>
             <Menu.Trigger
               aria-label="Base tools"
-              className="inline-flex items-center justify-center gap-1.5 h-7 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer select-none transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
+              className="inline-flex items-center justify-center gap-1 h-7 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer select-none transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
               <span className="hidden md:inline">Tools</span>
+              <ChevronDown className="h-3 w-3 opacity-75 hidden md:inline" />
             </Menu.Trigger>
             <Menu.Portal>
               <Menu.Positioner sideOffset={6} align="end" className="z-50">
-                <Menu.Popup className="w-56 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+                <Menu.Popup className="w-56 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0">
                   <Menu.Item
                     disabled={unfilledCount === 0}
                     onClick={() => {
@@ -275,22 +449,55 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                     <ClipboardList className="h-3.5 w-3.5 text-primary" />
                     <span>Generate Linked Form</span>
                   </Menu.Item>
+                  <Menu.Separator className="my-1 h-px bg-border" />
+                  <Menu.Item
+                    onClick={() => {
+                      setView('apps');
+                      setAddingItem(false);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Layers className="h-3.5 w-3.5 text-primary" />
+                      <span>Build App</span>
+                    </span>
+                    {apps.length > 0 && (
+                      <span className="rounded bg-muted px-1.5 py-0.2 text-[10px] font-mono tabular-nums text-muted-foreground">
+                        {apps.length}
+                      </span>
+                    )}
+                  </Menu.Item>
                 </Menu.Popup>
               </Menu.Positioner>
             </Menu.Portal>
           </Menu.Root>
 
-          {view !== 'apps' && (
+          <Tooltip content={asset.starred ? 'Unstar Base' : 'Star Base'}>
             <Button
-              variant="default"
-              size="sm"
-              className="h-7 px-2.5 text-xs"
-              onClick={() => setView('apps')}
+              variant="outline"
+              size="iconSm"
+              onClick={() => toggleStarAsset(asset.id)}
+              aria-label={asset.starred ? 'Unstar Base' : 'Star Base'}
+              className="h-7 w-7"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              Build App
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  asset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'
+                }`}
+              />
             </Button>
-          )}
+          </Tooltip>
+
+          <Button
+            variant="default"
+            size="sm"
+            onClick={() => setShareModalAssetId(asset.id)}
+            className="h-7 px-2.5 text-xs"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Share</span>
+            {asset.linkAccess === 'guest' && <Globe className="h-3 w-3 opacity-85" />}
+          </Button>
         </div>
       </div>
 
@@ -385,7 +592,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                         <div
                           key={rec.id}
                           onClick={() => setSelectedRecordId(rec.id)}
-                          className="group rounded-lg border border-border bg-card p-3.5 hover:border-primary/45 transition-colors cursor-pointer space-y-2.5"
+                          className="group rounded-lg border border-border bg-card p-3.5 hover:border-primary/45 transition-[border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer space-y-2.5"
                         >
                           <div className="flex items-center justify-between">
                             <span className="rounded border border-border bg-muted/60 px-2 py-0.5 text-xs font-mono font-semibold text-muted-foreground tabular-nums">
@@ -397,7 +604,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                                 e.stopPropagation();
                                 updateBaseRecordStage(rec.id, nextStage);
                               }}
-                              className="text-xs font-medium text-primary opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:underline transition-opacity cursor-pointer"
+                              className="text-xs font-medium text-primary opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:underline transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
                             >
                               Move → {nextStage}
                             </button>

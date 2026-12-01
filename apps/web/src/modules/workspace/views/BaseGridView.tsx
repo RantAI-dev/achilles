@@ -8,6 +8,7 @@ import {
   Bookmark,
   Building2,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -41,6 +42,7 @@ import type {
 import { Button } from '../../../components/ui/button';
 import { Select, type SelectOption } from '../../../components/ui/select';
 import { Switch } from '../../../components/ui/switch';
+import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 
 export type BaseTableKey = 'initiatives' | 'accounts' | 'milestones';
@@ -381,6 +383,8 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
 
   // View controls
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [rowHeight, setRowHeight] = useState<RowHeightMode>('medium');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -390,7 +394,8 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
   // Saved Views (per asset.id)
   const [customViewsByAsset, setCustomViewsByAsset] = useState<Record<string, SavedGridView[]>>({});
   const [activeViewByKey, setActiveViewByKey] = useState<Record<string, string>>({});
-  const [newViewOpen, setNewViewOpen] = useState(false);
+  const [savedViewsOpen, setSavedViewsOpen] = useState(false);
+  const [savingNewView, setSavingNewView] = useState(false);
   const [newViewName, setNewViewName] = useState('');
 
   // Filter controls
@@ -424,6 +429,40 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
 
   const activeViewKey = `${asset.id}:${activeTable}`;
   const activeViewId = activeViewByKey[activeViewKey] ?? PRESET_VIEWS[activeTable][0].id;
+  const activeSavedView = useMemo(
+    () => viewsForTable.find((v) => v.id === activeViewId) ?? viewsForTable[0],
+    [viewsForTable, activeViewId]
+  );
+
+  const isViewModified = useMemo(() => {
+    if (!activeSavedView) return false;
+    const curHidden = [...hiddenFields].sort().join(',');
+    const viewHidden = [...activeSavedView.hiddenFields].sort().join(',');
+    return (
+      groupBy !== activeSavedView.groupBy ||
+      sortBy !== activeSavedView.sortBy ||
+      stageFilter !== activeSavedView.stageFilter ||
+      priorityFilter !== activeSavedView.priorityFilter ||
+      departmentFilter !== activeSavedView.departmentFilter ||
+      segmentFilter !== activeSavedView.segmentFilter ||
+      healthFilter !== activeSavedView.healthFilter ||
+      msStatusFilter !== activeSavedView.msStatusFilter ||
+      rowHeight !== activeSavedView.rowHeight ||
+      curHidden !== viewHidden
+    );
+  }, [
+    activeSavedView,
+    groupBy,
+    sortBy,
+    stageFilter,
+    priorityFilter,
+    departmentFilter,
+    segmentFilter,
+    healthFilter,
+    msStatusFilter,
+    rowHeight,
+    hiddenFields,
+  ]);
 
   const applySavedViewState = (view: SavedGridView) => {
     setCollapsedGroups({});
@@ -442,6 +481,8 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
   const handleSelectSavedView = (view: SavedGridView) => {
     setActiveViewByKey((prev) => ({ ...prev, [activeViewKey]: view.id }));
     applySavedViewState(view);
+    setSavingNewView(false);
+    setSavedViewsOpen(false);
   };
 
   const handleSaveNewView = (e: React.FormEvent) => {
@@ -470,13 +511,16 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
     }));
     setActiveViewByKey((prev) => ({ ...prev, [activeViewKey]: created.id }));
     setNewViewName('');
-    setNewViewOpen(false);
+    setSavingNewView(false);
+    setSavedViewsOpen(false);
   };
 
   useEffect(() => {
     setSelectedIds([]);
     setSearchQuery('');
+    setSearchExpanded(false);
     setInlineDraft('');
+    setSavingNewView(false);
     const targetId = activeViewByKey[`${asset.id}:${activeTable}`];
     const allViews = [
       ...PRESET_VIEWS[activeTable],
@@ -1650,114 +1694,164 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-background">
-      {/* Saved Views Strip (Lark Base style) */}
-      <div className="px-4 py-1 border-b border-border bg-muted/20 flex items-center gap-1 overflow-x-auto shrink-0">
-        {viewsForTable.map((viewItem) => {
-          const isActive = activeViewId === viewItem.id;
-          return (
-            <button
-              key={viewItem.id}
-              type="button"
-              onClick={() => handleSelectSavedView(viewItem)}
-              className={`inline-flex items-center gap-1.5 h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap select-none cursor-pointer transition-[transform,background-color,color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
-                isActive
-                  ? 'bg-card text-foreground border border-border shadow-2xs'
-                  : 'text-muted-foreground border border-transparent hover:text-foreground hover:bg-muted/60'
-              }`}
-            >
-              <Bookmark className={`h-3 w-3 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground/70'}`} />
-              <span>{viewItem.name}</span>
-            </button>
-          );
-        })}
-
-        {/* + New View Popover */}
-        <Popover.Root open={newViewOpen} onOpenChange={setNewViewOpen}>
-          <Popover.Trigger className="inline-flex items-center gap-1 h-7 rounded-md border border-transparent px-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 whitespace-nowrap select-none cursor-pointer transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]">
-            <Plus className="h-3 w-3" />
-            <span>New View</span>
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Positioner sideOffset={6} align="start" className="z-50">
-              <Popover.Popup className={`w-72 ${POPOVER_SURFACE_CLASS}`}>
-                <form onSubmit={handleSaveNewView} className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-foreground">Save current view</span>
-                    <button
-                      type="button"
-                      onClick={() => setNewViewOpen(false)}
-                      className="text-muted-foreground hover:text-foreground cursor-pointer"
-                      aria-label="Close New View"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground leading-relaxed">
-                    Captures current Filter ({activeFilterCount}), Group By ({groupBy}), Sort ({sortBy}), Hidden Fields ({hiddenCount}), and Row Height ({ROW_HEIGHT_LABEL[rowHeight]}).
-                  </p>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-muted-foreground">View Name</label>
-                    <input
-                      type="text"
-                      autoFocus
-                      value={newViewName}
-                      onChange={(e) => setNewViewName(e.target.value)}
-                      placeholder="e.g. Q4 Critical Focus..."
-                      className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                    />
-                  </div>
-                  <div className="flex justify-end gap-1.5 pt-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setNewViewOpen(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button type="submit" size="sm" disabled={!newViewName.trim()}>
-                      Save View
-                    </Button>
-                  </div>
-                </form>
-              </Popover.Popup>
-            </Popover.Positioner>
-          </Popover.Portal>
-        </Popover.Root>
-      </div>
-
-      {/* Lark Base Action Toolbar — Airy borderless controls */}
-      <div className="px-4 py-1.5 border-b border-border bg-card flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={focusInlineAddRow}
-            className="h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary"
+      {/* Bar 2 (h-10 / 40px): Unified Slim View & Action Toolbar */}
+      <div className="h-10 px-4 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
+          {/* Saved View Switcher Popover */}
+          <Popover.Root
+            open={savedViewsOpen}
+            onOpenChange={(open) => {
+              setSavedViewsOpen(open);
+              if (!open) setSavingNewView(false);
+            }}
           >
-            <Plus className="h-3.5 w-3.5" />
-            Add Record
-          </Button>
+            <Tooltip content="Switch or save view">
+              <Popover.Trigger
+                aria-label="Saved views"
+                className="inline-flex items-center gap-1.5 h-7 max-w-[190px] rounded-md border border-border/80 bg-muted/40 px-2 text-xs font-medium text-foreground hover:bg-muted/80 select-none cursor-pointer transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] shrink-0"
+              >
+                <Bookmark className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="truncate">{activeSavedView?.name ?? 'All Records'}</span>
+                {isViewModified && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0"
+                    aria-label="View modified"
+                  />
+                )}
+                <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
+              </Popover.Trigger>
+            </Tooltip>
+            <Popover.Portal>
+              <Popover.Positioner sideOffset={6} align="start" className="z-50">
+                <Popover.Popup className={`w-72 space-y-2 ${POPOVER_SURFACE_CLASS}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-foreground">Saved Views</span>
+                    {isViewModified && activeSavedView && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSavedView(activeSavedView)}
+                        className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                      >
+                        Reset changes
+                      </button>
+                    )}
+                  </div>
 
-          <div className="h-3.5 w-px bg-border mx-1 hidden sm:block" />
+                  <div className="space-y-0.5 max-h-52 overflow-y-auto">
+                    {viewsForTable.map((viewItem) => {
+                      const isActive = activeViewId === viewItem.id;
+                      return (
+                        <button
+                          key={viewItem.id}
+                          type="button"
+                          onClick={() => handleSelectSavedView(viewItem)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                            isActive
+                              ? 'bg-primary/10 text-primary'
+                              : 'text-foreground hover:bg-muted/70'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <Bookmark
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isActive ? 'text-primary' : 'text-muted-foreground'
+                              }`}
+                            />
+                            <span className="truncate">{viewItem.name}</span>
+                          </span>
+                          {isActive && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="border-t border-border pt-2">
+                    {!savingNewView ? (
+                      <button
+                        type="button"
+                        onClick={() => setSavingNewView(true)}
+                        className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-primary hover:bg-primary/10 transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Save current view...</span>
+                      </button>
+                    ) : (
+                      <form onSubmit={handleSaveNewView} className="space-y-2 pt-0.5">
+                        <p className="text-[11px] text-muted-foreground leading-snug tabular-nums">
+                          Captures Filter ({activeFilterCount}), Group ({groupBy}), Sort ({sortBy}), Hidden ({hiddenCount}), {ROW_HEIGHT_LABEL[rowHeight]}.
+                        </p>
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newViewName}
+                          onChange={(e) => setNewViewName(e.target.value)}
+                          placeholder="View name (e.g. Q4 Focus)..."
+                          className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              setSavingNewView(false);
+                              setNewViewName('');
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            className="h-7 text-xs"
+                            disabled={!newViewName.trim()}
+                          >
+                            Save
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+
+          <div className="h-3.5 w-px bg-border mx-1 shrink-0" />
+
+          {/* Concise + Add */}
+          <Tooltip content="Add new record">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={focusInlineAddRow}
+              className="h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add</span>
+            </Button>
+          </Tooltip>
 
           {/* Customize / Hide Fields Popover */}
           <Popover.Root>
-            <Popover.Trigger
-              className={`inline-flex items-center gap-1.5 h-7 rounded-md border px-2 text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
-                hiddenCount > 0
-                  ? 'border-primary/30 bg-primary/10 text-primary'
-                  : 'border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground'
-              }`}
-            >
-              <Columns3 className="h-3.5 w-3.5" />
-              <span>Fields</span>
-              {hiddenCount > 0 && (
-                <span className="rounded-full bg-primary/15 px-1.5 py-0.2 text-[10px] font-mono tabular-nums font-semibold text-primary">
-                  {hiddenCount} Hidden
-                </span>
-              )}
-            </Popover.Trigger>
+            <Tooltip content="Customize fields">
+              <Popover.Trigger
+                aria-label="Customize fields"
+                className={`inline-flex items-center justify-center gap-1 h-7 rounded-md border text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] shrink-0 ${
+                  hiddenCount > 0
+                    ? 'px-2 border-primary/30 bg-primary/10 text-primary'
+                    : 'w-7 border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                }`}
+              >
+                <Columns3 className="h-3.5 w-3.5" />
+                {hiddenCount > 0 && (
+                  <span className="rounded-full bg-primary/15 px-1.5 py-0.2 text-[10px] font-mono tabular-nums font-semibold text-primary">
+                    {hiddenCount}
+                  </span>
+                )}
+              </Popover.Trigger>
+            </Tooltip>
             <Popover.Portal>
               <Popover.Positioner sideOffset={6} align="start" className="z-50">
                 <Popover.Popup className={`w-64 space-y-2.5 ${POPOVER_SURFACE_CLASS}`}>
@@ -1801,16 +1895,23 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
 
           {/* Filter Popover */}
           <Popover.Root>
-            <Popover.Trigger
-              className={`inline-flex items-center gap-1.5 h-7 rounded-md border px-2 text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
-                activeFilterCount > 0
-                  ? 'border-primary/30 bg-primary/10 text-primary'
-                  : 'border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground'
-              }`}
-            >
-              <Filter className="h-3.5 w-3.5" />
-              <span>{activeFilterCount > 0 ? `${activeFilterCount} Filter` : 'Filter'}</span>
-            </Popover.Trigger>
+            <Tooltip content="Filter records">
+              <Popover.Trigger
+                aria-label="Filter records"
+                className={`inline-flex items-center justify-center gap-1 h-7 rounded-md border text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] shrink-0 ${
+                  activeFilterCount > 0
+                    ? 'px-2 border-primary/30 bg-primary/10 text-primary'
+                    : 'w-7 border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                }`}
+              >
+                <Filter className="h-3.5 w-3.5" />
+                {activeFilterCount > 0 && (
+                  <span className="rounded-full bg-primary/15 px-1.5 py-0.2 text-[10px] font-mono tabular-nums font-semibold text-primary">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </Popover.Trigger>
+            </Tooltip>
             <Popover.Portal>
               <Popover.Positioner sideOffset={6} align="start" className="z-50">
                 <Popover.Popup className={`w-72 space-y-3 ${POPOVER_SURFACE_CLASS}`}>
@@ -1914,16 +2015,21 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
 
           {/* Group By Popover */}
           <Popover.Root>
-            <Popover.Trigger
-              className={`inline-flex items-center gap-1.5 h-7 rounded-md border px-2 text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
-                groupBy !== 'none'
-                  ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                  : 'border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" />
-              <span>{groupBy !== 'none' ? '1 Group By' : 'Group By'}</span>
-            </Popover.Trigger>
+            <Tooltip content="Group records">
+              <Popover.Trigger
+                aria-label="Group records"
+                className={`inline-flex items-center justify-center gap-1 h-7 rounded-md border text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] shrink-0 ${
+                  groupBy !== 'none'
+                    ? 'px-2 border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'w-7 border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                {groupBy !== 'none' && (
+                  <span className="text-[11px] font-medium capitalize">{groupBy}</span>
+                )}
+              </Popover.Trigger>
+            </Tooltip>
             <Popover.Portal>
               <Popover.Positioner sideOffset={6} align="start" className="z-50">
                 <Popover.Popup className={`w-60 space-y-2.5 ${POPOVER_SURFACE_CLASS}`}>
@@ -1957,16 +2063,23 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
 
           {/* Sort Popover */}
           <Popover.Root>
-            <Popover.Trigger
-              className={`inline-flex items-center gap-1.5 h-7 rounded-md border px-2 text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
-                sortBy !== 'none'
-                  ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                  : 'border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground'
-              }`}
-            >
-              <ArrowUpDown className="h-3.5 w-3.5" />
-              <span>{sortBy !== 'none' ? '1 Sort' : 'Sort'}</span>
-            </Popover.Trigger>
+            <Tooltip content="Sort records">
+              <Popover.Trigger
+                aria-label="Sort records"
+                className={`inline-flex items-center justify-center gap-1 h-7 rounded-md border text-xs font-medium select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] shrink-0 ${
+                  sortBy !== 'none'
+                    ? 'px-2 border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                    : 'w-7 border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                }`}
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" />
+                {sortBy !== 'none' && (
+                  <span className="rounded-full bg-sky-500/15 px-1.5 py-0.2 text-[10px] font-mono tabular-nums font-semibold">
+                    1
+                  </span>
+                )}
+              </Popover.Trigger>
+            </Tooltip>
             <Popover.Portal>
               <Popover.Positioner sideOffset={6} align="start" className="z-50">
                 <Popover.Popup className={`w-60 space-y-2.5 ${POPOVER_SURFACE_CLASS}`}>
@@ -1995,22 +2108,24 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
             </Popover.Portal>
           </Popover.Root>
 
-          {/* Row Height Toggle */}
-          <button
-            type="button"
-            onClick={cycleRowHeight}
-            className="inline-flex items-center gap-1.5 h-7 rounded-md border border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground select-none cursor-pointer transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
-            title="Cycle row height"
-          >
-            <AlignJustify className="h-3.5 w-3.5" />
-            <span>Row Height: {ROW_HEIGHT_LABEL[rowHeight]}</span>
-          </button>
+          {/* Row Height Toggle (icon-only with instant Tooltip) */}
+          <Tooltip content={`Row height: ${ROW_HEIGHT_LABEL[rowHeight]}`}>
+            <button
+              type="button"
+              onClick={cycleRowHeight}
+              aria-label={`Row height: ${ROW_HEIGHT_LABEL[rowHeight]}`}
+              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground select-none cursor-pointer transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] shrink-0"
+            >
+              <AlignJustify className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
 
           {/* Contextual Delete (N) when checkboxes selected */}
           {activeTable === 'initiatives' && selectedIds.length > 0 && (
             <Button
               variant="destructive"
               size="sm"
+              className="h-7 px-2 text-xs tabular-nums ml-1"
               onClick={() => {
                 deleteBaseRecords(selectedIds);
                 setSelectedIds([]);
@@ -2022,32 +2137,59 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           )}
         </div>
 
-        {/* Search Records */}
-        <div className="relative flex items-center">
-          <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search records..."
-            aria-label="Search records"
-            className="h-8 w-44 rounded-md border border-input bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
-              className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+        {/* Expandable Search Records */}
+        <div className="flex items-center shrink-0">
+          {searchExpanded || searchQuery ? (
+            <div className="relative flex items-center">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onBlur={() => {
+                  if (!searchQuery) setSearchExpanded(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    setSearchExpanded(false);
+                  }
+                }}
+                placeholder="Search records..."
+                aria-label="Search records"
+                className="h-7 w-44 rounded-md border border-input bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-[width,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSearchExpanded(false);
+                }}
+                aria-label="Close search"
+                className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <Tooltip content="Search records">
+              <button
+                type="button"
+                onClick={() => setSearchExpanded(true)}
+                aria-label="Search records"
+                className="inline-flex items-center justify-center h-7 w-7 rounded-md text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>
 
       {/* Spreadsheet Grid Container */}
-      <div className="overflow-auto flex-1">
+      <div className="overflow-auto flex-1 pb-20">
         {activeTable === 'initiatives' && (
           <table className="w-full border-separate border-spacing-0 text-left text-sm min-w-max">
             <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur-xs">

@@ -199,7 +199,34 @@
   transform: scale(0.97);
 }
 
+/* Origin-bottom entry for floating bottom Copilot panel (never scale(0)) */
+.copilot-panel-enter {
+  transform-origin: bottom center;
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transition: transform 180ms var(--ease-out), opacity 180ms var(--ease-out);
+}
+
+@starting-style {
+  .copilot-panel-enter {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .copilot-panel-enter {
+    transform: none;
+    transition: opacity 150ms ease;
+  }
+
+  @starting-style {
+    .copilot-panel-enter {
+      opacity: 0;
+      transform: none;
+    }
+  }
+
   *,
   *::before,
   *::after {

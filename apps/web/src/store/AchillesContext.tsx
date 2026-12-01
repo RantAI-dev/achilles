@@ -25,6 +25,12 @@ import {
   SEED_TASKS,
   SEED_USERS,
 } from '../data/seedData';
+import {
+  WORKSPACE_TODAY_ISO,
+  addDaysIso,
+  getTaskDateBucket,
+  normalizeTaskDate,
+} from '../lib/taskDates';
 import type {
   AiExcludedFolder,
   AiProviderMode,
@@ -59,6 +65,7 @@ import type {
   ModuleId,
   PresenceStatus,
   SharedGuest,
+  TaskActivityEntry,
   TaskIssueType,
   TaskItem,
   TaskPriority,
@@ -77,7 +84,7 @@ export type AdminTab = 'dlp' | 'sso' | 'ai_gov' | 'audit';
 export type ContactsTab = 'org' | 'groups' | 'external';
 export type ApprovalsFilter = 'pending' | 'approved' | 'rejected' | 'all';
 export type TasksFilter = 'all' | 'today' | 'upcoming' | 'overdue' | 'completed';
-export type TaskScope = 'my' | 'project';
+export type TaskScope = 'my' | 'project' | 'triage' | 'reported';
 export type ChatFilter = 'all' | 'unread' | 'groups' | 'dms';
 
 interface AchillesContextValue {
@@ -334,6 +341,37 @@ interface AchillesContextValue {
     sourceModule?: ModuleId;
     sourceEntityId?: string;
   }) => string;
+  reportIssue: (input: {
+    title: string;
+    projectId?: string;
+    issueType?: TaskIssueType;
+    priority?: TaskPriority;
+    dueDate?: string;
+    stepsToReproduce?: string;
+    environment?: string;
+    notes?: string;
+    sourceType?: TaskSourceType;
+    sourceLabel?: string;
+    sourceModule?: ModuleId;
+    sourceEntityId?: string;
+    reporterId?: string;
+    assigneeId?: string;
+  }) => TaskItem;
+  acceptTriageIssue: (
+    taskId: string,
+    opts: {
+      destination: 'backlog' | 'sprint';
+      projectId: string;
+      assigneeId: string;
+      priority?: TaskPriority;
+      dueDate?: string;
+    }
+  ) => void;
+  declineTriageIssue: (
+    taskId: string,
+    decision: 'declined' | 'duplicate',
+    reason?: string
+  ) => void;
 
   // Approvals
   approvals: ApprovalRequest[];
@@ -939,6 +977,17 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
   }, []);
 
+  const generateNextTaskKey = useCallback((prefix: string, list: TaskItem[]) => {
+    const maxNum = list.reduce((max, t) => {
+      if (t.key && t.key.startsWith(prefix)) {
+        const parsed = Number.parseInt(t.key.slice(prefix.length), 10);
+        if (!Number.isNaN(parsed) && parsed > max) return parsed;
+      }
+      return max;
+    }, 100);
+    return `${prefix}${maxNum + 1}`;
+  }, []);
+
   const addTask = useCallback(
     (input: {
       title: string;
@@ -963,30 +1012,26 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }) => {
       const id = `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const status: TaskStatus = input.status ?? 'todo';
+      const completed = status === 'done' || status === 'declined';
+      const startDate =
+        input.startDate !== undefined ? normalizeTaskDate(input.startDate) : WORKSPACE_TODAY_ISO;
+      const dueDate =
+        input.dueDate !== undefined ? normalizeTaskDate(input.dueDate) : WORKSPACE_TODAY_ISO;
       const targetProj = input.projectId ? projects.find((p) => p.id === input.projectId) : undefined;
-      let generatedKey: string | undefined;
-      if (targetProj) {
-        const prefix = `${targetProj.key}-`;
-        const maxNum = tasks.reduce((max, t) => {
-          if (t.key && t.key.startsWith(prefix)) {
-            const parsed = Number.parseInt(t.key.slice(prefix.length), 10);
-            if (!Number.isNaN(parsed) && parsed > max) return parsed;
-          }
-          return max;
-        }, 100);
-        generatedKey = `${targetProj.key}-${maxNum + 1}`;
-      }
+      const generatedKey = targetProj
+        ? generateNextTaskKey(`${targetProj.key}-`, tasks)
+        : undefined;
 
       const item: TaskItem = {
         id,
         key: generatedKey,
         issueType: input.issueType ?? 'task',
         title: input.title,
-        completed: status === 'done',
+        completed,
         status,
-        startDate: input.startDate ?? 'Dec 1',
-        dueDate: input.dueDate ?? 'Today, 18:00',
-        bucket: 'today',
+        startDate,
+        dueDate,
+        bucket: getTaskDateBucket(dueDate, completed, status),
         priority: input.priority ?? 'medium',
         storyPoints: input.storyPoints,
         labels: input.labels,
@@ -1005,23 +1050,300 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setTasks((prev) => [item, ...prev]);
       return id;
     },
-    [projects, tasks]
+    [projects, tasks, generateNextTaskKey]
   );
 
-  const updateTask = useCallback((taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        const next: TaskItem = { ...t, ...patch };
-        if (patch.status !== undefined && patch.completed === undefined) {
-          next.completed = patch.status === 'done';
-        } else if (patch.completed !== undefined && patch.status === undefined) {
-          next.status = patch.completed ? 'done' : t.status === 'done' ? 'todo' : t.status;
-        }
-        return next;
-      })
-    );
-  }, []);
+  const updateTask = useCallback(
+    (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => {
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          const next: TaskItem = { ...t, ...patch };
+          if (patch.startDate !== undefined) {
+            next.startDate = normalizeTaskDate(patch.startDate);
+          }
+          if (patch.dueDate !== undefined) {
+            next.dueDate = normalizeTaskDate(patch.dueDate);
+          }
+          if (patch.status !== undefined && patch.completed === undefined) {
+            next.completed = patch.status === 'done' || patch.status === 'declined';
+          } else if (patch.completed !== undefined && patch.status === undefined) {
+            next.status = patch.completed ? 'done' : t.status === 'done' ? 'todo' : t.status;
+          }
+          next.bucket = getTaskDateBucket(next.dueDate, next.completed, next.status);
+          if (next.status === 'done' && t.status !== 'done' && next.reporterId) {
+            const entry: TaskActivityEntry = {
+              id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              actorId: CURRENT_USER_ID,
+              text: `Marked Done by ${currentUser.name}`,
+              timestamp: 'Just now',
+            };
+            next.activityLog = [...(t.activityLog ?? []), entry];
+          }
+          return next;
+        })
+      );
+    },
+    [currentUser.name]
+  );
+
+  const reportIssue = useCallback(
+    (input: {
+      title: string;
+      projectId?: string;
+      issueType?: TaskIssueType;
+      priority?: TaskPriority;
+      dueDate?: string;
+      stepsToReproduce?: string;
+      environment?: string;
+      notes?: string;
+      sourceType?: TaskSourceType;
+      sourceLabel?: string;
+      sourceModule?: ModuleId;
+      sourceEntityId?: string;
+      reporterId?: string;
+      assigneeId?: string;
+    }): TaskItem => {
+      const id = `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const reporterId = input.reporterId ?? CURRENT_USER_ID;
+      const reporter = getUserById(reporterId);
+      const targetProj = input.projectId
+        ? projects.find((p) => p.id === input.projectId)
+        : undefined;
+      const key = targetProj
+        ? generateNextTaskKey(`${targetProj.key}-`, tasks)
+        : generateNextTaskKey('TRI-', tasks);
+      const sourceLabel =
+        input.sourceLabel ?? (targetProj ? targetProj.name : 'General Triage');
+      const sourceText =
+        input.sourceModule && input.sourceModule !== 'tasks'
+          ? sourceLabel
+          : targetProj
+            ? `${targetProj.name} Intake`
+            : 'General Triage';
+      const dueDate = input.dueDate !== undefined ? normalizeTaskDate(input.dueDate) : '';
+
+      const initialActivity: TaskActivityEntry = {
+        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        actorId: reporterId,
+        text: `Reported by ${reporter.name} via ${sourceText}`,
+        timestamp: 'Just now',
+      };
+
+      const item: TaskItem = {
+        id,
+        key,
+        issueType: input.issueType ?? 'bug',
+        title: input.title.trim() || 'Untitled issue report',
+        completed: false,
+        status: 'triage',
+        startDate: '',
+        dueDate,
+        bucket: getTaskDateBucket(dueDate, false, 'triage'),
+        priority: input.priority ?? 'medium',
+        reporterId,
+        reportedAt: 'Just now',
+        triageDecision: 'pending',
+        stepsToReproduce: input.stepsToReproduce?.trim() || undefined,
+        environment: input.environment?.trim() || undefined,
+        notes: input.notes?.trim() || undefined,
+        sourceType: input.sourceType ?? 'personal',
+        sourceLabel,
+        sourceModule: input.sourceModule ?? 'tasks',
+        sourceEntityId: input.sourceEntityId,
+        assigneeId: input.assigneeId ?? '',
+        projectId: targetProj?.id,
+        activityLog: [initialActivity],
+      };
+
+      setTasks((prev) => [item, ...prev]);
+
+      const leadUser = targetProj ? getUserById(targetProj.leadId) : currentUser;
+      const notif: InboxNotification = {
+        id: `notif-tri-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        kind: 'task',
+        title: targetProj
+          ? `New ${key} in ${targetProj.name} Triage`
+          : `New ${key} in General Triage`,
+        preview: `${item.title} · Waiting for ${leadUser.name}`,
+        actorId: reporterId,
+        timestamp: 'Just now',
+        unread: true,
+        targetModule: 'tasks',
+        targetEntityId: item.id,
+      };
+      setNotifications((prev) => [notif, ...prev]);
+
+      if (targetProj) {
+        showToast(
+          `Sent to ${targetProj.name} Triage · Waiting for ${leadUser.name}`,
+          `${key} · ${item.title}`,
+          'success'
+        );
+      } else {
+        showToast('Sent to General Triage', `${key} · ${item.title}`, 'success');
+      }
+
+      return item;
+    },
+    [projects, tasks, generateNextTaskKey, getUserById, currentUser, showToast]
+  );
+
+  const acceptTriageIssue = useCallback(
+    (
+      taskId: string,
+      opts: {
+        destination: 'backlog' | 'sprint';
+        projectId: string;
+        assigneeId: string;
+        priority?: TaskPriority;
+        dueDate?: string;
+      }
+    ) => {
+      const target = tasks.find((t) => t.id === taskId);
+      const targetProj = projects.find((p) => p.id === opts.projectId);
+      if (!target || !targetProj) return;
+
+      const activeSprint = sprints.find(
+        (s) => s.projectId === opts.projectId && s.status === 'active'
+      );
+      const assignee = getUserById(opts.assigneeId);
+      const needsRekey =
+        !target.key ||
+        target.key.startsWith('TRI-') ||
+        !target.key.startsWith(`${targetProj.key}-`);
+      const nextKey = needsRekey
+        ? generateNextTaskKey(`${targetProj.key}-`, tasks)
+        : target.key;
+
+      const nextStatus: TaskStatus = opts.destination === 'sprint' ? 'todo' : 'backlog';
+      const nextDueDate =
+        opts.dueDate !== undefined
+          ? normalizeTaskDate(opts.dueDate)
+          : opts.destination === 'sprint' && activeSprint
+            ? normalizeTaskDate(activeSprint.endDate)
+            : normalizeTaskDate(target.dueDate);
+      const nextStartDate = target.startDate
+        ? normalizeTaskDate(target.startDate)
+        : opts.destination === 'sprint'
+          ? WORKSPACE_TODAY_ISO
+          : '';
+
+      const destLabel =
+        opts.destination === 'sprint' && activeSprint
+          ? activeSprint.name
+          : opts.destination === 'sprint'
+            ? 'Active Sprint'
+            : 'Backlog';
+
+      const entry: TaskActivityEntry = {
+        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        actorId: CURRENT_USER_ID,
+        text: `Accepted by ${currentUser.name} → Assigned to ${assignee.name} · Added to ${destLabel}`,
+        timestamp: 'Just now',
+      };
+
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          return {
+            ...t,
+            key: nextKey,
+            projectId: opts.projectId,
+            assigneeId: opts.assigneeId,
+            status: nextStatus,
+            completed: false,
+            sprintId: opts.destination === 'sprint' ? activeSprint?.id : undefined,
+            startDate: nextStartDate,
+            dueDate: nextDueDate,
+            bucket: getTaskDateBucket(nextDueDate, false, nextStatus),
+            triagedById: CURRENT_USER_ID,
+            triagedAt: 'Just now',
+            triageDecision: 'accepted',
+            priority: opts.priority ?? t.priority,
+            activityLog: [...(t.activityLog ?? []), entry],
+          };
+        })
+      );
+
+      if (target.reporterId) {
+        const notif: InboxNotification = {
+          id: `notif-acc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'task',
+          title: `${nextKey} accepted by ${currentUser.name}`,
+          preview: `Assigned to ${assignee.name} · Added to ${destLabel}`,
+          actorId: CURRENT_USER_ID,
+          timestamp: 'Just now',
+          unread: true,
+          targetModule: 'tasks',
+          targetEntityId: target.id,
+        };
+        setNotifications((prev) => [notif, ...prev]);
+      }
+
+      showToast(
+        `Accepted ${nextKey} → ${targetProj.name}`,
+        `Assigned to ${assignee.name} · Added to ${destLabel}.`,
+        'success'
+      );
+    },
+    [tasks, projects, sprints, getUserById, generateNextTaskKey, currentUser.name, showToast]
+  );
+
+  const declineTriageIssue = useCallback(
+    (taskId: string, decision: 'declined' | 'duplicate', reason?: string) => {
+      const target = tasks.find((t) => t.id === taskId);
+      if (!target) return;
+      const trimmedReason = reason?.trim();
+      const label = decision === 'duplicate' ? 'Duplicate' : 'Declined';
+      const entry: TaskActivityEntry = {
+        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        actorId: CURRENT_USER_ID,
+        text: `Marked as ${label} by ${currentUser.name}${
+          trimmedReason ? ` · "${trimmedReason}"` : ''
+        }`,
+        timestamp: 'Just now',
+      };
+
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          return {
+            ...t,
+            status: 'declined',
+            completed: true,
+            bucket: getTaskDateBucket(t.dueDate, true, 'declined'),
+            triagedById: CURRENT_USER_ID,
+            triagedAt: 'Just now',
+            triageDecision: decision,
+            activityLog: [...(t.activityLog ?? []), entry],
+          };
+        })
+      );
+
+      if (target.reporterId) {
+        const notif: InboxNotification = {
+          id: `notif-dec-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'task',
+          title: `${target.key ?? 'Issue'} marked ${label}`,
+          preview: trimmedReason || `Reviewed by ${currentUser.name} in Triage.`,
+          actorId: CURRENT_USER_ID,
+          timestamp: 'Just now',
+          unread: true,
+          targetModule: 'tasks',
+          targetEntityId: target.id,
+        };
+        setNotifications((prev) => [notif, ...prev]);
+      }
+
+      showToast(
+        `${target.key ?? 'Issue'} marked ${label}`,
+        trimmedReason || 'Reporter notified and moved out of active Triage.',
+        'info'
+      );
+    },
+    [tasks, currentUser.name, showToast]
+  );
 
   const createProject = useCallback(
     (input: { name: string; color?: string; description?: string; memberIds?: string[] }) => {
@@ -1062,8 +1384,8 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         projectId: id,
         name: 'Sprint 1',
         goal: `Kickoff milestones for ${rawName}`,
-        startDate: 'Dec 1',
-        endDate: 'Dec 14',
+        startDate: WORKSPACE_TODAY_ISO,
+        endDate: addDaysIso(WORKSPACE_TODAY_ISO, 13),
         status: 'active',
       };
       setProjects((prev) => [...prev, created]);
@@ -1133,14 +1455,22 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const createSprint = useCallback(
     (projectId: string, name: string, goal?: string) => {
-      const trimmedName = name.trim() || `Sprint ${sprints.filter((s) => s.projectId === projectId).length + 1}`;
+      const projSprints = sprints.filter((s) => s.projectId === projectId);
+      const trimmedName = name.trim() || `Sprint ${projSprints.length + 1}`;
+      const latestEnd = projSprints
+        .map((s) => normalizeTaskDate(s.endDate))
+        .filter(Boolean)
+        .sort()
+        .at(-1);
+      const startDate = latestEnd ? addDaysIso(latestEnd, 1) : addDaysIso(WORKSPACE_TODAY_ISO, 14);
+      const endDate = addDaysIso(startDate, 13);
       const newSprint: TaskSprint = {
         id: `spr-${Date.now()}`,
         projectId,
         name: trimmedName,
         goal: goal?.trim() || 'Upcoming sprint deliverables',
-        startDate: 'Dec 15',
-        endDate: 'Dec 28',
+        startDate,
+        endDate,
         status: 'planned',
       };
       setSprints((prev) => [...prev, newSprint]);
@@ -1214,7 +1544,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const snippet = target.content.length > 74 ? `${target.content.slice(0, 74)}…` : target.content;
       const newTaskId = addTask({
         title: snippet,
-        dueDate: 'Tomorrow, 12:00',
+        dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
         priority: target.urgent ? 'high' : 'medium',
         sourceType: 'chat',
         sourceLabel: channel ? channel.name : 'Chat',
@@ -1364,7 +1694,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       const taskId = addTask({
         title: `Email follow-up: ${target.subject}`,
-        dueDate: 'Tomorrow, 15:00',
+        dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
         priority: 'high',
         sourceType: 'mail',
         sourceLabel: `Mail · ${target.fromName}`,
@@ -1426,7 +1756,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       const taskId = addTask({
         title: item.title,
-        dueDate: item.dueDate,
+        dueDate: normalizeTaskDate(item.dueDate) || addDaysIso(WORKSPACE_TODAY_ISO, 1),
         priority: 'high',
         sourceType: 'meetings',
         sourceLabel: mtg.title.slice(0, 26),
@@ -2039,19 +2369,37 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [baseApps, showToast]
   );
 
-  const toggleTask = useCallback((taskId: string) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        const nextCompleted = !t.completed;
-        return {
-          ...t,
-          completed: nextCompleted,
-          status: nextCompleted ? 'done' : 'todo',
-        };
-      })
-    );
-  }, []);
+  const toggleTask = useCallback(
+    (taskId: string) => {
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          const nextCompleted = !t.completed;
+          const nextStatus: TaskStatus = nextCompleted ? 'done' : 'todo';
+          const nextActivity =
+            nextCompleted && t.status !== 'done' && t.reporterId
+              ? [
+                  ...(t.activityLog ?? []),
+                  {
+                    id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    actorId: CURRENT_USER_ID,
+                    text: `Marked Done by ${currentUser.name}`,
+                    timestamp: 'Just now',
+                  },
+                ]
+              : t.activityLog;
+          return {
+            ...t,
+            completed: nextCompleted,
+            status: nextStatus,
+            bucket: getTaskDateBucket(t.dueDate, nextCompleted, nextStatus),
+            activityLog: nextActivity,
+          };
+        })
+      );
+    },
+    [currentUser.name]
+  );
 
   const decideApproval = useCallback(
     (approvalId: string, decision: 'approved' | 'rejected', note?: string) => {
@@ -2170,9 +2518,21 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } else if (module === 'tasks' && entityId) {
         const targetTask = tasks.find((t) => t.id === entityId);
         if (targetTask) {
-          setTaskScope('my');
-          setTasksFilter(targetTask.completed ? 'completed' : targetTask.bucket);
-          setSelectedTaskId(targetTask.id);
+          if (targetTask.status === 'triage') {
+            setTaskScope('triage');
+            setSelectedTaskId(targetTask.id);
+          } else if (targetTask.status === 'declined') {
+            setTaskScope('reported');
+            setSelectedTaskId(targetTask.id);
+          } else {
+            setTaskScope('my');
+            setTasksFilter(
+              targetTask.completed
+                ? 'completed'
+                : getTaskDateBucket(targetTask.dueDate, targetTask.completed, targetTask.status)
+            );
+            setSelectedTaskId(targetTask.id);
+          }
         }
       }
     },
@@ -2301,10 +2661,10 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             id: `act-${Date.now()}`,
             kind: 'create_task',
             label: 'Confirm & Create Task',
-            description: 'Finalize Q4 kickoff deck headline with Taylor Scott (Due Thu 17:00)',
+            description: 'Finalize Q4 kickoff deck headline with Taylor Scott (Due Dec 3)',
             payload: {
               title: 'Finalize Q4 kickoff deck headline with Northstar Studio',
-              dueDate: 'Thu, 17:00',
+              dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 2),
             },
           },
         };
@@ -2324,10 +2684,10 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             id: `act-${Date.now()}`,
             kind: 'create_task',
             label: 'Confirm & Create Task',
-            description: 'Review Q4 Product Launch Plan & monitor approval (Due Today 17:30)',
+            description: 'Review Q4 Product Launch Plan & monitor approval (Due Today)',
             payload: {
               title: 'Review Q4 Product Launch Plan & pending monitor approval',
-              dueDate: 'Today, 17:30',
+              dueDate: WORKSPACE_TODAY_ISO,
             },
           },
         };
@@ -2362,7 +2722,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             description: `Follow up on "${trimmed.slice(0, 46)}" in My Tasks`,
             payload: {
               title: `Follow up: ${trimmed.slice(0, 64)}`,
-              dueDate: 'Tomorrow, 10:00',
+              dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
             },
           },
         };
@@ -2404,7 +2764,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (proposal.kind === 'create_task') {
         addTask({
           title: proposal.payload.title,
-          dueDate: proposal.payload.dueDate ?? 'Today, 18:00',
+          dueDate: normalizeTaskDate(proposal.payload.dueDate) || WORKSPACE_TODAY_ISO,
           priority: 'high',
           sourceType: 'personal',
           sourceLabel: 'Copilot Action',
@@ -2464,7 +2824,15 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [approvals]
   );
   const openTasksCount = useMemo(
-    () => tasks.filter((t) => !t.completed && t.issueType !== 'epic' && t.assigneeId === CURRENT_USER_ID).length,
+    () =>
+      tasks.filter(
+        (t) =>
+          !t.completed &&
+          t.issueType !== 'epic' &&
+          t.status !== 'triage' &&
+          t.status !== 'declined' &&
+          t.assigneeId === CURRENT_USER_ID
+      ).length,
     [tasks]
   );
   const unreadChatCount = useMemo(() => channels.reduce((sum, c) => sum + c.unread, 0), [channels]);
@@ -2627,6 +2995,9 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     updateTask,
     createProject,
     addTask,
+    reportIssue,
+    acceptTriageIssue,
+    declineTriageIssue,
     approvals,
     approvalsFilter,
     setApprovalsFilter,
