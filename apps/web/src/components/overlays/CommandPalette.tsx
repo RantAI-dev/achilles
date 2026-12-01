@@ -11,6 +11,7 @@ import {
   User,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import { canViewAsset } from '../../lib/permissions';
 import { AssetIcon } from '../ui/AssetBadge';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { GroupAvatar } from '../ui/GroupAvatar';
@@ -21,7 +22,10 @@ export const CommandPalette: React.FC = () => {
   const {
     searchOpen,
     setSearchOpen,
+    currentUser,
     assets,
+    spaces,
+    teams,
     channels,
     tasks,
     approvals,
@@ -49,6 +53,10 @@ export const CommandPalette: React.FC = () => {
   };
 
   const unreadEmails = useMemo(() => emails.slice(0, 4), [emails]);
+  const visibleAssets = useMemo(
+    () => assets.filter((a) => canViewAsset(currentUser, a, spaces, teams)),
+    [assets, currentUser, spaces, teams]
+  );
 
   return (
     <Dialog open={searchOpen} onOpenChange={handleOpenChange}>
@@ -118,7 +126,7 @@ export const CommandPalette: React.FC = () => {
               heading="Workspace Assets"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
-              {assets.map((a) => (
+              {visibleAssets.map((a) => (
                 <Command.Item
                   key={a.id}
                   value={`${a.title} ${a.type} ${a.folder}`}
@@ -270,18 +278,18 @@ export const CommandPalette: React.FC = () => {
             </Command.Group>
 
             <Command.Group
-              heading="PRD & Architecture"
+              heading="Requirements & Architecture"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               <Command.Item
-                value="prd.md product requirements document wave 1-5"
-                onSelect={() => closeAnd(() => openDocsSection('prd'))}
+                value="requirements.md product requirements prd document wave 1-5"
+                onSelect={() => closeAnd(() => openDocsSection('requirements'))}
                 className="flex items-center gap-2.5 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
               >
                 <BookOpen className="h-4 w-4 text-primary shrink-0" />
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-foreground truncate">
-                    Open Product Requirements Document (PRD.md)
+                    Open Product Requirements (REQUIREMENTS.md)
                   </p>
                   <p className="text-xs text-muted-foreground truncate">
                     Full Bahasa Indonesia specification &amp; Wave 1–5 roadmap

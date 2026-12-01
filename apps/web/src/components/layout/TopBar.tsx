@@ -63,7 +63,7 @@ export const TopBar: React.FC = () => {
             </span>
             <span className="text-muted-foreground/50 text-sm select-none">/</span>
             <span className="text-sm font-medium text-muted-foreground truncate">
-              {appMode === 'prototype' ? MODULE_TITLES[activeModule] : 'PRD & Architecture'}
+              {appMode === 'prototype' ? MODULE_TITLES[activeModule] : 'Requirements & Architecture'}
             </span>
           </div>
         </div>
@@ -100,7 +100,7 @@ export const TopBar: React.FC = () => {
           }`}
         >
           <BookOpen className="h-4 w-4" />
-          <span>PRD &amp; Architecture</span>
+          <span>Requirements &amp; Architecture</span>
         </button>
       </div>
 

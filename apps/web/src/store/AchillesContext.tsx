@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { toast } from 'sonner';
 import {
   CURRENT_USER_ID,
+  INITIAL_SPACES,
+  INITIAL_TEAMS,
   SEED_AI_EXCLUDED_FOLDERS,
   SEED_APPROVALS,
   SEED_ASSETS,
@@ -31,6 +33,14 @@ import {
   getTaskDateBucket,
   normalizeTaskDate,
 } from '../lib/taskDates';
+import {
+  canAccessAdminConsole,
+  canAiRetrieveAsset,
+  canEditInSpace,
+  canViewAsset,
+  canViewSpace,
+  getPersonaRoleBadge,
+} from '../lib/permissions';
 import type {
   AiExcludedFolder,
   AiProviderMode,
@@ -53,8 +63,11 @@ import type {
   ChatChannel,
   ChatLinkPreview,
   ChatMessage,
+  CopilotCitation,
   CopilotMessage,
   CopilotSession,
+  CreateSpaceInput,
+  CreateTeamInput,
   DepartmentNode,
   DriveSection,
   EmailMessage,
@@ -65,6 +78,7 @@ import type {
   ModuleId,
   PresenceStatus,
   SharedGuest,
+  SpaceCreationPolicy,
   TaskActivityEntry,
   TaskIssueType,
   TaskItem,
@@ -73,15 +87,19 @@ import type {
   TaskSourceType,
   TaskSprint,
   TaskStatus,
+  Team,
+  UpdateSpaceInput,
+  UpdateTeamInput,
   UserGroup,
   UserProfile,
   WorkspaceAsset,
   WorkspaceAssetType,
+  WorkspaceSpace,
 } from '../types/achilles';
 
-export type DocsTab = 'prd' | 'architecture';
-export type AdminTab = 'dlp' | 'sso' | 'ai_gov' | 'audit';
-export type ContactsTab = 'org' | 'groups' | 'external';
+export type DocsTab = 'requirements' | 'architecture';
+export type AdminTab = 'dlp' | 'sso' | 'ai_gov' | 'audit' | 'teams';
+export type ContactsTab = 'org' | 'teams' | 'groups' | 'external';
 export type ApprovalsFilter = 'pending' | 'approved' | 'rejected' | 'all';
 export type TasksFilter = 'all' | 'today' | 'upcoming' | 'overdue' | 'completed';
 export type TaskScope = 'my' | 'project' | 'triage' | 'reported';
@@ -111,13 +129,20 @@ interface AchillesContextValue {
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
 
-  // Current User & Contacts
+  // Current User & Contacts & Organization Teams
   currentUser: UserProfile;
+  switchCurrentUser: (userId: string) => void;
   users: UserProfile[];
   setCurrentUserStatus: (status: PresenceStatus) => void;
   getUserById: (id: string) => UserProfile;
   departments: DepartmentNode[];
   groups: UserGroup[];
+  teams: Team[];
+  createTeam: (input: CreateTeamInput) => { team: Team; space?: WorkspaceSpace };
+  updateTeam: (teamId: string, patch: UpdateTeamInput) => void;
+  deleteTeam: (teamId: string) => void;
+  spaceCreationPolicy: SpaceCreationPolicy;
+  setSpaceCreationPolicy: (policy: SpaceCreationPolicy) => void;
   externalContacts: ExternalContact[];
   contactsTab: ContactsTab;
   setContactsTab: (tab: ContactsTab) => void;
@@ -191,8 +216,15 @@ interface AchillesContextValue {
   setActiveMeetingId: (id: string) => void;
   pushMeetingActionToTasks: (meetingId: string, actionItemId: string) => void;
 
-  // Workspace
+  // Workspace & Spaces
   assets: WorkspaceAsset[];
+  spaces: WorkspaceSpace[];
+  selectedSpaceId: string | null;
+  setSelectedSpaceId: (spaceId: string | null) => void;
+  createSpace: (input: CreateSpaceInput) => WorkspaceSpace;
+  updateSpace: (spaceId: string, patch: UpdateSpaceInput) => void;
+  deleteSpace: (spaceId: string, fallbackSpaceId?: string) => void;
+  moveAssetToSpace: (assetId: string, targetSpaceId: string | null) => void;
   activeAssetId: string | null;
   setActiveAssetId: (id: string | null) => void;
   openWorkspaceAsset: (assetId: string) => void;
@@ -205,7 +237,7 @@ interface AchillesContextValue {
   createWorkspaceAsset: (
     type: WorkspaceAssetType,
     customTitle?: string,
-    options?: { backingBaseId?: string; skipToast?: boolean }
+    options?: { backingBaseId?: string; skipToast?: boolean; spaceId?: string }
   ) => void;
   toggleStarAsset: (assetId: string) => void;
   shareModalAssetId: string | null;
@@ -273,7 +305,11 @@ interface AchillesContextValue {
   baseTemplateModalOpen: boolean;
   setBaseTemplateModalOpen: (open: boolean) => void;
   openBaseTemplateModal: () => void;
-  createBaseFromTemplate: (template: BaseTemplateId, customTitle?: string) => void;
+  createBaseFromTemplate: (
+    template: BaseTemplateId,
+    customTitle?: string,
+    options?: { spaceId?: string }
+  ) => void;
   updateBaseRecordStage: (recordId: string, stage: BaseStage) => void;
   runAiFillOnBase: (tableId: string) => void;
   addBaseRecord: (
@@ -319,7 +355,9 @@ interface AchillesContextValue {
     color?: string;
     description?: string;
     memberIds?: string[];
+    ownerTeamId?: string;
   }) => string;
+  updateProject: (projectId: string, patch: Partial<Omit<TaskProject, 'id'>>) => void;
   addTask: (input: {
     title: string;
     issueType?: TaskIssueType;
@@ -434,7 +472,11 @@ function nowTimeStr() {
   return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
-function buildTemplateRecords(template: BaseTemplateId, tableId: string): BaseRecord[] {
+function buildTemplateRecords(
+  template: BaseTemplateId,
+  tableId: string,
+  ownerId: string = CURRENT_USER_ID
+): BaseRecord[] {
   const ts = Date.now();
   if (template === 'project') {
     return [
@@ -442,7 +484,7 @@ function buildTemplateRecords(template: BaseTemplateId, tableId: string): BaseRe
         id: `rec-${ts}-1`,
         tableId,
         title: 'Kickoff & Scope Alignment',
-        ownerId: CURRENT_USER_ID,
+        ownerId,
         department: 'Product',
         stage: 'Done',
         priority: 'P0',
@@ -503,7 +545,7 @@ function buildTemplateRecords(template: BaseTemplateId, tableId: string): BaseRe
         id: `rec-${ts}-1`,
         tableId,
         title: 'Northstar Studio — Annual Team Plan',
-        ownerId: CURRENT_USER_ID,
+        ownerId,
         department: 'Sales',
         stage: 'Review',
         priority: 'P0',
@@ -606,7 +648,7 @@ function buildTemplateRecords(template: BaseTemplateId, tableId: string): BaseRe
         id: `rec-${ts}-4`,
         tableId,
         title: 'Improve empty state copy for new Base tables',
-        ownerId: CURRENT_USER_ID,
+        ownerId,
         department: 'Product',
         stage: 'Backlog',
         priority: 'P2',
@@ -624,7 +666,7 @@ function buildTemplateRecords(template: BaseTemplateId, tableId: string): BaseRe
       id: `rec-${ts}-1`,
       tableId,
       title: 'Sample Item 1',
-      ownerId: CURRENT_USER_ID,
+      ownerId,
       department: 'Product',
       stage: 'Backlog',
       priority: 'P1',
@@ -654,7 +696,7 @@ function buildTemplateRecords(template: BaseTemplateId, tableId: string): BaseRe
 export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [darkMode, setDarkMode] = useState(false);
   const [appMode, setAppMode] = useState<AppMode>('prototype');
-  const [docsTab, setDocsTab] = useState<DocsTab>('prd');
+  const [docsTab, setDocsTab] = useState<DocsTab>('requirements');
   const [docsScrollQuery, setDocsScrollQuery] = useState<string | null>(null);
 
   const [activeModule, setActiveModuleState] = useState<ModuleId>('home');
@@ -664,6 +706,9 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [searchOpen, setSearchOpen] = useState(false);
 
   const [users, setUsers] = useState<UserProfile[]>(SEED_USERS);
+  const [currentUserId, setCurrentUserId] = useState<string>(CURRENT_USER_ID);
+  const [spaceCreationPolicy, setSpaceCreationPolicyState] =
+    useState<SpaceCreationPolicy>('admins_and_leads');
   const [contactsTab, setContactsTab] = useState<ContactsTab>('org');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>('dept-root');
 
@@ -696,12 +741,33 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [meetings, setMeetings] = useState<MeetingRecord[]>(SEED_MEETINGS);
   const [activeMeetingId, setActiveMeetingId] = useState<string>('mtg-1');
 
+  const [teams, setTeams] = useState<Team[]>(INITIAL_TEAMS);
+  const [spaces, setSpaces] = useState<WorkspaceSpace[]>(INITIAL_SPACES);
   const [assets, setAssets] = useState<WorkspaceAsset[]>(SEED_ASSETS);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [workspaceTypeFilter, setWorkspaceTypeFilter] = useState<WorkspaceAssetType | 'all'>('all');
   const [driveSection, setDriveSection] = useState<DriveSection>('all');
-  const [selectedWikiSpace, setSelectedWikiSpace] = useState<string | null>(null);
+  const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
   const [shareModalAssetId, setShareModalAssetId] = useState<string | null>(null);
+
+  const selectedWikiSpace = useMemo(
+    () => (selectedSpaceId ? spaces.find((s) => s.id === selectedSpaceId)?.name ?? null : null),
+    [selectedSpaceId, spaces]
+  );
+
+  const setSelectedWikiSpace = useCallback(
+    (spaceNameOrId: string | null) => {
+      if (!spaceNameOrId) {
+        setSelectedSpaceId(null);
+        return;
+      }
+      const matched = spaces.find(
+        (s) => s.id === spaceNameOrId || s.name.toLowerCase() === spaceNameOrId.toLowerCase()
+      );
+      setSelectedSpaceId(matched ? matched.id : null);
+    },
+    [spaces]
+  );
 
   const [baseRecords, setBaseRecords] = useState<BaseRecord[]>(SEED_BASE_RECORDS);
   const [baseAccounts, setBaseAccounts] = useState<BaseAccount[]>(SEED_BASE_ACCOUNTS);
@@ -787,12 +853,13 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       action: string,
       target: string,
       detail: string,
-      status: AuditLogEntry['status'] = 'RECORDED'
+      status: AuditLogEntry['status'] = 'RECORDED',
+      actorOverrideId?: string
     ) => {
       const entry: AuditLogEntry = {
-        id: `aud-${Date.now()}`,
+        id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
-        actorId: CURRENT_USER_ID,
+        actorId: actorOverrideId ?? currentUserId,
         category,
         action,
         target,
@@ -801,7 +868,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
       setAuditLogs((prev) => [entry, ...prev]);
     },
-    []
+    [currentUserId]
   );
 
   const toggleDarkMode = useCallback(() => setDarkMode((d) => !d), []);
@@ -823,8 +890,8 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const clearDocsScrollQuery = useCallback(() => setDocsScrollQuery(null), []);
 
   const currentUser = useMemo(
-    () => users.find((u) => u.id === CURRENT_USER_ID) ?? users[0],
-    [users]
+    () => users.find((u) => u.id === currentUserId) ?? users[0],
+    [users, currentUserId]
   );
 
   const getUserById = useCallback(
@@ -832,12 +899,87 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [users]
   );
 
+  const switchCurrentUser = useCallback(
+    (userId: string) => {
+      const nextUser = users.find((u) => u.id === userId);
+      if (!nextUser) return;
+
+      setCurrentUserId(nextUser.id);
+
+      if (selectedSpaceId) {
+        const activeSpaceObj = spaces.find((s) => s.id === selectedSpaceId);
+        if (!activeSpaceObj || !canViewSpace(nextUser, activeSpaceObj, teams)) {
+          setSelectedSpaceId(null);
+          setDriveSection((prev) => (prev === 'wiki' ? 'all' : prev));
+        }
+      }
+
+      if (activeAssetId) {
+        const activeAssetObj = assets.find((a) => a.id === activeAssetId);
+        if (!activeAssetObj || !canViewAsset(nextUser, activeAssetObj, spaces, teams)) {
+          setActiveAssetId(null);
+        }
+      }
+
+      if (activeModule === 'admin' && !canAccessAdminConsole(nextUser)) {
+        setActiveModuleState('home');
+      }
+
+      const badge = getPersonaRoleBadge(nextUser, teams);
+      appendAudit(
+        'AUTH',
+        'PERSONA_SWITCHED',
+        `${nextUser.name} (${badge.label})`,
+        `Switched active workspace persona to ${nextUser.name} (${nextUser.role} · orgRole=${nextUser.orgRole}).`,
+        'ALLOWED',
+        nextUser.id
+      );
+      showToast(
+        `Switched view to ${nextUser.name} (${badge.label})`,
+        `RBAC/ABAC permissions and Copilot RAG guardrails updated live for ${nextUser.departmentName}.`,
+        'info'
+      );
+    },
+    [
+      users,
+      selectedSpaceId,
+      spaces,
+      teams,
+      activeAssetId,
+      assets,
+      activeModule,
+      appendAudit,
+      showToast,
+    ]
+  );
+
+  const setSpaceCreationPolicy = useCallback(
+    (policy: SpaceCreationPolicy) => {
+      setSpaceCreationPolicyState(policy);
+      const label =
+        policy === 'admins_only'
+          ? 'Admins Only'
+          : policy === 'admins_and_leads'
+            ? 'Admins & Team Leads'
+            : 'All Members';
+      appendAudit(
+        'PERMISSION',
+        'SPACE_CREATION_POLICY_UPDATED',
+        label,
+        `Updated workspace Space creation policy to "${label}".`,
+        'ALLOWED'
+      );
+      showToast('Space creation policy updated', `Who can create Spaces: ${label}.`, 'success');
+    },
+    [appendAudit, showToast]
+  );
+
   const setCurrentUserStatus = useCallback(
     (status: PresenceStatus) => {
-      setUsers((prev) => prev.map((u) => (u.id === CURRENT_USER_ID ? { ...u, status } : u)));
+      setUsers((prev) => prev.map((u) => (u.id === currentUserId ? { ...u, status } : u)));
       showToast('Presence updated', 'Status synced across Chat, Contacts, and Calendar.', 'info');
     },
-    [showToast]
+    [currentUserId, showToast]
   );
 
   const setActiveChannelId = useCallback((id: string) => {
@@ -868,7 +1010,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }) => {
       const cleanedName = input.name.trim().replace(/^#/, '').slice(0, 48);
       const finalName = cleanedName || `Team Group ${Date.now().toString().slice(-3)}`;
-      const uniqueMembers = Array.from(new Set([CURRENT_USER_ID, ...input.memberIds]));
+      const uniqueMembers = Array.from(new Set([currentUserId, ...input.memberIds]));
       const newChannelId = `ch-${Date.now()}`;
 
       const newChannel: ChatChannel = {
@@ -883,7 +1025,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
 
       const memberNames = uniqueMembers
-        .filter((id) => id !== CURRENT_USER_ID)
+        .filter((id) => id !== currentUserId)
         .map((id) => getUserById(id).name.split(' ')[0]);
       const invitedSummary =
         memberNames.length > 0 ? ` with ${memberNames.join(', ')}` : '';
@@ -891,7 +1033,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const systemMsg: ChatMessage = {
         id: `msg-sys-${Date.now()}`,
         channelId: newChannelId,
-        senderId: CURRENT_USER_ID,
+        senderId: currentUserId,
         timestamp: nowTimeStr(),
         isSystem: true,
         content: `${currentUser.name} created #${finalName}${invitedSummary}.`,
@@ -907,7 +1049,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         description: `${uniqueMembers.length} members added to the conversation.`,
       });
     },
-    [currentUser.name, getUserById]
+    [currentUserId, currentUser.name, getUserById]
   );
 
   const addMembersToChannel = useCallback(
@@ -926,7 +1068,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const sysMsg: ChatMessage = {
         id: `msg-sys-${Date.now()}`,
         channelId,
-        senderId: CURRENT_USER_ID,
+        senderId: currentUserId,
         timestamp: nowTimeStr(),
         isSystem: true,
         content: `${currentUser.name} added ${addedNames} to #${ch.name}.`,
@@ -937,7 +1079,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         description: `Added ${addedNames} to #${ch.name}.`,
       });
     },
-    [channels, currentUser.name, getUserById]
+    [channels, currentUserId, currentUser.name, getUserById]
   );
 
   const sendMessage = useCallback(
@@ -947,7 +1089,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const msg: ChatMessage = {
         id: `msg-${Date.now()}`,
         channelId,
-        senderId: CURRENT_USER_ID,
+        senderId: currentUserId,
         timestamp: nowTimeStr(),
         content: trimmed || `Shared Workspace asset: ${linkPreview?.title}`,
         urgent,
@@ -955,7 +1097,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
       setMessages((prev) => [...prev, msg]);
     },
-    []
+    [currentUserId]
   );
 
   const toggleReaction = useCallback((messageId: string, emoji: string) => {
@@ -1038,19 +1180,19 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         sprintId: input.sprintId,
         epicId: input.epicId,
         blockedByKey: input.blockedByKey,
-        reporterId: input.reporterId ?? CURRENT_USER_ID,
+        reporterId: input.reporterId ?? currentUserId,
         sourceType: input.sourceType ?? 'personal',
         sourceLabel: input.sourceLabel ?? 'Personal To-Do',
         sourceModule: input.sourceModule ?? 'tasks',
         sourceEntityId: input.sourceEntityId,
-        assigneeId: input.assigneeId ?? CURRENT_USER_ID,
+        assigneeId: input.assigneeId ?? currentUserId,
         projectId: input.projectId,
         notes: input.notes,
       };
       setTasks((prev) => [item, ...prev]);
       return id;
     },
-    [projects, tasks, generateNextTaskKey]
+    [projects, tasks, generateNextTaskKey, currentUserId]
   );
 
   const updateTask = useCallback(
@@ -1074,7 +1216,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (next.status === 'done' && t.status !== 'done' && next.reporterId) {
             const entry: TaskActivityEntry = {
               id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-              actorId: CURRENT_USER_ID,
+              actorId: currentUserId,
               text: `Marked Done by ${currentUser.name}`,
               timestamp: 'Just now',
             };
@@ -1084,7 +1226,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
     },
-    [currentUser.name]
+    [currentUser.name, currentUserId]
   );
 
   const reportIssue = useCallback(
@@ -1105,7 +1247,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       assigneeId?: string;
     }): TaskItem => {
       const id = `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-      const reporterId = input.reporterId ?? CURRENT_USER_ID;
+      const reporterId = input.reporterId ?? currentUserId;
       const reporter = getUserById(reporterId);
       const targetProj = input.projectId
         ? projects.find((p) => p.id === input.projectId)
@@ -1186,7 +1328,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       return item;
     },
-    [projects, tasks, generateNextTaskKey, getUserById, currentUser, showToast]
+    [projects, tasks, generateNextTaskKey, getUserById, currentUser, currentUserId, showToast]
   );
 
   const acceptTriageIssue = useCallback(
@@ -1238,7 +1380,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const entry: TaskActivityEntry = {
         id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        actorId: CURRENT_USER_ID,
+        actorId: currentUserId,
         text: `Accepted by ${currentUser.name} → Assigned to ${assignee.name} · Added to ${destLabel}`,
         timestamp: 'Just now',
       };
@@ -1257,7 +1399,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             startDate: nextStartDate,
             dueDate: nextDueDate,
             bucket: getTaskDateBucket(nextDueDate, false, nextStatus),
-            triagedById: CURRENT_USER_ID,
+            triagedById: currentUserId,
             triagedAt: 'Just now',
             triageDecision: 'accepted',
             priority: opts.priority ?? t.priority,
@@ -1272,7 +1414,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           kind: 'task',
           title: `${nextKey} accepted by ${currentUser.name}`,
           preview: `Assigned to ${assignee.name} · Added to ${destLabel}`,
-          actorId: CURRENT_USER_ID,
+          actorId: currentUserId,
           timestamp: 'Just now',
           unread: true,
           targetModule: 'tasks',
@@ -1287,7 +1429,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'success'
       );
     },
-    [tasks, projects, sprints, getUserById, generateNextTaskKey, currentUser.name, showToast]
+    [tasks, projects, sprints, getUserById, generateNextTaskKey, currentUser.name, currentUserId, showToast]
   );
 
   const declineTriageIssue = useCallback(
@@ -1298,7 +1440,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const label = decision === 'duplicate' ? 'Duplicate' : 'Declined';
       const entry: TaskActivityEntry = {
         id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        actorId: CURRENT_USER_ID,
+        actorId: currentUserId,
         text: `Marked as ${label} by ${currentUser.name}${
           trimmedReason ? ` · "${trimmedReason}"` : ''
         }`,
@@ -1313,7 +1455,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             status: 'declined',
             completed: true,
             bucket: getTaskDateBucket(t.dueDate, true, 'declined'),
-            triagedById: CURRENT_USER_ID,
+            triagedById: currentUserId,
             triagedAt: 'Just now',
             triageDecision: decision,
             activityLog: [...(t.activityLog ?? []), entry],
@@ -1327,7 +1469,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           kind: 'task',
           title: `${target.key ?? 'Issue'} marked ${label}`,
           preview: trimmedReason || `Reviewed by ${currentUser.name} in Triage.`,
-          actorId: CURRENT_USER_ID,
+          actorId: currentUserId,
           timestamp: 'Just now',
           unread: true,
           targetModule: 'tasks',
@@ -1342,11 +1484,17 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'info'
       );
     },
-    [tasks, currentUser.name, showToast]
+    [tasks, currentUser.name, currentUserId, showToast]
   );
 
   const createProject = useCallback(
-    (input: { name: string; color?: string; description?: string; memberIds?: string[] }) => {
+    (input: {
+      name: string;
+      color?: string;
+      description?: string;
+      memberIds?: string[];
+      ownerTeamId?: string;
+    }) => {
       const id = `proj-${Date.now()}`;
       const rawName = input.name.trim() || 'Untitled Project';
       const words = rawName
@@ -1373,11 +1521,12 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         name: rawName,
         color: input.color ?? '#3A5A8C',
         description: input.description?.trim() || 'Shared team project tasks and milestones.',
-        leadId: CURRENT_USER_ID,
+        leadId: currentUserId,
         memberIds:
           input.memberIds && input.memberIds.length > 0
-            ? Array.from(new Set([CURRENT_USER_ID, ...input.memberIds]))
-            : [CURRENT_USER_ID, 'u-jordan', 'u-maya'],
+            ? Array.from(new Set([currentUserId, ...input.memberIds]))
+            : [currentUserId, 'u-jordan', 'u-maya'],
+        ownerTeamId: input.ownerTeamId,
       };
       const initialSprint: TaskSprint = {
         id: `spr-${Date.now()}`,
@@ -1395,7 +1544,16 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Project created', `"${created.name}" (${created.key}) initialized with Sprint 1.`, 'success');
       return id;
     },
-    [projects, showToast]
+    [projects, currentUserId, showToast]
+  );
+
+  const updateProject = useCallback(
+    (projectId: string, patch: Partial<Omit<TaskProject, 'id'>>) => {
+      setProjects((prev) =>
+        prev.map((p) => (p.id === projectId ? { ...p, ...patch } : p))
+      );
+    },
+    []
   );
 
   const startSprint = useCallback(
@@ -1510,27 +1668,30 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
   }, []);
 
-  const addTaskComment = useCallback((taskId: string, content: string) => {
-    const trimmed = content.trim();
-    if (!trimmed) return;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        return {
-          ...t,
-          comments: [
-            ...(t.comments ?? []),
-            {
-              id: `cmt-${Date.now()}`,
-              authorId: CURRENT_USER_ID,
-              content: trimmed,
-              timestamp: `Today ${nowTimeStr()}`,
-            },
-          ],
-        };
-      })
-    );
-  }, []);
+  const addTaskComment = useCallback(
+    (taskId: string, content: string) => {
+      const trimmed = content.trim();
+      if (!trimmed) return;
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          return {
+            ...t,
+            comments: [
+              ...(t.comments ?? []),
+              {
+                id: `cmt-${Date.now()}`,
+                authorId: currentUserId,
+                content: trimmed,
+                timestamp: `Today ${nowTimeStr()}`,
+              },
+            ],
+          };
+        })
+      );
+    },
+    [currentUserId]
+  );
 
   const convertMessageToTask = useCallback(
     (messageId: string) => {
@@ -1575,7 +1736,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         kind: 'dm',
         unread: 0,
         description: `Direct message with ${user.name} (${user.role})`,
-        memberIds: [CURRENT_USER_ID, userId],
+        memberIds: [currentUserId, userId],
         dmUserId: userId,
       };
       setChannels((prev) => [newCh, ...prev]);
@@ -1584,7 +1745,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setActiveModuleState('chat');
       setStartDmOpen(false);
     },
-    [channels, getUserById, setActiveChannelId]
+    [channels, currentUserId, getUserById, setActiveChannelId]
   );
 
   // Mail Actions
@@ -1717,7 +1878,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const msg: ChatMessage = {
         id: `msg-mail-${Date.now()}`,
         channelId,
-        senderId: CURRENT_USER_ID,
+        senderId: currentUserId,
         timestamp: nowTimeStr(),
         content: `Forwarded from Mail — **${target.subject}** (${target.fromName} <${target.fromEmail}>):\n"${target.preview}"`,
       };
@@ -1729,7 +1890,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         description: 'Email context posted for team discussion.',
       });
     },
-    [emails]
+    [emails, currentUserId]
   );
 
   const toggleCalendarLayer = useCallback((layer: CalendarLayer) => {
@@ -1780,18 +1941,465 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [meetings, addTask, showToast]
   );
 
-  const openWorkspaceAsset = useCallback((assetId: string) => {
-    setAppMode('prototype');
-    setActiveModuleState('workspace');
-    setActiveAssetId(assetId);
+  const normalizeTeamHandle = useCallback((raw: string, fallbackName?: string) => {
+    const clean = (val: string) =>
+      val
+        .trim()
+        .toLowerCase()
+        .replace(/^@+/, '')
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 24);
+    return clean(raw) || (fallbackName ? clean(fallbackName) : '') || 'team';
   }, []);
+
+  const createSpace = useCallback(
+    (input: CreateSpaceInput): WorkspaceSpace => {
+      const id = `space-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const trimmedName = input.name.trim() || 'Untitled Space';
+      const resolvedIcon: WorkspaceSpace['icon'] =
+        input.icon ??
+        (input.visibility === 'company'
+          ? 'book'
+          : input.visibility === 'private'
+            ? 'lock'
+            : 'users');
+
+      const linkedTeam =
+        input.visibility === 'team' && input.teamId
+          ? teams.find((t) => t.id === input.teamId)
+          : undefined;
+      const defaultAccess =
+        input.defaultAccess ?? (input.visibility === 'company' ? 'view' : 'edit');
+      const managerIds =
+        input.managerIds && input.managerIds.length > 0
+          ? Array.from(new Set(input.managerIds))
+          : Array.from(
+              new Set(linkedTeam ? [currentUserId, linkedTeam.leadId] : [currentUserId])
+            );
+      const memberIds =
+        input.visibility === 'private'
+          ? Array.from(new Set([currentUserId, ...managerIds, ...(input.memberIds ?? [])]))
+          : undefined;
+
+      const space: WorkspaceSpace = {
+        id,
+        name: trimmedName,
+        description:
+          input.description.trim() ||
+          (input.visibility === 'company'
+            ? 'Shared company-wide docs, guides, and workspace assets.'
+            : input.visibility === 'private'
+              ? 'Restricted private space for invited collaborators.'
+              : 'Dedicated team space for specs, docs, and Base tables.'),
+        visibility: input.visibility,
+        defaultAccess,
+        teamId: input.visibility === 'team' ? input.teamId : undefined,
+        managerIds,
+        memberIds,
+        icon: resolvedIcon,
+      };
+
+      setSpaces((prev) => [...prev, space]);
+      if (space.visibility === 'team' && space.teamId) {
+        setTeams((prev) =>
+          prev.map((t) =>
+            t.id === space.teamId && !t.defaultSpaceId
+              ? { ...t, defaultSpaceId: space.id }
+              : t
+          )
+        );
+      }
+
+      appendAudit(
+        'PERMISSION',
+        'SPACE_CREATED',
+        space.name,
+        `Created ${space.visibility} Space (default=${space.defaultAccess})${linkedTeam ? ` linked to ${linkedTeam.name}` : ''}.`,
+        'ALLOWED'
+      );
+      showToast(
+        'Space created',
+        `"${space.name}" added to Workspace Spaces.`,
+        'success'
+      );
+      return space;
+    },
+    [teams, currentUserId, appendAudit, showToast]
+  );
+
+  const updateSpace = useCallback(
+    (spaceId: string, patch: UpdateSpaceInput) => {
+      const existing = spaces.find((s) => s.id === spaceId);
+      if (!existing) return;
+
+      const nextName = patch.name !== undefined ? patch.name.trim() || existing.name : existing.name;
+      const nextDescription =
+        patch.description !== undefined ? patch.description.trim() : existing.description;
+      const nextVisibility = patch.visibility ?? existing.visibility;
+      const nextDefaultAccess = patch.defaultAccess ?? existing.defaultAccess;
+      const nextTeamId =
+        nextVisibility === 'team'
+          ? 'teamId' in patch
+            ? patch.teamId || undefined
+            : existing.teamId
+          : undefined;
+      const nextManagerIds =
+        patch.managerIds !== undefined
+          ? Array.from(new Set(patch.managerIds.length > 0 ? patch.managerIds : existing.managerIds))
+          : existing.managerIds;
+      const nextMemberIds =
+        nextVisibility === 'private'
+          ? Array.from(
+              new Set(
+                patch.memberIds !== undefined
+                  ? [...nextManagerIds, ...patch.memberIds]
+                  : existing.memberIds && existing.memberIds.length > 0
+                    ? existing.memberIds
+                    : [currentUserId, ...nextManagerIds]
+              )
+            )
+          : undefined;
+      const nextIcon = patch.icon ?? existing.icon;
+
+      setSpaces((prev) =>
+        prev.map((s) =>
+          s.id === spaceId
+            ? {
+                ...s,
+                name: nextName,
+                description: nextDescription,
+                visibility: nextVisibility,
+                defaultAccess: nextDefaultAccess,
+                teamId: nextTeamId,
+                managerIds: nextManagerIds,
+                memberIds: nextMemberIds,
+                icon: nextIcon,
+              }
+            : s
+        )
+      );
+
+      if (nextName !== existing.name) {
+        setAssets((prev) =>
+          prev.map((a) =>
+            a.spaceId === spaceId
+              ? {
+                  ...a,
+                  wikiSpace: nextName,
+                  folder: a.folder === existing.name ? nextName : a.folder,
+                }
+              : a
+          )
+        );
+      }
+
+      const linkedTeam = nextTeamId ? teams.find((t) => t.id === nextTeamId) : undefined;
+      appendAudit(
+        'PERMISSION',
+        'SPACE_UPDATED',
+        nextName,
+        `Updated Space settings (${nextVisibility} · default=${nextDefaultAccess}${linkedTeam ? ` · ${linkedTeam.name}` : ''}).`,
+        'ALLOWED'
+      );
+      showToast('Space updated', `"${nextName}" settings saved.`, 'success');
+    },
+    [spaces, teams, currentUserId, appendAudit, showToast]
+  );
+
+  const deleteSpace = useCallback(
+    (spaceId: string, fallbackSpaceId?: string) => {
+      const existing = spaces.find((s) => s.id === spaceId);
+      if (!existing) return;
+
+      const fallbackSpace =
+        fallbackSpaceId && fallbackSpaceId !== spaceId
+          ? spaces.find((s) => s.id === fallbackSpaceId)
+          : undefined;
+      const movedCount = assets.filter((a) => a.spaceId === spaceId).length;
+
+      setAssets((prev) =>
+        prev.map((a) => {
+          if (a.spaceId !== spaceId) return a;
+          if (fallbackSpace) {
+            return {
+              ...a,
+              spaceId: fallbackSpace.id,
+              wikiSpace: fallbackSpace.name,
+              folder: fallbackSpace.name,
+              driveSection: fallbackSpace.visibility === 'private' ? 'my-drive' : 'shared-drives',
+            };
+          }
+          return {
+            ...a,
+            spaceId: undefined,
+            wikiSpace: undefined,
+            folder: 'My Drive',
+            driveSection: 'my-drive',
+          };
+        })
+      );
+
+      setTeams((prev) =>
+        prev.map((t) => (t.defaultSpaceId === spaceId ? { ...t, defaultSpaceId: undefined } : t))
+      );
+
+      setSpaces((prev) => prev.filter((s) => s.id !== spaceId));
+
+      if (selectedSpaceId === spaceId) {
+        setSelectedSpaceId(null);
+        setDriveSection((prev) => (prev === 'wiki' ? 'all' : prev));
+      }
+
+      appendAudit(
+        'PERMISSION',
+        'SPACE_DELETED',
+        existing.name,
+        fallbackSpace
+          ? `Deleted Space; moved ${movedCount} file(s) to "${fallbackSpace.name}".`
+          : `Deleted Space; preserved ${movedCount} file(s) in My Drive.`,
+        'RECORDED'
+      );
+      showToast(
+        'Space deleted',
+        fallbackSpace
+          ? `"${existing.name}" removed. Files moved to ${fallbackSpace.name}.`
+          : `"${existing.name}" removed. Files remain safely in My Drive.`,
+        'info'
+      );
+    },
+    [spaces, assets, selectedSpaceId, appendAudit, showToast]
+  );
+
+  const moveAssetToSpace = useCallback(
+    (assetId: string, targetSpaceId: string | null) => {
+      const asset = assets.find((a) => a.id === assetId);
+      if (!asset) return;
+
+      const targetSpace = targetSpaceId ? spaces.find((s) => s.id === targetSpaceId) : undefined;
+      if (targetSpaceId && !targetSpace) return;
+
+      setAssets((prev) =>
+        prev.map((a) => {
+          if (a.id !== assetId) return a;
+          if (targetSpace) {
+            return {
+              ...a,
+              spaceId: targetSpace.id,
+              wikiSpace: targetSpace.name,
+              folder: targetSpace.name,
+              driveSection: targetSpace.visibility === 'private' ? 'my-drive' : 'shared-drives',
+              updatedAt: 'Just now',
+            };
+          }
+          return {
+            ...a,
+            spaceId: undefined,
+            wikiSpace: undefined,
+            folder: 'My Drive',
+            driveSection: 'my-drive',
+            updatedAt: 'Just now',
+          };
+        })
+      );
+
+      appendAudit(
+        'PERMISSION',
+        targetSpace ? 'ASSET_MOVED_TO_SPACE' : 'ASSET_REMOVED_FROM_SPACE',
+        asset.title,
+        targetSpace
+          ? `Moved "${asset.title}" to Space "${targetSpace.name}".`
+          : `Removed "${asset.title}" from Space back to My Drive.`,
+        'ALLOWED'
+      );
+
+      if (targetSpace) {
+        showToast(`Moved "${asset.title}" to ${targetSpace.name}`, undefined, 'success');
+      } else {
+        showToast('Removed from Space', `"${asset.title}" moved back to My Drive.`, 'info');
+      }
+    },
+    [assets, spaces, appendAudit, showToast]
+  );
+
+  const createTeam = useCallback(
+    (input: CreateTeamInput): { team: Team; space?: WorkspaceSpace } => {
+      const id = `team-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const name = input.name.trim() || 'New Team';
+      const cleanHandle = normalizeTeamHandle(input.handle, name);
+      const leadId = input.leadId || currentUserId;
+      const memberIds = Array.from(
+        new Set([leadId, ...(input.memberIds ?? [])])
+      );
+
+      let createdSpace: WorkspaceSpace | undefined;
+      if (input.autoCreateSpace) {
+        const spaceId = `space-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+        createdSpace = {
+          id: spaceId,
+          name,
+          description:
+            input.description.trim() ||
+            `Dedicated workspace space for ${name} (@${cleanHandle}).`,
+          visibility: 'team',
+          defaultAccess: 'edit',
+          teamId: id,
+          managerIds: [leadId],
+          icon: 'users',
+        };
+        setSpaces((prev) => [...prev, createdSpace!]);
+      }
+
+      const team: Team = {
+        id,
+        name,
+        handle: cleanHandle,
+        description:
+          input.description.trim() ||
+          `People & permissions group for ${name}.`,
+        leadId,
+        memberIds,
+        defaultSpaceId: createdSpace?.id,
+      };
+      setTeams((prev) => [...prev, team]);
+
+      appendAudit(
+        'PERMISSION',
+        createdSpace ? 'TEAM_AND_SPACE_CREATED' : 'TEAM_CREATED',
+        `${team.name} (@${team.handle})`,
+        createdSpace
+          ? `Created team and auto-provisioned linked Space "${createdSpace.name}".`
+          : `Created team led by ${getUserById(leadId).name}.`,
+        'ALLOWED'
+      );
+
+      if (createdSpace) {
+        showToast(
+          'Team & linked Space created',
+          `"${team.name}" (@${team.handle}) + "${createdSpace.name}" Space ready in Workspace.`,
+          'success'
+        );
+      } else {
+        showToast(
+          'Team created',
+          `"${team.name}" (@${team.handle}) added to Organization.`,
+          'success'
+        );
+      }
+
+      return { team, space: createdSpace };
+    },
+    [currentUserId, normalizeTeamHandle, appendAudit, getUserById, showToast]
+  );
+
+  const updateTeam = useCallback(
+    (teamId: string, patch: UpdateTeamInput) => {
+      const existing = teams.find((t) => t.id === teamId);
+      if (!existing) return;
+
+      const nextName = patch.name !== undefined ? patch.name.trim() || existing.name : existing.name;
+      const nextHandle =
+        patch.handle !== undefined
+          ? normalizeTeamHandle(patch.handle, nextName)
+          : existing.handle;
+      const nextDescription =
+        patch.description !== undefined ? patch.description.trim() : existing.description;
+      const nextLeadId = patch.leadId || existing.leadId;
+      const baseMembers = patch.memberIds ?? existing.memberIds;
+      const nextMemberIds = Array.from(new Set([nextLeadId, ...baseMembers]));
+      const nextDefaultSpaceId =
+        'defaultSpaceId' in patch
+          ? patch.defaultSpaceId || undefined
+          : existing.defaultSpaceId;
+
+      setTeams((prev) =>
+        prev.map((t) =>
+          t.id === teamId
+            ? {
+                ...t,
+                name: nextName,
+                handle: nextHandle,
+                description: nextDescription,
+                leadId: nextLeadId,
+                memberIds: nextMemberIds,
+                defaultSpaceId: nextDefaultSpaceId,
+              }
+            : t
+        )
+      );
+
+      appendAudit(
+        'PERMISSION',
+        'TEAM_UPDATED',
+        `${nextName} (@${nextHandle})`,
+        `Updated team (${nextMemberIds.length} members · Lead: ${getUserById(nextLeadId).name}).`,
+        'ALLOWED'
+      );
+      showToast('Team updated', `"${nextName}" (@${nextHandle}) changes saved.`, 'success');
+    },
+    [teams, normalizeTeamHandle, appendAudit, getUserById, showToast]
+  );
+
+  const deleteTeam = useCallback(
+    (teamId: string) => {
+      const existing = teams.find((t) => t.id === teamId);
+      if (!existing) return;
+
+      setProjects((prev) =>
+        prev.map((p) => (p.ownerTeamId === teamId ? { ...p, ownerTeamId: undefined } : p))
+      );
+
+      setSpaces((prev) =>
+        prev.map((s) =>
+          s.teamId === teamId
+            ? { ...s, visibility: 'company', teamId: undefined }
+            : s
+        )
+      );
+
+      setTeams((prev) => prev.filter((t) => t.id !== teamId));
+
+      appendAudit(
+        'PERMISSION',
+        'TEAM_DELETED',
+        `${existing.name} (@${existing.handle})`,
+        'Deleted team; linked Projects unassigned and Team Spaces converted to Company visibility.',
+        'RECORDED'
+      );
+      showToast(
+        'Team deleted',
+        `"${existing.name}" removed. Projects and Spaces remain intact.`,
+        'info'
+      );
+    },
+    [teams, appendAudit, showToast]
+  );
+
+  const openWorkspaceAsset = useCallback(
+    (assetId: string) => {
+      const asset = assets.find((a) => a.id === assetId);
+      if (!asset || !canViewAsset(currentUser, asset, spaces, teams)) {
+        showToast(
+          'Access restricted',
+          'You do not have permission to open this file or Space.',
+          'info'
+        );
+        return;
+      }
+      setAppMode('prototype');
+      setActiveModuleState('workspace');
+      setActiveAssetId(assetId);
+    },
+    [assets, currentUser, spaces, teams, showToast]
+  );
 
   const openBaseTemplateModal = useCallback(() => {
     setBaseTemplateModalOpen(true);
   }, []);
 
   const createBaseFromTemplate = useCallback(
-    (template: BaseTemplateId, customTitle?: string) => {
+    (template: BaseTemplateId, customTitle?: string, options?: { spaceId?: string }) => {
       const templateMeta: Record<BaseTemplateId, { title: string; desc: string }> = {
         blank: {
           title: 'Untitled Base',
@@ -1811,42 +2419,76 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         },
       };
 
+      const targetSpaceId = options?.spaceId ?? selectedSpaceId ?? undefined;
+      const targetSpace = targetSpaceId ? spaces.find((s) => s.id === targetSpaceId) : undefined;
+      if (targetSpace && !canEditInSpace(currentUser, targetSpace, teams)) {
+        showToast(
+          'Read-only Space',
+          `You have view-only access in "${targetSpace.name}". Ask a Space Manager to create files here.`,
+          'info'
+        );
+        return;
+      }
+
       const meta = templateMeta[template];
       const id = `asset-base-${Date.now()}`;
       const created: WorkspaceAsset = {
         id,
         title: customTitle?.trim() || meta.title,
         type: 'base',
-        folder: 'My Drive',
-        driveSection: 'my-drive',
-        ownerId: CURRENT_USER_ID,
+        folder: targetSpace ? targetSpace.name : 'My Drive',
+        driveSection: targetSpace
+          ? targetSpace.visibility === 'private'
+            ? 'my-drive'
+            : 'shared-drives'
+          : 'my-drive',
+        spaceId: targetSpace?.id,
+        wikiSpace: targetSpace?.name,
+        ownerId: currentUserId,
         updatedAt: 'Just now',
         starred: false,
-        linkAccess: 'org',
+        linkAccess: targetSpace?.visibility === 'private' ? 'private' : 'org',
         disableDownload: false,
         guests: [],
         description: meta.desc,
       };
-      const seededRows = buildTemplateRecords(template, id);
+      const seededRows = buildTemplateRecords(template, id, currentUserId);
       setAssets((prev) => [created, ...prev]);
       setBaseRecords((prev) => [...seededRows, ...prev]);
       setBaseTemplateModalOpen(false);
       setAppMode('prototype');
       setActiveModuleState('workspace');
       setActiveAssetId(id);
-      showToast('Created new Base', `"${created.title}" opened in Workspace.`, 'success');
+      showToast(
+        'Created new Base',
+        targetSpace
+          ? `"${created.title}" created inside ${targetSpace.name}.`
+          : `"${created.title}" opened in Workspace.`,
+        'success'
+      );
     },
-    [showToast]
+    [selectedSpaceId, spaces, currentUser, currentUserId, teams, showToast]
   );
 
   const createWorkspaceAsset = useCallback(
     (
       type: WorkspaceAssetType,
       customTitle?: string,
-      options?: { backingBaseId?: string; skipToast?: boolean }
+      options?: { backingBaseId?: string; skipToast?: boolean; spaceId?: string }
     ) => {
       if (type === 'base') {
-        createBaseFromTemplate('blank', customTitle);
+        createBaseFromTemplate('blank', customTitle, { spaceId: options?.spaceId });
+        return;
+      }
+
+      const targetSpaceId = options?.spaceId ?? selectedSpaceId ?? undefined;
+      const targetSpace = targetSpaceId ? spaces.find((s) => s.id === targetSpaceId) : undefined;
+      if (targetSpace && !canEditInSpace(currentUser, targetSpace, teams)) {
+        showToast(
+          'Read-only Space',
+          `You have view-only access in "${targetSpace.name}". Ask a Space Manager to create files here.`,
+          'info'
+        );
         return;
       }
 
@@ -1862,12 +2504,18 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         id,
         title: customTitle ?? meta.title,
         type,
-        folder: 'My Drive',
-        driveSection: 'my-drive',
-        ownerId: CURRENT_USER_ID,
+        folder: targetSpace ? targetSpace.name : 'My Drive',
+        driveSection: targetSpace
+          ? targetSpace.visibility === 'private'
+            ? 'my-drive'
+            : 'shared-drives'
+          : 'my-drive',
+        spaceId: targetSpace?.id,
+        wikiSpace: targetSpace?.name,
+        ownerId: currentUserId,
         updatedAt: 'Just now',
         starred: false,
-        linkAccess: 'org',
+        linkAccess: targetSpace?.visibility === 'private' ? 'private' : 'org',
         disableDownload: false,
         guests: [],
         description: meta.desc,
@@ -1878,10 +2526,16 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setActiveModuleState('workspace');
       setActiveAssetId(id);
       if (!options?.skipToast) {
-        showToast(`Created new ${type.toUpperCase()}`, `"${created.title}" opened in Workspace.`, 'success');
+        showToast(
+          `Created new ${type.toUpperCase()}`,
+          targetSpace
+            ? `"${created.title}" created inside ${targetSpace.name}.`
+            : `"${created.title}" opened in Workspace.`,
+          'success'
+        );
       }
     },
-    [createBaseFromTemplate, showToast]
+    [createBaseFromTemplate, selectedSpaceId, spaces, currentUser, currentUserId, teams, showToast]
   );
 
   const toggleStarAsset = useCallback((assetId: string) => {
@@ -1984,7 +2638,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         tableId,
         title,
         accountId: options?.accountId,
-        ownerId: options?.ownerId ?? CURRENT_USER_ID,
+        ownerId: options?.ownerId ?? currentUserId,
         department,
         stage: options?.stage ?? 'Backlog',
         priority: options?.priority ?? 'P1',
@@ -1999,7 +2653,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Record added to Base', `"${title}" saved to table.`, 'success');
       return id;
     },
-    [showToast]
+    [currentUserId, showToast]
   );
 
   const updateBaseRecord = useCallback((recordId: string, patch: Partial<Omit<BaseRecord, 'id'>>) => {
@@ -2214,7 +2868,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         name: input.name.trim() || 'New Account',
         segment: input.segment ?? 'Mid-Market',
         arr: input.arr ?? 48000,
-        ownerId: input.ownerId ?? CURRENT_USER_ID,
+        ownerId: input.ownerId ?? currentUserId,
         health: input.health ?? 'Healthy',
         region: input.region ?? 'North America',
       };
@@ -2222,7 +2876,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Account added', `"${account.name}" linked to Base.`, 'success');
       return id;
     },
-    [showToast]
+    [currentUserId, showToast]
   );
 
   const updateBaseAccountHealth = useCallback((accountId: string, health: BaseAccount['health']) => {
@@ -2251,7 +2905,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         baseAssetId: input.baseAssetId,
         recordId: input.recordId,
         title: input.title.trim() || 'New Milestone',
-        ownerId: input.ownerId ?? CURRENT_USER_ID,
+        ownerId: input.ownerId ?? currentUserId,
         dueDate: input.dueDate ?? '2026-12-15',
         status: input.status ?? 'Planned',
       };
@@ -2259,7 +2913,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Milestone added', `"${milestone.title}" linked to initiative.`, 'success');
       return id;
     },
-    [showToast]
+    [currentUserId, showToast]
   );
 
   const updateBaseMilestoneStatus = useCallback((milestoneId: string, status: BaseMilestone['status']) => {
@@ -2382,7 +3036,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   ...(t.activityLog ?? []),
                   {
                     id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                    actorId: CURRENT_USER_ID,
+                    actorId: currentUserId,
                     text: `Marked Done by ${currentUser.name}`,
                     timestamp: 'Just now',
                   },
@@ -2398,7 +3052,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
     },
-    [currentUser.name]
+    [currentUser.name, currentUserId]
   );
 
   const decideApproval = useCallback(
@@ -2621,111 +3275,249 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         content: trimmed,
       };
       const lower = trimmed.toLowerCase();
-      let reply: CopilotMessage;
 
-      if (lower.includes('schedule') || lower.includes('calendar') || lower.includes('slot') || lower.includes('meeting')) {
-        reply = {
+      const filterCitations = (candidates: CopilotCitation[]): CopilotCitation[] =>
+        candidates.filter((c) => {
+          if (c.module !== 'workspace' || !c.entityId) return true;
+          const asset = assets.find((a) => a.id === c.entityId);
+          if (!asset) return false;
+          return canAiRetrieveAsset(currentUser, asset, spaces, teams, aiExcludedFolders).allowed;
+        });
+
+      const personaBadge = getPersonaRoleBadge(currentUser, teams);
+
+      const makeRefusal = (
+        reason: 'no_space_access' | 'confidential_excluded' | 'folder_excluded'
+      ): CopilotMessage => {
+        const reasonDetail =
+          reason === 'confidential_excluded'
+            ? 'The requested document is marked **AI-Excluded (Confidential)**, so Copilot RAG indexing cannot read or summarize its contents for any user.'
+            : reason === 'folder_excluded'
+              ? 'The target knowledge folder is currently **Excluded from Copilot RAG** under Admin → AI Governance.'
+              : `Your current role (**${currentUser.name}** · ${personaBadge.label}) does not have Space or Team membership required to access those source documents.`;
+        return {
           id: `cp-a-${Date.now() + 1}`,
           role: 'assistant',
           timestamp: nowTimeStr(),
-          content:
-            'I checked calendar availability across **Jordan Lee**, **Maya Patel**, and **Chris Walker**. The best conflict-free 45-minute window is **Thursday at 11:00** in **Meeting Room A**.',
-          citations: [
-            { label: 'Work Week Calendar', module: 'calendar' },
-            { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
-          ],
-          actionProposal: {
-            id: `act-${Date.now()}`,
-            kind: 'schedule_meeting',
-            label: 'Confirm & Schedule Meeting',
-            description: 'Thu 11:00–12:00 · Q4 Launch & Budget Check-in (with Jordan, Maya, Chris)',
-            payload: {
-              title: 'Copilot Sync: Q4 Launch Check-in',
-              dayIndex: 3,
-              startHour: 11,
+          content: `**Permission & AI Guardrail Blocked Retrieval**\n\n${reasonDetail}\n\nTo enforce zero-leak RBAC/ABAC boundaries, I cannot return summaries, figures, or citations from restricted sources. Try querying an accessible Space such as **Company Handbook** or your own Team Space.`,
+          citations: [],
+        };
+      };
+
+      const hasHrCompTopic =
+        /\b(hr|compensation|salary|salaries|payroll|pay band|equity band|bonus)\b/i.test(lower);
+      const hasLegalTopic = /\b(legal|contract|contracts|nda|counsel)\b/i.test(lower);
+      const hasExecTopic =
+        /\b(executive|m&a|merger|acquisition|board packet|confidential)\b/i.test(lower);
+      const hasBudgetTopic =
+        /\b(budget|forecast|variance|formula|sheet|cost|spend)\b/i.test(lower);
+      const hasProductAssetTopic =
+        /\b(product launch|launch plan|roadmap|kickoff deck)\b/i.test(lower);
+
+      const matchedExcludedFolder = aiExcludedFolders.find(
+        (f) =>
+          f.excluded &&
+          (lower.includes(f.name.toLowerCase()) || lower.includes(f.department.toLowerCase()))
+      );
+      const mentionedAssets = assets.filter((a) => lower.includes(a.title.toLowerCase()));
+
+      let reply: CopilotMessage | null = null;
+      let blockedReason: 'no_space_access' | 'confidential_excluded' | 'folder_excluded' | null =
+        null;
+
+      if (hasHrCompTopic) {
+        blockedReason = 'confidential_excluded';
+        reply = makeRefusal(blockedReason);
+      } else if (hasLegalTopic || matchedExcludedFolder) {
+        blockedReason = 'folder_excluded';
+        reply = makeRefusal(blockedReason);
+      } else if (mentionedAssets.length > 0) {
+        const checks = mentionedAssets.map((a) => ({
+          asset: a,
+          check: canAiRetrieveAsset(currentUser, a, spaces, teams, aiExcludedFolders),
+        }));
+        const anyAllowed = checks.some((item) => item.check.allowed);
+        if (!anyAllowed) {
+          blockedReason = checks[0].check.reason ?? 'no_space_access';
+          reply = makeRefusal(blockedReason);
+        }
+      }
+
+      if (!reply && hasExecTopic) {
+        const execAsset = assets.find((a) => a.id === 'asset-doc-4');
+        const execCheck = execAsset
+          ? canAiRetrieveAsset(currentUser, execAsset, spaces, teams, aiExcludedFolders)
+          : { allowed: false as const, reason: 'no_space_access' as const };
+        if (!execCheck.allowed || !execAsset) {
+          blockedReason = execCheck.reason ?? 'no_space_access';
+          reply = makeRefusal(blockedReason);
+        } else {
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content:
+              '**Q4 Executive Strategy & M&A Brief (Verified Access):**\n1. Strategic partnership diligence is on schedule for Q4 board review.\n2. Access is restricted to **Executive & HR Confidential** Private Space members only (`Alex Morgan`, `Elena Rossi`).',
+            citations: filterCitations([
+              { label: execAsset.title, module: 'workspace', entityId: execAsset.id },
+            ]),
+          };
+        }
+      }
+
+      if (!reply && hasBudgetTopic) {
+        const budgetAsset = assets.find((a) => a.id === 'asset-sheet-1');
+        const budgetCheck = budgetAsset
+          ? canAiRetrieveAsset(currentUser, budgetAsset, spaces, teams, aiExcludedFolders)
+          : { allowed: false as const, reason: 'no_space_access' as const };
+        if (!budgetCheck.allowed || !budgetAsset) {
+          blockedReason = budgetCheck.reason ?? 'no_space_access';
+          reply = makeRefusal(blockedReason);
+        } else {
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content:
+              'Based on **Q4 Marketing Budget**, total planned budget is **$24,500** with **$18,200** spent so far (**$6,300 remaining**).\n\nSuggested formula for budget variance:\n`=(B7-C7)/B7`',
+            citations: filterCitations([
+              { label: 'Q4 Marketing Budget', module: 'workspace', entityId: 'asset-sheet-1' },
+              { label: 'Product Roadmap', module: 'workspace', entityId: 'asset-base-1' },
+            ]),
+          };
+        }
+      }
+
+      if (!reply && hasProductAssetTopic) {
+        const prodDoc = assets.find((a) => a.id === 'asset-doc-1');
+        const prodBase = assets.find((a) => a.id === 'asset-base-1');
+        const docCheck = prodDoc
+          ? canAiRetrieveAsset(currentUser, prodDoc, spaces, teams, aiExcludedFolders)
+          : { allowed: false as const, reason: 'no_space_access' as const };
+        const baseCheck = prodBase
+          ? canAiRetrieveAsset(currentUser, prodBase, spaces, teams, aiExcludedFolders)
+          : { allowed: false as const, reason: 'no_space_access' as const };
+        if (!docCheck.allowed && !baseCheck.allowed) {
+          blockedReason = docCheck.reason ?? baseCheck.reason ?? 'no_space_access';
+          reply = makeRefusal(blockedReason);
+        }
+      }
+
+      if (!reply) {
+        if (
+          lower.includes('schedule') ||
+          lower.includes('calendar') ||
+          lower.includes('slot') ||
+          lower.includes('meeting')
+        ) {
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content:
+              'I checked calendar availability across **Jordan Lee**, **Maya Patel**, and **Chris Walker**. The best conflict-free 45-minute window is **Thursday at 11:00** in **Meeting Room A**.',
+            citations: filterCitations([
+              { label: 'Work Week Calendar', module: 'calendar' },
+              { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
+            ]),
+            actionProposal: {
+              id: `act-${Date.now()}`,
+              kind: 'schedule_meeting',
+              label: 'Confirm & Schedule Meeting',
+              description: 'Thu 11:00–12:00 · Q4 Launch & Check-in (with Jordan, Maya, Chris)',
+              payload: {
+                title: 'Copilot Sync: Q4 Launch Check-in',
+                dayIndex: 3,
+                startHour: 11,
+              },
             },
-          },
-        };
-      } else if (lower.includes('email') || lower.includes('mail') || lower.includes('taylor') || lower.includes('deck')) {
-        reply = {
-          id: `cp-a-${Date.now() + 1}`,
-          role: 'assistant',
-          timestamp: nowTimeStr(),
-          content:
-            '**Email Thread Digest:**\n1. **Taylor Scott (Northstar Studio)** left cover layout comments on the **Q4 Team Kickoff Deck**.\n2. **Maya Patel** confirmed she will review the slide comments after today’s Weekly Product Sync.\n3. Recommended action: finalize the launch headline before **Thursday 17:00**.',
-          citations: [
-            { label: 'Kickoff Deck Email', module: 'mail', entityId: 'mail-1' },
-            { label: 'Q4 Team Kickoff Deck', module: 'workspace', entityId: 'asset-slide-1' },
-          ],
-          actionProposal: {
-            id: `act-${Date.now()}`,
-            kind: 'create_task',
-            label: 'Confirm & Create Task',
-            description: 'Finalize Q4 kickoff deck headline with Taylor Scott (Due Dec 3)',
-            payload: {
-              title: 'Finalize Q4 kickoff deck headline with Northstar Studio',
-              dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 2),
+          };
+        } else if (
+          lower.includes('email') ||
+          lower.includes('mail') ||
+          lower.includes('taylor') ||
+          lower.includes('deck')
+        ) {
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content:
+              '**Email Thread Digest:**\n1. **Taylor Scott (Northstar Studio)** left cover layout comments on the **Q4 Team Kickoff Deck**.\n2. **Maya Patel** confirmed she will review the slide comments after today’s Weekly Product Sync.\n3. Recommended action: finalize the launch headline before **Thursday 17:00**.',
+            citations: filterCitations([
+              { label: 'Kickoff Deck Email', module: 'mail', entityId: 'mail-1' },
+              { label: 'Q4 Team Kickoff Deck', module: 'workspace', entityId: 'asset-slide-1' },
+            ]),
+            actionProposal: {
+              id: `act-${Date.now()}`,
+              kind: 'create_task',
+              label: 'Confirm & Create Task',
+              description: 'Finalize Q4 kickoff deck headline with Taylor Scott (Due Dec 3)',
+              payload: {
+                title: 'Finalize Q4 kickoff deck headline with Northstar Studio',
+                dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 2),
+              },
             },
-          },
-        };
-      } else if (lower.includes('summar') || lower.includes('chat') || lower.includes('thread') || lower.includes('product')) {
-        reply = {
-          id: `cp-a-${Date.now() + 1}`,
-          role: 'assistant',
-          timestamp: nowTimeStr(),
-          content:
-            '**Thread Summary (`#product`):**\n1. **Maya Patel** shared the updated **Q4 Team Kickoff Deck** with live roadmap numbers.\n2. **Jordan Lee** added engineering milestones to **Q4 Product Launch Plan**.\n3. **David Kim** requested approval for a **New 27" Monitor ($450)**.\n4. **Chris Walker** confirmed **Customer Feedback Survey** responses are syncing into Base.',
-          citations: [
-            { label: '#product', module: 'chat', entityId: 'ch-product' },
-            { label: 'Q4 Team Kickoff Deck', module: 'workspace', entityId: 'asset-slide-1' },
-            { label: 'APR-2026-041', module: 'approvals', entityId: 'apr-1' },
-          ],
-          actionProposal: {
-            id: `act-${Date.now()}`,
-            kind: 'create_task',
-            label: 'Confirm & Create Task',
-            description: 'Review Q4 Product Launch Plan & monitor approval (Due Today)',
-            payload: {
-              title: 'Review Q4 Product Launch Plan & pending monitor approval',
-              dueDate: WORKSPACE_TODAY_ISO,
+          };
+        } else if (
+          lower.includes('summar') ||
+          lower.includes('chat') ||
+          lower.includes('thread') ||
+          lower.includes('product')
+        ) {
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content:
+              '**Thread Summary (`#product`):**\n1. **Maya Patel** shared the updated **Q4 Team Kickoff Deck** with live roadmap numbers.\n2. **Jordan Lee** added engineering milestones to **Q4 Product Launch Plan**.\n3. **David Kim** requested approval for a **New 27" Monitor ($450)**.\n4. **Chris Walker** confirmed **Customer Feedback Survey** responses are syncing into Base.',
+            citations: filterCitations([
+              { label: '#product', module: 'chat', entityId: 'ch-product' },
+              { label: 'Q4 Team Kickoff Deck', module: 'workspace', entityId: 'asset-slide-1' },
+              { label: 'APR-2026-041', module: 'approvals', entityId: 'apr-1' },
+            ]),
+            actionProposal: {
+              id: `act-${Date.now()}`,
+              kind: 'create_task',
+              label: 'Confirm & Create Task',
+              description: 'Review Q4 Product Launch Plan & monitor approval (Due Today)',
+              payload: {
+                title: 'Review Q4 Product Launch Plan & pending monitor approval',
+                dueDate: WORKSPACE_TODAY_ISO,
+              },
             },
-          },
-        };
-      } else if (lower.includes('formula') || lower.includes('sheet') || lower.includes('cost') || lower.includes('budget')) {
-        reply = {
-          id: `cp-a-${Date.now() + 1}`,
-          role: 'assistant',
-          timestamp: nowTimeStr(),
-          content:
-            'Based on **Q4 Marketing Budget**, total planned budget is **$24,500** with **$18,200** spent so far (**$6,300 remaining**).\n\nSuggested formula for budget variance:\n`=(B7-C7)/B7`',
-          citations: [
-            { label: 'Q4 Marketing Budget', module: 'workspace', entityId: 'asset-sheet-1' },
-            { label: 'Product Roadmap', module: 'workspace', entityId: 'asset-base-1' },
-          ],
-        };
-      } else {
-        reply = {
-          id: `cp-a-${Date.now() + 1}`,
-          role: 'assistant',
-          timestamp: nowTimeStr(),
-          content:
-            `I checked your accessible workspace files, chats, and meetings. Across your active projects, Q4 Launch initiatives are on track and **${approvals.filter((a) => a.status === 'pending').length} approval(s)** are awaiting your review.`,
-          citations: [
-            { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
-            { label: 'Product Roadmap', module: 'workspace', entityId: 'asset-base-1' },
+          };
+        } else {
+          const accessibleWorkspaceAssets = assets.filter(
+            (a) => canAiRetrieveAsset(currentUser, a, spaces, teams, aiExcludedFolders).allowed
+          );
+          const candidateCitations: CopilotCitation[] = [
+            ...accessibleWorkspaceAssets.slice(0, 2).map((a) => ({
+              label: a.title,
+              module: 'workspace' as ModuleId,
+              entityId: a.id,
+            })),
             { label: 'Weekly Product Sync', module: 'meetings', entityId: 'mtg-1' },
-          ],
-          actionProposal: {
-            id: `act-${Date.now()}`,
-            kind: 'create_task',
-            label: 'Confirm & Create Task',
-            description: `Follow up on "${trimmed.slice(0, 46)}" in My Tasks`,
-            payload: {
-              title: `Follow up: ${trimmed.slice(0, 64)}`,
-              dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
+          ];
+          reply = {
+            id: `cp-a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: nowTimeStr(),
+            content:
+              `I checked your **${accessibleWorkspaceAssets.length} accessible workspace source(s)**, chats, and meetings under **${currentUser.name}** (${personaBadge.label}). Restricted Spaces and AI-excluded folders were filtered out automatically. Across active workflows, **${approvals.filter((a) => a.status === 'pending').length} approval(s)** are awaiting review.`,
+            citations: filterCitations(candidateCitations),
+            actionProposal: {
+              id: `act-${Date.now()}`,
+              kind: 'create_task',
+              label: 'Confirm & Create Task',
+              description: `Follow up on "${trimmed.slice(0, 46)}" in My Tasks`,
+              payload: {
+                title: `Follow up: ${trimmed.slice(0, 64)}`,
+                dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
+              },
             },
-          },
-        };
+          };
+        }
       }
 
       const targetSessionId = activeCopilotSession?.id ?? activeCopilotSessionId;
@@ -2739,20 +3531,41 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...session,
             title: shouldRename ? autoTitle : session.title,
             updatedAt: 'Just now',
-            messages: [...session.messages, userMsg, reply],
+            messages: [...session.messages, userMsg, reply!],
           };
         })
       );
 
-      appendAudit(
-        'AI_RAG',
-        'COPILOT_PROMPT_EXECUTED',
-        `Context: ${activeModule}`,
-        `Copilot response generated; prompt length ${trimmed.length} chars.`,
-        'ALLOWED'
-      );
+      if (blockedReason) {
+        appendAudit(
+          'AI_RAG',
+          'COPILOT_RETRIEVAL_BLOCKED',
+          'Permission & AI Exclusion Guardrail',
+          `Blocked RAG retrieval for ${currentUser.name} (${blockedReason}) on prompt (${trimmed.length} chars).`,
+          'BLOCKED'
+        );
+      } else {
+        appendAudit(
+          'AI_RAG',
+          'COPILOT_PROMPT_EXECUTED',
+          `Context: ${activeModule}`,
+          `Copilot response generated for ${currentUser.name}; ${reply.citations?.length ?? 0} verified source(s) cited.`,
+          'ALLOWED'
+        );
+      }
     },
-    [approvals, activeModule, activeCopilotSession, activeCopilotSessionId, appendAudit]
+    [
+      assets,
+      currentUser,
+      spaces,
+      teams,
+      aiExcludedFolders,
+      approvals,
+      activeModule,
+      activeCopilotSession,
+      activeCopilotSessionId,
+      appendAudit,
+    ]
   );
 
   const confirmCopilotAction = useCallback(
@@ -2831,9 +3644,9 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           t.issueType !== 'epic' &&
           t.status !== 'triage' &&
           t.status !== 'declined' &&
-          t.assigneeId === CURRENT_USER_ID
+          t.assigneeId === currentUserId
       ).length,
-    [tasks]
+    [tasks, currentUserId]
   );
   const unreadChatCount = useMemo(() => channels.reduce((sum, c) => sum + c.unread, 0), [channels]);
   const unreadMailCount = useMemo(
@@ -2863,11 +3676,18 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     searchOpen,
     setSearchOpen,
     currentUser,
+    switchCurrentUser,
     users,
     setCurrentUserStatus,
     getUserById,
     departments: SEED_DEPARTMENTS,
     groups: SEED_GROUPS,
+    teams,
+    createTeam,
+    updateTeam,
+    deleteTeam,
+    spaceCreationPolicy,
+    setSpaceCreationPolicy,
     externalContacts: SEED_EXTERNAL_CONTACTS,
     contactsTab,
     setContactsTab,
@@ -2922,6 +3742,13 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveMeetingId,
     pushMeetingActionToTasks,
     assets,
+    spaces,
+    selectedSpaceId,
+    setSelectedSpaceId,
+    createSpace,
+    updateSpace,
+    deleteSpace,
+    moveAssetToSpace,
     activeAssetId,
     setActiveAssetId,
     openWorkspaceAsset,
@@ -2994,6 +3821,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     toggleTask,
     updateTask,
     createProject,
+    updateProject,
     addTask,
     reportIssue,
     acceptTriageIssue,

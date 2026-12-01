@@ -25,12 +25,14 @@ import {
   Kanban,
   Layers,
   List,
+  Lock,
   MessageSquare,
   Minus,
   Play,
   Plus,
   Search,
   Send,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -40,6 +42,7 @@ import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { canTriageProject } from '../../lib/permissions';
 import {
   WORKSPACE_TODAY_ISO,
   addDaysIso,
@@ -315,6 +318,7 @@ const DueDatePresetPills: React.FC<{
 export const TasksModule: React.FC = () => {
   const {
     currentUser,
+    teams,
     tasks,
     projects,
     sprints,
@@ -330,6 +334,7 @@ export const TasksModule: React.FC = () => {
     setTasksSourceFilter,
     toggleTask,
     updateTask,
+    updateProject,
     addTask,
     reportIssue,
     acceptTriageIssue,
@@ -407,6 +412,22 @@ export const TasksModule: React.FC = () => {
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? projects[0],
     [projects, activeProjectId]
+  );
+
+  const activeProjectTeam = useMemo(
+    () =>
+      activeProject?.ownerTeamId
+        ? teams.find((t) => t.id === activeProject.ownerTeamId) ?? null
+        : null,
+    [teams, activeProject]
+  );
+
+  const projectOwnerTeamOptions = useMemo<SelectOption[]>(
+    () => [
+      { value: '__none__', label: 'Cross-functional (No Owner)' },
+      ...teams.map((t) => ({ value: t.id, label: `${t.name} (@${t.handle})` })),
+    ],
+    [teams]
   );
 
   const projectSprints = useMemo(
@@ -1298,6 +1319,38 @@ export const TasksModule: React.FC = () => {
               <span className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
                 <NumberFlow value={projectOpenIssuesCount} />
               </span>
+              {teams.length > 0 && (
+                <Tooltip
+                  content={
+                    activeProjectTeam
+                      ? `Owned by ${activeProjectTeam.name} · Cross-functional project`
+                      : 'Cross-functional project (no owner team)'
+                  }
+                >
+                  <div className="hidden xl:block shrink-0">
+                    <Select
+                      size="sm"
+                      value={activeProject.ownerTeamId ?? '__none__'}
+                      onValueChange={(next) =>
+                        updateProject(activeProject.id, {
+                          ownerTeamId: next === '__none__' ? undefined : next,
+                        })
+                      }
+                      options={projectOwnerTeamOptions}
+                      aria-label="Project owner team"
+                      className="w-auto min-w-[132px] max-w-[180px]"
+                      renderValue={() => (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground truncate">
+                          <Users className="h-3 w-3 shrink-0" />
+                          <span className="truncate">
+                            {activeProjectTeam ? activeProjectTeam.name : 'Cross-functional'}
+                          </span>
+                        </span>
+                      )}
+                    />
+                  </div>
+                </Tooltip>
+              )}
             </>
           ) : taskScope === 'triage' ? (
             <>
@@ -1748,6 +1801,7 @@ export const TasksModule: React.FC = () => {
                     ? projects.find((p) => p.id === selectedTriageIssue.projectId)
                     : undefined;
                   const targetLead = targetProject ? getUserById(targetProject.leadId) : undefined;
+                  const canTriage = canTriageProject(currentUser, targetProject, teams);
                   const draftProjActiveSprint = sprints.find(
                     (s) => s.projectId === triageDraftProjectId && s.status === 'active'
                   );
@@ -1883,155 +1937,178 @@ export const TasksModule: React.FC = () => {
                               Assign a project, owner, priority, and due date to accept into delivery — or decline.
                             </p>
                           </div>
+                          {!canTriage && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0">
+                              <Lock className="h-3 w-3" />
+                              Read-only
+                            </span>
+                          )}
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                          <div className="space-y-1.5">
-                            <span className="text-xs font-medium text-muted-foreground block">
-                              Project
+                        {!canTriage && (
+                          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                            <Lock className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              Only Org Admins, the Project Lead
+                              {targetLead ? ` (${targetLead.name})` : ''}, or the Owner Team Lead can accept or decline this issue. You can still report issues or view Reported by Me.
                             </span>
-                            <Select
-                              value={triageDraftProjectId}
-                              onValueChange={(nextProjId) => {
-                                setTriageDraftProjectId(nextProjId);
-                                const nextProj = projects.find((p) => p.id === nextProjId);
-                                if (nextProj?.leadId) {
-                                  setTriageDraftAssigneeId(nextProj.leadId);
-                                }
-                              }}
-                              options={projectOnlyOptions}
-                              aria-label="Target project"
-                              className="w-full"
-                            />
+                          </div>
+                        )}
+
+                        <div className={!canTriage ? 'opacity-60 pointer-events-none space-y-4' : 'space-y-4'}>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            <div className="space-y-1.5">
+                              <span className="text-xs font-medium text-muted-foreground block">
+                                Project
+                              </span>
+                              <Select
+                                value={triageDraftProjectId}
+                                onValueChange={(nextProjId) => {
+                                  setTriageDraftProjectId(nextProjId);
+                                  const nextProj = projects.find((p) => p.id === nextProjId);
+                                  if (nextProj?.leadId) {
+                                    setTriageDraftAssigneeId(nextProj.leadId);
+                                  }
+                                }}
+                                options={projectOnlyOptions}
+                                aria-label="Target project"
+                                className="w-full"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <span className="text-xs font-medium text-muted-foreground block">
+                                Assignee
+                              </span>
+                              <Select
+                                value={triageDraftAssigneeId}
+                                onValueChange={setTriageDraftAssigneeId}
+                                options={assigneeOptions}
+                                aria-label="Assignee"
+                                className="w-full"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <span className="text-xs font-medium text-muted-foreground block">
+                                Priority
+                              </span>
+                              <Select
+                                value={triageDraftPriority}
+                                onValueChange={setTriageDraftPriority}
+                                options={PRIORITY_SELECT_OPTIONS}
+                                aria-label="Priority"
+                                className="w-full"
+                              />
+                            </div>
+
+                            <label className="space-y-1.5 block">
+                              <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
+                                <Calendar className="h-3.5 w-3.5" /> Due Date
+                              </span>
+                              <input
+                                type="date"
+                                disabled={!canTriage}
+                                value={triageDraftDueDate}
+                                onChange={(e) => setTriageDraftDueDate(e.target.value)}
+                                className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                              />
+                            </label>
                           </div>
 
-                          <div className="space-y-1.5">
-                            <span className="text-xs font-medium text-muted-foreground block">
-                              Assignee
-                            </span>
-                            <Select
-                              value={triageDraftAssigneeId}
-                              onValueChange={setTriageDraftAssigneeId}
-                              options={assigneeOptions}
-                              aria-label="Assignee"
-                              className="w-full"
-                            />
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <span className="text-xs font-medium text-muted-foreground block">
-                              Priority
-                            </span>
-                            <Select
-                              value={triageDraftPriority}
-                              onValueChange={setTriageDraftPriority}
-                              options={PRIORITY_SELECT_OPTIONS}
-                              aria-label="Priority"
-                              className="w-full"
-                            />
-                          </div>
-
-                          <label className="space-y-1.5 block">
-                            <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                              <Calendar className="h-3.5 w-3.5" /> Due Date
-                            </span>
-                            <input
-                              type="date"
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs text-muted-foreground">Quick deadline:</span>
+                            <DueDatePresetPills
                               value={triageDraftDueDate}
-                              onChange={(e) => setTriageDraftDueDate(e.target.value)}
-                              className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                              onChange={setTriageDraftDueDate}
+                              sprintEndDate={draftProjActiveSprint?.endDate}
                             />
-                          </label>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs text-muted-foreground">Quick deadline:</span>
-                          <DueDatePresetPills
-                            value={triageDraftDueDate}
-                            onChange={setTriageDraftDueDate}
-                            sprintEndDate={draftProjActiveSprint?.endDate}
-                          />
-                        </div>
-
-                        <input
-                          type="text"
-                          value={triageDecisionNote}
-                          onChange={(e) => setTriageDecisionNote(e.target.value)}
-                          placeholder="Optional note or duplicate ref (e.g. Duplicate of WEB-102)..."
-                          className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                        />
-
-                        <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() =>
-                                declineTriageIssue(
-                                  selectedTriageIssue.id,
-                                  'declined',
-                                  triageDecisionNote.trim() || undefined
-                                )
-                              }
-                              className="text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 hover:text-rose-700"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              <span>Decline</span>
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() =>
-                                declineTriageIssue(
-                                  selectedTriageIssue.id,
-                                  'duplicate',
-                                  triageDecisionNote.trim() || undefined
-                                )
-                              }
-                              className="text-muted-foreground hover:text-foreground"
-                            >
-                              <Copy className="h-3.5 w-3.5" />
-                              <span>Duplicate</span>
-                            </Button>
                           </div>
 
-                          <div className="flex items-center gap-2">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() =>
-                                acceptTriageIssue(selectedTriageIssue.id, {
-                                  destination: 'backlog',
-                                  projectId: triageDraftProjectId,
-                                  assigneeId: triageDraftAssigneeId,
-                                  priority: triageDraftPriority,
-                                  dueDate: triageDraftDueDate,
-                                })
-                              }
-                            >
-                              <Layers className="h-3.5 w-3.5" />
-                              <span>Accept to Backlog</span>
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={!draftProjHasActiveSprint}
-                              onClick={() =>
-                                acceptTriageIssue(selectedTriageIssue.id, {
-                                  destination: 'sprint',
-                                  projectId: triageDraftProjectId,
-                                  assigneeId: triageDraftAssigneeId,
-                                  priority: triageDraftPriority,
-                                  dueDate: triageDraftDueDate,
-                                })
-                              }
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>Add to Active Sprint</span>
-                            </Button>
+                          <input
+                            type="text"
+                            disabled={!canTriage}
+                            value={triageDecisionNote}
+                            onChange={(e) => setTriageDecisionNote(e.target.value)}
+                            placeholder="Optional note or duplicate ref (e.g. Duplicate of WEB-102)..."
+                            className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                          />
+
+                          <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={!canTriage}
+                                onClick={() =>
+                                  declineTriageIssue(
+                                    selectedTriageIssue.id,
+                                    'declined',
+                                    triageDecisionNote.trim() || undefined
+                                  )
+                                }
+                                className="text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 hover:text-rose-700"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                <span>Decline</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={!canTriage}
+                                onClick={() =>
+                                  declineTriageIssue(
+                                    selectedTriageIssue.id,
+                                    'duplicate',
+                                    triageDecisionNote.trim() || undefined
+                                  )
+                                }
+                                className="text-muted-foreground hover:text-foreground"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                                <span>Duplicate</span>
+                              </Button>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={!canTriage}
+                                onClick={() =>
+                                  acceptTriageIssue(selectedTriageIssue.id, {
+                                    destination: 'backlog',
+                                    projectId: triageDraftProjectId,
+                                    assigneeId: triageDraftAssigneeId,
+                                    priority: triageDraftPriority,
+                                    dueDate: triageDraftDueDate,
+                                  })
+                                }
+                              >
+                                <Layers className="h-3.5 w-3.5" />
+                                <span>Accept to Backlog</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={!canTriage || !draftProjHasActiveSprint}
+                                onClick={() =>
+                                  acceptTriageIssue(selectedTriageIssue.id, {
+                                    destination: 'sprint',
+                                    projectId: triageDraftProjectId,
+                                    assigneeId: triageDraftAssigneeId,
+                                    priority: triageDraftPriority,
+                                    dueDate: triageDraftDueDate,
+                                  })
+                                }
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>Add to Active Sprint</span>
+                              </Button>
+                            </div>
                           </div>
                         </div>
                       </div>

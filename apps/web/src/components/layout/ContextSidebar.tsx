@@ -4,7 +4,6 @@ import NumberFlow from '@number-flow/react';
 import {
   Archive,
   ArrowLeft,
-  BookOpen,
   Building2,
   Calendar as CalendarIcon,
   ChevronRight,
@@ -19,6 +18,7 @@ import {
   HardDrive,
   Inbox,
   KeyRound,
+  Lock,
   MessageSquarePlus,
   Pencil,
   Plus,
@@ -33,12 +33,21 @@ import {
 } from 'lucide-react';
 import { useAchilles, type ChatFilter } from '../../store/AchillesContext';
 import type { CalendarLayer, DriveSection, MailFolder, WorkspaceAssetType } from '../../types/achilles';
+import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
 import { ASSET_META } from '../ui/AssetBadge';
 import { Button, buttonVariants } from '../ui/button';
 import { GroupAvatar } from '../ui/GroupAvatar';
+import { Select, type SelectOption } from '../ui/select';
+import { SpaceIcon } from '../ui/SpaceIcon';
 import { Tooltip } from '../ui/tooltip';
 import { UserAvatar } from '../ui/UserAvatar';
 import { cn } from '../../lib/cn';
+import {
+  canCreateSpace,
+  canEditInSpace,
+  canViewAsset,
+  canViewSpace,
+} from '../../lib/permissions';
 import { getTaskDateBucket } from '../../lib/taskDates';
 
 export const ContextSidebar: React.FC = () => {
@@ -70,13 +79,15 @@ export const ContextSidebar: React.FC = () => {
     meetings,
     activeMeetingId,
     setActiveMeetingId,
-    // Workspace
+    // Workspace & Spaces
     assets,
+    spaces,
+    spaceCreationPolicy,
+    selectedSpaceId,
+    setSelectedSpaceId,
     activeAssetId,
     driveSection,
     setDriveSection,
-    selectedWikiSpace,
-    setSelectedWikiSpace,
     setActiveAssetId,
     createWorkspaceAsset,
     openBaseTemplateModal,
@@ -90,8 +101,9 @@ export const ContextSidebar: React.FC = () => {
     activeBaseViewMode,
     setActiveBaseViewMode,
     addBaseCustomTable,
-    // Tasks
+    // Tasks & Teams
     currentUser,
+    teams,
     tasks,
     projects,
     taskScope,
@@ -122,9 +134,32 @@ export const ContextSidebar: React.FC = () => {
   const [chatSearch, setChatSearch] = useState('');
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectTeamId, setNewProjectTeamId] = useState<string>('__none__');
+  const [projectTeamFilter, setProjectTeamFilter] = useState<string>('all');
+  const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const [baseTableSearch, setBaseTableSearch] = useState('');
   const [addingBaseTable, setAddingBaseTable] = useState(false);
   const [newBaseTableName, setNewBaseTableName] = useState('');
+
+  const visibleSpaces = useMemo(
+    () => spaces.filter((s) => canViewSpace(currentUser, s, teams)),
+    [spaces, currentUser, teams]
+  );
+
+  const activeWorkspaceSpace = useMemo(
+    () => (selectedSpaceId ? spaces.find((s) => s.id === selectedSpaceId) ?? null : null),
+    [spaces, selectedSpaceId]
+  );
+
+  const canCreateSpaceHere = useMemo(
+    () => canCreateSpace(currentUser, teams, spaceCreationPolicy),
+    [currentUser, teams, spaceCreationPolicy]
+  );
+
+  const canCreateInActiveSpace = useMemo(
+    () => (activeWorkspaceSpace ? canEditInSpace(currentUser, activeWorkspaceSpace, teams) : true),
+    [activeWorkspaceSpace, currentUser, teams]
+  );
 
   const activeBaseAsset = useMemo(
     () =>
@@ -387,7 +422,7 @@ export const ContextSidebar: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => openDocsSection('prd', 'Email')}
+                onClick={() => openDocsSection('requirements', 'Email')}
                 className="text-muted-foreground hover:text-foreground hover:underline shrink-0 cursor-pointer"
               >
                 Spec
@@ -732,51 +767,68 @@ export const ContextSidebar: React.FC = () => {
 
           <div className="flex-1 p-3 pb-20 overflow-y-auto">
             <div className="mb-5">
-              <Menu.Root>
-                <Menu.Trigger
-                  className={cn(
-                    buttonVariants({ variant: 'default', size: 'md' }),
-                    'w-full justify-center'
-                  )}
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>New</span>
-                </Menu.Trigger>
-                <Menu.Portal>
-                  <Menu.Positioner sideOffset={6} align="start" className="z-50">
-                    <Menu.Popup className="w-56 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                      {(
-                        [
-                          { type: 'doc', label: 'Document' },
-                          { type: 'sheet', label: 'Spreadsheet' },
-                          { type: 'slide', label: 'Presentation' },
-                          { type: 'form', label: 'Form' },
-                        ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
-                      ).map(({ type, label }) => {
-                        const meta = ASSET_META[type];
-                        return (
-                          <Menu.Item
-                            key={type}
-                            onClick={() => createWorkspaceAsset(type)}
-                            className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                          >
-                            <meta.Icon className={`h-4 w-4 ${meta.colorClass}`} />
-                            <span>{label}</span>
-                          </Menu.Item>
-                        );
-                      })}
-                      <div className="my-1 border-t border-border" />
-                      <Menu.Item
-                        onClick={() => openBaseTemplateModal()}
-                        className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                      >
-                        <Database className="h-4 w-4 text-foreground/75" />
-                        <span>Base</span>
-                      </Menu.Item>
-                    </Menu.Popup>
-                  </Menu.Positioner>
-                </Menu.Portal>
-              </Menu.Root>
+              {canCreateInActiveSpace ? (
+                <Menu.Root>
+                  <Menu.Trigger
+                    className={cn(
+                      buttonVariants({ variant: 'default', size: 'md' }),
+                      'w-full justify-center'
+                    )}
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>New</span>
+                  </Menu.Trigger>
+                  <Menu.Portal>
+                    <Menu.Positioner sideOffset={6} align="start" className="z-50">
+                      <Menu.Popup className="w-56 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                        {(
+                          [
+                            { type: 'doc', label: 'Document' },
+                            { type: 'sheet', label: 'Spreadsheet' },
+                            { type: 'slide', label: 'Presentation' },
+                            { type: 'form', label: 'Form' },
+                          ] as { type: Exclude<WorkspaceAssetType, 'base'>; label: string }[]
+                        ).map(({ type, label }) => {
+                          const meta = ASSET_META[type];
+                          return (
+                            <Menu.Item
+                              key={type}
+                              onClick={() => createWorkspaceAsset(type)}
+                              className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                            >
+                              <meta.Icon className={`h-4 w-4 ${meta.colorClass}`} />
+                              <span>{label}</span>
+                            </Menu.Item>
+                          );
+                        })}
+                        <div className="my-1 border-t border-border" />
+                        <Menu.Item
+                          onClick={() => openBaseTemplateModal()}
+                          className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                        >
+                          <Database className="h-4 w-4 text-foreground/75" />
+                          <span>Base</span>
+                        </Menu.Item>
+                      </Menu.Popup>
+                    </Menu.Positioner>
+                  </Menu.Portal>
+                </Menu.Root>
+              ) : (
+                <Tooltip content="Read-only Space — contact a Space Manager or Admin to create files here">
+                  <span className="block w-full">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="md"
+                      disabled
+                      className="w-full justify-center"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>Read-only Space</span>
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
             </div>
 
             <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
@@ -796,11 +848,11 @@ export const ContextSidebar: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setDriveSection(id);
-                    setSelectedWikiSpace(null);
+                    setSelectedSpaceId(null);
                     setActiveAssetId(null);
                   }}
-                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-colors cursor-pointer ${
-                    driveSection === id && !selectedWikiSpace
+                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    driveSection === id && !selectedSpaceId
                       ? 'bg-primary/10 text-primary font-semibold'
                       : 'text-foreground hover:bg-sidebar-accent'
                   }`}
@@ -811,34 +863,68 @@ export const ContextSidebar: React.FC = () => {
               ))}
             </div>
 
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              Wiki
-            </p>
+            <div className="px-3 mb-1.5 flex items-center justify-between">
+              <p className="text-xs font-medium text-muted-foreground">
+                Spaces
+              </p>
+              {canCreateSpaceHere && (
+                <Tooltip content="New Space">
+                  <button
+                    type="button"
+                    onClick={() => setCreateSpaceOpen(true)}
+                    aria-label="New Space"
+                    className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
             <div className="space-y-0.5">
-              {['Team Handbook', 'Product Docs', 'Finance & Ops'].map((space) => {
-                const active = selectedWikiSpace === space;
+              {visibleSpaces.map((space) => {
+                const active = selectedSpaceId === space.id;
+                const assetCount = assets.filter(
+                  (a) => a.spaceId === space.id && canViewAsset(currentUser, a, spaces, teams)
+                ).length;
                 return (
                   <button
-                    key={space}
+                    key={space.id}
                     type="button"
                     onClick={() => {
-                      setSelectedWikiSpace(space);
+                      setSelectedSpaceId(space.id);
                       setDriveSection('wiki');
                       setActiveAssetId(null);
                     }}
-                    className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-colors cursor-pointer ${
+                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
                         ? 'bg-primary/10 text-primary font-semibold'
                         : 'text-foreground hover:bg-sidebar-accent'
                     }`}
                   >
-                    <BookOpen className="h-4 w-4 opacity-75 shrink-0" />
-                    <span className="truncate">{space}</span>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <SpaceIcon icon={space.icon} className="h-4 w-4 opacity-75 shrink-0" />
+                      <span className="truncate">{space.name}</span>
+                      {space.visibility === 'private' && (
+                        <Lock className="h-3 w-3 opacity-60 shrink-0" />
+                      )}
+                    </span>
+                    <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
+                      {assetCount}
+                    </span>
                   </button>
                 );
               })}
             </div>
           </div>
+          <CreateSpaceDialog
+            open={createSpaceOpen}
+            onOpenChange={setCreateSpaceOpen}
+            onCreated={(created) => {
+              setSelectedSpaceId(created.id);
+              setDriveSection('wiki');
+              setActiveAssetId(null);
+            }}
+          />
         </div>
       )}
 
@@ -981,7 +1067,15 @@ export const ContextSidebar: React.FC = () => {
                 <Tooltip content="Create new project">
                   <button
                     type="button"
-                    onClick={() => setNewProjectOpen((o) => !o)}
+                    onClick={() => {
+                      setNewProjectOpen((o) => {
+                        const next = !o;
+                        if (next && projectTeamFilter !== 'all') {
+                          setNewProjectTeamId(projectTeamFilter);
+                        }
+                        return next;
+                      });
+                    }}
                     aria-label="New Project"
                     className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
                   >
@@ -991,17 +1085,52 @@ export const ContextSidebar: React.FC = () => {
                 </Tooltip>
               </div>
 
+              {teams.length > 1 && (
+                <div className="mb-2 px-1">
+                  <Select
+                    size="sm"
+                    value={projectTeamFilter}
+                    onValueChange={setProjectTeamFilter}
+                    options={[
+                      { value: 'all', label: 'All Teams' },
+                      ...teams.map((t): SelectOption => ({
+                        value: t.id,
+                        label: `${t.name} (@${t.handle})`,
+                      })),
+                    ]}
+                    aria-label="Filter projects by team"
+                    className="w-full"
+                    renderValue={(opt) => (
+                      <span className="inline-flex items-center gap-1.5 truncate text-xs">
+                        <Users className="h-3 w-3 text-muted-foreground shrink-0" />
+                        <span className="truncate">{opt?.label ?? 'All Teams'}</span>
+                      </span>
+                    )}
+                  />
+                </div>
+              )}
+
               {newProjectOpen && (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!newProjectName.trim()) return;
-                    createProject({ name: newProjectName.trim() });
+                    const resolvedTeamId =
+                      newProjectTeamId !== '__none__'
+                        ? newProjectTeamId
+                        : projectTeamFilter !== 'all'
+                          ? projectTeamFilter
+                          : undefined;
+                    createProject({
+                      name: newProjectName.trim(),
+                      ownerTeamId: resolvedTeamId,
+                    });
                     setNewProjectName('');
+                    setNewProjectTeamId('__none__');
                     setNewProjectOpen(false);
                     setSelectedTaskId(null);
                   }}
-                  className="mb-2 px-1"
+                  className="mb-2.5 px-1 space-y-1.5"
                 >
                   <input
                     type="text"
@@ -1017,51 +1146,87 @@ export const ContextSidebar: React.FC = () => {
                     placeholder="Project name + Enter"
                     className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
                   />
+                  {teams.length > 0 && (
+                    <Select
+                      size="sm"
+                      value={newProjectTeamId}
+                      onValueChange={setNewProjectTeamId}
+                      options={[
+                        { value: '__none__', label: 'No Owner Team (Cross-functional)' },
+                        ...teams.map((t): SelectOption => ({
+                          value: t.id,
+                          label: `Owner: ${t.name}`,
+                        })),
+                      ]}
+                      aria-label="New project owner team"
+                      className="w-full"
+                    />
+                  )}
                 </form>
               )}
 
               <div className="space-y-0.5">
-                {projects.map((proj) => {
-                  const active = taskScope === 'project' && activeProjectId === proj.id;
-                  const openCount = tasks.filter(
-                    (t) =>
-                      !t.completed &&
-                      t.issueType !== 'epic' &&
-                      t.status !== 'triage' &&
-                      t.status !== 'declined' &&
-                      t.projectId === proj.id
-                  ).length;
-                  return (
-                    <button
-                      key={proj.id}
-                      type="button"
-                      onClick={() => {
-                        setTaskScope('project');
-                        setActiveProjectId(proj.id);
-                        setSelectedTaskId(null);
-                      }}
-                      className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                        active
-                          ? 'bg-primary/10 text-primary font-semibold'
-                          : 'text-foreground hover:bg-sidebar-accent'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="h-2.5 w-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: proj.color }}
-                        />
-                        <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.2 text-[10px] font-mono font-semibold tracking-tight text-muted-foreground shrink-0">
-                          {proj.key}
-                        </span>
-                        <span className="truncate">{proj.name}</span>
-                      </span>
-                      <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
-                        {openCount}
-                      </span>
-                    </button>
-                  );
-                })}
+                {projects
+                  .filter((p) => projectTeamFilter === 'all' || p.ownerTeamId === projectTeamFilter)
+                  .map((proj) => {
+                    const active = taskScope === 'project' && activeProjectId === proj.id;
+                    const ownerTeam = proj.ownerTeamId
+                      ? teams.find((t) => t.id === proj.ownerTeamId)
+                      : undefined;
+                    const openCount = tasks.filter(
+                      (t) =>
+                        !t.completed &&
+                        t.issueType !== 'epic' &&
+                        t.status !== 'triage' &&
+                        t.status !== 'declined' &&
+                        t.projectId === proj.id
+                    ).length;
+                    return (
+                      <Tooltip
+                        key={proj.id}
+                        content={
+                          ownerTeam
+                            ? `Owned by ${ownerTeam.name} (@${ownerTeam.handle})`
+                            : 'Cross-functional project'
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTaskScope('project');
+                            setActiveProjectId(proj.id);
+                            setSelectedTaskId(null);
+                          }}
+                          className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                            active
+                              ? 'bg-primary/10 text-primary font-semibold'
+                              : 'text-foreground hover:bg-sidebar-accent'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="h-2.5 w-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: proj.color }}
+                            />
+                            <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.2 text-[10px] font-mono font-semibold tracking-tight text-muted-foreground shrink-0">
+                              {proj.key}
+                            </span>
+                            <span className="truncate">{proj.name}</span>
+                          </span>
+                          <span className="flex items-center gap-1.5 shrink-0">
+                            {ownerTeam && (
+                              <span className="text-[10px] font-mono text-muted-foreground/80 hidden sm:inline">
+                                @{ownerTeam.handle}
+                              </span>
+                            )}
+                            <span className="text-xs font-mono opacity-75 tabular-nums">
+                              {openCount}
+                            </span>
+                          </span>
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
               </div>
             </div>
           </div>
@@ -1142,6 +1307,7 @@ export const ContextSidebar: React.FC = () => {
               {(
                 [
                   { id: 'org', label: 'Org Chart', Icon: Building2 },
+                  { id: 'teams', label: 'Teams', Icon: Users },
                   { id: 'groups', label: 'User Groups', Icon: UsersRound },
                   { id: 'external', label: 'External Contacts', Icon: Globe },
                 ] as const
@@ -1210,6 +1376,29 @@ export const ContextSidebar: React.FC = () => {
 
           <div className="flex-1 p-3 pb-20 overflow-y-auto">
             <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+              Organization
+            </p>
+            <div className="space-y-0.5 mb-4">
+              <button
+                type="button"
+                onClick={() => setAdminTab('teams')}
+                className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                  adminTab === 'teams'
+                    ? 'bg-primary/10 text-primary font-semibold'
+                    : 'text-foreground hover:bg-sidebar-accent'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Users className="h-4 w-4 opacity-75 shrink-0" />
+                  <span className="truncate">Teams &amp; Spaces</span>
+                </span>
+                <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
+                  {teams.length}
+                </span>
+              </button>
+            </div>
+
+            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
               Security &amp; Controls
             </p>
             <div className="space-y-0.5">
@@ -1225,7 +1414,7 @@ export const ContextSidebar: React.FC = () => {
                   key={id}
                   type="button"
                   onClick={() => setAdminTab(id)}
-                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-colors cursor-pointer ${
+                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                     adminTab === id
                       ? 'bg-primary/10 text-primary font-semibold'
                       : 'text-foreground hover:bg-sidebar-accent'

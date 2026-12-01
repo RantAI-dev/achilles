@@ -14,17 +14,17 @@ Achilles brings chat, mail, calendar, meetings, documents, spreadsheets, present
 - **Ask the assistant:** Open Achilles Copilot (`⌘J`) as a floating dock or side panel, switch across saved conversation history, and follow clickable citations back to source items.
 - **Govern access in Admin:** Manage org directory, groups, DLP and dynamic watermarking, SSO/Passkey policies, AI exclusion rules, and audit logs.
 
-Product scope and system architecture: [docs/PRD.md](docs/PRD.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Both documents are also viewable inside the web app.
+Product scope and system architecture: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Both documents are also viewable inside the web app.
 
 ## Repository layout
 
 ```text
 achilles/
 ├── apps/
-│   └── web/            # Vite, React, and TypeScript web application
+│   └── web/                # Vite, React, and TypeScript web application
 └── docs/
-    ├── PRD.md          # Product requirements (v1.1)
-    └── ARCHITECTURE.md # System architecture and planned Rust backend workspace
+    ├── REQUIREMENTS.md     # Product requirements (v1.3)
+    └── ARCHITECTURE.md     # System architecture and planned Rust backend workspace
 ```
 
 ## Run locally

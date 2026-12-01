@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import prdRaw from '../../content/PRD.md?raw';
+import requirementsRaw from '../../content/REQUIREMENTS.md?raw';
 import archRaw from '../../content/ARCHITECTURE.md?raw';
 import { useAchilles } from '../../store/AchillesContext';
 import { Button } from '../../components/ui/button';
@@ -71,7 +71,7 @@ export const DocsViewerModule: React.FC = () => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [activeHeading, setActiveHeading] = useState<string>('');
 
-  const content = docsTab === 'prd' ? prdRaw : archRaw;
+  const content = docsTab === 'requirements' ? requirementsRaw : archRaw;
   const toc = useMemo(() => extractToc(content), [content]);
 
   useEffect(() => {
@@ -104,7 +104,7 @@ export const DocsViewerModule: React.FC = () => {
   };
 
   const highlights =
-    docsTab === 'prd'
+    docsTab === 'requirements'
       ? [
           {
             icon: Layers,
@@ -169,21 +169,21 @@ export const DocsViewerModule: React.FC = () => {
               Specification Index
             </span>
             <span className="rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground">
-              ID · v1.0
+              ID · v1.3
             </span>
           </div>
 
           {/* Document Switcher */}
           <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/60 p-1">
             <button
-              onClick={() => setDocsTab('prd')}
+              onClick={() => setDocsTab('requirements')}
               className={`rounded-sm py-1.5 text-xs font-semibold transition-[background-color,color] duration-150 cursor-pointer ${
-                docsTab === 'prd'
+                docsTab === 'requirements'
                   ? 'bg-card text-primary shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              PRD.md
+              REQUIREMENTS
             </button>
             <button
               onClick={() => setDocsTab('architecture')}
@@ -241,15 +241,15 @@ export const DocsViewerModule: React.FC = () => {
             <div className="flex items-center gap-2">
               <div className="inline-flex rounded-md border border-border bg-card p-0.5 shadow-2xs">
                 <button
-                  onClick={() => setDocsTab('prd')}
+                  onClick={() => setDocsTab('requirements')}
                   className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                    docsTab === 'prd'
+                    docsTab === 'requirements'
                       ? 'bg-primary text-primary-foreground'
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
                   }`}
                 >
                   <BookOpen className="h-3.5 w-3.5" />
-                  Product Requirements (PRD.md)
+                  Product Requirements (REQUIREMENTS.md)
                 </button>
                 <button
                   onClick={() => setDocsTab('architecture')}
@@ -266,7 +266,7 @@ export const DocsViewerModule: React.FC = () => {
             </div>
 
             <span className="text-[11px] font-mono text-muted-foreground">
-              Source: docs/{docsTab === 'prd' ? 'PRD.md' : 'ARCHITECTURE.md'}
+              Source: docs/{docsTab === 'requirements' ? 'REQUIREMENTS.md' : 'ARCHITECTURE.md'}
             </span>
           </div>
 

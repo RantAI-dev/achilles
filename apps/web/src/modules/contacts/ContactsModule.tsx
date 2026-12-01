@@ -6,21 +6,29 @@ import {
   Mail,
   MessageSquare,
   Search,
+  Settings2,
   UserPlus,
+  Users,
   UsersRound,
   Video,
 } from 'lucide-react';
 import { useAchilles, type ContactsTab } from '../../store/AchillesContext';
+import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
 import { Button } from '../../components/ui/button';
+import { SpaceIcon } from '../../components/ui/SpaceIcon';
 import { STATUS_LABELS, UserAvatar } from '../../components/ui/UserAvatar';
+import { canManageTeam, canViewSpace } from '../../lib/permissions';
 
 export const ContactsModule: React.FC = () => {
   const {
+    currentUser,
     contactsTab,
     setContactsTab,
     departments,
     selectedDepartmentId,
     users,
+    teams,
+    spaces,
     groups,
     externalContacts,
     getUserById,
@@ -28,10 +36,30 @@ export const ContactsModule: React.FC = () => {
     openCreateGroupModal,
     openComposeMail,
     setActiveModule,
+    setSelectedSpaceId,
+    setDriveSection,
+    setActiveAssetId,
     showToast,
   } = useAchilles();
 
   const [search, setSearch] = useState('');
+  const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
+
+  const managingTeam = useMemo(
+    () => (managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null),
+    [managingTeamId, teams]
+  );
+
+  const filteredTeams = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return teams;
+    return teams.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.handle.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q)
+    );
+  }, [teams, search]);
 
   const activeDept = departments.find((d) => d.id === selectedDepartmentId) ?? departments[0];
 
@@ -63,6 +91,7 @@ export const ContactsModule: React.FC = () => {
             {(
               [
                 { id: 'org', label: 'Org Chart', Icon: Building2 },
+                { id: 'teams', label: 'Teams', Icon: Users },
                 { id: 'groups', label: 'User Groups', Icon: UsersRound },
                 { id: 'external', label: 'External Contacts', Icon: Globe },
               ] as { id: ContactsTab; label: string; Icon: React.FC<{ className?: string }> }[]
@@ -215,6 +244,135 @@ export const ContactsModule: React.FC = () => {
             </>
           )}
 
+          {contactsTab === 'teams' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-primary" />
+                  <h2 className="text-base font-semibold text-foreground">
+                    Organization Teams
+                  </h2>
+                </div>
+                <span className="text-xs font-mono text-muted-foreground tabular-nums">
+                  {filteredTeams.length} {filteredTeams.length === 1 ? 'team' : 'teams'}
+                </span>
+              </div>
+
+              {filteredTeams.length === 0 ? (
+                <div className="rounded-lg border border-border bg-card py-12 text-center text-sm text-muted-foreground">
+                  No teams match &ldquo;{search}&rdquo;.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {filteredTeams.map((team) => {
+                    const lead = getUserById(team.leadId);
+                    const defaultSpace = team.defaultSpaceId
+                      ? spaces.find((s) => s.id === team.defaultSpaceId) ?? null
+                      : null;
+                    const canViewLinkedSpace = defaultSpace
+                      ? canViewSpace(currentUser, defaultSpace, teams)
+                      : false;
+                    const canManage = canManageTeam(currentUser, team);
+                    const isMember =
+                      team.leadId === currentUser.id || team.memberIds.includes(currentUser.id);
+
+                    return (
+                      <div
+                        key={team.id}
+                        className="rounded-lg border border-border bg-card p-4 flex flex-col justify-between gap-3.5"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-mono text-xs font-semibold text-primary">
+                                  @{team.handle}
+                                </span>
+                                {team.leadId === currentUser.id ? (
+                                  <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                    You Lead
+                                  </span>
+                                ) : isMember ? (
+                                  <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                    Member
+                                  </span>
+                                ) : null}
+                              </div>
+                              <h3 className="text-sm font-semibold text-foreground mt-0.5 truncate">
+                                {team.name}
+                              </h3>
+                            </div>
+                            <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
+                              {team.memberIds.length}{' '}
+                              {team.memberIds.length === 1 ? 'member' : 'members'}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
+                            {team.description || 'Cross-functional team.'}
+                          </p>
+                        </div>
+
+                        <div className="pt-3 border-t border-border space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <UserAvatar user={lead} size="xs" showPresence />
+                              <span className="text-xs text-muted-foreground truncate">
+                                Lead: <strong className="font-medium text-foreground">{lead.name}</strong>
+                              </span>
+                            </div>
+
+                            <div className="flex -space-x-1.5 shrink-0">
+                              {team.memberIds.slice(0, 4).map((uid) => (
+                                <UserAvatar key={uid} user={getUserById(uid)} size="xs" />
+                              ))}
+                              {team.memberIds.length > 4 && (
+                                <span className="h-6 w-6 rounded-full border border-background bg-muted text-[10px] font-mono font-medium text-muted-foreground inline-flex items-center justify-center tabular-nums">
+                                  +{team.memberIds.length - 4}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {defaultSpace && canViewLinkedSpace && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="flex-1 min-w-0"
+                                onClick={() => {
+                                  setSelectedSpaceId(defaultSpace.id);
+                                  setDriveSection('wiki');
+                                  setActiveAssetId(null);
+                                  setActiveModule('workspace');
+                                }}
+                              >
+                                <SpaceIcon icon={defaultSpace.icon} className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">{defaultSpace.name}</span>
+                              </Button>
+                            )}
+
+                            {canManage && (
+                              <Button
+                                variant="default"
+                                size="sm"
+                                className={defaultSpace && canViewLinkedSpace ? 'shrink-0' : 'w-full'}
+                                onClick={() => setManagingTeamId(team.id)}
+                              >
+                                <Settings2 className="h-3.5 w-3.5" />
+                                <span>Manage Team</span>
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {contactsTab === 'groups' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
@@ -309,6 +467,14 @@ export const ContactsModule: React.FC = () => {
           )}
         </div>
       </div>
+
+      <ManageTeamDialog
+        team={managingTeam}
+        open={Boolean(managingTeam)}
+        onOpenChange={(open) => {
+          if (!open) setManagingTeamId(null);
+        }}
+      />
     </div>
   );
 };

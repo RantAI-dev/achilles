@@ -14,11 +14,18 @@ export type ModuleId =
 
 export type PresenceStatus = 'available' | 'in_meeting' | 'busy' | 'ooo';
 
+export type OrgRole = 'owner' | 'admin' | 'member' | 'guest';
+
+export type SpaceAccessLevel = 'view' | 'edit';
+
+export type SpaceCreationPolicy = 'admins_only' | 'admins_and_leads' | 'all_members';
+
 export interface UserProfile {
   id: string;
   name: string;
   initials: string;
   role: string;
+  orgRole: OrgRole;
   departmentId: string;
   departmentName: string;
   email: string;
@@ -43,6 +50,70 @@ export interface UserGroup {
   handle: string;
   description: string;
   memberIds: string[];
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  handle: string; // e.g. 'product', 'engineering', 'design', 'finance'
+  description: string;
+  leadId: string;
+  memberIds: string[];
+  defaultSpaceId?: string;
+}
+
+export type SpaceVisibility = 'company' | 'team' | 'private';
+
+export interface WorkspaceSpace {
+  id: string;
+  name: string;
+  description: string;
+  visibility: SpaceVisibility;
+  defaultAccess: SpaceAccessLevel;
+  teamId?: string;
+  managerIds: string[];
+  memberIds?: string[];
+  icon: 'book' | 'layers' | 'briefcase' | 'megaphone' | 'users' | 'lock';
+}
+
+export interface CreateTeamInput {
+  name: string;
+  handle: string;
+  description: string;
+  leadId: string;
+  memberIds?: string[];
+  autoCreateSpace?: boolean;
+}
+
+export interface UpdateTeamInput {
+  name?: string;
+  handle?: string;
+  description?: string;
+  leadId?: string;
+  memberIds?: string[];
+  defaultSpaceId?: string | null;
+}
+
+export interface CreateSpaceInput {
+  name: string;
+  description: string;
+  visibility: SpaceVisibility;
+  defaultAccess?: SpaceAccessLevel;
+  teamId?: string;
+  managerIds?: string[];
+  memberIds?: string[];
+  icon?: WorkspaceSpace['icon'];
+}
+
+export interface UpdateSpaceInput {
+  name?: string;
+  description?: string;
+  visibility?: SpaceVisibility;
+  defaultAccess?: SpaceAccessLevel;
+  teamId?: string | null;
+  managerIds?: string[];
+  memberIds?: string[];
+  icon?: WorkspaceSpace['icon'];
 }
 
 export interface ExternalContact {
@@ -71,6 +142,7 @@ export interface WorkspaceAsset {
   type: WorkspaceAssetType;
   folder: string;
   driveSection: 'my-drive' | 'shared-with-me' | 'shared-drives';
+  spaceId?: string;
   wikiSpace?: string;
   ownerId: string;
   updatedAt: string;
@@ -213,6 +285,7 @@ export interface TaskProject {
   description: string;
   leadId: string;
   memberIds: string[];
+  ownerTeamId?: string;
 }
 
 export interface TaskItem {

@@ -3,7 +3,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Product** | **Achilles** (All-in-One AI-Native Workspace Suite) |
-| **Document Status** | Draft v1.2 (Aligned with `PRD.md` v1.2 & Frontend Design System) |
+| **Document Status** | Draft v1.3 (Aligned with `REQUIREMENTS.md` v1.3, 3-Pillar Org Model & Frontend Design System) |
 | **Architecture Style** | **Rust Modular Monolith** (Single-Binary Ready → Microservice Splittable) + **Modular React SPA** |
 | **Core Tech Stack** | **Frontend:** Vite, React, TypeScript, WASM (`IronCalc`) · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `yrs`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
 | **Deployment Target** | *Cloud-First, Self-Host Ready* (1-Node Minimal hingga Multi-Node Enterprise Cluster) |
@@ -151,31 +151,33 @@ achilles/
 
 ## 4. Deep-Dive: Core Subsystems & Engines
 
-### 4.1 Multi-Tenant Isolation & Identity (`achilles-auth`, `achilles-core`)
-- **Explicit Tenant Boundary:** Setiap request terautentikasi menghasilkan `RequestContext { user_id, org_id, role_flags, is_guest, session_id }`.
-- **Dual-Layer Isolation:**
-  1. Setiap tabel inti memiliki kolom `org_id UUID NOT NULL` dan seluruh *repository helper* mewajibkan parameter `org_id`.
-  2. PostgreSQL **Row-Level Security (RLS)** diaktifkan sebagai *safety net* lapis kedua (`app.current_org_id`) agar bug di kode aplikasi tidak mungkin membocorkan data lintas organisasi.
-- **Guest Access Model (Workspace):** User eksternal tanpa keanggotaan penuh organisasi tetap memakai identitas Guest ringan (atau *signed scoped token* untuk public link / public Form) yang hanya bisa mengakses resource yang secara eksplisit dibagikan kepadanya.
+### 4.1 Multi-Tenant Isolation, Teams & 3-Pillar Model (`achilles-auth`, `achilles-core`)
+- **Explicit Tenant Boundary:** Setiap request terautentikasi menghasilkan `RequestContext { user_id, org_id, org_role, team_ids[], is_guest, session_id }`.
+- **3-Pillar Domain Model (Max 3 Flat Layers):**
+  1. **Organization (`org_id`):** Batas isolasi tenant tingkat atas dengan kolom `org_id UUID NOT NULL`, **PostgreSQL Row-Level Security (RLS)** (`app.current_org_id`) sebagai *safety net* lapis kedua, serta kebijakan tingkat organisasi seperti **`SpaceCreationPolicy`** (`admins_only | admins_and_leads | all_members`).
+  2. **Teams (`teams`):** Grup manusia & RBAC (`@handle`, `lead_id`, `member_ids[]`, `default_space_id?`) untuk routing Approvals, ownership Space, dan optional `owner_team_id` pada Projects. **Non-Admin Team Lead Self-Service:** Team Lead (`org_role = 'member'`) dapat mengelola anggota Tim mereka (`Contacts → Teams`) dan Space milik Tim mereka tanpa memperoleh akses ke **Enterprise Admin Console**, sementara perubahan `@handle`, penggantian `lead_id`, atau pembuatan/penghapusan Tim tetap dikunci khusus **Org Admin (`owner | admin`)**.
+  3. **Workspace Spaces (`workspace_spaces`):** Kontainer konten datar (`visibility: 'company' | 'team' | 'private'`, `default_access: 'view' | 'edit'`, `team_id?`, `manager_ids[]`, `member_ids[]`) yang mengelompokkan aset (`workspace_assets.space_id`) tanpa *nested sub-spaces* berlebih. **Private Spaces** membatasi visibilitas hanya pada `manager_ids[]` dan `member_ids[]` (strict ABAC/membership isolation).
+- **Guest Access Model (Workspace):** User eksternal tanpa keanggotaan penuh organisasi tetap memakai identitas Guest ringan (`org_role = 'guest'`) atau *signed scoped token* untuk public link / public Form yang hanya bisa mengakses resource yang secara eksplisit dibagikan kepadanya.
 
 ---
 
-### 4.2 Centralized Permission Engine — ReBAC (`achilles-perm`)
-Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / OpenFGA dalam Rust + PostgreSQL agar tanpa sidecar Go).
+### 4.2 Centralized Hybrid RBAC + ABAC / ReBAC Permission Engine (`achilles-perm` & `src/lib/permissions.ts`)
+Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / OpenFGA dalam Rust + PostgreSQL, dan dicerminkan langsung oleh fungsi pure TypeScript `apps/web/src/lib/permissions.ts` untuk validasi client/prototype).
 
-- **Kenapa ReBAC (Relationship-Based Access Control)?**
-  Di Achilles, hak akses mewaris lintas struktur:
-  - `Org → Department / UserGroup → Member`
-  - `Shared Drive → Folder → Doc / Base / Sheet`
-  - `Chat Channel → Embedded Doc/Base`
-  - `Base → Table → View / Column / Row Rule`
+- **Model Evaluasi Hybrid RBAC + ABAC:**
+  - **RBAC (Organization Role):** `org_role` (`owner | admin | member | guest`) menentukan hak administratif global (`canAccessAdminConsole`, `canDeleteOrCreateTeam`, serta bypass akses pada Team Spaces non-private jika berstatus Admin).
+  - **ABAC / ReBAC (Attribute & Relationship Scopes):** Hak akses dievaluasi terhadap atribut & relasi resource lintas struktur 3-Pillar:
+    - `canCreateSpace(user, teams, policy)` → mengikuti `SpaceCreationPolicy` (`admins_only` / `admins_and_leads` / `all_members`).
+    - `canViewSpace` & `canEditInSpace` → mengevaluasi `visibility` (`company | team | private`), `default_access` (`view | edit`), `manager_ids[]`, `member_ids[]`, dan keanggotaan `Team`. Contoh: *Company Handbook* (`default_access = 'view'`) dapat dibaca semua non-guest namun hanya dapat diedit oleh Org Admin atau `manager_ids[]`; *Private Space* (`Executive & HR Confidential`) **tidak dapat dilihat maupun diindeks** oleh user di luar `manager_ids ∪ member_ids` (termasuk saat menguji peran Admin non-member jika tidak terdaftar secara eksplisit di Private Space).
+    - `canTriageProject(user, project, teams)` → mengizinkan Org Admin, Lead tim pemilik proyek (`owner_team_id`), atau anggota tim pemilik proyek untuk melakukan **Accept / Decline / Duplicate** di Triage, sementara pelapor non-pemilik tetap dapat mengirim laporan (`+ Report Issue`) dan memantau status di **Reported by Me** dalam mode *read-only* di layar Triage.
+    - `canAiRetrieveAsset(user, asset, spaces, folders, teams)` → gerbang tunggal untuk RAG & Search (`canViewAsset(user, asset) && !asset.aiExcluded && !folder.aiExcluded`).
 - **Model Tuple Sederhana di PostgreSQL:**
   ```text
   (org_id, object_type, object_id, relation, subject_type, subject_id)
   Contoh:
-  - (org1, folder, f_10, editor, group, grp_eng)
-  - (org1, doc, d_99, parent, folder, f_10)
-  - (org1, group, grp_eng, member, user, u_42)
+  - (org1, space, sp_product, editor, team, team_eng)
+  - (org1, doc, d_99, parent, space, sp_product)
+  - (org1, team, team_eng, member, user, u_42)
   → Evaluasi: apakah u_42 punya akses `viewer` pada doc d_99? → TRUE (via recursive CTE + in-memory LRU cache)
   ```
 - **Caching & Invalidation:** Cache keputusan permission berbasis TTL pendek + invalidasi instan lewat `EventBus` setiap kali ada perubahan role/sharing/membership.
@@ -223,9 +225,10 @@ Sesuai keputusan PRD (**Pisah di UI, Satu di Engine**):
   - **Published App Routing:** Aplikasi berstatus `published = true` dapat diakses melalui rute `/apps/:slug` (internal org atau scoped guest token sesuai kebijakan Admin).
 - **Forms:** Saat user membuat Form baru (`+ New Form`), sistem otomatis membuat 1 `form_definition` (layout halaman, *branching logic*, branding, mode anonim/kuis) yang terikat 1:1 dengan 1 `base_table`. Setiap respons form langsung menjadi baris di `base_records`.
 - **Approvals:** Sebuah `approval_template` mengikat 1 `form_definition` + 1 `approval_flow_graph` (node: *Direct Manager dari Contacts, Role/User spesifik, Parallel, Conditional Branch*) + 1 `base_table` arsip. Saat diajukan, `achilles-workflow` membuat *state machine instance*, mengirim **Interactive Approval Card** ke **Message**, dan mencatat keputusan ke `base_records` + `audit_logs`.
-- **Agile Sprint/Issue Engine & My Tasks (`achilles-workflow`):**
-  - **My Tasks Aggregator:** Tabel `tasks` bertindak sebagai *Unified Action Hub* lintas modul (`source_type`: `personal | message | meeting_action | doc_checkbox | mail | base_record`, `source_id`), dengan *two-way sync* ke `base_records` melalui `EventBus`.
-  - **Jira-Level Agile Projects:** Mendukung `task_projects` (prefix key seperti `WEB`, `Q4L`, `ONB` & counter sequence per proyek untuk generate `issue_key` unik), `task_sprints` (`active | planned | completed`, *Sprint Goal*, rentang tanggal), hierarki `issue_type` (`epic | story | task | bug` dengan `epic_id`, `start_date`, `due_date` untuk **Epic Timeline / Roadmap**), `story_points`, `labels[]`, `task_subtasks`, `task_dependencies` (`blocked_by_key`), dan `task_comments`.
+- **Agile Sprint/Issue Engine, Triage Flow & My Tasks (`achilles-workflow`):**
+  - **My Tasks Aggregator & UTC-Safe Date Engine:** Tabel `tasks` bertindak sebagai *Unified Action Hub* lintas modul (`source_type`: `personal | message | meeting_action | doc_checkbox | mail | base_record`, `source_id`) dengan *two-way sync* ke `base_records` melalui `EventBus`. Tanggal jatuh tempo dinormalisasi dalam format ISO `YYYY-MM-DD` tanpa pergeseran timezone (`Today / Upcoming / Overdue / Completed`).
+  - **Issue Triage & Provenance Audit Trail:** Mendukung status `triage` (termasuk *General Triage Auto-route* serta intake dari **Chat** & **Mail**), status `declined`, view **Reported by Me**, serta `activity_log` dan *provenance* yang merekam pelapor, sumber asal, dan keputusan Accept/Decline.
+  - **Jira-Level Agile Projects (`task_projects`):** Mendukung `owner_team_id?` (kepemilikan opsional oleh satu `Team`, tetap lintas-fungsi untuk assignee), prefix key (`WEB`, `Q4L`, `ONB` + counter sequence untuk `issue_key` unik), `task_sprints` (`active | planned | completed`, *Sprint Goal*, rentang tanggal), hierarki `issue_type` (`epic | story | task | bug` dengan `epic_id`, `start_date`, `due_date` untuk **Multi-Month Segmented Epic Timeline**), `story_points`, `labels[]`, `task_subtasks`, `task_dependencies` (`blocked_by_key`), dan `task_comments`.
 
 ---
 
@@ -281,10 +284,10 @@ flowchart LR
     Rig --> Out["6. Streaming Answer + Clickable Citations + Action Proposal (HITL)"]
 ```
 
-- **Indexing Pipeline (Event-Driven):** Setiap perubahan pada Message, Docs, Sheets summary, Base records, atau Meeting Transcripts mengirim event ke `achilles-search` & `achilles-ai` (kecuali resource bertanda `ai_excluded = true`). Teks dipecah (*chunking*), diindeks ke **Tantivy**, dan *embedding*-nya disimpan ke **PostgreSQL `pgvector`** bersama metadata `(org_id, object_type, object_id, scope_id)`.
-- **Zero-Leak Security Guarantee:**
-  1. **Pre-filter:** Query Tantivy & `pgvector` hanya mencari pada `org_id` yang sama dan `scope_id` yang diizinkan user.
-  2. **Post-filter Verification:** Sebelum potongan teks (*chunk*) masuk ke prompt LLM, `achilles-perm` memverifikasi ulang hak akses objek secara real-time (mengatasi *race condition* jika akses baru saja dicabut 1 detik lalu).
+- **Indexing Pipeline (Event-Driven):** Setiap perubahan pada Message, Docs, Sheets summary, Base records, atau Meeting Transcripts mengirim event ke `achilles-search` & `achilles-ai` (kecuali resource atau foldernya bertanda `ai_excluded = true`). Teks dipecah (*chunking*), diindeks ke **Tantivy**, dan *embedding*-nya disimpan ke **PostgreSQL `pgvector`** bersama metadata `(org_id, object_type, object_id, scope_id)`.
+- **Zero-Leak Security Guarantee (`canAiRetrieveAsset`):**
+  1. **Pre-filter:** Query Tantivy & `pgvector` hanya mencari pada `org_id` yang sama, `space_id` yang diizinkan user (`canViewSpace`), serta aset/folder yang tidak bertanda `ai_excluded`.
+  2. **Post-filter Verification & Zero-Leak Refusal:** Sebelum potongan teks (*chunk*) masuk ke prompt LLM, `achilles-perm` memverifikasi ulang hak akses objek secara real-time. Jika prompt menyasar dokumen yang ditolak oleh `canAiRetrieveAsset` (karena Private Space, Team Space lain, atau `ai_excluded`), sistem **menolak tanpa membocorkan judul, angka anggaran, ataupun sitasi**, dan langsung mencatat event audit **`COPILOT_RETRIEVAL_BLOCKED`** (`outcome: BLOCKED`).
 - **Model Agnostic (`Rig` Rust Crate):**
   - Mendukung per-tenant LLM routing: **Achilles Managed Cloud**, **BYOK (OpenAI / Anthropic / Gemini API Key milik klien)**, atau **Private / Self-Hosted Endpoint (vLLM / Ollama OpenAI-compatible)** di jaringan internal enterprise.
 - **Tool Calling & Human-in-the-Loop (HITL):** Copilot dapat memanggil *internal tools* (misal `find_free_calendar_slot`, `create_task_draft`, `generate_base_schema`). Tool yang bersifat **read-only** berjalan otomatis, sedangkan tool yang **menulis/mengirim data** mengembalikan *Action Proposal Card* di UI agar user mengklik **Confirm** terlebih dahulu.
@@ -296,8 +299,9 @@ flowchart LR
 - **Strict Module Isolation & Code Splitting:** Setiap modul di `src/modules/*` di-lazy-load via `React.lazy()`. User yang membuka **Message** hanya mengunduh bundle shell + message (~ringan dan cepat), tanpa memuat Canvas Sheets/Slides atau WASM `IronCalc`.
 - **Navigation Shell & AI Dock Architecture:**
   - **Lark-Style Collapsible Navigation Sidebar (`220px` ↔ `64px`):** Menampung User Avatar/Presence, tombol `+` Quick Create, **Global Search (`⌘K`)**, daftar modul horizontal 1-klik, dan Workspace Footer card — sehingga `TopBar` tetap ramping tanpa duplikasi search bar.
-  - **Contextual Module Sidebar (`264px`, collapsible):** Panel sekunder khusus konteks modul (daftar chat, folder mail, Drive/Wiki, scope Tasks/Projects) dengan header `56px` sejajar rata (*flush*) dengan header modul.
-  - **Floating & Dockable Copilot (`bottom` ↔ `right`):** Default tampil sebagai *floating frosted-glass dock* terpusat terhadap area `<main>` (tersembunyi otomatis saat collapsed di `Home`/`Chat` agar tidak menghalangi input) dan dapat di-dock ke panel kanan `380px`.
+  - **Contextual Module Sidebar (`264px`, collapsible):** Panel sekunder khusus konteks modul (daftar chat, folder mail, **Drive & Flat Spaces**, scope Tasks/Projects dengan **Team Filter**, dan **Admin → Teams & Spaces**) dengan header `56px` sejajar rata (*flush*) dengan header modul.
+  - **2-Bar Minimalist Base Header & Progressive Disclosure:** Header `BaseView` dipadatkan menjadi 2 baris ringkas dengan metadata relasional, jumlah record, dan AI quick action diakses via hover `Info` Popover (`@base-ui/react/popover`).
+  - **Viewport-Centered Floating & Dockable Copilot (`bottom` ↔ `right`):** Default tampil sebagai *viewport-centered floating frosted-glass widget* terhadap area `<main>` (tersembunyi otomatis saat collapsed di `Home`/`Chat` agar tidak menghalangi input) dan dapat di-dock ke panel kanan `380px`.
 - **Design System & Accessibility Standards:**
   - **Typography & Density:** Font `Geist` (UI) & `Geist Mono` (angka tabular, shortcut, metadata); standar industri `14px` (`text-sm`) untuk body/list/sidebar/input, `12px` (`text-xs`) untuk metadata, `18px` (`text-lg`) untuk judul modul, dan tinggi kontrol standar `36px` (`h-9`).
   - **Monochrome-First + Single Steel-Blue Accent:** Permukaan netral tenang dengan satu aksen primer biru baja (*zero decorative purple/violet*), mendukung Light/Dark mode dengan `color-scheme` sinkron.
@@ -334,7 +338,11 @@ Arsitektur yang sama persis dapat berjalan dalam dua mode hanya lewat konfiguras
 ### 6.1 Security Controls by Design
 - **Transport & Storage:** TLS 1.3 wajib; enkripsi *at-rest* di storage; rahasia sensitif (BYOK LLM keys, OAuth tokens, Webhook secrets) dienkripsi per-tenant dengan *envelope encryption* (AES-256-GCM).
 - **DLP & Dynamic Watermark:** Metadata kebijakan DLP (blokir download, blokir copy, tampilkan watermark) dikirim bersama payload dokumen dan ditegakkan di API (signed short-lived URL, tanpa `Content-Disposition: attachment` jika download diblokir) serta overlay UI non-removable.
-- **Immutable Audit Logs (`achilles-audit`):** Semua aksi sensitif (login, perubahan permission, akses dokumen, ekspor data, prompt & sumber AI Copilot) ditulis ke tabel *append-only* `audit_logs` dengan opsi stream keluar ke SIEM (Webhook / JSONL / OpenTelemetry).
+- **Immutable Audit Logs (`achilles-audit`):** Semua aksi sensitif (login, perubahan permission/membership, Space governance policy changes, akses dokumen, ekspor data, serta pelanggaran/penolakan retrieval RAG **`COPILOT_RETRIEVAL_BLOCKED`** berstatus `BLOCKED`) ditulis ke tabel *append-only* `audit_logs` dengan opsi stream keluar ke SIEM (Webhook / JSONL / OpenTelemetry).
+- **Production Backend Security Roadmap:**
+  1. **PostgreSQL RLS + Rust Policy Engine Mirror:** Fungsi pure `src/lib/permissions.ts` dipetakan 1:1 ke crate `achilles-perm` dan kebijakan *Row-Level Security* Postgres (`current_setting('app.current_user_id')` & `app.current_org_id`) agar otorisasi tetap terjaga hingga lapisan SQL.
+  2. **Automated SCIM / HRIS Team Membership Sync:** Sinkronisasi otomatis keanggotaan `Team`, `lead_id`, dan pencabutan akses Private Space saat mutasi departemen atau *offboarding* dari Okta / Entra ID / HRIS.
+  3. **30-Day Trash Retention & Break-Glass Audit:** Pemulihan aset terhapus berjangka 30 hari dengan isolasi Space, ditambah alur *Break-Glass Emergency Access* untuk Super Admin ke Private Space dengan notifikasi wajib dan catatan audit tak terhapuskan.
 
 ### 6.2 Observability
 - **Tracing & Metrics (Rust Native):** Menggunakan `tracing` + **OpenTelemetry (OTLP)** untuk melacak latensi end-to-end (termasuk token usage & latensi AI Copilot via konvensi OTel GenAI) dan endpoint `/metrics` (Prometheus).

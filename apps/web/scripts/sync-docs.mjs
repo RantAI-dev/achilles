@@ -8,7 +8,7 @@ const webRoot = path.resolve(__dirname, '..');
 const repoDocsDir = path.resolve(webRoot, '..', '..', 'docs');
 const targetDir = path.resolve(webRoot, 'src', 'content');
 
-const files = ['PRD.md', 'ARCHITECTURE.md'];
+const files = ['REQUIREMENTS.md', 'ARCHITECTURE.md'];
 
 fs.mkdirSync(targetDir, { recursive: true });
 

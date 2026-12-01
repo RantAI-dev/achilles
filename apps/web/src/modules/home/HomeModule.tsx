@@ -20,6 +20,7 @@ import { ASSET_META, AssetIcon } from '../../components/ui/AssetBadge';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
+import { canViewAsset } from '../../lib/permissions';
 import {
   compareByDueDate,
   formatTaskDueDate,
@@ -33,6 +34,8 @@ export const HomeModule: React.FC = () => {
   const {
     currentUser,
     assets,
+    spaces,
+    teams,
     openWorkspaceAsset,
     createWorkspaceAsset,
     openBaseTemplateModal,
@@ -59,6 +62,14 @@ export const HomeModule: React.FC = () => {
 
   const [promptInput, setPromptInput] = useState('');
   const [inboxTab, setInboxTab] = useState<InboxTab>('all');
+
+  const recentAccessibleAssets = useMemo(
+    () =>
+      assets
+        .filter((a) => canViewAsset(currentUser, a, spaces, teams))
+        .slice(0, 5),
+    [assets, currentUser, spaces, teams]
+  );
 
   const firstName = currentUser.name.split(' ')[0];
   const pendingApprovals = useMemo(
@@ -441,7 +452,7 @@ export const HomeModule: React.FC = () => {
               </div>
 
               <div className="rounded-lg border border-border bg-card divide-y divide-border">
-                {assets.slice(0, 5).map((asset) => (
+                {recentAccessibleAssets.map((asset) => (
                   <button
                     key={asset.id}
                     type="button"
