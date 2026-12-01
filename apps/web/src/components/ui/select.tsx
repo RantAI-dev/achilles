@@ -1,3 +1,4 @@
+import React from 'react';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
@@ -13,6 +14,10 @@ export interface SelectProps<T extends string = string> {
   options: ReadonlyArray<SelectOption<T>>;
   placeholder?: string;
   size?: 'sm' | 'md';
+  variant?: 'default' | 'cell';
+  hideChevron?: boolean;
+  renderValue?: (selectedOption: SelectOption<T> | undefined, value: T) => React.ReactNode;
+  renderOption?: (option: SelectOption<T>) => React.ReactNode;
   className?: string;
   popupClassName?: string;
   disabled?: boolean;
@@ -25,6 +30,10 @@ export function Select<T extends string = string>({
   options,
   placeholder,
   size = 'md',
+  variant = 'default',
+  hideChevron = false,
+  renderValue,
+  renderOption,
   className,
   popupClassName,
   disabled,
@@ -44,27 +53,36 @@ export function Select<T extends string = string>({
       <BaseSelect.Trigger
         aria-label={ariaLabel}
         className={cn(
-          'inline-flex items-center justify-between gap-2 rounded-md border border-border bg-background text-foreground select-none cursor-pointer transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
-          size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-sm',
+          variant === 'cell'
+            ? 'inline-flex items-center justify-between gap-1.5 w-full h-full px-2.5 bg-transparent text-foreground select-none cursor-pointer transition-[background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-muted/35 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50'
+            : cn(
+                'inline-flex items-center justify-between gap-2 rounded-md border border-border bg-background text-foreground select-none cursor-pointer transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
+                size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-sm'
+              ),
           className
         )}
       >
-        <BaseSelect.Value className="truncate text-left">
+        <BaseSelect.Value className="truncate text-left flex-1 min-w-0">
           {(selectedValue) => {
             const matched = options.find((opt) => opt.value === selectedValue);
+            if (renderValue) {
+              return renderValue(matched, (selectedValue as T) ?? value);
+            }
             return matched ? matched.label : placeholder ?? String(selectedValue ?? '');
           }}
         </BaseSelect.Value>
-        <BaseSelect.Icon className="shrink-0 text-muted-foreground">
-          <ChevronDown className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-        </BaseSelect.Icon>
+        {!hideChevron && (
+          <BaseSelect.Icon className="shrink-0 text-muted-foreground">
+            <ChevronDown className={size === 'sm' || variant === 'cell' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+          </BaseSelect.Icon>
+        )}
       </BaseSelect.Trigger>
 
       <BaseSelect.Portal>
         <BaseSelect.Positioner sideOffset={6} alignItemWithTrigger={false} className="z-50">
           <BaseSelect.Popup
             className={cn(
-              'min-w-[var(--anchor-width)] max-h-64 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none',
+              'min-w-[max(var(--anchor-width),10rem)] max-h-64 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none',
               'origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
               'data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96]',
               'data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]',
@@ -78,7 +96,9 @@ export function Select<T extends string = string>({
                   value={opt.value}
                   className="flex items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-sm text-foreground cursor-pointer outline-none select-none data-[highlighted]:bg-accent data-[selected]:font-medium"
                 >
-                  <BaseSelect.ItemText className="truncate">{opt.label}</BaseSelect.ItemText>
+                  <BaseSelect.ItemText className="truncate flex-1 min-w-0">
+                    {renderOption ? renderOption(opt) : opt.label}
+                  </BaseSelect.ItemText>
                   <BaseSelect.ItemIndicator className="shrink-0 text-primary">
                     <Check className="h-3.5 w-3.5" />
                   </BaseSelect.ItemIndicator>

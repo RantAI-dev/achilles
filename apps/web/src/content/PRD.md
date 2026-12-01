@@ -3,7 +3,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Product Name** | **Achilles** |
-| **Document Status** | Draft v1.1 (Aligned with UX & Prototype Baseline) |
+| **Document Status** | Draft v1.2 (Aligned with UX & Prototype Baseline) |
 | **Target Platform** | Web Application (Web-first) |
 | **Planned Tech Stack** | Frontend: Vite + React · Backend: Rust |
 | **Target Segment** | Internal Teams → Mid-Market → Enterprise |
@@ -69,8 +69,8 @@ Keputusan komersial (SaaS vs On-Premise) dapat difinalisasi belakangan, namun **
 ├── Mail                → Email terintegrasi (Inbox, Sent, Archive, Compose)
 ├── Calendar            → Personal, Team, Shared & Room Calendars + Dual Timezone
 ├── Meetings            → Join/Create Meeting, Scheduled Meetings, Recordings & AI Minutes
-├── Workspace (Hub)     → 1 Pintu untuk Drive, Wiki, Docs, Sheets, Slides, Forms, Base (list-first + Template Picker)
-├── Tasks               → 2 Scope: My Tasks (Today/Upcoming/Overdue/Completed) & Projects (List/Board + Detail Panel)
+├── Workspace (Hub)     → 1 Pintu untuk Drive, Wiki, Docs, Sheets, Slides, Forms, Base (Multi-Table Relational + Schema ER + App Studio)
+├── Tasks               → 2 Scope: My Tasks (Cross-Module Hub) & Projects (Jira-Level Agile: Backlog, Active Sprint Board, List, Epic Timeline)
 ├── Approvals           → Dedicated Approval Inbox + Base-Backed Audit
 ├── Contacts            → Org Chart / Internal Directory, Groups & External Contacts
 ├── ───────────────
@@ -212,45 +212,61 @@ Fokus pada **kalkulasi *free-form*, financial modeling, dan laporan ad-hoc**.
   - Tab **Summary** menampilkan ringkasan grafik otomatis & respons individual.
   - Tombol 1-klik **"Open in Base"** (mengubah respons menjadi Kanban/Dashboard/Automation) dan **"Export to Sheets / CSV"**.
 
-#### F. Base (Relational Database & Workflow Builder — ala Lark Base)
-Fokus pada **data operasional terstruktur, workflow tim, dan aplikasi no-code** (Project Management, CRM, ATS/Rekrutmen, Inventory, Ticketing).
+#### F. Base (Multi-Table Relational Database, App Studio & Workflow Builder)
+Fokus pada **data operasional relasional terstruktur, workflow tim, dan pembuatan aplikasi internal no-code/AI** (Project Management, CRM, Client Portal, ATS/Rekrutmen, Inventory, Ticketing).
 
 - **Template Picker saat `+ New Base`:** User dapat memulai dari **Blank Table** atau memilih template siap pakai (**Project Tracker**, **Sales CRM**, **Issue Tracker**) yang langsung membuat skema kolom dan data contoh terisolasi per Base.
 - **Multi-Table Relational Schema:**
-  - Field types kaya: Text, Number, Currency, Single/Multi Select, Date/Duration, **Person (Contacts)**, Attachment, Checkbox, URL/Email/Phone, Rating, Auto-Number, **Formula**, **Two-way Relation (Link to another table)**, **Lookup**, **Rollup**, dan **AI Field** (kolom yang diisi otomatis oleh AI Copilot).
+  - Satu Base mendukung banyak tabel yang saling terhubung (misal: **Accounts** `1:N` **Initiatives** `1:N` **Milestones**) lengkap dengan Foreign Key (`accountId`, `recordId`) untuk menjaga integritas relasional.
+  - Field types kaya: Text, Number, Currency, Single/Multi Select, Date/Duration, **Person (Contacts)**, Attachment, Checkbox, URL/Email/Phone, Rating, Auto-Number, **Formula**, **Two-way Relation (Link to another table)**, **Lookup**, **Rollup** (agregasi otomatis lintas tabel seperti jumlah inisiatif & total budget per Account), dan **AI Field** (kolom yang diisi otomatis oleh AI Copilot).
+  - **Schema View (Visual ER Diagram):** Tampilan diagram relasi antar-tabel (`PK`, `FK → Target`, `Rollup`, `AI Field`, kardinalitas `1:N`, serta live row count) dengan navigasi 1-klik ke masing-masing tabel atau ke **App Studio**.
+- **Built-in App Studio (*Build Apps on Top of Base* — AI & Manual):**
+  - Memungkinkan tim membangun aplikasi internal & portal klien langsung di atas tabel Base (*Claude Artifact × Base sebagai live CRUD database*) melalui dua mode builder:
+    1. **Prompt AI Builder:** Generate aplikasi utuh dari instruksi bahasa natural (misal *Client Portal*, *Delivery Pipeline*, *KPI Tracker*, *Intake Hub*), menyimpan *prompt history*, dan melakukan iterasi/refinement bertahap via prompt.
+    2. **Manual Visual Builder:** Edit nama/deskripsi aplikasi, pilih *Layout Preset*, atur tabel Base yang terikat (*Source Tables*: Initiatives, Accounts, Milestones), serta toggle widget live (*KPI Summary Strip*, *Quick-Add Form*, *Stage Filter*, *Live Search*, *Inline Stage Edit*, *Account Relation Column*).
+  - **Live Artifact Workspace (`Live App` · `Data Bindings` · `Code`):**
+    - **Live App:** Menjalankan operasi CRUD 100% langsung ke tabel Base (tambah baris, ubah stage, ubah health account, toggle status milestone) termasuk mode *Full Preview*.
+    - **Data Bindings:** Inspeksi tabel yang terhubung, mode akses `READ / WRITE`, kolom terekspos, dan relasi foreign key aktif.
+    - **Code Inspector:** Kode TypeScript/React berbasis `@achilles/base-sdk` (`useBaseTable`, `createRecord`, `updateRecord`) yang ter-generate otomatis dan dapat disalin.
+  - **1-Click Publish Link:** Publikasikan aplikasi sebagai URL internal/eksternal terkelola (`/apps/:slug`) yang mewarisi kebijakan akses **Base** & **ReBAC**.
 - **Multi-Views di Atas Data yang Sama:**
-  - **Grid View** (grouping, filtering, sorting, coloring, summary row).
-  - **Kanban View** (drag-and-drop status/stage).
-  - **Gantt / Timeline View** (dependency, milestone, durasi).
-  - **Calendar View** (tersinkronisasi ke modul Calendar).
-  - **Gallery View** (berbasis kartu visual/aset).
-  - **Form View** (untuk input langsung ke tabel tertentu, berbagi engine dengan modul Forms).
-- **Dashboard / Analytics:** Halaman analitik interaktif berisi KPI Number Cards, Bar/Line/Pie/Funnel Charts, dan Pivot Summary yang otomatis ter-update dari data Base.
+  - **Table / Grid View** (multi-table tabs, inline relation & rollup, grouping, filtering, sorting).
+  - **Board / Kanban View** (drag-and-drop & quick stage transition per status/stage).
+  - **Dashboard / Analytics View** (KPI Number Cards, distribusi stage & departemen yang otomatis ter-update dari data Base).
+  - **Schema View** (visual ER diagram relasi tabel & field types).
+  - **Apps View (App Studio)** (builder AI/Manual + live preview & publish link).
+  - **Gantt / Timeline, Calendar & Gallery Views**, serta **Form View** (berbagi engine dengan modul Forms).
 - **No-Code Automation:**
   - *Triggers:* Record created/updated, field matches condition, scheduled time, form submitted, button clicked.
   - *Actions:* Update/create record, kirim pesan/kartu ke **Message**, buat event di **Calendar**, buat **Task**, trigger **Approval**, kirim **Webhook/HTTP Request**, atau jalankan **AI Prompt**.
-- **Granular Data Permissions (Enterprise):** Pengaturan akses hingga level **Table, View, Column, dan Row** (misal: sales hanya bisa melihat baris di mana `Owner = Me`, dan tidak boleh melihat kolom `Margin`).
+- **Granular Data Permissions (Enterprise):** Pengaturan akses hingga level **Table, View, Column, Row, dan Published App**.
 
 #### Ringkasan Batas Tegas: Sheets vs Base
 | Dimensi | **Sheets** | **Base** |
 | :--- | :--- | :--- |
-| **Use Case Utama** | Kalkulasi *free-form*, anggaran/keuangan, analisis ad-hoc, pertukaran `.xlsx`. | Tracking operasional (CRM, Proyek, HR, Inventory), data relasional, workflow tim. |
-| **Struktur Data** | Berbasis sel bebas (*cell-based*). | Berbasis skema & tipe kolom ketat (*record/field-based*). |
-| **Visualisasi Kerja** | Tabel grid, Pivot Table, Chart. | Grid, Kanban, Gantt, Calendar, Gallery, Form, Dashboard. |
-| **Automasi & Relasi** | Formula lintas sheet. | Relasi antar tabel (Lookup/Rollup), Automation trigger-action, AI Field. |
+| **Use Case Utama** | Kalkulasi *free-form*, anggaran/keuangan, analisis ad-hoc, pertukaran `.xlsx`. | Tracking operasional (CRM, Proyek, HR, Inventory), data relasional multi-tabel, aplikasi internal (*App Studio*), workflow tim. |
+| **Struktur Data** | Berbasis sel bebas (*cell-based*). | Berbasis skema relasional & tipe kolom ketat (*multi-table record/field-based*). |
+| **Visualisasi Kerja** | Tabel grid, Pivot Table, Chart. | Table, Board, Dashboard, Schema (ER), App Studio (Live Apps), Gantt, Calendar, Form. |
+| **Automasi & Relasi** | Formula lintas sheet. | Relasi FK antar tabel (Lookup/Rollup), AI Field, Automation trigger-action, & Live App Studio. |
 
 ---
 
 ### 4.7 Tasks & Approvals
 
-#### A. Tasks — 2 Scope: My Tasks & Projects
-Modul ringan tersendiri yang memisahkan pekerjaan pribadi lintas modul (**My Tasks**) dan papan kerja tim berbasis proyek (**Projects**):
+#### A. Tasks — 2 Scope: My Tasks & Jira-Level Agile Projects
+Modul terpadu yang memisahkan daftar kerja pribadi lintas modul (**My Tasks**) dan suite manajemen proyek Agile setara Jira (**Projects**):
 - **Scope 1 — My Tasks (Cross-Module Action Hub):**
-  - **Aggregasi & Two-Way Sync:** Tugas pribadi (*Personal To-Do*), pesan yang dikonversi dari **Chat**, *Action Items* dari **AI Meeting Minutes**, `@mention` checklist dari **Docs**, serta record yang di-assign ke user di **Base** (perubahan status/deadline tersinkronisasi dua arah).
-  - **Filter Waktu:** *All / Today / Upcoming / Overdue / Completed* + filter sumber modul yang tersembunyi di balik tombol *Filter* (*progressive disclosure*).
-- **Scope 2 — Projects (Lightweight Project Tracker):**
-  - Daftar proyek tim langsung di sidebar Tasks (misal: *Website Redesign*, *Q4 Launch*, *Team Onboarding*) dengan tombol inline **`+ New Project`**.
-  - Mendukung tampilan **List View** dan **Board View (Kanban: To Do / In Progress / Done)**, quick-add task langsung di scope aktif, serta panel **Task Details** di sisi kanan yang hanya muncul saat sebuah task diklik (edit status, prioritas, assignee, project, due date, dan integrasi time-blocking ke **Calendar**).
+  - **Aggregasi & Two-Way Sync:** Tugas pribadi (*Personal To-Do*), pesan yang dikonversi dari **Chat**, *Action Items* dari **AI Meeting Minutes**, `@mention` checklist dari **Docs**, email yang dikonversi dari **Mail**, serta record yang di-assign ke user di **Base** (perubahan status/deadline tersinkronisasi dua arah).
+  - **Tampilan & Filter:** Mendukung **List View** dan **Board View**, filter waktu (*All / Today / Upcoming / Overdue / Completed*), serta filter sumber modul & prioritas di balik kontrol *Filter* (*progressive disclosure*).
+- **Scope 2 — Projects (Jira-Level Agile Suite):**
+  - Daftar proyek di sidebar Tasks (misal: `WEB` *Website Redesign*, `Q4L` *Q4 Launch*, `ONB` *Team Onboarding*) dengan tombol inline **`+ New Project`**.
+  - **Sequential Issue Keys & Issue Types:** Penomoran isu berurutan per proyek (misal `WEB-101`, `Q4L-201`) dengan tipe isu **`Epic`**, **`Story`**, **`Task`**, dan **`Bug`**.
+  - **4 Tampilan Agile Terintegrasi:**
+    1. **Active Sprint Board:** Papan Kanban 4 kolom (**To Do · In Progress · In Review · Done**) dengan header *Sprint Goal*, rentang tanggal sprint, total **Story Points**, progres penyelesaian, dan tombol **`Complete Sprint`**.
+    2. **Backlog & Sprint Planning:** Pengelompokan *Active Sprint*, *Planned Sprints* (dengan tombol **`Start Sprint`**), dan *Product Backlog* plus aksi **`+ New Sprint`** serta pemindahan isu antar sprint.
+    3. **List View:** Tabel padat berdensitas tinggi dengan filter tipe isu, prioritas, sprint, dan pencarian instan.
+    4. **Epic Timeline / Roadmap:** Garis waktu visual per **Epic** lengkap dengan rentang tanggal (`startDate` → `dueDate`), jumlah child issues, dan progres penyelesaian.
+  - **Issue Detail Panel (Rich Inspector):** Panel detail di sisi kanan dengan dukungan **Subtasks** (checklist tambah & toggle progres), **Dependencies** (*Blocked-by* link ke Issue Key lain), **Comments Thread**, **Story Points**, **Labels**, **Reporter / Assignee**, relasi **Epic**, serta integrasi *time-blocking* ke **Calendar**.
 
 #### B. Approvals (Dedicated Inbox di Atas Engine Form + Base + Org Chart)
 - **UX Khusus Manager & Karyawan:** Menu **Approvals** dengan tab *Submit New*, *Pending My Approval*, *Submitted by Me*, dan *CC'd to Me*.
@@ -281,7 +297,7 @@ Modul ringan tersendiri yang memisahkan pekerjaan pribadi lintas modul (**My Tas
 | **Sheets** | *Natural Language to Formula* (tulis rumus kompleks dari deskripsi); analisis data & deteksi anomali; auto-generate chart & pivot; *data cleaning*. |
 | **Slides** | Generate kerangka & draft slide deck langsung dari sebuah **Docs** atau prompt; saran layout dan ringkasan *speaker notes*. |
 | **Forms** | Generate pertanyaan survei/form lengkap beserta *branching logic* dari deskripsi singkat; ringkasan sentimen & tema utama dari jawaban teks bebas. |
-| **Base** | *Prompt-to-Base* (buat struktur tabel, relasi, dan view dari instruksi natural); **AI Field** (auto-klasifikasi, ekstraksi entitas, ringkasan, terjemahan per baris secara massal); buat *Automation Rule* dengan bahasa natural; Q&A analitik di Dashboard. |
+| **Base** | *Prompt-to-Base* & **App Studio Prompt AI** (buat struktur tabel relasional dan aplikasi internal *live CRUD* seperti Client Portal/Delivery Pipeline/KPI Tracker/Intake Hub dari instruksi natural); **AI Field** (auto-klasifikasi, ekstraksi entitas, ringkasan, terjemahan per baris secara massal); buat *Automation Rule* dengan bahasa natural; Q&A analitik di Dashboard. |
 
 ---
 

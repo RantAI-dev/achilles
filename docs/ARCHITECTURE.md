@@ -3,7 +3,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Product** | **Achilles** (All-in-One AI-Native Workspace Suite) |
-| **Document Status** | Draft v1.1 (Aligned with `PRD.md` v1.1 & Frontend Design System) |
+| **Document Status** | Draft v1.2 (Aligned with `PRD.md` v1.2 & Frontend Design System) |
 | **Architecture Style** | **Rust Modular Monolith** (Single-Binary Ready → Microservice Splittable) + **Modular React SPA** |
 | **Core Tech Stack** | **Frontend:** Vite, React, TypeScript, WASM (`IronCalc`) · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `yrs`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
 | **Deployment Target** | *Cloud-First, Self-Host Ready* (1-Node Minimal hingga Multi-Node Enterprise Cluster) |
@@ -111,13 +111,14 @@ achilles/
 │               ├── sheets/         # Canvas Grid + IronCalc WASM Web Worker
 │               ├── slides/         # React Canvas Slides Editor
 │               ├── forms/          # Form Builder & Public Form Renderer
-│               ├── base/           # Grid, Kanban, Gantt, Calendar, Gallery, Dashboard, Automation
-│               ├── tasks/          # My Tasks & Project Tasks (Cross-module aggregator)
+│               ├── base/           # Multi-Table Grid, Kanban, Dashboard, Schema ER, App Studio
+│               ├── tasks/          # My Tasks & Jira-Level Agile Projects (Board, Backlog, Timeline)
 │               ├── approvals/      # Approval Inbox & Workflow Builder
 │               └── admin/          # Enterprise Admin Console & AI Governance
 │
 ├── packages/
 │   ├── api-types/                  # Auto-generated TypeScript types from Rust (ts-rs / OpenAPI)
+│   ├── base-sdk/                   # Typed CRUD hooks (@achilles/base-sdk) for Base App Studio
 │   └── ironcalc-wasm/              # Compiled Rust IronCalc -> WASM package for Sheets
 │
 ├── crates/
@@ -134,8 +135,9 @@ achilles/
 │   ├── achilles-workspace/         # Drive, Folders, Shared Drives, Wiki Tree, Versioning, Guest Links
 │   ├── achilles-crdt/              # Y-Rust (yrs) real-time collaboration & snapshot compaction
 │   ├── achilles-office/            # Docs helpers, IronCalc Sheets backend, .docx/.xlsx/.pptx I/O
-│   ├── achilles-base/              # Unified Engine for Base, Forms backing tables, Views, Formulas
-│   ├── achilles-workflow/          # Tasks Aggregator, Approvals Engine (Org-Chart), Base Automation
+│   ├── achilles-base/              # Unified Engine for Multi-Table Relational Base, Forms, Schema & Rollups
+│   ├── achilles-base-apps/         # Built-in App Studio Runtime, Prompt/Manual Schema & Published App Routing
+│   ├── achilles-workflow/          # Agile Sprint/Issue Engine, My Tasks Aggregator, Approvals & Automation
 │   ├── achilles-search/            # Tantivy Full-Text Indexer + Query Engine (ACL-aware)
 │   ├── achilles-ai/                # Rig LLM Orchestrator, Permission-Aware RAG, AI Fields, Minutes
 │   └── achilles-audit/             # Immutable Audit Logs, DLP Policy Evaluator, SIEM Exporter
@@ -205,17 +207,25 @@ Satu koneksi WebSocket per tab browser (**multiplexed channel**) agar hemat reso
 
 ---
 
-### 4.5 Unified Base, Forms & Approvals Engine (`achilles-base`, `achilles-workflow`)
+### 4.5 Unified Base, App Studio, Forms & Agile Workflow Engine (`achilles-base`, `achilles-base-apps`, `achilles-workflow`)
 Sesuai keputusan PRD (**Pisah di UI, Satu di Engine**):
 
-- **Bagaimana Menyimpan Tabel Dinamis Base di PostgreSQL?**
+- **Relational Multi-Table Engine (`achilles-base`):**
   Pendekatan **Hybrid Typed-Metadata + Indexed JSONB** (lebih aman & ringan dari `ALTER TABLE` liar untuk multi-tenant, tapi jauh lebih cepat dari EAV murni):
-  - `bases` → `base_tables` → `base_fields` (definisi tipe kolom, validasi, opsi select, formula AST, relasi, AI prompt config) → `base_views` (konfigurasi Grid/Kanban/Gantt/Calendar/Gallery/Form/Dashboard).
-  - `base_records` menyimpan `data JSONB` dengan **GIN index** + kolom *generated/indexed* untuk field yang sering di-filter/sort, serta tabel relasi khusus `base_record_links` untuk *Two-way Relation / Lookup / Rollup* berkecepatan tinggi.
+  - `bases` → `base_tables` (multi-tabel per Base, misal `accounts`, `initiatives`, `milestones`) → `base_fields` (definisi tipe kolom `PK`, `FK`, `Text`, `Select`, `Currency`, `Person`, `Date`, `Rollup`, `AI Field`, formula AST) → `base_views` (konfigurasi Table/Board/Dashboard/Schema/Apps/Gantt/Calendar/Form).
+  - `base_records` menyimpan `data JSONB` dengan **GIN index** + kolom *generated/indexed* untuk field yang sering di-filter/sort, serta tabel relasi khusus `base_record_links` dan index Foreign Key (`account_id`, `record_id`) untuk *1:N Relation / Lookup / Rollup* (count & sum agregasi lintas tabel) berkecepatan tinggi.
+  - **Schema ER Introspection:** Endpoint metadata mengekspor graf relasi (`tables`, `fields`, `foreign_keys`, `rollups`) untuk merender **Visual Schema ER Diagram** dan validasi integritas di runtime.
   - *(Opsional Optimasi Skala Besar Wave 3+):* Tabel dengan >100.000 baris bisa dipromosikan otomatis ke partisi PostgreSQL khusus.
+- **Built-in App Studio Runtime (`achilles-base-apps`):**
+  - Menyimpan definisi aplikasi di tabel `base_apps` (`id`, `org_id`, `base_id`, `name`, `layout`, `source_tables[]`, `widgets_json`, `prompt_history[]`, `share_slug`, `published`).
+  - **AI Prompt & Manual Compiler:** Request *Prompt AI* (`achilles-ai` via `Rig`) atau perubahan *Manual Builder* menghasilkan/memperbarui skema deklaratif aplikasi (*Client Portal*, *Delivery Pipeline*, *KPI Tracker*, *Intake Hub*) beserta preview kode TypeScript/React berbasis **`@achilles/base-sdk`** (`useBaseTable`, `createRecord`, `updateRecord`).
+  - **Sandboxed Artifact Canvas & ReBAC CRUD API:** Seluruh operasi baca/tulis dari **Live App** melewati REST/WebSocket endpoint `achilles-base-apps` yang diverifikasi langsung oleh **`achilles-perm` (ReBAC)** sehingga aplikasi tidak pernah membocorkan baris/kolom di luar hak akses user.
+  - **Published App Routing:** Aplikasi berstatus `published = true` dapat diakses melalui rute `/apps/:slug` (internal org atau scoped guest token sesuai kebijakan Admin).
 - **Forms:** Saat user membuat Form baru (`+ New Form`), sistem otomatis membuat 1 `form_definition` (layout halaman, *branching logic*, branding, mode anonim/kuis) yang terikat 1:1 dengan 1 `base_table`. Setiap respons form langsung menjadi baris di `base_records`.
 - **Approvals:** Sebuah `approval_template` mengikat 1 `form_definition` + 1 `approval_flow_graph` (node: *Direct Manager dari Contacts, Role/User spesifik, Parallel, Conditional Branch*) + 1 `base_table` arsip. Saat diajukan, `achilles-workflow` membuat *state machine instance*, mengirim **Interactive Approval Card** ke **Message**, dan mencatat keputusan ke `base_records` + `audit_logs`.
-- **My Tasks (`achilles-workflow`):** Tabel `tasks` bertindak sebagai *Unified Action Hub* & *Project Tasks* dengan referensi polimorfik opsional (`source_type`: `personal | message | meeting_action | doc_checkbox | base_record`, `source_id`, `project_id`). Perubahan status/deadline pada task bertipe `base_record` otomatis melakukan *two-way sync* ke `base_records` melalui event bus.
+- **Agile Sprint/Issue Engine & My Tasks (`achilles-workflow`):**
+  - **My Tasks Aggregator:** Tabel `tasks` bertindak sebagai *Unified Action Hub* lintas modul (`source_type`: `personal | message | meeting_action | doc_checkbox | mail | base_record`, `source_id`), dengan *two-way sync* ke `base_records` melalui `EventBus`.
+  - **Jira-Level Agile Projects:** Mendukung `task_projects` (prefix key seperti `WEB`, `Q4L`, `ONB` & counter sequence per proyek untuk generate `issue_key` unik), `task_sprints` (`active | planned | completed`, *Sprint Goal*, rentang tanggal), hierarki `issue_type` (`epic | story | task | bug` dengan `epic_id`, `start_date`, `due_date` untuk **Epic Timeline / Roadmap**), `story_points`, `labels[]`, `task_subtasks`, `task_dependencies` (`blocked_by_key`), dan `task_comments`.
 
 ---
 

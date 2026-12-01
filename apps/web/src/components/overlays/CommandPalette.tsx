@@ -277,7 +277,7 @@ export const CommandPalette: React.FC = () => {
                 onSelect={() => closeAnd(() => openDocsSection('prd'))}
                 className="flex items-center gap-2.5 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
               >
-                <BookOpen className="h-4 w-4 text-indigo-500 shrink-0" />
+                <BookOpen className="h-4 w-4 text-primary shrink-0" />
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-foreground truncate">
                     Open Product Requirements Document (PRD.md)
@@ -292,7 +292,7 @@ export const CommandPalette: React.FC = () => {
                 onSelect={() => closeAnd(() => openDocsSection('architecture'))}
                 className="flex items-center gap-2.5 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
               >
-                <BookOpen className="h-4 w-4 text-indigo-500 shrink-0" />
+                <BookOpen className="h-4 w-4 text-primary shrink-0" />
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-foreground truncate">
                     Open System Architecture &amp; Monorepo (ARCHITECTURE.md)

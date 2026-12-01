@@ -153,7 +153,7 @@ export const ApprovalsModule: React.FC = () => {
                     size="sm"
                     onClick={() => openWorkspaceAsset('asset-base-1')}
                   >
-                    <Database className="h-3.5 w-3.5 text-indigo-500" />
+                    <Database className="h-3.5 w-3.5 text-primary" />
                     Open Base Archive Record
                   </Button>
                 </div>

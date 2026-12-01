@@ -169,24 +169,64 @@ export interface MeetingRecord {
 
 export type TaskSourceType = 'personal' | 'chat' | 'meetings' | 'docs' | 'base' | 'mail';
 
-export type TaskStatus = 'todo' | 'in_progress' | 'done';
+export type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done';
+
+export type TaskIssueType = 'epic' | 'story' | 'task' | 'bug';
+
+export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
+
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface TaskComment {
+  id: string;
+  authorId: string;
+  content: string;
+  timestamp: string;
+}
+
+export interface TaskSprint {
+  id: string;
+  projectId: string;
+  name: string;
+  goal: string;
+  startDate: string;
+  endDate: string;
+  status: 'active' | 'planned' | 'completed';
+}
 
 export interface TaskProject {
   id: string;
+  key: string;
   name: string;
   color: string;
   description: string;
+  leadId: string;
   memberIds: string[];
 }
 
 export interface TaskItem {
   id: string;
+  key?: string;
+  issueType?: TaskIssueType;
   title: string;
   completed: boolean;
   status: TaskStatus;
   dueDate: string;
+  startDate?: string;
   bucket: 'today' | 'upcoming' | 'overdue';
-  priority: 'high' | 'medium' | 'low';
+  priority: TaskPriority;
+  storyPoints?: number;
+  labels?: string[];
+  sprintId?: string;
+  epicId?: string;
+  reporterId?: string;
+  blockedByKey?: string;
+  subtasks?: TaskSubtask[];
+  comments?: TaskComment[];
   sourceType: TaskSourceType;
   sourceLabel: string;
   sourceModule: ModuleId;
@@ -229,6 +269,7 @@ export interface BaseRecord {
   id: string;
   tableId: string;
   title: string;
+  accountId?: string;
   ownerId: string;
   department: string;
   stage: BaseStage;
@@ -239,6 +280,83 @@ export interface BaseRecord {
   notes: string;
   aiFieldSummary: string;
   aiFilled: boolean;
+  customFields?: Record<string, string>;
+}
+
+export interface BaseCustomFieldDef {
+  id: string;
+  baseAssetId: string;
+  name: string;
+  type: 'text' | 'number' | 'select';
+  options?: string[];
+}
+
+export type BaseViewMode = 'table' | 'board' | 'dashboard' | 'schema' | 'automations' | 'apps';
+
+export interface BaseCustomTableColumn {
+  key: string;
+  label: string;
+  type: 'text' | 'select' | 'number' | 'date';
+  options?: string[];
+}
+
+export interface BaseCustomTableRow {
+  id: string;
+  values: Record<string, string>;
+}
+
+export interface BaseCustomTable {
+  id: string;
+  baseAssetId: string;
+  name: string;
+  columns: BaseCustomTableColumn[];
+  rows: BaseCustomTableRow[];
+}
+
+export interface BaseAccount {
+  id: string;
+  baseAssetId: string;
+  name: string;
+  segment: 'Enterprise' | 'Mid-Market' | 'Startup';
+  arr: number;
+  ownerId: string;
+  health: 'Healthy' | 'At Risk' | 'Expanding';
+  region: string;
+}
+
+export interface BaseMilestone {
+  id: string;
+  baseAssetId: string;
+  recordId: string;
+  title: string;
+  ownerId: string;
+  dueDate: string;
+  status: 'Planned' | 'In Progress' | 'Completed';
+}
+
+export type BaseAppLayout = 'portal' | 'pipeline' | 'kpi_tracker' | 'intake_hub';
+
+export interface BaseAppWidgets {
+  showKpis: boolean;
+  showQuickCreate: boolean;
+  showStageFilter: boolean;
+  showSearch: boolean;
+  allowInlineStageUpdate: boolean;
+  showAccountColumn: boolean;
+}
+
+export interface BaseCustomApp {
+  id: string;
+  baseAssetId: string;
+  name: string;
+  description: string;
+  layout: BaseAppLayout;
+  sourceTables: ('initiatives' | 'accounts' | 'milestones')[];
+  published: boolean;
+  shareSlug: string;
+  promptHistory: string[];
+  widgets: BaseAppWidgets;
+  updatedAt: string;
 }
 
 export type AiProviderMode = 'managed_cloud' | 'byok' | 'private_llm';

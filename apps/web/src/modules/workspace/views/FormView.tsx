@@ -21,12 +21,13 @@ const DEPT_OPTIONS: SelectOption[] = [
 ];
 
 export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
-  const { baseRecords, addBaseRecord, openWorkspaceAsset, showToast } = useAchilles();
+  const { assets, baseRecords, addBaseRecord, openWorkspaceAsset, showToast } = useAchilles();
   const [tab, setTab] = useState<'builder' | 'summary'>('builder');
   const [sampleTitle, setSampleTitle] = useState('');
   const [sampleDept, setSampleDept] = useState('Engineering');
 
   const backingBaseId = asset.backingBaseId ?? 'asset-base-2';
+  const backingBase = assets.find((a) => a.id === backingBaseId);
   const feedbackRows = baseRecords.filter((r) => r.tableId === backingBaseId);
 
   const handleTestSubmit = (e: React.FormEvent) => {
@@ -97,7 +98,7 @@ export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                   onClick={() => openWorkspaceAsset(backingBaseId)}
                   className="font-semibold text-primary hover:underline cursor-pointer"
                 >
-                  Customer Feedback Tracker (Base)
+                  {backingBase?.title ?? 'Customer Feedback Tracker'} (Base)
                 </button>
                 .
               </p>

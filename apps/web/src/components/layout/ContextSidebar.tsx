@@ -3,6 +3,7 @@ import { Menu } from '@base-ui/react/menu';
 import NumberFlow from '@number-flow/react';
 import {
   Archive,
+  ArrowLeft,
   BookOpen,
   Building2,
   Calendar as CalendarIcon,
@@ -12,6 +13,7 @@ import {
   Database,
   FileEdit,
   FileSearch,
+  Flag,
   FolderClosed,
   Globe,
   HardDrive,
@@ -24,6 +26,7 @@ import {
   Send,
   ShieldAlert,
   Star,
+  Table2,
   Users,
   UsersRound,
   Video,
@@ -66,6 +69,8 @@ export const ContextSidebar: React.FC = () => {
     activeMeetingId,
     setActiveMeetingId,
     // Workspace
+    assets,
+    activeAssetId,
     driveSection,
     setDriveSection,
     selectedWikiSpace,
@@ -73,6 +78,16 @@ export const ContextSidebar: React.FC = () => {
     setActiveAssetId,
     createWorkspaceAsset,
     openBaseTemplateModal,
+    // Base contextual tables
+    baseRecords,
+    baseAccounts,
+    baseMilestones,
+    baseCustomTables,
+    activeBaseTableId,
+    setActiveBaseTableId,
+    activeBaseViewMode,
+    setActiveBaseViewMode,
+    addBaseCustomTable,
     // Tasks
     tasks,
     projects,
@@ -104,6 +119,17 @@ export const ContextSidebar: React.FC = () => {
   const [chatSearch, setChatSearch] = useState('');
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
+  const [baseTableSearch, setBaseTableSearch] = useState('');
+  const [addingBaseTable, setAddingBaseTable] = useState(false);
+  const [newBaseTableName, setNewBaseTableName] = useState('');
+
+  const activeBaseAsset = useMemo(
+    () =>
+      activeAssetId
+        ? assets.find((a) => a.id === activeAssetId && a.type === 'base') ?? null
+        : null,
+    [activeAssetId, assets]
+  );
 
   const filteredConversations = useMemo(() => {
     const q = chatSearch.trim().toLowerCase();
@@ -510,7 +536,191 @@ export const ContextSidebar: React.FC = () => {
       )}
 
       {/* WORKSPACE SIDEBAR */}
-      {activeModule === 'workspace' && (
+      {activeModule === 'workspace' && activeBaseAsset && (() => {
+        const baseId = activeBaseAsset.id;
+        const initCount = baseRecords.filter((r) => r.tableId === baseId).length;
+        const accCount = baseAccounts.filter((a) => a.baseAssetId === baseId).length;
+        const msCount = baseMilestones.filter((m) => m.baseAssetId === baseId).length;
+        const customTablesForBase = baseCustomTables.filter((t) => t.baseAssetId === baseId);
+
+        const allTables = [
+          { id: 'initiatives', name: 'Initiatives', count: initCount, Icon: Table2 },
+          { id: 'accounts', name: 'Accounts', count: accCount, Icon: Building2 },
+          { id: 'milestones', name: 'Milestones', count: msCount, Icon: Flag },
+          ...customTablesForBase.map((ct) => ({
+            id: ct.id,
+            name: ct.name,
+            count: ct.rows.length,
+            Icon: Table2,
+          })),
+        ];
+
+        const q = baseTableSearch.trim().toLowerCase();
+        const visibleTables = q
+          ? allTables.filter((t) => t.name.toLowerCase().includes(q))
+          : allTables;
+
+        const handleCreateCustomTable = (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!newBaseTableName.trim()) return;
+          addBaseCustomTable(baseId, newBaseTableName);
+          setNewBaseTableName('');
+          setAddingBaseTable(false);
+        };
+
+        return (
+          <div className="flex flex-col h-full overflow-hidden">
+            {/* Contextual Header: Back to Files */}
+            <div className="h-14 px-3 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setActiveAssetId(null);
+                  setBaseTableSearch('');
+                  setAddingBaseTable(false);
+                }}
+                className="h-8 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>All Files</span>
+              </Button>
+              <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <Database className="h-3 w-3" />
+                Base
+              </span>
+            </div>
+
+            {/* Search Tables */}
+            <div className="px-3 pt-3 pb-2 shrink-0">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={baseTableSearch}
+                  onChange={(e) => setBaseTableSearch(e.target.value)}
+                  placeholder="Search tables..."
+                  className="w-full h-8 rounded-md border border-input bg-background pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+            </div>
+
+            {/* Tables List */}
+            <div className="flex-1 px-2.5 pb-4 overflow-y-auto">
+              <div className="px-2 py-1.5 flex items-center justify-between text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                <span>Tables</span>
+                <span className="font-mono tabular-nums">{allTables.length}</span>
+              </div>
+
+              <div className="space-y-0.5">
+                {visibleTables.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                    No tables match &ldquo;{baseTableSearch}&rdquo;.
+                  </p>
+                ) : (
+                  visibleTables.map(({ id, name, count, Icon }) => {
+                    const isActive = activeBaseTableId === id && activeBaseViewMode === 'table';
+                    const isSelectedTable = activeBaseTableId === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setActiveBaseTableId(id);
+                          setActiveBaseViewMode('table');
+                        }}
+                        className={`w-full h-8.5 flex items-center justify-between gap-2 rounded-md px-2.5 text-sm transition-colors duration-150 cursor-pointer active:scale-[0.98] ${
+                          isActive
+                            ? 'bg-primary/10 text-primary font-semibold'
+                            : isSelectedTable
+                              ? 'bg-muted/70 text-foreground font-medium'
+                              : 'text-foreground hover:bg-sidebar-accent'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Icon
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isActive ? 'text-primary' : 'text-muted-foreground'
+                            }`}
+                          />
+                          <span className="truncate text-[13px]">{name}</span>
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.2 text-[11px] font-mono tabular-nums shrink-0 ${
+                            isActive
+                              ? 'bg-primary/15 text-primary'
+                              : 'bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+
+                {/* + New Table directly below the last table */}
+                <div className="pt-1">
+                  {addingBaseTable ? (
+                    <form
+                      onSubmit={handleCreateCustomTable}
+                      className="rounded-md border border-border bg-card p-2 space-y-2"
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        value={newBaseTableName}
+                        onChange={(e) => setNewBaseTableName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setAddingBaseTable(false);
+                            setNewBaseTableName('');
+                          }
+                        }}
+                        placeholder="Table name (e.g. QA Cases)..."
+                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => {
+                            setAddingBaseTable(false);
+                            setNewBaseTableName('');
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="submit"
+                          size="sm"
+                          className="h-7 text-xs"
+                          disabled={!newBaseTableName.trim()}
+                        >
+                          Create
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAddingBaseTable(true)}
+                      className="w-full h-8.5 flex items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-colors duration-150 cursor-pointer active:scale-[0.98]"
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0" />
+                      <span>New Table</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {activeModule === 'workspace' && !activeBaseAsset && (
         <div className="flex flex-col h-full overflow-hidden">
           <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
             <h2 className="text-base font-semibold text-foreground">Workspace</h2>
@@ -645,22 +855,28 @@ export const ContextSidebar: React.FC = () => {
                   {
                     id: 'today',
                     label: 'Today',
-                    count: tasks.filter((t) => !t.completed && t.bucket === 'today').length,
+                    count: tasks.filter(
+                      (t) => !t.completed && t.issueType !== 'epic' && t.bucket === 'today'
+                    ).length,
                   },
                   {
                     id: 'upcoming',
                     label: 'Upcoming',
-                    count: tasks.filter((t) => !t.completed && t.bucket === 'upcoming').length,
+                    count: tasks.filter(
+                      (t) => !t.completed && t.issueType !== 'epic' && t.bucket === 'upcoming'
+                    ).length,
                   },
                   {
                     id: 'overdue',
                     label: 'Overdue',
-                    count: tasks.filter((t) => !t.completed && t.bucket === 'overdue').length,
+                    count: tasks.filter(
+                      (t) => !t.completed && t.issueType !== 'epic' && t.bucket === 'overdue'
+                    ).length,
                   },
                   {
                     id: 'completed',
                     label: 'Completed',
-                    count: tasks.filter((t) => t.completed).length,
+                    count: tasks.filter((t) => t.completed && t.issueType !== 'epic').length,
                   },
                 ] as const
               ).map((v) => {
@@ -734,7 +950,9 @@ export const ContextSidebar: React.FC = () => {
             <div className="space-y-0.5">
               {projects.map((proj) => {
                 const active = taskScope === 'project' && activeProjectId === proj.id;
-                const openCount = tasks.filter((t) => !t.completed && t.projectId === proj.id).length;
+                const openCount = tasks.filter(
+                  (t) => !t.completed && t.issueType !== 'epic' && t.projectId === proj.id
+                ).length;
                 return (
                   <button
                     key={proj.id}
@@ -744,17 +962,20 @@ export const ContextSidebar: React.FC = () => {
                       setActiveProjectId(proj.id);
                       setSelectedTaskId(null);
                     }}
-                    className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-colors cursor-pointer ${
+                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-colors cursor-pointer ${
                       active
                         ? 'bg-primary/10 text-primary font-semibold'
                         : 'text-foreground hover:bg-sidebar-accent'
                     }`}
                   >
-                    <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="flex items-center gap-2 min-w-0">
                       <span
                         className="h-2.5 w-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: proj.color }}
                       />
+                      <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.2 text-[10px] font-mono font-semibold tracking-tight text-muted-foreground shrink-0">
+                        {proj.key}
+                      </span>
                       <span className="truncate">{proj.name}</span>
                     </span>
                     <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">

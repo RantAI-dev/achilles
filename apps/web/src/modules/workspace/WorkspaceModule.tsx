@@ -39,6 +39,7 @@ export const WorkspaceModule: React.FC = () => {
     assets,
     activeAssetId,
     setActiveAssetId,
+    sidebarOpen,
     workspaceTypeFilter,
     setWorkspaceTypeFilter,
     driveSection,
@@ -71,24 +72,27 @@ export const WorkspaceModule: React.FC = () => {
 
   // Active Asset Interactive Editor/Preview
   if (activeAsset) {
+    const showBackButton = activeAsset.type !== 'base' || !sidebarOpen;
     return (
       <div className="h-full flex flex-col bg-background overflow-hidden">
         {/* Unified Asset Header (flush h-14) */}
-        <div className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+        <div className="h-14 px-5 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setActiveAssetId(null)}
-              className="shrink-0"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Files
-            </Button>
+            {showBackButton && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveAssetId(null)}
+                className="shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Files
+              </Button>
+            )}
             <AssetIcon type={activeAsset.type} size="sm" />
-            <div className="min-w-0">
+            <div className="min-w-0 flex flex-col justify-center">
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-semibold tracking-tight text-foreground truncate">
+                <h1 className="text-[15px] font-semibold leading-tight tracking-tight text-foreground truncate">
                   {activeAsset.title}
                 </h1>
                 {activeAsset.aiExcluded && (
@@ -97,7 +101,7 @@ export const WorkspaceModule: React.FC = () => {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground truncate tabular-nums">
+              <p className="text-xs leading-tight text-muted-foreground truncate tabular-nums mt-0.5">
                 {activeAsset.folder} · Updated {activeAsset.updatedAt}
               </p>
             </div>

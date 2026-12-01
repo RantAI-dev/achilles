@@ -6,6 +6,9 @@ import {
   SEED_APPROVALS,
   SEED_ASSETS,
   SEED_AUDIT_LOGS,
+  SEED_BASE_ACCOUNTS,
+  SEED_BASE_APPS,
+  SEED_BASE_MILESTONES,
   SEED_BASE_RECORDS,
   SEED_CALENDAR_EVENTS,
   SEED_CHANNELS,
@@ -18,6 +21,7 @@ import {
   SEED_MESSAGES,
   SEED_NOTIFICATIONS,
   SEED_PROJECTS,
+  SEED_SPRINTS,
   SEED_TASKS,
   SEED_USERS,
 } from '../data/seedData';
@@ -27,9 +31,17 @@ import type {
   AppMode,
   ApprovalRequest,
   AuditLogEntry,
+  BaseAccount,
+  BaseAppLayout,
+  BaseCustomApp,
+  BaseCustomFieldDef,
+  BaseCustomTable,
+  BaseCustomTableColumn,
+  BaseMilestone,
   BaseRecord,
   BaseStage,
   BaseTemplateId,
+  BaseViewMode,
   CalendarEvent,
   CalendarLayer,
   ChatChannel,
@@ -47,9 +59,12 @@ import type {
   ModuleId,
   PresenceStatus,
   SharedGuest,
+  TaskIssueType,
   TaskItem,
+  TaskPriority,
   TaskProject,
   TaskSourceType,
+  TaskSprint,
   TaskStatus,
   UserGroup,
   UserProfile,
@@ -180,7 +195,11 @@ interface AchillesContextValue {
   setDriveSection: (s: DriveSection) => void;
   selectedWikiSpace: string | null;
   setSelectedWikiSpace: (space: string | null) => void;
-  createWorkspaceAsset: (type: WorkspaceAssetType, customTitle?: string) => void;
+  createWorkspaceAsset: (
+    type: WorkspaceAssetType,
+    customTitle?: string,
+    options?: { backingBaseId?: string; skipToast?: boolean }
+  ) => void;
   toggleStarAsset: (assetId: string) => void;
   shareModalAssetId: string | null;
   setShareModalAssetId: (id: string | null) => void;
@@ -190,19 +209,92 @@ interface AchillesContextValue {
   ) => void;
   addGuestToAsset: (assetId: string, guest: SharedGuest) => void;
 
-  // Base Records & Templates
+  // Base Records, Relational Tables & App Studio
   baseRecords: BaseRecord[];
+  baseAccounts: BaseAccount[];
+  addBaseAccount: (input: {
+    baseAssetId: string;
+    name: string;
+    segment?: BaseAccount['segment'];
+    arr?: number;
+    ownerId?: string;
+    health?: BaseAccount['health'];
+    region?: string;
+  }) => string;
+  updateBaseAccountHealth: (accountId: string, health: BaseAccount['health']) => void;
+  updateBaseAccount: (accountId: string, patch: Partial<Omit<BaseAccount, 'id'>>) => void;
+  baseMilestones: BaseMilestone[];
+  addBaseMilestone: (input: {
+    baseAssetId: string;
+    recordId: string;
+    title: string;
+    ownerId?: string;
+    dueDate?: string;
+    status?: BaseMilestone['status'];
+  }) => string;
+  updateBaseMilestoneStatus: (milestoneId: string, status: BaseMilestone['status']) => void;
+  updateBaseMilestone: (milestoneId: string, patch: Partial<Omit<BaseMilestone, 'id'>>) => void;
+  updateBaseRecord: (recordId: string, patch: Partial<Omit<BaseRecord, 'id'>>) => void;
+  deleteBaseRecords: (recordIds: string[]) => void;
+  baseCustomFields: BaseCustomFieldDef[];
+  addBaseCustomField: (
+    baseAssetId: string,
+    name: string,
+    type: BaseCustomFieldDef['type'],
+    options?: string[]
+  ) => void;
+  updateBaseRecordCustomField: (recordId: string, fieldId: string, value: string) => void;
+  activeBaseTableId: string;
+  setActiveBaseTableId: (tableId: string) => void;
+  activeBaseViewMode: BaseViewMode;
+  setActiveBaseViewMode: (mode: BaseViewMode) => void;
+  baseCustomTables: BaseCustomTable[];
+  addBaseCustomTable: (baseAssetId: string, name: string) => BaseCustomTable | null;
+  addBaseCustomTableRow: (tableId: string, initialTitle?: string) => void;
+  updateBaseCustomTableCell: (tableId: string, rowId: string, colKey: string, value: string) => void;
+  deleteBaseCustomTableRows: (tableId: string, rowIds: string[]) => void;
+  addBaseCustomTableColumn: (
+    tableId: string,
+    label: string,
+    type: BaseCustomTableColumn['type'],
+    options?: string[]
+  ) => void;
+  baseApps: BaseCustomApp[];
+  createBaseAppFromPrompt: (baseAssetId: string, prompt: string) => BaseCustomApp;
+  updateBaseApp: (appId: string, patch: Partial<Omit<BaseCustomApp, 'id'>>) => void;
+  toggleBaseAppPublish: (appId: string) => void;
   baseTemplateModalOpen: boolean;
   setBaseTemplateModalOpen: (open: boolean) => void;
   openBaseTemplateModal: () => void;
   createBaseFromTemplate: (template: BaseTemplateId, customTitle?: string) => void;
   updateBaseRecordStage: (recordId: string, stage: BaseStage) => void;
   runAiFillOnBase: (tableId: string) => void;
-  addBaseRecord: (tableId: string, title: string, department: string) => void;
+  addBaseRecord: (
+    tableId: string,
+    title: string,
+    department: string,
+    options?: {
+      accountId?: string;
+      priority?: BaseRecord['priority'];
+      stage?: BaseStage;
+      budget?: number;
+      notes?: string;
+      targetDate?: string;
+      ownerId?: string;
+      position?: 'start' | 'end';
+    }
+  ) => string;
 
-  // Tasks & Projects
+  // Tasks, Projects & Agile Sprints
   tasks: TaskItem[];
   projects: TaskProject[];
+  sprints: TaskSprint[];
+  startSprint: (sprintId: string) => void;
+  completeSprint: (sprintId: string) => void;
+  createSprint: (projectId: string, name: string, goal?: string) => void;
+  toggleTaskSubtask: (taskId: string, subtaskId: string) => void;
+  addTaskSubtask: (taskId: string, title: string) => void;
+  addTaskComment: (taskId: string, content: string) => void;
   taskScope: TaskScope;
   setTaskScope: (scope: TaskScope) => void;
   activeProjectId: string;
@@ -223,9 +315,17 @@ interface AchillesContextValue {
   }) => string;
   addTask: (input: {
     title: string;
+    issueType?: TaskIssueType;
     dueDate?: string;
-    priority?: 'high' | 'medium' | 'low';
+    startDate?: string;
+    priority?: TaskPriority;
     status?: TaskStatus;
+    storyPoints?: number;
+    labels?: string[];
+    sprintId?: string;
+    epicId?: string;
+    blockedByKey?: string;
+    reporterId?: string;
     projectId?: string;
     assigneeId?: string;
     notes?: string;
@@ -566,10 +666,23 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [shareModalAssetId, setShareModalAssetId] = useState<string | null>(null);
 
   const [baseRecords, setBaseRecords] = useState<BaseRecord[]>(SEED_BASE_RECORDS);
+  const [baseAccounts, setBaseAccounts] = useState<BaseAccount[]>(SEED_BASE_ACCOUNTS);
+  const [baseMilestones, setBaseMilestones] = useState<BaseMilestone[]>(SEED_BASE_MILESTONES);
+  const [baseCustomFields, setBaseCustomFields] = useState<BaseCustomFieldDef[]>([]);
+  const [activeBaseTableId, setActiveBaseTableId] = useState<string>('initiatives');
+  const [activeBaseViewMode, setActiveBaseViewMode] = useState<BaseViewMode>('table');
+  const [baseCustomTables, setBaseCustomTables] = useState<BaseCustomTable[]>([]);
+  const [baseApps, setBaseApps] = useState<BaseCustomApp[]>(SEED_BASE_APPS);
   const [baseTemplateModalOpen, setBaseTemplateModalOpen] = useState(false);
+
+  useEffect(() => {
+    setActiveBaseTableId('initiatives');
+    setActiveBaseViewMode('table');
+  }, [activeAssetId]);
 
   const [tasks, setTasks] = useState<TaskItem[]>(SEED_TASKS);
   const [projects, setProjects] = useState<TaskProject[]>(SEED_PROJECTS);
+  const [sprints, setSprints] = useState<TaskSprint[]>(SEED_SPRINTS);
   const [taskScope, setTaskScope] = useState<TaskScope>('my');
   const [activeProjectId, setActiveProjectId] = useState<string>('proj-website');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -829,9 +942,17 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addTask = useCallback(
     (input: {
       title: string;
+      issueType?: TaskIssueType;
       dueDate?: string;
-      priority?: 'high' | 'medium' | 'low';
+      startDate?: string;
+      priority?: TaskPriority;
       status?: TaskStatus;
+      storyPoints?: number;
+      labels?: string[];
+      sprintId?: string;
+      epicId?: string;
+      blockedByKey?: string;
+      reporterId?: string;
       projectId?: string;
       assigneeId?: string;
       notes?: string;
@@ -842,14 +963,37 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }) => {
       const id = `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const status: TaskStatus = input.status ?? 'todo';
+      const targetProj = input.projectId ? projects.find((p) => p.id === input.projectId) : undefined;
+      let generatedKey: string | undefined;
+      if (targetProj) {
+        const prefix = `${targetProj.key}-`;
+        const maxNum = tasks.reduce((max, t) => {
+          if (t.key && t.key.startsWith(prefix)) {
+            const parsed = Number.parseInt(t.key.slice(prefix.length), 10);
+            if (!Number.isNaN(parsed) && parsed > max) return parsed;
+          }
+          return max;
+        }, 100);
+        generatedKey = `${targetProj.key}-${maxNum + 1}`;
+      }
+
       const item: TaskItem = {
         id,
+        key: generatedKey,
+        issueType: input.issueType ?? 'task',
         title: input.title,
         completed: status === 'done',
         status,
+        startDate: input.startDate ?? 'Dec 1',
         dueDate: input.dueDate ?? 'Today, 18:00',
         bucket: 'today',
         priority: input.priority ?? 'medium',
+        storyPoints: input.storyPoints,
+        labels: input.labels,
+        sprintId: input.sprintId,
+        epicId: input.epicId,
+        blockedByKey: input.blockedByKey,
+        reporterId: input.reporterId ?? CURRENT_USER_ID,
         sourceType: input.sourceType ?? 'personal',
         sourceLabel: input.sourceLabel ?? 'Personal To-Do',
         sourceModule: input.sourceModule ?? 'tasks',
@@ -861,7 +1005,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setTasks((prev) => [item, ...prev]);
       return id;
     },
-    []
+    [projects, tasks]
   );
 
   const updateTask = useCallback((taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => {
@@ -882,24 +1026,181 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const createProject = useCallback(
     (input: { name: string; color?: string; description?: string; memberIds?: string[] }) => {
       const id = `proj-${Date.now()}`;
+      const rawName = input.name.trim() || 'Untitled Project';
+      const words = rawName
+        .replace(/[^a-zA-Z0-9\s]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      let baseKey =
+        words.length >= 3
+          ? `${words[0][0]}${words[1][0]}${words[2][0]}`
+          : words.length === 2
+            ? `${words[0].slice(0, 2)}${words[1][0]}`
+            : rawName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3);
+      baseKey = (baseKey || 'PRJ').toUpperCase().padEnd(3, 'X').slice(0, 3);
+      const existingKeys = new Set(projects.map((p) => p.key));
+      let uniqueKey = baseKey;
+      if (existingKeys.has(uniqueKey)) {
+        uniqueKey = `${baseKey.slice(0, 2)}${String((projects.length % 9) + 1)}`;
+      }
+
       const created: TaskProject = {
         id,
-        name: input.name.trim() || 'Untitled Project',
+        key: uniqueKey,
+        name: rawName,
         color: input.color ?? '#3A5A8C',
         description: input.description?.trim() || 'Shared team project tasks and milestones.',
+        leadId: CURRENT_USER_ID,
         memberIds:
           input.memberIds && input.memberIds.length > 0
             ? Array.from(new Set([CURRENT_USER_ID, ...input.memberIds]))
             : [CURRENT_USER_ID, 'u-jordan', 'u-maya'],
       };
+      const initialSprint: TaskSprint = {
+        id: `spr-${Date.now()}`,
+        projectId: id,
+        name: 'Sprint 1',
+        goal: `Kickoff milestones for ${rawName}`,
+        startDate: 'Dec 1',
+        endDate: 'Dec 14',
+        status: 'active',
+      };
       setProjects((prev) => [...prev, created]);
+      setSprints((prev) => [...prev, initialSprint]);
       setActiveProjectId(id);
       setTaskScope('project');
-      showToast('Project created', `"${created.name}" added to Project Tasks.`, 'success');
+      showToast('Project created', `"${created.name}" (${created.key}) initialized with Sprint 1.`, 'success');
       return id;
     },
-    [showToast]
+    [projects, showToast]
   );
+
+  const startSprint = useCallback(
+    (sprintId: string) => {
+      const target = sprints.find((s) => s.id === sprintId);
+      if (!target) return;
+      setSprints((prev) =>
+        prev.map((s) => {
+          if (s.id === sprintId) return { ...s, status: 'active' };
+          if (s.projectId === target.projectId && s.status === 'active') {
+            return { ...s, status: 'completed' };
+          }
+          return s;
+        })
+      );
+      showToast(`${target.name} started`, target.goal || 'Sprint is now active on the Board.', 'success');
+    },
+    [sprints, showToast]
+  );
+
+  const completeSprint = useCallback(
+    (sprintId: string) => {
+      const target = sprints.find((s) => s.id === sprintId);
+      if (!target) return;
+      const nextPlanned = sprints.find(
+        (s) => s.projectId === target.projectId && s.id !== sprintId && s.status === 'planned'
+      );
+      const unfinishedCount = tasks.filter(
+        (t) => t.sprintId === sprintId && !t.completed && t.status !== 'done'
+      ).length;
+
+      setSprints((prev) =>
+        prev.map((s) => (s.id === sprintId ? { ...s, status: 'completed' } : s))
+      );
+      if (unfinishedCount > 0) {
+        setTasks((prev) =>
+          prev.map((t) => {
+            if (t.sprintId !== sprintId || t.completed || t.status === 'done') return t;
+            return {
+              ...t,
+              sprintId: nextPlanned ? nextPlanned.id : undefined,
+              status: nextPlanned ? t.status : 'backlog',
+            };
+          })
+        );
+      }
+      showToast(
+        `${target.name} completed`,
+        unfinishedCount > 0
+          ? `Moved ${unfinishedCount} unfinished issue(s) to ${nextPlanned ? nextPlanned.name : 'Backlog'}.`
+          : 'All sprint issues were completed.',
+        'success'
+      );
+    },
+    [sprints, tasks, showToast]
+  );
+
+  const createSprint = useCallback(
+    (projectId: string, name: string, goal?: string) => {
+      const trimmedName = name.trim() || `Sprint ${sprints.filter((s) => s.projectId === projectId).length + 1}`;
+      const newSprint: TaskSprint = {
+        id: `spr-${Date.now()}`,
+        projectId,
+        name: trimmedName,
+        goal: goal?.trim() || 'Upcoming sprint deliverables',
+        startDate: 'Dec 15',
+        endDate: 'Dec 28',
+        status: 'planned',
+      };
+      setSprints((prev) => [...prev, newSprint]);
+      showToast('Sprint created', `${trimmedName} added as a planned sprint.`, 'success');
+    },
+    [sprints, showToast]
+  );
+
+  const toggleTaskSubtask = useCallback((taskId: string, subtaskId: string) => {
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId) return t;
+        return {
+          ...t,
+          subtasks: (t.subtasks ?? []).map((st) =>
+            st.id === subtaskId ? { ...st, done: !st.done } : st
+          ),
+        };
+      })
+    );
+  }, []);
+
+  const addTaskSubtask = useCallback((taskId: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId) return t;
+        return {
+          ...t,
+          subtasks: [
+            ...(t.subtasks ?? []),
+            { id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, title: trimmed, done: false },
+          ],
+        };
+      })
+    );
+  }, []);
+
+  const addTaskComment = useCallback((taskId: string, content: string) => {
+    const trimmed = content.trim();
+    if (!trimmed) return;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId) return t;
+        return {
+          ...t,
+          comments: [
+            ...(t.comments ?? []),
+            {
+              id: `cmt-${Date.now()}`,
+              authorId: CURRENT_USER_ID,
+              content: trimmed,
+              timestamp: `Today ${nowTimeStr()}`,
+            },
+          ],
+        };
+      })
+    );
+  }, []);
 
   const convertMessageToTask = useCallback(
     (messageId: string) => {
@@ -916,7 +1217,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         dueDate: 'Tomorrow, 12:00',
         priority: target.urgent ? 'high' : 'medium',
         sourceType: 'chat',
-        sourceLabel: channel ? (channel.kind === 'channel' ? `#${channel.name}` : channel.name) : 'Chat',
+        sourceLabel: channel ? channel.name : 'Chat',
         sourceModule: 'chat',
         sourceEntityId: target.channelId,
       });
@@ -1209,7 +1510,11 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const createWorkspaceAsset = useCallback(
-    (type: WorkspaceAssetType, customTitle?: string) => {
+    (
+      type: WorkspaceAssetType,
+      customTitle?: string,
+      options?: { backingBaseId?: string; skipToast?: boolean }
+    ) => {
       if (type === 'base') {
         createBaseFromTemplate('blank', customTitle);
         return;
@@ -1236,13 +1541,15 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         disableDownload: false,
         guests: [],
         description: meta.desc,
-        backingBaseId: type === 'form' ? 'asset-base-2' : undefined,
+        backingBaseId: type === 'form' ? (options?.backingBaseId ?? 'asset-base-2') : undefined,
       };
       setAssets((prev) => [created, ...prev]);
       setAppMode('prototype');
       setActiveModuleState('workspace');
       setActiveAssetId(id);
-      showToast(`Created new ${type.toUpperCase()}`, `"${created.title}" opened in Workspace.`, 'success');
+      if (!options?.skipToast) {
+        showToast(`Created new ${type.toUpperCase()}`, `"${created.title}" opened in Workspace.`, 'success');
+      }
     },
     [createBaseFromTemplate, showToast]
   );
@@ -1326,26 +1633,410 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const addBaseRecord = useCallback(
-    (tableId: string, title: string, department: string) => {
+    (
+      tableId: string,
+      title: string,
+      department: string,
+      options?: {
+        accountId?: string;
+        priority?: BaseRecord['priority'];
+        stage?: BaseStage;
+        budget?: number;
+        notes?: string;
+        targetDate?: string;
+        ownerId?: string;
+        position?: 'start' | 'end';
+      }
+    ) => {
+      const id = `rec-${Date.now()}`;
       const rec: BaseRecord = {
-        id: `rec-${Date.now()}`,
+        id,
         tableId,
         title,
-        ownerId: CURRENT_USER_ID,
+        accountId: options?.accountId,
+        ownerId: options?.ownerId ?? CURRENT_USER_ID,
         department,
-        stage: 'Backlog',
-        priority: 'P1',
-        budget: 0,
-        targetDate: '2026-12-20',
+        stage: options?.stage ?? 'Backlog',
+        priority: options?.priority ?? 'P1',
+        budget: options?.budget ?? 0,
+        targetDate: options?.targetDate ?? '2026-12-20',
         score: tableId === 'asset-base-2' ? 5 : undefined,
-        notes: 'Created interactively in Base.',
+        notes: options?.notes?.trim() || 'Created interactively in Base.',
         aiFieldSummary: '',
         aiFilled: false,
       };
-      setBaseRecords((prev) => [rec, ...prev]);
+      setBaseRecords((prev) => (options?.position === 'end' ? [...prev, rec] : [rec, ...prev]));
       showToast('Record added to Base', `"${title}" saved to table.`, 'success');
+      return id;
     },
     [showToast]
+  );
+
+  const updateBaseRecord = useCallback((recordId: string, patch: Partial<Omit<BaseRecord, 'id'>>) => {
+    setBaseRecords((prev) => prev.map((r) => (r.id === recordId ? { ...r, ...patch } : r)));
+  }, []);
+
+  const deleteBaseRecords = useCallback(
+    (recordIds: string[]) => {
+      if (recordIds.length === 0) return;
+      const idSet = new Set(recordIds);
+      setBaseRecords((prev) => prev.filter((r) => !idSet.has(r.id)));
+      showToast(
+        recordIds.length === 1 ? 'Record deleted' : `${recordIds.length} records deleted`,
+        'Removed from Base table.',
+        'info'
+      );
+    },
+    [showToast]
+  );
+
+  const addBaseCustomField = useCallback(
+    (
+      baseAssetId: string,
+      name: string,
+      type: BaseCustomFieldDef['type'],
+      options?: string[]
+    ) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const cleanedOptions =
+        type === 'select'
+          ? options && options.length > 0
+            ? options
+            : ['Option 1', 'Option 2', 'Option 3']
+          : undefined;
+      const field: BaseCustomFieldDef = {
+        id: `cf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        baseAssetId,
+        name: trimmed,
+        type,
+        options: cleanedOptions,
+      };
+      setBaseCustomFields((prev) => [...prev, field]);
+      showToast('Field added', `"${trimmed}" (${type}) added to table.`, 'success');
+    },
+    [showToast]
+  );
+
+  const updateBaseRecordCustomField = useCallback(
+    (recordId: string, fieldId: string, value: string) => {
+      setBaseRecords((prev) =>
+        prev.map((r) =>
+          r.id === recordId
+            ? { ...r, customFields: { ...(r.customFields ?? {}), [fieldId]: value } }
+            : r
+        )
+      );
+    },
+    []
+  );
+
+  const addBaseCustomTable = useCallback(
+    (baseAssetId: string, name: string): BaseCustomTable | null => {
+      const trimmed = name.trim();
+      if (!trimmed) return null;
+      const tableId = `btbl-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const newTable: BaseCustomTable = {
+        id: tableId,
+        baseAssetId,
+        name: trimmed,
+        columns: [
+          { key: 'title', label: 'Title', type: 'text' },
+          {
+            key: 'status',
+            label: 'Status',
+            type: 'select',
+            options: ['To Do', 'In Progress', 'Done'],
+          },
+          { key: 'owner', label: 'Owner', type: 'text' },
+          { key: 'notes', label: 'Notes', type: 'text' },
+        ],
+        rows: [
+          {
+            id: `ctrow-${Date.now()}-1`,
+            values: {
+              title: `First ${trimmed} item`,
+              status: 'To Do',
+              owner: 'Alex Morgan',
+              notes: 'Click any cell to edit inline',
+            },
+          },
+        ],
+      };
+      setBaseCustomTables((prev) => [...prev, newTable]);
+      setActiveBaseTableId(tableId);
+      setActiveBaseViewMode('table');
+      showToast('Table created', `"${trimmed}" added to this Base.`, 'success');
+      return newTable;
+    },
+    [showToast]
+  );
+
+  const addBaseCustomTableRow = useCallback((tableId: string, initialTitle?: string) => {
+    setBaseCustomTables((prev) =>
+      prev.map((tbl) => {
+        if (tbl.id !== tableId) return tbl;
+        const primaryKey = tbl.columns[0]?.key ?? 'title';
+        const values: Record<string, string> = {};
+        for (const col of tbl.columns) {
+          if (col.key === primaryKey) {
+            values[col.key] = initialTitle?.trim() || 'Untitled record';
+          } else if (col.type === 'select' && col.options && col.options.length > 0) {
+            values[col.key] = col.options[0];
+          } else {
+            values[col.key] = '';
+          }
+        }
+        return {
+          ...tbl,
+          rows: [
+            ...tbl.rows,
+            {
+              id: `ctrow-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              values,
+            },
+          ],
+        };
+      })
+    );
+  }, []);
+
+  const updateBaseCustomTableCell = useCallback(
+    (tableId: string, rowId: string, colKey: string, value: string) => {
+      setBaseCustomTables((prev) =>
+        prev.map((tbl) =>
+          tbl.id === tableId
+            ? {
+                ...tbl,
+                rows: tbl.rows.map((row) =>
+                  row.id === rowId
+                    ? { ...row, values: { ...row.values, [colKey]: value } }
+                    : row
+                ),
+              }
+            : tbl
+        )
+      );
+    },
+    []
+  );
+
+  const deleteBaseCustomTableRows = useCallback((tableId: string, rowIds: string[]) => {
+    if (rowIds.length === 0) return;
+    const idSet = new Set(rowIds);
+    setBaseCustomTables((prev) =>
+      prev.map((tbl) =>
+        tbl.id === tableId
+          ? { ...tbl, rows: tbl.rows.filter((row) => !idSet.has(row.id)) }
+          : tbl
+      )
+    );
+  }, []);
+
+  const addBaseCustomTableColumn = useCallback(
+    (
+      tableId: string,
+      label: string,
+      type: BaseCustomTableColumn['type'],
+      options?: string[]
+    ) => {
+      const trimmed = label.trim();
+      if (!trimmed) return;
+      const colKey = `col_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const cleanedOptions =
+        type === 'select'
+          ? options && options.length > 0
+            ? options
+            : ['Option 1', 'Option 2', 'Option 3']
+          : undefined;
+      setBaseCustomTables((prev) =>
+        prev.map((tbl) =>
+          tbl.id === tableId
+            ? {
+                ...tbl,
+                columns: [
+                  ...tbl.columns,
+                  { key: colKey, label: trimmed, type, options: cleanedOptions },
+                ],
+              }
+            : tbl
+        )
+      );
+      showToast('Field added', `"${trimmed}" (${type}) added to table.`, 'success');
+    },
+    [showToast]
+  );
+
+  const addBaseAccount = useCallback(
+    (input: {
+      baseAssetId: string;
+      name: string;
+      segment?: BaseAccount['segment'];
+      arr?: number;
+      ownerId?: string;
+      health?: BaseAccount['health'];
+      region?: string;
+    }) => {
+      const id = `acc-${Date.now()}`;
+      const account: BaseAccount = {
+        id,
+        baseAssetId: input.baseAssetId,
+        name: input.name.trim() || 'New Account',
+        segment: input.segment ?? 'Mid-Market',
+        arr: input.arr ?? 48000,
+        ownerId: input.ownerId ?? CURRENT_USER_ID,
+        health: input.health ?? 'Healthy',
+        region: input.region ?? 'North America',
+      };
+      setBaseAccounts((prev) => [account, ...prev]);
+      showToast('Account added', `"${account.name}" linked to Base.`, 'success');
+      return id;
+    },
+    [showToast]
+  );
+
+  const updateBaseAccountHealth = useCallback((accountId: string, health: BaseAccount['health']) => {
+    setBaseAccounts((prev) => prev.map((a) => (a.id === accountId ? { ...a, health } : a)));
+  }, []);
+
+  const updateBaseAccount = useCallback(
+    (accountId: string, patch: Partial<Omit<BaseAccount, 'id'>>) => {
+      setBaseAccounts((prev) => prev.map((a) => (a.id === accountId ? { ...a, ...patch } : a)));
+    },
+    []
+  );
+
+  const addBaseMilestone = useCallback(
+    (input: {
+      baseAssetId: string;
+      recordId: string;
+      title: string;
+      ownerId?: string;
+      dueDate?: string;
+      status?: BaseMilestone['status'];
+    }) => {
+      const id = `ms-${Date.now()}`;
+      const milestone: BaseMilestone = {
+        id,
+        baseAssetId: input.baseAssetId,
+        recordId: input.recordId,
+        title: input.title.trim() || 'New Milestone',
+        ownerId: input.ownerId ?? CURRENT_USER_ID,
+        dueDate: input.dueDate ?? '2026-12-15',
+        status: input.status ?? 'Planned',
+      };
+      setBaseMilestones((prev) => [milestone, ...prev]);
+      showToast('Milestone added', `"${milestone.title}" linked to initiative.`, 'success');
+      return id;
+    },
+    [showToast]
+  );
+
+  const updateBaseMilestoneStatus = useCallback((milestoneId: string, status: BaseMilestone['status']) => {
+    setBaseMilestones((prev) => prev.map((m) => (m.id === milestoneId ? { ...m, status } : m)));
+  }, []);
+
+  const updateBaseMilestone = useCallback(
+    (milestoneId: string, patch: Partial<Omit<BaseMilestone, 'id'>>) => {
+      setBaseMilestones((prev) => prev.map((m) => (m.id === milestoneId ? { ...m, ...patch } : m)));
+    },
+    []
+  );
+
+  const createBaseAppFromPrompt = useCallback(
+    (baseAssetId: string, prompt: string): BaseCustomApp => {
+      const trimmed = prompt.trim() || 'Custom Workspace App';
+      const lower = trimmed.toLowerCase();
+      let layout: BaseAppLayout = 'portal';
+      if (lower.includes('pipeline') || lower.includes('kanban') || lower.includes('deal') || lower.includes('crm')) {
+        layout = 'pipeline';
+      } else if (lower.includes('kpi') || lower.includes('metric') || lower.includes('tracker') || lower.includes('analytics')) {
+        layout = 'kpi_tracker';
+      } else if (lower.includes('intake') || lower.includes('feedback') || lower.includes('form') || lower.includes('triage')) {
+        layout = 'intake_hub';
+      }
+
+      const sourceTables: BaseCustomApp['sourceTables'] = ['initiatives'];
+      if (lower.includes('account') || lower.includes('client') || lower.includes('customer') || layout === 'portal') {
+        sourceTables.push('accounts');
+      }
+      if (lower.includes('milestone') || lower.includes('timeline') || lower.includes('delivery') || layout === 'portal') {
+        sourceTables.push('milestones');
+      }
+
+      const targetAsset = assets.find((a) => a.id === baseAssetId);
+      const baseTitle = targetAsset?.title ?? 'Base';
+      const layoutLabel =
+        layout === 'portal'
+          ? 'Client Portal'
+          : layout === 'pipeline'
+            ? 'Delivery Pipeline'
+            : layout === 'kpi_tracker'
+              ? 'KPI Tracker'
+              : 'Intake Hub';
+
+      const appName =
+        trimmed.length <= 42
+          ? trimmed.replace(/^(build|create|make)\s+(a|an)\s+/i, '').replace(/\.$/, '')
+          : `${baseTitle} · ${layoutLabel}`;
+      const normalizedName = appName.charAt(0).toUpperCase() + appName.slice(1);
+      const slug = `${normalizedName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 28)}-${Date.now().toString().slice(-4)}`;
+
+      const created: BaseCustomApp = {
+        id: `app-${Date.now()}`,
+        baseAssetId,
+        name: normalizedName,
+        description: `Generated from prompt: "${trimmed}"`,
+        layout,
+        sourceTables: Array.from(new Set(sourceTables)),
+        published: false,
+        shareSlug: slug,
+        promptHistory: [trimmed],
+        widgets: {
+          showKpis: true,
+          showQuickCreate: layout !== 'kpi_tracker',
+          showStageFilter: true,
+          showSearch: true,
+          allowInlineStageUpdate: true,
+          showAccountColumn: sourceTables.includes('accounts'),
+        },
+        updatedAt: 'Just now',
+      };
+
+      setBaseApps((prev) => [created, ...prev]);
+      showToast('App generated in Studio', `"${created.name}" is ready to preview & publish.`, 'ai');
+      return created;
+    },
+    [assets, showToast]
+  );
+
+  const updateBaseApp = useCallback((appId: string, patch: Partial<Omit<BaseCustomApp, 'id'>>) => {
+    setBaseApps((prev) =>
+      prev.map((a) => (a.id === appId ? { ...a, ...patch, updatedAt: 'Just now' } : a))
+    );
+  }, []);
+
+  const toggleBaseAppPublish = useCallback(
+    (appId: string) => {
+      const target = baseApps.find((a) => a.id === appId);
+      if (!target) return;
+      const nextPublished = !target.published;
+      setBaseApps((prev) =>
+        prev.map((a) => (a.id === appId ? { ...a, published: nextPublished, updatedAt: 'Just now' } : a))
+      );
+      showToast(
+        nextPublished ? 'App published' : 'App unpublished',
+        nextPublished
+          ? `Live at /apps/${target.shareSlug}`
+          : `"${target.name}" reverted to draft.`,
+        nextPublished ? 'success' : 'info'
+      );
+    },
+    [baseApps, showToast]
   );
 
   const toggleTask = useCallback((taskId: string) => {
@@ -1773,7 +2464,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [approvals]
   );
   const openTasksCount = useMemo(
-    () => tasks.filter((t) => !t.completed && t.assigneeId === CURRENT_USER_ID).length,
+    () => tasks.filter((t) => !t.completed && t.issueType !== 'epic' && t.assigneeId === CURRENT_USER_ID).length,
     [tasks]
   );
   const unreadChatCount = useMemo(() => channels.reduce((sum, c) => sum + c.unread, 0), [channels]);
@@ -1879,6 +2570,33 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     updateAssetSharing,
     addGuestToAsset,
     baseRecords,
+    baseAccounts,
+    addBaseAccount,
+    updateBaseAccountHealth,
+    updateBaseAccount,
+    baseMilestones,
+    addBaseMilestone,
+    updateBaseMilestoneStatus,
+    updateBaseMilestone,
+    updateBaseRecord,
+    deleteBaseRecords,
+    baseCustomFields,
+    addBaseCustomField,
+    updateBaseRecordCustomField,
+    activeBaseTableId,
+    setActiveBaseTableId,
+    activeBaseViewMode,
+    setActiveBaseViewMode,
+    baseCustomTables,
+    addBaseCustomTable,
+    addBaseCustomTableRow,
+    updateBaseCustomTableCell,
+    deleteBaseCustomTableRows,
+    addBaseCustomTableColumn,
+    baseApps,
+    createBaseAppFromPrompt,
+    updateBaseApp,
+    toggleBaseAppPublish,
     baseTemplateModalOpen,
     setBaseTemplateModalOpen,
     openBaseTemplateModal,
@@ -1888,6 +2606,13 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     addBaseRecord,
     tasks,
     projects,
+    sprints,
+    startSprint,
+    completeSprint,
+    createSprint,
+    toggleTaskSubtask,
+    addTaskSubtask,
+    addTaskComment,
     taskScope,
     setTaskScope,
     activeProjectId,
