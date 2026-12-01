@@ -4,6 +4,8 @@ import {
   CURRENT_USER_ID,
   INITIAL_SPACES,
   INITIAL_TEAMS,
+  SEED_AGENTS,
+  SEED_AGENT_AUDIT_LOGS,
   SEED_AI_EXCLUDED_FOLDERS,
   SEED_APPROVALS,
   SEED_ASSETS,
@@ -38,12 +40,17 @@ import {
 } from '../lib/taskDates';
 import {
   canAccessAdminConsole,
+  canAgentRetrieveAssetInContext,
   canAiRetrieveAsset,
+  canDecideApproval,
   canEditInSpace,
+  canInviteAgentToChannel,
+  canManageAgent,
   canManageProject,
   canMoveAsset,
   canShareAsset,
   canTriageProject,
+  canViewAgent,
   canViewApproval,
   canViewAsset,
   canViewChannel,
@@ -53,12 +60,22 @@ import {
   canViewNotification,
   canViewProject,
   canViewSpace,
+  checkAgentChannelCompatibility,
+  getAllowedAgentVisibilities,
   getChannelUnreadCount,
   getCollaboratorIdsForGuest,
   getPersonaRoleBadge,
   isApprovalPendingForUser,
+  isOrgAdmin,
+  isTeamLead,
+  isTeamMember,
 } from '../lib/permissions';
 import type {
+  AgentAuditEntry,
+  AgentAuditOutcome,
+  AgentAuditSurface,
+  AgentDefinition,
+  AgentStatus,
   AiExcludedFolder,
   AiProviderMode,
   AppMode,
@@ -80,10 +97,12 @@ import type {
   ChatChannel,
   ChatLinkPreview,
   ChatMessage,
+  CopilotActionProposal,
   CopilotCitation,
   CopilotMessage,
   CopilotScope,
   CopilotSession,
+  CreateAgentInput,
   CreateProjectInput,
   CreateSpaceInput,
   CreateTeamInput,
@@ -107,6 +126,7 @@ import type {
   TaskSprint,
   TaskStatus,
   Team,
+  UpdateAgentInput,
   UpdateProjectInput,
   UpdateSpaceInput,
   UpdateTeamInput,
@@ -119,11 +139,13 @@ import type {
 
 export type DocsTab = 'requirements' | 'architecture';
 export type AdminTab = 'dlp' | 'sso' | 'ai_gov' | 'audit' | 'teams';
-export type ContactsTab = 'org' | 'teams' | 'groups' | 'external';
+export type ContactsTab = 'org' | 'teams' | 'groups' | 'external' | 'agents';
 export type ApprovalsFilter = 'pending' | 'approved' | 'rejected' | 'all';
 export type TasksFilter = 'all' | 'today' | 'upcoming' | 'overdue' | 'completed';
 export type TaskScope = 'my' | 'project' | 'triage' | 'reported';
 export type ChatFilter = 'all' | 'unread' | 'groups' | 'dms';
+export type AgentsView = 'directory' | 'my-agents' | 'team-org' | 'audit';
+export type AgentDetailTab = 'playground' | 'studio' | 'audit';
 
 export interface ProjectDialogState {
   open: boolean;
@@ -135,6 +157,7 @@ export interface NavSnapshot {
   appMode: AppMode;
   docsTab: DocsTab;
   activeModule: ModuleId;
+  activeChannelId: string;
   homeInConversation: boolean;
   activeAssetId: string | null;
   selectedSpaceId: string | null;
@@ -144,6 +167,9 @@ export interface NavSnapshot {
   activeProjectScope: string | null;
   adminTab: AdminTab;
   contactsTab: ContactsTab;
+  activeAgentId: string | null;
+  activeAgentsView: AgentsView;
+  activeAgentDetailTab: AgentDetailTab;
 }
 
 interface AchillesContextValue {
@@ -508,6 +534,41 @@ interface AchillesContextValue {
   dismissCopilotAction: (messageId: string) => void;
   summarizeActiveChatThread: () => void;
 
+  // Agents
+  agents: AgentDefinition[];
+  activeAgentId: string | null;
+  setActiveAgentId: (id: string | null) => void;
+  activeAgentsView: AgentsView;
+  setActiveAgentsView: (view: AgentsView) => void;
+  activeAgentDetailTab: AgentDetailTab;
+  setActiveAgentDetailTab: (tab: AgentDetailTab) => void;
+  homeSelectedAgentId: string | null;
+  setHomeSelectedAgentId: (id: string | null) => void;
+  agentAuditLogs: AgentAuditEntry[];
+  agentPlaygroundMessages: Record<string, CopilotMessage[]>;
+  agentDialogOpen: boolean;
+  setAgentDialogOpen: (open: boolean) => void;
+  createAgent: (input: CreateAgentInput) => AgentDefinition | null;
+  updateAgent: (agentId: string, patch: UpdateAgentInput) => boolean;
+  deleteAgent: (agentId: string) => boolean;
+  toggleAgentStatus: (agentId: string) => boolean;
+  openAgent: (agentId: string, tab?: AgentDetailTab) => void;
+  openAgentsDirectory: (view?: AgentsView) => void;
+  inviteAgentToChannel: (channelId: string, agentId: string) => { ok: boolean; message: string };
+  removeAgentFromChannel: (channelId: string, agentId: string) => void;
+  openOrCreateAgentDm: (agentId: string) => void;
+  invokeAgentPrompt: (params: {
+    agentId: string;
+    prompt: string;
+    surface: AgentAuditSurface;
+    channelId?: string;
+    skipUserMessage?: boolean;
+  }) => void;
+  confirmPlaygroundAgentAction: (agentId: string, messageId: string) => void;
+  dismissPlaygroundAgentAction: (agentId: string, messageId: string) => void;
+  confirmChatAgentAction: (messageId: string) => void;
+  dismissChatAgentAction: (messageId: string) => void;
+
   // Navigation & Toasts
   navigateToEntity: (module: ModuleId, entityId?: string) => void;
   showToast: (title: string, description?: string, tone?: 'info' | 'success' | 'ai') => void;
@@ -754,6 +815,7 @@ function snapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
     a.appMode === b.appMode &&
     a.docsTab === b.docsTab &&
     a.activeModule === b.activeModule &&
+    a.activeChannelId === b.activeChannelId &&
     a.homeInConversation === b.homeInConversation &&
     a.activeAssetId === b.activeAssetId &&
     a.selectedSpaceId === b.selectedSpaceId &&
@@ -762,7 +824,10 @@ function snapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
     a.activeProjectId === b.activeProjectId &&
     a.activeProjectScope === b.activeProjectScope &&
     a.adminTab === b.adminTab &&
-    a.contactsTab === b.contactsTab
+    a.contactsTab === b.contactsTab &&
+    a.activeAgentId === b.activeAgentId &&
+    a.activeAgentsView === b.activeAgentsView &&
+    a.activeAgentDetailTab === b.activeAgentDetailTab
   );
 }
 
@@ -894,6 +959,18 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [copilotDockPosition, setCopilotDockPosition] = useState<'bottom' | 'right'>('bottom');
   const [copilotScope, setCopilotScope] = useState<CopilotScope>('all');
   const [copilotFocusTick, setCopilotFocusTick] = useState<number>(0);
+
+  // Agents state
+  const [agents, setAgents] = useState<AgentDefinition[]>(SEED_AGENTS);
+  const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
+  const [activeAgentsView, setActiveAgentsView] = useState<AgentsView>('directory');
+  const [activeAgentDetailTab, setActiveAgentDetailTab] = useState<AgentDetailTab>('playground');
+  const [homeSelectedAgentId, setHomeSelectedAgentId] = useState<string | null>(null);
+  const [agentAuditLogs, setAgentAuditLogs] = useState<AgentAuditEntry[]>(SEED_AGENT_AUDIT_LOGS);
+  const [agentPlaygroundMessages, setAgentPlaygroundMessages] = useState<
+    Record<string, CopilotMessage[]>
+  >({});
+  const [agentDialogOpen, setAgentDialogOpen] = useState<boolean>(false);
 
   const triggerCopilotFocus = useCallback(() => {
     setCopilotFocusTick((n) => n + 1);
@@ -1068,6 +1145,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       appMode,
       docsTab,
       activeModule,
+      activeChannelId,
       homeInConversation,
       activeAssetId,
       selectedSpaceId,
@@ -1077,11 +1155,15 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeProjectScope,
       adminTab,
       contactsTab,
+      activeAgentId,
+      activeAgentsView,
+      activeAgentDetailTab,
     }),
     [
       appMode,
       docsTab,
       activeModule,
+      activeChannelId,
       homeInConversation,
       activeAssetId,
       selectedSpaceId,
@@ -1091,6 +1173,9 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeProjectScope,
       adminTab,
       contactsTab,
+      activeAgentId,
+      activeAgentsView,
+      activeAgentDetailTab,
     ]
   );
 
@@ -1186,6 +1271,42 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ? targetActiveProj.id
           : (fallbackActiveProj?.id ?? target.activeProjectId);
 
+      const targetAgent = target.activeAgentId
+        ? agents.find((a) => a.id === target.activeAgentId)
+        : undefined;
+      const safeAgentId =
+        targetAgent && canViewAgent(currentUser, targetAgent, teams, projects)
+          ? targetAgent.id
+          : null;
+      const safeAgentsView: AgentsView =
+        currentUser.orgRole === 'guest' && target.activeAgentsView === 'audit'
+          ? 'directory'
+          : target.activeAgentsView;
+      const safeAgentDetailTab: AgentDetailTab =
+        currentUser.orgRole === 'guest' && target.activeAgentDetailTab === 'audit'
+          ? 'playground'
+          : target.activeAgentDetailTab;
+
+      const targetChannel = channels.find((c) => c.id === target.activeChannelId);
+      const targetChannelAgent = targetChannel?.agentDmId
+        ? agents.find((a) => a.id === targetChannel.agentDmId)
+        : undefined;
+      const canAccessTargetChannel = Boolean(
+        targetChannel &&
+          canViewChannel(currentUser, targetChannel) &&
+          (!targetChannel.agentDmId ||
+            (targetChannelAgent &&
+              canViewAgent(currentUser, targetChannelAgent, teams, projects)))
+      );
+      const safeChannelId = canAccessTargetChannel
+        ? targetChannel!.id
+        : channels.find((c) => {
+            if (!canViewChannel(currentUser, c)) return false;
+            if (!c.agentDmId) return true;
+            const ag = agents.find((a) => a.id === c.agentDmId);
+            return Boolean(ag && canViewAgent(currentUser, ag, teams, projects));
+          })?.id;
+
       isTraversingHistoryRef.current = true;
       const nextHistory = { stack: historyRef.current.stack, index: nextIndex };
       historyRef.current = nextHistory;
@@ -1194,6 +1315,9 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setAppMode(target.appMode);
       setDocsTab(target.docsTab);
       setActiveModuleState(safeModule);
+      if (safeChannelId) {
+        setActiveChannelIdState(safeChannelId);
+      }
       setHomeInConversation(target.homeInConversation);
       setActiveAssetId(safeAssetId);
       setSelectedSpaceId(safeSpaceId);
@@ -1211,8 +1335,11 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setActiveCopilotSessionId(matchingScopeSession?.id ?? '');
       setAdminTab(target.adminTab);
       setContactsTab(target.contactsTab);
+      setActiveAgentId(safeAgentId);
+      setActiveAgentsView(safeAgentsView);
+      setActiveAgentDetailTab(safeAgentDetailTab);
     },
-    [currentUser, spaces, teams, assets, projects, copilotSessions]
+    [currentUser, spaces, teams, assets, projects, copilotSessions, agents, channels]
   );
 
   const canGoBack = historyState.index > 0;
@@ -1340,11 +1467,50 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setHomeInConversation(false);
 
-      // Sync active Chat channel
+      // Sync active Chat channel (including agent DM visibility check)
       const activeChObj = channels.find((c) => c.id === activeChannelId);
-      if (!activeChObj || !canViewChannel(nextUser, activeChObj)) {
-        const nextCh = channels.find((c) => canViewChannel(nextUser, c));
+      const activeChAgent = activeChObj?.agentDmId
+        ? agents.find((a) => a.id === activeChObj.agentDmId)
+        : null;
+      const canAccessActiveCh =
+        activeChObj &&
+        canViewChannel(nextUser, activeChObj) &&
+        (!activeChObj.agentDmId ||
+          (activeChAgent && canViewAgent(nextUser, activeChAgent, teams, projects)));
+      if (!canAccessActiveCh) {
+        const nextCh = channels.find((c) => {
+          if (!canViewChannel(nextUser, c)) return false;
+          if (!c.agentDmId) return true;
+          const ag = agents.find((a) => a.id === c.agentDmId);
+          return Boolean(ag && canViewAgent(nextUser, ag, teams, projects));
+        });
         if (nextCh) setActiveChannelIdState(nextCh.id);
+      }
+
+      // Sync active & home-selected Agents
+      if (activeAgentId) {
+        const curAgent = agents.find((a) => a.id === activeAgentId);
+        if (!curAgent || !canViewAgent(nextUser, curAgent, teams, projects)) {
+          setActiveAgentId(null);
+        }
+      }
+      if (homeSelectedAgentId) {
+        const homeAgent = agents.find((a) => a.id === homeSelectedAgentId);
+        if (
+          !homeAgent ||
+          homeAgent.status !== 'published' ||
+          !canViewAgent(nextUser, homeAgent, teams, projects)
+        ) {
+          setHomeSelectedAgentId(null);
+        }
+      }
+      if (nextUser.orgRole === 'guest') {
+        if (activeAgentsView === 'audit') {
+          setActiveAgentsView('directory');
+        }
+        if (activeAgentDetailTab === 'audit') {
+          setActiveAgentDetailTab('playground');
+        }
       }
 
       // Sync active Mail message
@@ -1415,7 +1581,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
       showToast(
         `Switched view to ${nextUser.name} (${badge.label})`,
-        `Permissions, Chat, Mail, Calendar, Tasks, and Copilot updated for ${nextUser.departmentName}.`,
+        `Permissions, Chat, Mail, Calendar, Tasks, Agents, and Copilot updated for ${nextUser.departmentName}.`,
         'info'
       );
     },
@@ -1432,6 +1598,11 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       copilotSessions,
       channels,
       activeChannelId,
+      agents,
+      activeAgentId,
+      homeSelectedAgentId,
+      activeAgentsView,
+      activeAgentDetailTab,
       emails,
       activeEmailId,
       mailFolder,
@@ -1599,27 +1770,130 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const toAdd = memberIds.filter((id) => !ch.memberIds.includes(id));
       if (toAdd.length === 0) return;
 
+      const nextMemberIds = [...ch.memberIds, ...toAdd];
+      const nextChannel: ChatChannel = { ...ch, memberIds: nextMemberIds };
+      const existingAgentIds = ch.agentIds ?? [];
+      const survivingAgentIds: string[] = [];
+      const removedAgents: { agent: AgentDefinition; reason: string }[] = [];
+
+      for (const agentId of existingAgentIds) {
+        const ag = agents.find((a) => a.id === agentId);
+        if (!ag) continue;
+        const compat = checkAgentChannelCompatibility(
+          ag,
+          nextChannel,
+          users,
+          teams,
+          spaces,
+          projects,
+          currentUserId
+        );
+        if (compat.allowed) {
+          survivingAgentIds.push(agentId);
+        } else {
+          removedAgents.push({
+            agent: ag,
+            reason:
+              compat.reason ??
+              `Removed from #${ch.name} after channel membership changed.`,
+          });
+        }
+      }
+
       const addedNames = toAdd.map((id) => getUserById(id).name).join(', ');
+      const addedHasGuest = toAdd.some((id) => getUserById(id).orgRole === 'guest');
       setChannels((prev) =>
         prev.map((c) =>
-          c.id === channelId ? { ...c, memberIds: [...c.memberIds, ...toAdd] } : c
+          c.id === channelId
+            ? {
+                ...c,
+                memberIds: nextMemberIds,
+                ...(c.agentIds ? { agentIds: survivingAgentIds } : {}),
+              }
+            : c
         )
       );
+
+      const ts = nowTimeStr();
       const sysMsg: ChatMessage = {
         id: `msg-sys-${Date.now()}`,
         channelId,
         senderId: currentUserId,
-        timestamp: nowTimeStr(),
+        timestamp: ts,
         isSystem: true,
         content: `${currentUser.name} added ${addedNames} to #${ch.name}.`,
       };
-      setMessages((prev) => [...prev, sysMsg]);
+      const newMessages: ChatMessage[] = [sysMsg];
+
+      if (removedAgents.length > 0) {
+        const removedHandles = removedAgents.map((r) => `@${r.agent.handle}`).join(', ');
+        newMessages.push({
+          id: `msg-sys-ag-${Date.now() + 1}`,
+          channelId,
+          senderId: currentUserId,
+          timestamp: ts,
+          isSystem: true,
+          content: `Zero-Leak Guardrail automatically removed ${removedHandles} from #${ch.name} (${removedAgents[0].reason}).`,
+        });
+
+        const auditTime = new Date().toLocaleTimeString('en-GB', { hour12: false });
+        const newAgentLogs: AgentAuditEntry[] = removedAgents.map((r, idx) => ({
+          id: `aaud-rm-${Date.now()}-${idx}`,
+          agentId: r.agent.id,
+          agentName: r.agent.name,
+          agentVisibility: r.agent.visibility,
+          agentOwnerId: r.agent.ownerId,
+          agentOwnerTeamId: r.agent.ownerTeamId,
+          invokedByUserId: currentUserId,
+          surface: 'chat-group',
+          channelId: ch.id,
+          prompt: `Channel membership change in #${ch.name} (added ${addedNames})`,
+          outcome: 'blocked',
+          reason: r.reason,
+          retrievedAssetIds: [],
+          blockedAssetIds: r.agent.knowledgeAssetIds,
+          timestamp: auditTime,
+        }));
+        setAgentAuditLogs((prev) => [...newAgentLogs, ...prev]);
+
+        appendAudit(
+          'AI_RAG',
+          'CHANNEL_AGENTS_REMOVED',
+          `#${ch.name}`,
+          `Removed ${removedHandles} after adding ${addedNames}: ${removedAgents[0].reason}`,
+          'BLOCKED'
+        );
+      }
+
+      setMessages((prev) => [...prev, ...newMessages]);
       setAddMembersOpen(false);
       toast.success('Members added', {
         description: `Added ${addedNames} to #${ch.name}.`,
       });
+      if (removedAgents.length > 0) {
+        const removedHandles = removedAgents.map((r) => `@${r.agent.handle}`).join(', ');
+        showToast(
+          addedHasGuest
+            ? 'Removed incompatible internal agent(s) after adding External Guest'
+            : 'Removed incompatible agent(s) after member update',
+          `${removedHandles} removed from #${ch.name} to enforce Zero-Leak RBAC.`,
+          'info'
+        );
+      }
     },
-    [channels, currentUser, currentUserId, getUserById, showToast]
+    [
+      channels,
+      currentUser,
+      currentUserId,
+      agents,
+      users,
+      teams,
+      spaces,
+      projects,
+      getUserById,
+      appendAudit,
+      showToast,
+    ]
   );
 
   const sendMessage = useCallback(
@@ -3890,6 +4164,21 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (approvalId: string, decision: 'approved' | 'rejected', note?: string) => {
       const req = approvals.find((a) => a.id === approvalId);
       if (!req) return;
+      if (!canViewApproval(currentUser, req) || !canDecideApproval(currentUser, req)) {
+        appendAudit(
+          'PERMISSION',
+          'APPROVAL_DECISION_DENIED',
+          `${req.code} · ${req.title}`,
+          `${currentUser.name} attempted to ${decision} an approval without authorization.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Approval restricted',
+          'Only the current assigned approver can approve or reject this pending request.',
+          'info'
+        );
+        return;
+      }
       setApprovals((prev) =>
         prev.map((a) => {
           if (a.id !== approvalId) return a;
@@ -3924,7 +4213,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'success'
       );
     },
-    [approvals, currentUser.name, appendAudit, showToast]
+    [approvals, currentUser, appendAudit, showToast]
   );
 
   const setWatermarkEnabled = useCallback(
@@ -5066,22 +5355,48 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ]
   );
 
-  const confirmCopilotAction = useCallback(
-    (messageId: string) => {
-      const target = copilotMessages.find((m) => m.id === messageId);
-      const proposal = target?.actionProposal;
-      if (!proposal || proposal.confirmed || proposal.cancelled) return;
-
+  const executeCopilotProposal = useCallback(
+    (proposal: CopilotActionProposal, sourceLabelOverride?: string): boolean => {
       if (proposal.kind === 'create_task') {
+        if (currentUser.orgRole === 'guest') {
+          showToast(
+            'Action restricted',
+            'External guests cannot create workspace tasks.',
+            'info'
+          );
+          return false;
+        }
+        const targetProjectId = proposal.payload.projectId ?? activeProjectScope ?? undefined;
+        if (targetProjectId) {
+          const targetProj = projects.find((p) => p.id === targetProjectId);
+          if (
+            !targetProj ||
+            targetProj.status === 'archived' ||
+            !canViewProject(currentUser, targetProj, teams)
+          ) {
+            showToast(
+              'Action restricted',
+              'You do not have permission to create tasks in that project.',
+              'info'
+            );
+            return false;
+          }
+        }
         addTask({
           title: proposal.payload.title,
           dueDate: normalizeTaskDate(proposal.payload.dueDate) || WORKSPACE_TODAY_ISO,
           priority: 'high',
+          ...(proposal.payload.projectId ? { projectId: proposal.payload.projectId } : {}),
           sourceType: 'personal',
-          sourceLabel: 'Copilot Action',
+          sourceLabel: sourceLabelOverride ?? 'Copilot Action',
           sourceModule: activeModule,
         });
-        showToast('Task created via Copilot', proposal.payload.title, 'ai');
+        showToast(
+          sourceLabelOverride ? `Task created via ${sourceLabelOverride}` : 'Task created via Copilot',
+          proposal.payload.title,
+          'ai'
+        );
+        return true;
       } else if (proposal.kind === 'schedule_meeting') {
         const isGuest = currentUser.orgRole === 'guest';
         const allowedGuestIds = isGuest
@@ -5114,9 +5429,60 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           color: 'sky',
           isAiScheduled: true,
         });
-      } else if (proposal.kind === 'approve_request' && proposal.payload.approvalId) {
-        decideApproval(proposal.payload.approvalId, 'approved');
+        return true;
+      } else if (proposal.kind === 'approve_request') {
+        const req = proposal.payload.approvalId
+          ? approvals.find((a) => a.id === proposal.payload.approvalId)
+          : undefined;
+        if (!req || !canViewApproval(currentUser, req) || !canDecideApproval(currentUser, req)) {
+          showToast(
+            'Approval restricted',
+            'Only the current assigned approver can approve this request.',
+            'info'
+          );
+          return false;
+        }
+        decideApproval(req.id, 'approved');
+        return true;
+      } else if (proposal.kind === 'run_ai_fill') {
+        if (currentUser.orgRole === 'guest') {
+          showToast(
+            'Action restricted',
+            'External guests cannot trigger AI Base fills.',
+            'info'
+          );
+          return false;
+        }
+        return true;
       }
+      return false;
+    },
+    [
+      addTask,
+      activeModule,
+      activeProjectScope,
+      approvals,
+      showToast,
+      currentUser,
+      channels,
+      projects,
+      spaces,
+      teams,
+      addCalendarEvent,
+      decideApproval,
+    ]
+  );
+
+  const confirmCopilotAction = useCallback(
+    (messageId: string) => {
+      const target = copilotMessages.find((m) => m.id === messageId);
+      const proposal = target?.actionProposal;
+      if (!proposal || proposal.confirmed || proposal.cancelled) return;
+
+      const sourceAgent = target?.agentId
+        ? agents.find((a) => a.id === target.agentId)
+        : undefined;
+      if (!executeCopilotProposal(proposal, sourceAgent?.name)) return;
 
       if (!activeCopilotSession || !canViewCopilotSession(currentUser, activeCopilotSession)) {
         return;
@@ -5136,20 +5502,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
     },
-    [
-      copilotMessages,
-      activeCopilotSession,
-      currentUser,
-      channels,
-      projects,
-      spaces,
-      teams,
-      addTask,
-      addCalendarEvent,
-      decideApproval,
-      activeModule,
-      showToast,
-    ]
+    [copilotMessages, agents, executeCopilotProposal, activeCopilotSession, currentUser]
   );
 
   const dismissCopilotAction = useCallback(
@@ -5184,6 +5537,1551 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       `Summarize active thread in ${ch ? (ch.kind === 'channel' ? `#${ch.name}` : ch.name) : 'Chat'} and extract next action`
     );
   }, [channels, activeChannelId, currentUser, sendCopilotPrompt]);
+
+  // ── Agents CRUD, Governance, Channel Integration & Zero-Leak Retrieval ──
+  const openAgent = useCallback(
+    (agentId: string, tab: AgentDetailTab = 'playground') => {
+      const target = agents.find((a) => a.id === agentId);
+      if (!target || !canViewAgent(currentUser, target, teams, projects)) {
+        showToast(
+          'Agent unavailable',
+          'You do not have permission to open this agent.',
+          'info'
+        );
+        return;
+      }
+      const safeTab: AgentDetailTab =
+        currentUser.orgRole === 'guest' && tab === 'audit' ? 'playground' : tab;
+      setAppMode('prototype');
+      setActiveModuleState('agents');
+      setActiveAgentId(target.id);
+      setActiveAgentDetailTab(safeTab);
+      setActiveAgentsView('directory');
+    },
+    [agents, currentUser, teams, projects, showToast]
+  );
+
+  const openAgentsDirectory = useCallback(
+    (view: AgentsView = 'directory') => {
+      const safeView: AgentsView =
+        currentUser.orgRole === 'guest' && view === 'audit' ? 'directory' : view;
+      setAppMode('prototype');
+      setActiveModuleState('agents');
+      setActiveAgentId(null);
+      setActiveAgentsView(safeView);
+    },
+    [currentUser.orgRole]
+  );
+
+  const createAgent = useCallback(
+    (input: CreateAgentInput): AgentDefinition | null => {
+      const allowedVisibilities = getAllowedAgentVisibilities(currentUser, teams);
+      if (
+        allowedVisibilities.length === 0 ||
+        !allowedVisibilities.includes(input.visibility)
+      ) {
+        appendAudit(
+          'PERMISSION',
+          'AGENT_CREATE_DENIED',
+          input.name.trim() || 'Untitled Agent',
+          `User ${currentUser.name} attempted to create an agent with disallowed visibility "${input.visibility}".`,
+          'BLOCKED'
+        );
+        showToast(
+          'Creation restricted',
+          'Your current role cannot create agents with this visibility.',
+          'info'
+        );
+        return null;
+      }
+
+      const eligibleTeams = isOrgAdmin(currentUser)
+        ? teams
+        : teams.filter((t) => isTeamLead(currentUser.id, t));
+      let resolvedTeamId: string | undefined;
+      if (input.visibility === 'team') {
+        if (input.ownerTeamId) {
+          if (!eligibleTeams.some((t) => t.id === input.ownerTeamId)) {
+            showToast(
+              'Team restricted',
+              'You can only assign team agents to teams you lead or administer.',
+              'info'
+            );
+            return null;
+          }
+          resolvedTeamId = input.ownerTeamId;
+        } else {
+          resolvedTeamId = eligibleTeams[0]?.id;
+        }
+        if (!resolvedTeamId) {
+          showToast(
+            'No eligible team',
+            'You must lead a team or be an Org Admin to create a team agent.',
+            'info'
+          );
+          return null;
+        }
+      }
+
+      let resolvedProject: TaskProject | undefined;
+      if (input.visibility === 'project') {
+        resolvedProject = input.projectId
+          ? projects.find((p) => p.id === input.projectId)
+          : undefined;
+        if (
+          !resolvedProject ||
+          resolvedProject.status === 'archived' ||
+          !canViewProject(currentUser, resolvedProject, teams)
+        ) {
+          showToast(
+            'Project restricted',
+            'Select an active project you have permission to access.',
+            'info'
+          );
+          return null;
+        }
+      }
+
+      const safeSpaceIds = (input.knowledgeSpaceIds ?? []).filter((sid) => {
+        const sp = spaces.find((s) => s.id === sid);
+        return Boolean(sp && canViewSpace(currentUser, sp, teams));
+      });
+      const safeProjectIds = (input.knowledgeProjectIds ?? []).filter((pid) => {
+        const pr = projects.find((p) => p.id === pid);
+        return Boolean(pr && pr.status !== 'archived' && canViewProject(currentUser, pr, teams));
+      });
+      const safeAssetIds = (input.knowledgeAssetIds ?? []).filter((aid) => {
+        const as = assets.find((a) => a.id === aid);
+        return Boolean(as && canViewAsset(currentUser, as, spaces, teams));
+      });
+
+      const cleanName = input.name.trim() || 'Custom Workspace Agent';
+      const rawSlug = (input.handle || cleanName)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 28) || 'custom-agent';
+      const existingHandles = new Set(agents.map((a) => a.handle.toLowerCase()));
+      let handle = rawSlug;
+      let suffix = 2;
+      while (existingHandles.has(handle)) {
+        handle = `${rawSlug}-${suffix}`;
+        suffix += 1;
+      }
+
+      const canEnableExternalGuests =
+        input.visibility === 'project' &&
+        Boolean(resolvedProject) &&
+        (isOrgAdmin(currentUser) ||
+          (resolvedProject ? canManageProject(currentUser, resolvedProject, teams) : false));
+
+      const created: AgentDefinition = {
+        id: `agent-${Date.now()}`,
+        name: cleanName,
+        handle,
+        tagline:
+          (input.tagline ?? '').trim() ||
+          'Custom workspace assistant scoped to authorized knowledge.',
+        description:
+          input.description?.trim() ||
+          (input.tagline ?? '').trim() ||
+          `Custom ${input.visibility} agent created by ${currentUser.name}.`,
+        icon: input.icon ?? 'bot',
+        accentTone: input.accentTone ?? 'blue',
+        visibility: input.visibility,
+        status: input.status ?? 'published',
+        ownerId: currentUser.id,
+        ownerTeamId: resolvedTeamId,
+        projectId: input.visibility === 'project' ? resolvedProject?.id : undefined,
+        instructions:
+          (input.instructions ?? '').trim() ||
+          'Answer concisely using only verified sources the user is permitted to read.',
+        starterPrompts:
+          input.starterPrompts && input.starterPrompts.length > 0
+            ? input.starterPrompts.filter((p) => p.trim().length > 0)
+            : [
+                'Summarize key updates from my bound knowledge sources',
+                'List next action items to follow up on',
+              ],
+        knowledgeSpaceIds: safeSpaceIds,
+        knowledgeProjectIds: safeProjectIds,
+        knowledgeAssetIds: safeAssetIds,
+        allowedTools:
+          input.allowedTools && input.allowedTools.length > 0
+            ? input.allowedTools
+            : ['search_workspace'],
+        autonomyMode: input.autonomyMode ?? 'read-only',
+        allowExternalGuests:
+          canEnableExternalGuests ? Boolean(input.allowExternalGuests) : false,
+        createdAt: WORKSPACE_TODAY_ISO,
+        updatedAt: 'Just now',
+        usageCount: 0,
+      };
+
+      setAgents((prev) => [created, ...prev]);
+      setAppMode('prototype');
+      setActiveModuleState('agents');
+      setActiveAgentsView('directory');
+      setActiveAgentId(created.id);
+      setActiveAgentDetailTab('playground');
+      if (created.visibility !== 'personal') {
+        appendAudit(
+          'AI_RAG',
+          'AGENT_CREATED',
+          created.name,
+          `${currentUser.name} created @${created.handle} (${created.visibility}, ${created.autonomyMode}).`,
+          'RECORDED'
+        );
+      }
+      showToast('Agent created', `@${created.handle} is ready in Playground.`, 'ai');
+      return created;
+    },
+    [currentUser, teams, projects, spaces, assets, agents, appendAudit, showToast]
+  );
+
+  const updateAgent = useCallback(
+    (agentId: string, patch: UpdateAgentInput): boolean => {
+      const existing = agents.find((a) => a.id === agentId);
+      if (!existing) return false;
+      if (!canManageAgent(currentUser, existing, teams)) {
+        if (existing.visibility !== 'personal') {
+          appendAudit(
+            'PERMISSION',
+            'AGENT_UPDATE_DENIED',
+            existing.name,
+            `${currentUser.name} attempted to modify @${existing.handle} without management permission.`,
+            'BLOCKED'
+          );
+        }
+        showToast(
+          'Permission denied',
+          'You do not have permission to edit this agent.',
+          'info'
+        );
+        return false;
+      }
+
+      const nextVisibility = patch.visibility ?? existing.visibility;
+      if (patch.visibility && patch.visibility !== existing.visibility) {
+        const allowed = getAllowedAgentVisibilities(currentUser, teams);
+        if (!allowed.includes(patch.visibility)) {
+          showToast(
+            'Visibility restricted',
+            'Your role cannot assign this visibility tier.',
+            'info'
+          );
+          return false;
+        }
+      }
+
+      const eligibleTeams = isOrgAdmin(currentUser)
+        ? teams
+        : teams.filter((t) => isTeamLead(currentUser.id, t));
+      let nextOwnerTeamId: string | undefined;
+      if (nextVisibility === 'team') {
+        const requestedTeamId =
+          patch.ownerTeamId !== undefined ? patch.ownerTeamId : existing.ownerTeamId;
+        const canKeepExistingTeam =
+          patch.ownerTeamId === undefined &&
+          Boolean(requestedTeamId && requestedTeamId === existing.ownerTeamId);
+        const canAssignRequestedTeam = Boolean(
+          requestedTeamId && eligibleTeams.some((t) => t.id === requestedTeamId)
+        );
+        if (requestedTeamId && !canAssignRequestedTeam && !canKeepExistingTeam) {
+          showToast(
+            'Team restricted',
+            'You can only assign team agents to teams you lead or administer.',
+            'info'
+          );
+          return false;
+        }
+        nextOwnerTeamId = requestedTeamId || eligibleTeams[0]?.id;
+        if (!nextOwnerTeamId) {
+          showToast(
+            'No eligible team',
+            'A team agent must be assigned to an eligible team.',
+            'info'
+          );
+          return false;
+        }
+      }
+
+      let nextProject: TaskProject | undefined;
+      if (nextVisibility === 'project') {
+        const requestedProjId =
+          patch.projectId !== undefined ? patch.projectId : existing.projectId;
+        nextProject = requestedProjId
+          ? projects.find((p) => p.id === requestedProjId)
+          : undefined;
+        if (
+          !nextProject ||
+          nextProject.status === 'archived' ||
+          !canViewProject(currentUser, nextProject, teams)
+        ) {
+          showToast(
+            'Project restricted',
+            'Select an active project you have permission to access.',
+            'info'
+          );
+          return false;
+        }
+      }
+
+      const nextSpaceIds =
+        patch.knowledgeSpaceIds !== undefined
+          ? patch.knowledgeSpaceIds.filter((sid) => {
+              const sp = spaces.find((s) => s.id === sid);
+              return Boolean(sp && canViewSpace(currentUser, sp, teams));
+            })
+          : existing.knowledgeSpaceIds;
+
+      const nextKnowledgeProjectIds =
+        patch.knowledgeProjectIds !== undefined
+          ? patch.knowledgeProjectIds.filter((pid) => {
+              const pr = projects.find((p) => p.id === pid);
+              return Boolean(
+                pr && pr.status !== 'archived' && canViewProject(currentUser, pr, teams)
+              );
+            })
+          : existing.knowledgeProjectIds;
+
+      const nextAssetIds =
+        patch.knowledgeAssetIds !== undefined
+          ? patch.knowledgeAssetIds.filter((aid) => {
+              const as = assets.find((a) => a.id === aid);
+              return Boolean(as && canViewAsset(currentUser, as, spaces, teams));
+            })
+          : existing.knowledgeAssetIds;
+
+      const canManageGuestFlag = Boolean(
+        nextProject &&
+          (isOrgAdmin(currentUser) || canManageProject(currentUser, nextProject, teams))
+      );
+      const nextAllowExternalGuests =
+        nextVisibility === 'project'
+          ? patch.allowExternalGuests !== undefined
+            ? canManageGuestFlag
+              ? patch.allowExternalGuests
+              : existing.allowExternalGuests
+            : existing.allowExternalGuests
+          : false;
+
+      const updatedAgent: AgentDefinition = {
+        ...existing,
+        ...patch,
+        visibility: nextVisibility,
+        ownerTeamId: nextOwnerTeamId,
+        projectId: nextVisibility === 'project' ? nextProject?.id : undefined,
+        knowledgeSpaceIds: nextSpaceIds,
+        knowledgeProjectIds: nextKnowledgeProjectIds,
+        knowledgeAssetIds: nextAssetIds,
+        allowExternalGuests: nextAllowExternalGuests,
+        updatedAt: 'Just now',
+      };
+
+      setAgents((prev) => prev.map((a) => (a.id === agentId ? updatedAgent : a)));
+      setChannels((prev) =>
+        prev.map((c) => {
+          if (c.kind !== 'channel' || !(c.agentIds ?? []).includes(agentId)) return c;
+          const compat = checkAgentChannelCompatibility(
+            updatedAgent,
+            c,
+            users,
+            teams,
+            spaces,
+            projects,
+            currentUserId
+          );
+          if (compat.allowed) return c;
+          return {
+            ...c,
+            agentIds: (c.agentIds ?? []).filter((id) => id !== agentId),
+          };
+        })
+      );
+      if (updatedAgent.status !== 'published' && homeSelectedAgentId === agentId) {
+        setHomeSelectedAgentId(null);
+      }
+      showToast('Agent updated', `Saved changes to @${updatedAgent.handle}.`, 'success');
+      return true;
+    },
+    [
+      agents,
+      currentUser,
+      currentUserId,
+      teams,
+      projects,
+      spaces,
+      assets,
+      users,
+      homeSelectedAgentId,
+      appendAudit,
+      showToast,
+    ]
+  );
+
+  const deleteAgent = useCallback(
+    (agentId: string): boolean => {
+      const existing = agents.find((a) => a.id === agentId);
+      if (!existing) return false;
+      if (!canManageAgent(currentUser, existing, teams)) {
+        showToast(
+          'Permission denied',
+          'You do not have permission to delete this agent.',
+          'info'
+        );
+        return false;
+      }
+      setAgents((prev) => prev.filter((a) => a.id !== agentId));
+      setChannels((prev) =>
+        prev
+          .filter((c) => c.agentDmId !== agentId)
+          .map((c) =>
+            c.agentIds?.includes(agentId)
+              ? { ...c, agentIds: c.agentIds.filter((id) => id !== agentId) }
+              : c
+          )
+      );
+      if (activeAgentId === agentId) setActiveAgentId(null);
+      if (homeSelectedAgentId === agentId) setHomeSelectedAgentId(null);
+      if (existing.visibility !== 'personal') {
+        appendAudit(
+          'AI_RAG',
+          'AGENT_DELETED',
+          existing.name,
+          `${currentUser.name} deleted agent @${existing.handle}.`,
+          'RECORDED'
+        );
+      }
+      showToast('Agent removed', `@${existing.handle} was deleted.`, 'info');
+      return true;
+    },
+    [agents, currentUser, teams, activeAgentId, homeSelectedAgentId, appendAudit, showToast]
+  );
+
+  const toggleAgentStatus = useCallback(
+    (agentId: string): boolean => {
+      const existing = agents.find((a) => a.id === agentId);
+      if (!existing) return false;
+      if (!canManageAgent(currentUser, existing, teams)) {
+        showToast(
+          'Permission denied',
+          'Only the owner, team lead, or Org Admin can change agent status.',
+          'info'
+        );
+        return false;
+      }
+      const nextStatus: AgentStatus =
+        existing.status === 'published' ? 'paused' : 'published';
+      setAgents((prev) =>
+        prev.map((a) =>
+          a.id === agentId ? { ...a, status: nextStatus, updatedAt: 'Just now' } : a
+        )
+      );
+      if (nextStatus === 'paused') {
+        setChannels((prev) =>
+          prev.map((c) =>
+            c.kind === 'channel' && c.agentIds?.includes(agentId)
+              ? { ...c, agentIds: c.agentIds.filter((id) => id !== agentId) }
+              : c
+          )
+        );
+        if (homeSelectedAgentId === agentId) {
+          setHomeSelectedAgentId(null);
+        }
+      }
+      if (existing.visibility !== 'personal') {
+        appendAudit(
+          'AI_RAG',
+          nextStatus === 'paused' ? 'AGENT_PAUSED' : 'AGENT_PUBLISHED',
+          existing.name,
+          `${currentUser.name} set @${existing.handle} status to ${nextStatus}.`,
+          'RECORDED'
+        );
+      }
+      showToast(
+        nextStatus === 'paused' ? 'Agent paused' : 'Agent published',
+        `@${existing.handle} is now ${nextStatus}.`,
+        'info'
+      );
+      return true;
+    },
+    [agents, currentUser, teams, homeSelectedAgentId, appendAudit, showToast]
+  );
+
+  const inviteAgentToChannel = useCallback(
+    (channelId: string, agentId: string): { ok: boolean; message: string } => {
+      const channel = channels.find((c) => c.id === channelId);
+      const agent = agents.find((a) => a.id === agentId);
+      if (!channel || !agent) {
+        return { ok: false, message: 'Channel or agent not found.' };
+      }
+
+      const check = canInviteAgentToChannel(
+        currentUser,
+        agent,
+        channel,
+        users,
+        teams,
+        spaces,
+        projects
+      );
+      if (!check.allowed) {
+        const reason = check.reason ?? 'Blocked by channel RBAC policy.';
+        const blockedLog: AgentAuditEntry = {
+          id: `aaud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          agentId: agent.id,
+          agentName: agent.name,
+          agentVisibility: agent.visibility,
+          agentOwnerId: agent.ownerId,
+          agentOwnerTeamId: agent.ownerTeamId,
+          invokedByUserId: currentUser.id,
+          surface: 'chat-group',
+          channelId: channel.id,
+          prompt: `Invite @${agent.handle} to #${channel.name}`,
+          outcome: 'blocked',
+          reason,
+          retrievedAssetIds: [],
+          blockedAssetIds: agent.knowledgeAssetIds,
+          timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+        };
+        setAgentAuditLogs((prev) => [blockedLog, ...prev]);
+        if (agent.visibility !== 'personal') {
+          appendAudit(
+            'AI_RAG',
+            'AGENT_INVITE_BLOCKED',
+            `@${agent.handle} → #${channel.name}`,
+            reason,
+            'BLOCKED'
+          );
+        }
+        showToast('Agent invitation blocked', reason, 'info');
+        return { ok: false, message: reason };
+      }
+
+      const existingIds = channel.agentIds ?? [];
+      if (existingIds.includes(agent.id)) {
+        return { ok: true, message: `${agent.name} is already in #${channel.name}.` };
+      }
+
+      setChannels((prev) =>
+        prev.map((c) =>
+          c.id === channelId
+            ? { ...c, agentIds: [...(c.agentIds ?? []), agent.id] }
+            : c
+        )
+      );
+      const okLog: AgentAuditEntry = {
+        id: `aaud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        agentId: agent.id,
+        agentName: agent.name,
+        agentVisibility: agent.visibility,
+        agentOwnerId: agent.ownerId,
+        agentOwnerTeamId: agent.ownerTeamId,
+        invokedByUserId: currentUser.id,
+        surface: 'chat-group',
+        channelId: channel.id,
+        prompt: `Invited @${agent.handle} to #${channel.name}`,
+        outcome: 'allowed',
+        reason: `Verified all ${channel.memberIds.length} channel members pass invitation guardrails.`,
+        retrievedAssetIds: [],
+        blockedAssetIds: [],
+        timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+      };
+      setAgentAuditLogs((prev) => [okLog, ...prev]);
+      showToast('Agent added to channel', `@${agent.handle} can now be @mentioned in #${channel.name}.`, 'ai');
+      return { ok: true, message: `${agent.name} added to #${channel.name}.` };
+    },
+    [channels, agents, currentUser, users, teams, spaces, projects, appendAudit, showToast]
+  );
+
+  const removeAgentFromChannel = useCallback(
+    (channelId: string, agentId: string) => {
+      const channel = channels.find((c) => c.id === channelId);
+      const agent = agents.find((a) => a.id === agentId);
+      if (!channel || !canViewChannel(currentUser, channel) || currentUser.orgRole === 'guest') {
+        showToast('Action restricted', 'You cannot remove agents from this channel.', 'info');
+        return;
+      }
+      setChannels((prev) =>
+        prev.map((c) =>
+          c.id === channelId
+            ? { ...c, agentIds: (c.agentIds ?? []).filter((id) => id !== agentId) }
+            : c
+        )
+      );
+      if (agent) {
+        showToast('Agent removed', `@${agent.handle} removed from #${channel.name}.`, 'info');
+      }
+    },
+    [channels, agents, currentUser, showToast]
+  );
+
+  const openOrCreateAgentDm = useCallback(
+    (agentId: string) => {
+      const agent = agents.find((a) => a.id === agentId);
+      if (!agent || !canViewAgent(currentUser, agent, teams, projects)) {
+        showToast('Agent unavailable', 'You do not have permission to chat with this agent.', 'info');
+        return;
+      }
+      if (agent.status !== 'published') {
+        showToast('Agent paused', `@${agent.handle} must be published before starting a DM.`, 'info');
+        return;
+      }
+      const existing = channels.find(
+        (c) =>
+          c.kind === 'dm' &&
+          c.agentDmId === agent.id &&
+          c.memberIds.includes(currentUser.id)
+      );
+      if (existing) {
+        setActiveChannelId(existing.id);
+        setAppMode('prototype');
+        setActiveModuleState('chat');
+        return;
+      }
+      const newChId = `dm-agent-${currentUser.id}-${agent.id}`;
+      const newCh: ChatChannel = {
+        id: newChId,
+        name: agent.name,
+        kind: 'dm',
+        unreadByUser: {},
+        description: `@${agent.handle} · ${agent.tagline}`,
+        memberIds: [currentUser.id],
+        agentDmId: agent.id,
+      };
+      setChannels((prev) => [newCh, ...prev]);
+      setActiveChannelIdState(newChId);
+      setAppMode('prototype');
+      setActiveModuleState('chat');
+    },
+    [agents, currentUser, teams, projects, channels, setActiveChannelId, showToast]
+  );
+
+  const invokeAgentPrompt = useCallback(
+    ({
+      agentId,
+      prompt,
+      surface,
+      channelId,
+      skipUserMessage,
+    }: {
+      agentId: string;
+      prompt: string;
+      surface: AgentAuditSurface;
+      channelId?: string;
+      skipUserMessage?: boolean;
+    }) => {
+      const trimmed = prompt.trim();
+      if (!trimmed) return;
+      const agent = agents.find((a) => a.id === agentId);
+      if (!agent) return;
+
+      const timestamp = new Date().toLocaleTimeString('en-GB', { hour12: false });
+      const shortTime = nowTimeStr();
+
+      const canView = canViewAgent(currentUser, agent, teams, projects);
+      if (!canView || agent.status !== 'published') {
+        const denyReason = !canView
+          ? `User ${currentUser.name} lacks permission to invoke @${agent.handle}.`
+          : `Agent @${agent.handle} is currently ${agent.status} and cannot process prompts.`;
+        const deniedEntry: AgentAuditEntry = {
+          id: `aaud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          agentId: agent.id,
+          agentName: agent.name,
+          agentVisibility: agent.visibility,
+          agentOwnerId: agent.ownerId,
+          agentOwnerTeamId: agent.ownerTeamId,
+          invokedByUserId: currentUser.id,
+          surface,
+          channelId,
+          prompt: trimmed,
+          outcome: 'blocked',
+          reason: denyReason,
+          retrievedAssetIds: [],
+          blockedAssetIds: [],
+          timestamp,
+        };
+        setAgentAuditLogs((prev) => [deniedEntry, ...prev]);
+        if (agent.visibility !== 'personal') {
+          appendAudit('AI_RAG', 'AGENT_INVOCATION_BLOCKED', `@${agent.handle}`, denyReason, 'BLOCKED');
+        }
+        showToast('Agent blocked', denyReason, 'info');
+        return;
+      }
+
+      const targetChannel =
+        (surface === 'chat-group' || surface === 'chat-dm') && channelId
+          ? channels.find((c) => c.id === channelId && canViewChannel(currentUser, c))
+          : undefined;
+
+      if ((surface === 'chat-group' || surface === 'chat-dm') && !targetChannel) {
+        showToast('Channel unavailable', 'You do not have access to this channel.', 'info');
+        return;
+      }
+
+      const channelMembers: UserProfile[] | null =
+        surface === 'chat-group' && targetChannel
+          ? targetChannel.memberIds
+              .map((id) => users.find((u) => u.id === id))
+              .filter((u): u is UserProfile => Boolean(u))
+          : null;
+
+      const hasGuestChannelMember = Boolean(
+        channelMembers?.some((m) => m.orgRole === 'guest')
+      );
+
+      if (
+        surface === 'chat-group' &&
+        targetChannel &&
+        !(targetChannel.agentIds ?? []).includes(agent.id)
+      ) {
+        showToast(
+          'Agent not in channel',
+          `Invite @${agent.handle} to #${targetChannel.name} before mentioning it.`,
+          'info'
+        );
+        return;
+      }
+
+      const lower = trimmed.toLowerCase();
+
+      // 1. Evaluate all assets in agent scope (plus scoped restricted-asset probes)
+      const hasExplicitAssetScope =
+        agent.knowledgeSpaceIds.length > 0 ||
+        agent.knowledgeProjectIds.length > 0 ||
+        agent.knowledgeAssetIds.length > 0;
+
+      const allowRestrictedProbes =
+        currentUser.orgRole !== 'guest' &&
+        !agent.allowExternalGuests &&
+        !hasGuestChannelMember &&
+        agent.visibility !== 'project';
+
+      const candidateAssets = assets.filter((asset) => {
+        const inBoundSpaces = Boolean(
+          asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId)
+        );
+        const inBoundProjects = Boolean(
+          asset.projectIds?.some((pid) => agent.knowledgeProjectIds.includes(pid))
+        );
+        const inBoundAssets = agent.knowledgeAssetIds.includes(asset.id);
+        const inPersonalDefault =
+          agent.visibility === 'personal' &&
+          !hasExplicitAssetScope &&
+          asset.ownerId === agent.ownerId &&
+          asset.driveSection === 'my-drive';
+
+        const explicitlyProbedRestricted =
+          allowRestrictedProbes &&
+          agent.visibility !== 'personal' &&
+          (lower.includes('compensation') ||
+            lower.includes('salary') ||
+            lower.includes('hr')) &&
+          asset.id === 'asset-doc-3' &&
+          (agent.id === 'agent-policy' ||
+            agent.knowledgeSpaceIds.includes('space-company') ||
+            agent.knowledgeSpaceIds.includes('space-exec'));
+
+        const explicitlyProbedExec =
+          allowRestrictedProbes &&
+          agent.visibility !== 'personal' &&
+          (lower.includes('m&a') ||
+            lower.includes('executive') ||
+            lower.includes('board')) &&
+          asset.id === 'asset-doc-4' &&
+          (agent.knowledgeSpaceIds.includes('space-exec') ||
+            agent.knowledgeProjectIds.includes('proj-launch'));
+
+        const explicitlyProbedFinance =
+          allowRestrictedProbes &&
+          agent.visibility !== 'personal' &&
+          lower.includes('budget') &&
+          asset.id === 'asset-sheet-1' &&
+          (agent.knowledgeSpaceIds.includes('space-finance') ||
+            agent.knowledgeProjectIds.includes('proj-launch'));
+
+        const explicitlyProbedOwnPrivate =
+          allowRestrictedProbes &&
+          agent.visibility === 'personal' &&
+          asset.ownerId === agent.ownerId &&
+          ((lower.includes('jordan') && asset.id === 'asset-my-jordan') ||
+            (lower.includes('elena') && asset.id === 'asset-my-elena') ||
+            (lower.includes('alex') && asset.id === 'asset-my-alex'));
+
+        return (
+          inBoundSpaces ||
+          inBoundProjects ||
+          inBoundAssets ||
+          inPersonalDefault ||
+          explicitlyProbedRestricted ||
+          explicitlyProbedExec ||
+          explicitlyProbedFinance ||
+          explicitlyProbedOwnPrivate
+        );
+      });
+
+      const allowedAssets: WorkspaceAsset[] = [];
+      const blockedAssets: { asset: WorkspaceAsset; reason: string }[] = [];
+
+      for (const asset of candidateAssets) {
+        const check = canAgentRetrieveAssetInContext(
+          agent,
+          currentUser,
+          channelMembers,
+          asset,
+          spaces,
+          teams,
+          projects,
+          aiExcludedFolders
+        );
+        if (check.allowed) {
+          allowedAssets.push(asset);
+        } else {
+          blockedAssets.push({
+            asset,
+            reason: check.reason ?? 'Blocked by Zero-Leak RBAC policy',
+          });
+        }
+      }
+
+      // 2. Tasks retrieval (strictly gated on search_tasks tool + Zero-Leak scope)
+      let suppressedTasksCount = 0;
+      const allowedTasks: TaskItem[] = [];
+      const boundProjectIds = Array.from(
+        new Set(
+          [
+            ...(agent.projectId ? [agent.projectId] : []),
+            ...agent.knowledgeProjectIds,
+          ].filter(Boolean)
+        )
+      );
+      const isTriageCapableAgent =
+        currentUser.orgRole !== 'guest' &&
+        !agent.allowExternalGuests &&
+        !hasGuestChannelMember &&
+        agent.visibility !== 'project' &&
+        agent.visibility !== 'personal' &&
+        agent.allowedTools.includes('search_tasks') &&
+        agent.allowedTools.includes('create_task');
+
+      if (agent.allowedTools.includes('search_tasks')) {
+        const scopedTasks = tasks.filter((t) => {
+          if (t.completed || t.issueType === 'epic' || t.status === 'declined') return false;
+          if (t.status === 'triage' && !isTriageCapableAgent) return false;
+          if (agent.visibility === 'project' || agent.projectId) {
+            return Boolean(t.projectId && boundProjectIds.includes(t.projectId));
+          }
+          if (boundProjectIds.length > 0) {
+            if (t.projectId) return boundProjectIds.includes(t.projectId);
+            return t.status === 'triage' && isTriageCapableAgent;
+          }
+          if (agent.visibility === 'personal') {
+            return t.assigneeId === agent.ownerId;
+          }
+          if (currentUser.orgRole === 'guest') {
+            return false;
+          }
+          return true;
+        });
+
+        for (const task of scopedTasks) {
+          if (!task.projectId) {
+            if (
+              currentUser.orgRole === 'guest' ||
+              agent.allowExternalGuests ||
+              agent.visibility === 'project' ||
+              Boolean(agent.projectId) ||
+              hasGuestChannelMember
+            ) {
+              suppressedTasksCount += 1;
+              continue;
+            }
+            if (task.status === 'triage' && !isTriageCapableAgent) {
+              suppressedTasksCount += 1;
+              continue;
+            }
+            if (
+              task.status !== 'triage' &&
+              task.assigneeId !== currentUser.id &&
+              task.reporterId !== currentUser.id
+            ) {
+              suppressedTasksCount += 1;
+              continue;
+            }
+            allowedTasks.push(task);
+            continue;
+          }
+
+          const proj = projects.find((p) => p.id === task.projectId);
+          const invokerCanView = Boolean(
+            proj && proj.status !== 'archived' && canViewProject(currentUser, proj, teams)
+          );
+          if (!invokerCanView || !proj) {
+            suppressedTasksCount += 1;
+            continue;
+          }
+          if (channelMembers && channelMembers.length > 0) {
+            const allMembersCanView = channelMembers.every((m) =>
+              canViewProject(m, proj, teams)
+            );
+            if (!allMembersCanView) {
+              suppressedTasksCount += 1;
+              continue;
+            }
+          }
+          allowedTasks.push(task);
+        }
+      }
+
+      // 3. Meetings retrieval (strictly gated on search_meetings tool + agent/RBAC scope)
+      let suppressedMeetingsCount = 0;
+      const allowedMeetings: MeetingRecord[] = [];
+      if (agent.allowedTools.includes('search_meetings')) {
+        const hasKnowledgeScope =
+          agent.knowledgeSpaceIds.length > 0 ||
+          boundProjectIds.length > 0 ||
+          agent.knowledgeAssetIds.length > 0;
+        const ownerTeam = agent.ownerTeamId
+          ? teams.find((t) => t.id === agent.ownerTeamId)
+          : undefined;
+        const boundProjRecords = boundProjectIds
+          .map((pid) => projects.find((p) => p.id === pid))
+          .filter((p): p is TaskProject => Boolean(p && p.status !== 'archived'));
+
+        for (const m of meetings) {
+          const meetingAttendeeIds = Array.from(new Set([m.hostId, ...m.participantIds]));
+          const meetingAttendees = meetingAttendeeIds
+            .map((id) => users.find((u) => u.id === id))
+            .filter((u): u is UserProfile => Boolean(u));
+          const linkedAgendaAssets = calendarEvents
+            .filter((ev) => ev.meetingId === m.id && ev.agendaDocId)
+            .map((ev) => assets.find((a) => a.id === ev.agendaDocId))
+            .filter((a): a is WorkspaceAsset => Boolean(a));
+
+          const agendaMatchesAgentScope =
+            linkedAgendaAssets.length === 0 ||
+            linkedAgendaAssets.some(
+              (a) =>
+                (a.spaceId && agent.knowledgeSpaceIds.includes(a.spaceId)) ||
+                Boolean(a.projectIds?.some((pid) => boundProjectIds.includes(pid))) ||
+                agent.knowledgeAssetIds.includes(a.id)
+            );
+
+          if (agent.visibility === 'project' || agent.projectId) {
+            const attendeesMatchProject =
+              boundProjRecords.length > 0 &&
+              meetingAttendees.length > 0 &&
+              boundProjRecords.some((proj) =>
+                meetingAttendees.every((att) => canViewProject(att, proj, teams))
+              );
+            if (!attendeesMatchProject || !agendaMatchesAgentScope) {
+              continue;
+            }
+          } else if (agent.visibility === 'personal') {
+            if (!meetingAttendeeIds.includes(agent.ownerId)) continue;
+          } else if (agent.visibility === 'team') {
+            if (ownerTeam && !meetingAttendeeIds.some((uid) => isTeamMember(uid, ownerTeam))) {
+              continue;
+            }
+            if (hasKnowledgeScope && !agendaMatchesAgentScope) continue;
+          } else if (hasKnowledgeScope && !agendaMatchesAgentScope) {
+            continue;
+          }
+
+          if (!canViewMeeting(currentUser, m)) continue;
+          if (channelMembers && channelMembers.length > 0) {
+            const allMembersInMeeting = channelMembers.every((member) =>
+              canViewMeeting(member, m)
+            );
+            const allMembersCanViewAgenda = linkedAgendaAssets.every((asset) =>
+              channelMembers.every((member) => canViewAsset(member, asset, spaces, teams))
+            );
+            if (!allMembersInMeeting || !allMembersCanViewAgenda) {
+              suppressedMeetingsCount += 1;
+              continue;
+            }
+          }
+          allowedMeetings.push(m);
+        }
+      }
+
+      // 4. Approvals retrieval (strictly gated on search_approvals tool + never for guests/project)
+      let suppressedApprovalsCount = 0;
+      const allowedApprovals: ApprovalRequest[] = [];
+      if (
+        agent.allowedTools.includes('search_approvals') &&
+        currentUser.orgRole !== 'guest' &&
+        !agent.allowExternalGuests &&
+        !hasGuestChannelMember &&
+        agent.visibility !== 'project'
+      ) {
+        for (const apr of approvals) {
+          if (
+            agent.visibility === 'personal' &&
+            apr.requesterId !== agent.ownerId &&
+            !apr.chain.some((step) => step.approverId === agent.ownerId)
+          ) {
+            continue;
+          }
+          if (!canViewApproval(currentUser, apr)) continue;
+          if (channelMembers && channelMembers.length > 0) {
+            const allCanViewApr = channelMembers.every(
+              (member) => member.orgRole !== 'guest' && canViewApproval(member, apr)
+            );
+            if (!allCanViewApr) {
+              suppressedApprovalsCount += 1;
+              continue;
+            }
+          }
+          allowedApprovals.push(apr);
+        }
+      }
+
+      // 5. Personal/Draft Email retrieval (never in shared group chats or for guests)
+      const allowedEmails: EmailMessage[] =
+        !channelMembers &&
+        currentUser.orgRole !== 'guest' &&
+        (agent.allowedTools.includes('draft_email') || agent.visibility === 'personal')
+          ? emails.filter((e) => canViewEmail(currentUser, e))
+          : [];
+
+      const retrievedAssetIds = allowedAssets.map((a) => a.id);
+      const blockedAssetIds = blockedAssets.map((b) => b.asset.id);
+      const hasFiltered =
+        blockedAssetIds.length > 0 ||
+        suppressedTasksCount > 0 ||
+        suppressedMeetingsCount > 0 ||
+        suppressedApprovalsCount > 0;
+      const hasRetrieved =
+        retrievedAssetIds.length > 0 ||
+        allowedTasks.length > 0 ||
+        allowedMeetings.length > 0 ||
+        allowedApprovals.length > 0 ||
+        allowedEmails.length > 0;
+
+      const outcome: AgentAuditOutcome =
+        !hasRetrieved && blockedAssetIds.length > 0
+          ? 'blocked'
+          : hasFiltered
+            ? 'filtered'
+            : 'allowed';
+
+      // Build RBAC notice & audit reason
+      const groupIntersectionHits = blockedAssets.filter((b) =>
+        b.reason.includes('Group Chat Zero-Leak')
+      );
+      const confidentialHits = blockedAssets.filter(
+        (b) =>
+          b.reason.includes('confidential') ||
+          b.reason.includes('Governance') ||
+          b.asset.aiExcluded
+      );
+
+      const maskBlockedAssetNames =
+        currentUser.orgRole === 'guest' || agent.allowExternalGuests || hasGuestChannelMember;
+
+      let rbacFilterNotice: string | undefined;
+      if (groupIntersectionHits.length > 0) {
+        rbacFilterNotice = `${groupIntersectionHits.length} source${groupIntersectionHits.length === 1 ? '' : 's'} suppressed by Group Chat Zero-Leak RBAC intersection (only sources visible to every member in #${targetChannel?.name ?? 'channel'} are cited).`;
+      } else if (confidentialHits.length > 0) {
+        rbacFilterNotice = maskBlockedAssetNames
+          ? `${confidentialHits.length} restricted internal source(s) blocked by Zero-Leak RBAC policy.`
+          : `${confidentialHits.length} restricted doc (${confidentialHits.map((c) => c.asset.title).join(', ')}) blocked by AI-Excluded confidentiality guardrail.`;
+      } else if (suppressedMeetingsCount > 0 || suppressedTasksCount > 0 || suppressedApprovalsCount > 0) {
+        const totalSupp = suppressedMeetingsCount + suppressedTasksCount + suppressedApprovalsCount;
+        rbacFilterNotice = `${totalSupp} item${totalSupp === 1 ? '' : 's'} omitted by Group Chat Zero-Leak RBAC intersection.`;
+      } else if (blockedAssets.length > 0 && retrievedAssetIds.length === 0) {
+        rbacFilterNotice = blockedAssets[0].reason;
+      }
+
+      // Build citations (strictly from retrieved/authorized items)
+      const citations: CopilotCitation[] = [];
+      for (const a of allowedAssets.slice(0, 3)) {
+        citations.push({
+          label: a.title,
+          module: 'workspace',
+          entityId: a.id,
+        });
+      }
+      if (citations.length < 3) {
+        for (const t of allowedTasks.slice(0, 2)) {
+          if (citations.length >= 4) break;
+          citations.push({
+            label: t.key ?? t.title,
+            module: 'tasks',
+            entityId: t.id,
+          });
+        }
+      }
+      if (citations.length < 4 && allowedMeetings[0]) {
+        citations.push({
+          label: allowedMeetings[0].title,
+          module: 'meetings',
+          entityId: allowedMeetings[0].id,
+        });
+      }
+      if (citations.length < 4 && allowedApprovals[0]) {
+        citations.push({
+          label: allowedApprovals[0].code,
+          module: 'approvals',
+          entityId: allowedApprovals[0].id,
+        });
+      }
+
+      // Filter citations via central module check as defense-in-depth
+      const verifiedCitations = citations.filter((c) => {
+        if (c.module === 'workspace') {
+          const asset = allowedAssets.find((a) => a.id === c.entityId);
+          if (!asset) return false;
+          return canAgentRetrieveAssetInContext(
+            agent,
+            currentUser,
+            channelMembers,
+            asset,
+            spaces,
+            teams,
+            projects,
+            aiExcludedFolders
+          ).allowed;
+        }
+        if (c.module === 'tasks') {
+          const task = allowedTasks.find((t) => t.id === c.entityId);
+          if (!task) return false;
+          if (!task.projectId) {
+            return (
+              currentUser.orgRole !== 'guest' &&
+              !agent.allowExternalGuests &&
+              agent.visibility !== 'project' &&
+              !agent.projectId &&
+              !hasGuestChannelMember &&
+              (task.status === 'triage'
+                ? isTriageCapableAgent
+                : task.assigneeId === currentUser.id || task.reporterId === currentUser.id)
+            );
+          }
+          const taskProject = projects.find((p) => p.id === task.projectId);
+          if (
+            !taskProject ||
+            taskProject.status === 'archived' ||
+            !canViewProject(currentUser, taskProject, teams)
+          ) {
+            return false;
+          }
+          if (channelMembers && channelMembers.length > 0) {
+            return channelMembers.every((m) => canViewProject(m, taskProject, teams));
+          }
+          return true;
+        }
+        if (c.module === 'approvals') {
+          if (currentUser.orgRole === 'guest' || hasGuestChannelMember) return false;
+          const apr = allowedApprovals.find((a) => a.id === c.entityId);
+          if (!apr || !canViewApproval(currentUser, apr)) return false;
+          if (channelMembers && channelMembers.length > 0) {
+            return channelMembers.every(
+              (m) => m.orgRole !== 'guest' && canViewApproval(m, apr)
+            );
+          }
+          return true;
+        }
+        if (c.module === 'meetings') {
+          const mtg = allowedMeetings.find((m) => m.id === c.entityId);
+          if (!mtg || !canViewMeeting(currentUser, mtg)) return false;
+          if (channelMembers && channelMembers.length > 0) {
+            return channelMembers.every((m) => canViewMeeting(m, mtg));
+          }
+          return true;
+        }
+        return true;
+      });
+
+      // Build grounded response body
+      let content = '';
+      let actionProposal: CopilotActionProposal | undefined;
+
+      if (outcome === 'blocked' && blockedAssets.length > 0) {
+        const blockedNames = maskBlockedAssetNames
+          ? 'that restricted internal source'
+          : blockedAssets.map((b) => `**${b.asset.title}**`).join(', ');
+        content =
+          `I cannot retrieve ${blockedNames} under **${currentUser.name}**’s current permissions.\n\n` +
+          `• **Guardrail:** ${blockedAssets[0].reason}\n` +
+          `• **Zero-Leak Enforcement:** No restricted content was summarized or leaked into this response.`;
+      } else {
+        const bullets: string[] = [];
+
+        if (agent.id === 'agent-policy') {
+          if (lower.includes('equipment') || lower.includes('monitor')) {
+            bullets.push('• **Equipment & Monitor Requests:** Submit a request in **Approvals → New Request** with vendor quote and desk specs. Requests under $1,000 route to your Team Lead and Finance.');
+          }
+          if (lower.includes('remote') || lower.includes('leave')) {
+            bullets.push('• **Remote Work & Leave:** Flexible hybrid schedule (Tue–Thu core collab hours); log PTO in Team Calendar at least 5 business days ahead.');
+          }
+          for (const a of allowedAssets.slice(0, 2)) {
+            bullets.push(`• **${a.title}** (${a.folder}): ${a.description}`);
+          }
+        } else if (agent.id === 'agent-meetings') {
+          if (allowedMeetings.length > 0) {
+            for (const mtg of allowedMeetings.slice(0, 2)) {
+              const actions = mtg.actionItems.slice(0, 2).map((ai) => ai.title).join('; ');
+              bullets.push(
+                `• **${mtg.title}** (${mtg.timeLabel}): ${mtg.executiveSummary.slice(0, 120)}${mtg.executiveSummary.length > 120 ? '…' : ''}${actions ? ` — *Next:* ${actions}` : ''}`
+              );
+            }
+          }
+          for (const a of allowedAssets.slice(0, 2)) {
+            bullets.push(`• **${a.title}**: ${a.description}`);
+          }
+        } else if (agent.id === 'agent-triage') {
+          if (allowedTasks.length > 0) {
+            for (const t of allowedTasks.slice(0, 3)) {
+              const assignee = getUserById(t.assigneeId);
+              bullets.push(
+                `• **${t.key ?? t.id}** — ${t.title} (**${t.priority}**, due ${t.dueDate || 'TBD'} · ${assignee.name})`
+              );
+            }
+          }
+          for (const a of allowedAssets.slice(0, 2)) {
+            bullets.push(`• **${a.title}**: ${a.description}`);
+          }
+        } else if (agent.id === 'agent-finance') {
+          for (const apr of allowedApprovals.slice(0, 3)) {
+            bullets.push(
+              `• **${apr.code}** — ${apr.title} (${apr.status}${apr.amount ? ` · ${apr.amount}` : ''})`
+            );
+          }
+          for (const a of allowedAssets.slice(0, 2)) {
+            bullets.push(`• **${a.title}**: ${a.description}`);
+          }
+        } else if (agent.id === 'agent-pilot') {
+          for (const a of allowedAssets.slice(0, 2)) {
+            bullets.push(`• **${a.title}**: ${a.description}`);
+          }
+          for (const t of allowedTasks.slice(0, 3)) {
+            const assignee = getUserById(t.assigneeId);
+            bullets.push(
+              `• **${t.key ?? 'ENT'}** — ${t.title} (${t.status.replace('_', ' ')} · ${assignee.name})`
+            );
+          }
+        } else {
+          for (const a of allowedAssets.slice(0, 3)) {
+            bullets.push(`• **${a.title}** (${a.folder}): ${a.description}`);
+          }
+          for (const t of allowedTasks.slice(0, 2)) {
+            bullets.push(`• **${t.key ?? 'Task'}** — ${t.title} (Due ${t.dueDate || 'TBD'})`);
+          }
+          for (const mtg of allowedMeetings.slice(0, 1)) {
+            bullets.push(`• **${mtg.title}** (${mtg.timeLabel}): ${mtg.executiveSummary.slice(0, 100)}…`);
+          }
+          for (const em of allowedEmails.slice(0, 1)) {
+            bullets.push(`• **Mail from ${em.fromName}** — *${em.subject}*: ${em.preview}`);
+          }
+        }
+
+        if (bullets.length === 0) {
+          bullets.push(
+            `• Scoped to **@${agent.handle}** for **${currentUser.name}**. No matching records surfaced in this context after RBAC filtering.`
+          );
+        }
+
+        const headerLine =
+          surface === 'chat-group' && targetChannel
+            ? `**@${agent.handle}** response in **#${targetChannel.name}** *(Zero-Leak intersection across ${channelMembers?.length ?? 0} members)*:`
+            : `**${agent.name}** (\`@${agent.handle}\`) — Grounded response:`;
+
+        content = `${headerLine}\n\n${bullets.join('\n')}`;
+
+        // HITL confirm proposal when agent is in hitl-confirm mode (never for external guests)
+        if (agent.autonomyMode === 'hitl-confirm' && currentUser.orgRole !== 'guest') {
+          const defaultProposalProjectId =
+            agent.projectId ??
+            (agent.knowledgeProjectIds.length === 1 ? agent.knowledgeProjectIds[0] : undefined);
+          if (agent.allowedTools.includes('create_task')) {
+            const suggestedTitle =
+              lower.includes('timeout')
+                ? 'Triage checkout timeout bug from sprint review'
+                : allowedMeetings[0]?.actionItems[0]?.title
+                  ? allowedMeetings[0].actionItems[0].title
+                  : `Follow up (${agent.name}): ${trimmed.slice(0, 52)}`;
+            actionProposal = {
+              id: `act-${Date.now()}`,
+              kind: 'create_task',
+              label: 'Create Task',
+              description: suggestedTitle,
+              payload: {
+                title: suggestedTitle,
+                dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
+                ...(defaultProposalProjectId ? { projectId: defaultProposalProjectId } : {}),
+              },
+            };
+          } else if (agent.allowedTools.includes('draft_email')) {
+            const draftTitle =
+              agent.id === 'agent-finance'
+                ? 'Send Finance approval summary follow-up task'
+                : `Send drafted update: ${trimmed.slice(0, 44)}`;
+            actionProposal = {
+              id: `act-${Date.now()}`,
+              kind: 'create_task',
+              label: 'Save Draft Task',
+              description: draftTitle,
+              payload: {
+                title: draftTitle,
+                dueDate: WORKSPACE_TODAY_ISO,
+                ...(defaultProposalProjectId ? { projectId: defaultProposalProjectId } : {}),
+              },
+            };
+          }
+        }
+      }
+
+      const auditReason = rbacFilterNotice
+        ? rbacFilterNotice
+        : `Retrieved ${retrievedAssetIds.length} asset(s), ${allowedTasks.length} task(s), ${allowedMeetings.length} meeting(s), ${allowedApprovals.length} approval(s).`;
+
+      const entry: AgentAuditEntry = {
+        id: `aaud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        agentId: agent.id,
+        agentName: agent.name,
+        agentVisibility: agent.visibility,
+        agentOwnerId: agent.ownerId,
+        agentOwnerTeamId: agent.ownerTeamId,
+        invokedByUserId: currentUser.id,
+        surface,
+        channelId,
+        prompt: trimmed,
+        outcome,
+        reason: auditReason,
+        retrievedAssetIds,
+        blockedAssetIds,
+        timestamp,
+      };
+      setAgentAuditLogs((prev) => [entry, ...prev]);
+      setAgents((prev) =>
+        prev.map((a) =>
+          a.id === agent.id ? { ...a, usageCount: a.usageCount + 1, updatedAt: 'Just now' } : a
+        )
+      );
+
+      if (agent.visibility !== 'personal') {
+        appendAudit(
+          'AI_RAG',
+          outcome === 'blocked' ? 'AGENT_RETRIEVAL_BLOCKED' : 'AGENT_INVOKED',
+          `@${agent.handle} (${surface})`,
+          auditReason,
+          outcome === 'blocked' ? 'BLOCKED' : 'ALLOWED'
+        );
+      }
+
+      // Deliver output to requested surface
+      if (surface === 'agents-playground') {
+        const key = `${currentUser.id}:${agent.id}`;
+        const userMsg: CopilotMessage = {
+          id: `ag-u-${Date.now()}`,
+          role: 'user',
+          content: trimmed,
+          timestamp: shortTime,
+          agentId: agent.id,
+        };
+        const assistantMsg: CopilotMessage = {
+          id: `ag-a-${Date.now() + 1}`,
+          role: 'assistant',
+          content,
+          timestamp: shortTime,
+          agentId: agent.id,
+          citations: verifiedCitations.length > 0 ? verifiedCitations : undefined,
+          actionProposal,
+          rbacFilterNotice,
+        };
+        setAgentPlaygroundMessages((prev) => ({
+          ...prev,
+          [key]: [...(prev[key] ?? []), userMsg, assistantMsg],
+        }));
+      } else if (surface === 'home') {
+        const userMsg: CopilotMessage = {
+          id: `cp-u-${Date.now()}`,
+          role: 'user',
+          content: trimmed,
+          timestamp: shortTime,
+          agentId: agent.id,
+        };
+        const assistantMsg: CopilotMessage = {
+          id: `cp-a-${Date.now() + 1}`,
+          role: 'assistant',
+          content,
+          timestamp: shortTime,
+          agentId: agent.id,
+          citations: verifiedCitations.length > 0 ? verifiedCitations : undefined,
+          actionProposal,
+          rbacFilterNotice,
+        };
+        const autoTitle = `@${agent.handle}: ${trimmed.length > 28 ? `${trimmed.slice(0, 28).trim()}…` : trimmed}`;
+        const validActiveSession =
+          activeCopilotSession && canViewCopilotSession(currentUser, activeCopilotSession)
+            ? activeCopilotSession
+            : null;
+        if (!validActiveSession) {
+          const newSessionId = `cs-${Date.now()}`;
+          const createdSession: CopilotSession = {
+            id: newSessionId,
+            ownerId: currentUser.id,
+            title: autoTitle,
+            updatedAt: 'Just now',
+            messages: [userMsg, assistantMsg],
+            projectId: activeProjectScope ?? undefined,
+            agentId: agent.id,
+          };
+          setCopilotSessions((prev) => [createdSession, ...prev]);
+          setActiveCopilotSessionId(newSessionId);
+        } else {
+          const targetSessionId = validActiveSession.id;
+          setCopilotSessions((prev) =>
+            prev.map((session) => {
+              if (session.id !== targetSessionId) return session;
+              const shouldRename = session.messages.length === 0 || session.title === 'New chat';
+              return {
+                ...session,
+                agentId: agent.id,
+                title: shouldRename ? autoTitle : session.title,
+                updatedAt: 'Just now',
+                messages: [...session.messages, userMsg, assistantMsg],
+              };
+            })
+          );
+        }
+      } else if ((surface === 'chat-dm' || surface === 'chat-group') && targetChannel) {
+        const batch: ChatMessage[] = [];
+        if (!skipUserMessage) {
+          batch.push({
+            id: `msg-u-${Date.now()}`,
+            channelId: targetChannel.id,
+            senderId: currentUser.id,
+            timestamp: shortTime,
+            content: trimmed,
+          });
+        }
+        batch.push({
+          id: `msg-ag-${Date.now() + 1}`,
+          channelId: targetChannel.id,
+          senderId: agent.ownerId,
+          senderAgentId: agent.id,
+          timestamp: shortTime,
+          content,
+          citations: verifiedCitations.length > 0 ? verifiedCitations : undefined,
+          proposedAction: actionProposal,
+          rbacFilterNotice,
+        });
+        setMessages((prev) => [...prev, ...batch]);
+      }
+    },
+    [
+      agents,
+      currentUser,
+      teams,
+      projects,
+      channels,
+      users,
+      assets,
+      spaces,
+      aiExcludedFolders,
+      tasks,
+      meetings,
+      calendarEvents,
+      approvals,
+      emails,
+      getUserById,
+      activeCopilotSession,
+      activeProjectScope,
+      appendAudit,
+      showToast,
+    ]
+  );
+
+  const confirmPlaygroundAgentAction = useCallback(
+    (agentId: string, messageId: string) => {
+      const key = `${currentUser.id}:${agentId}`;
+      const list = agentPlaygroundMessages[key] ?? [];
+      const target = list.find((m) => m.id === messageId);
+      const proposal = target?.actionProposal;
+      if (!proposal || proposal.confirmed || proposal.cancelled) return;
+      const ag = agents.find((a) => a.id === agentId);
+      if (!ag || !canViewAgent(currentUser, ag, teams, projects)) {
+        showToast('Action restricted', 'You do not have permission to execute this action.', 'info');
+        return;
+      }
+      if (!executeCopilotProposal(proposal, ag.name)) return;
+      setAgentPlaygroundMessages((prev) => ({
+        ...prev,
+        [key]: (prev[key] ?? []).map((m) =>
+          m.id === messageId && m.actionProposal
+            ? { ...m, actionProposal: { ...m.actionProposal, confirmed: true } }
+            : m
+        ),
+      }));
+    },
+    [currentUser, agentPlaygroundMessages, agents, teams, projects, executeCopilotProposal, showToast]
+  );
+
+  const dismissPlaygroundAgentAction = useCallback(
+    (agentId: string, messageId: string) => {
+      const key = `${currentUser.id}:${agentId}`;
+      setAgentPlaygroundMessages((prev) => ({
+        ...prev,
+        [key]: (prev[key] ?? []).map((m) =>
+          m.id === messageId && m.actionProposal
+            ? { ...m, actionProposal: { ...m.actionProposal, cancelled: true } }
+            : m
+        ),
+      }));
+    },
+    [currentUser.id]
+  );
+
+  const confirmChatAgentAction = useCallback(
+    (messageId: string) => {
+      const target = messages.find((m) => m.id === messageId);
+      const proposal = target?.proposedAction;
+      if (!target || !proposal || proposal.confirmed || proposal.cancelled) return;
+      const ch = channels.find((c) => c.id === target.channelId);
+      if (!ch || !canViewChannel(currentUser, ch)) {
+        showToast('Action restricted', 'You do not have access to this channel.', 'info');
+        return;
+      }
+      if (currentUser.orgRole === 'guest' && proposal.kind !== 'schedule_meeting') {
+        showToast(
+          'Action restricted',
+          'External guests cannot confirm workspace write actions.',
+          'info'
+        );
+        return;
+      }
+      const ag = target.senderAgentId
+        ? agents.find((a) => a.id === target.senderAgentId)
+        : undefined;
+      if (ag && !canViewAgent(currentUser, ag, teams, projects)) {
+        showToast('Action restricted', 'You do not have permission to use this agent.', 'info');
+        return;
+      }
+      if (!executeCopilotProposal(proposal, ag?.name)) return;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.proposedAction
+            ? { ...m, proposedAction: { ...m.proposedAction, confirmed: true } }
+            : m
+        )
+      );
+    },
+    [messages, channels, currentUser, agents, teams, projects, executeCopilotProposal, showToast]
+  );
+
+  const dismissChatAgentAction = useCallback((messageId: string) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.proposedAction
+          ? { ...m, proposedAction: { ...m.proposedAction, cancelled: true } }
+          : m
+      )
+    );
+  }, []);
 
   const pendingApprovalsCount = useMemo(
     () => approvals.filter((a) => isApprovalPendingForUser(currentUser, a)).length,
@@ -5452,6 +7350,33 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     confirmCopilotAction,
     dismissCopilotAction,
     summarizeActiveChatThread,
+    agents,
+    activeAgentId,
+    setActiveAgentId,
+    activeAgentsView,
+    setActiveAgentsView,
+    activeAgentDetailTab,
+    setActiveAgentDetailTab,
+    homeSelectedAgentId,
+    setHomeSelectedAgentId,
+    agentAuditLogs,
+    agentPlaygroundMessages,
+    agentDialogOpen,
+    setAgentDialogOpen,
+    createAgent,
+    updateAgent,
+    deleteAgent,
+    toggleAgentStatus,
+    openAgent,
+    openAgentsDirectory,
+    inviteAgentToChannel,
+    removeAgentFromChannel,
+    openOrCreateAgentDm,
+    invokeAgentPrompt,
+    confirmPlaygroundAgentAction,
+    dismissPlaygroundAgentAction,
+    confirmChatAgentAction,
+    dismissChatAgentAction,
     navigateToEntity,
     showToast,
     pendingApprovalsCount,

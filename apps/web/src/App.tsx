@@ -3,6 +3,7 @@ import { Toaster } from 'sonner';
 import { AppRail } from './components/layout/AppRail';
 import { ContextSidebar } from './components/layout/ContextSidebar';
 import { TopBar } from './components/layout/TopBar';
+import { AgentDialog } from './components/overlays/AgentDialog';
 import { BaseTemplateModal } from './components/overlays/BaseTemplateModal';
 import { CommandPalette } from './components/overlays/CommandPalette';
 import { CopilotDrawer } from './components/overlays/CopilotDrawer';
@@ -10,6 +11,7 @@ import { GuestShareModal } from './components/overlays/GuestShareModal';
 import { ProjectDialog } from './components/overlays/ProjectDialog';
 import { WatermarkOverlay } from './components/overlays/WatermarkOverlay';
 import { AdminModule } from './modules/admin/AdminModule';
+import { AgentsModule } from './modules/agents/AgentsModule';
 import { ApprovalsModule } from './modules/approvals/ApprovalsModule';
 import { CalendarModule } from './modules/calendar/CalendarModule';
 import { ChatModule } from './modules/chat/ChatModule';
@@ -38,6 +40,7 @@ const AchillesShell: React.FC = () => {
             <div className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
               <main className="flex-1 min-w-0 h-full overflow-hidden">
                 {activeModule === 'home' && <HomeModule />}
+                {activeModule === 'agents' && <AgentsModule />}
                 {activeModule === 'chat' && <ChatModule />}
                 {activeModule === 'calendar' && <CalendarModule />}
                 {activeModule === 'meetings' && <MeetingsModule />}
@@ -65,6 +68,7 @@ const AchillesShell: React.FC = () => {
       <GuestShareModal />
       <BaseTemplateModal />
       <ProjectDialog />
+      <AgentDialog />
       <WatermarkOverlay />
       <Toaster
         position="bottom-right"

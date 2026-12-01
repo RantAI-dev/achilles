@@ -1,4 +1,6 @@
 import type {
+  AgentDefinition,
+  AgentVisibility,
   AiExcludedFolder,
   ApprovalRequest,
   CalendarEvent,
@@ -492,4 +494,289 @@ export function getPersonaRoleBadge(
     return { label: 'Guest', kind: 'guest' };
   }
   return { label: 'Member', kind: 'member' };
+}
+
+export function canViewAgent(
+  user: UserProfile,
+  agent: AgentDefinition,
+  teams: Team[],
+  projects: TaskProject[]
+): boolean {
+  // Personal agents are strictly private to their owner — zero Org Admin bypass
+  if (agent.visibility === 'personal') {
+    return agent.ownerId === user.id;
+  }
+
+  // Draft visibility: only owner (or Org Admin for non-personal drafts)
+  if (agent.status === 'draft') {
+    if (agent.ownerId === user.id) return true;
+    if (!isOrgAdmin(user)) return false;
+  }
+
+  if (agent.visibility === 'project') {
+    const project = agent.projectId
+      ? projects.find((p) => p.id === agent.projectId)
+      : undefined;
+    if (!project || project.status === 'archived') return false;
+    if (!canViewProject(user, project, teams)) return false;
+    if (user.orgRole === 'guest') {
+      return agent.allowExternalGuests === true && agent.status === 'published';
+    }
+    return true;
+  }
+
+  // Team & Organization agents are never visible to external guests
+  if (user.orgRole === 'guest') return false;
+
+  if (agent.visibility === 'team') {
+    if (isOrgAdmin(user) || agent.ownerId === user.id) return true;
+    if (agent.ownerTeamId) {
+      const team = teams.find((t) => t.id === agent.ownerTeamId);
+      if (team && isTeamMember(user.id, team)) return true;
+    }
+    return false;
+  }
+
+  // 'organization' visibility
+  return true;
+}
+
+export function canManageAgent(
+  user: UserProfile,
+  agent: AgentDefinition,
+  teams: Team[]
+): boolean {
+  if (user.orgRole === 'guest') return false;
+
+  // Strict owner-only management for personal agents (no Org Admin bypass)
+  if (agent.visibility === 'personal') {
+    return agent.ownerId === user.id;
+  }
+
+  if (isOrgAdmin(user) || agent.ownerId === user.id) {
+    return true;
+  }
+
+  if (agent.visibility === 'team' && agent.ownerTeamId) {
+    const team = teams.find((t) => t.id === agent.ownerTeamId);
+    if (team && isTeamLead(user.id, team)) return true;
+  }
+
+  return false;
+}
+
+export function getAllowedAgentVisibilities(
+  user: UserProfile,
+  teams: Team[]
+): AgentVisibility[] {
+  if (user.orgRole === 'guest') return [];
+  if (isOrgAdmin(user)) {
+    return ['personal', 'team', 'organization', 'project'];
+  }
+  if (isAnyTeamLead(user.id, teams)) {
+    return ['personal', 'team'];
+  }
+  return ['personal'];
+}
+
+export function checkAgentChannelCompatibility(
+  agent: AgentDefinition,
+  channel: ChatChannel,
+  users: UserProfile[],
+  teams: Team[],
+  spaces: WorkspaceSpace[],
+  projects: TaskProject[],
+  invokerId?: string
+): { allowed: boolean; reason?: string; hasExternalGuest: boolean } {
+  const channelMembers = channel.memberIds
+    .map((id) => users.find((u) => u.id === id))
+    .filter((u): u is UserProfile => Boolean(u));
+  const hasExternalGuest = channelMembers.some((m) => m.orgRole === 'guest');
+
+  if (channel.kind !== 'channel') {
+    return {
+      allowed: false,
+      reason: 'Only group channels support inviting additional agents.',
+      hasExternalGuest,
+    };
+  }
+  if (agent.status !== 'published') {
+    return {
+      allowed: false,
+      reason:
+        agent.status === 'paused'
+          ? 'This agent is paused and cannot join channels.'
+          : 'Draft agents must be published before joining channels.',
+      hasExternalGuest,
+    };
+  }
+  if (agent.visibility === 'personal') {
+    return {
+      allowed: false,
+      reason: 'Personal agents are private and cannot be added to shared groups.',
+      hasExternalGuest,
+    };
+  }
+
+  if (hasExternalGuest && !agent.allowExternalGuests) {
+    return {
+      allowed: false,
+      reason: 'Internal agents cannot join groups with External Guests.',
+      hasExternalGuest,
+    };
+  }
+
+  if (
+    hasExternalGuest &&
+    channelMembers.some(
+      (m) => m.orgRole === 'guest' && !canViewAgent(m, agent, teams, projects)
+    )
+  ) {
+    return {
+      allowed: false,
+      reason: 'External guests in this channel lack access to this project-scoped agent.',
+      hasExternalGuest,
+    };
+  }
+
+  if (agent.visibility === 'team' && agent.knowledgeSpaceIds.length > 0) {
+    const boundSpaces = agent.knowledgeSpaceIds
+      .map((sid) => spaces.find((s) => s.id === sid))
+      .filter((s): s is WorkspaceSpace => Boolean(s));
+
+    const blockedPrivateSpace = boundSpaces.find(
+      (sp) =>
+        sp.visibility === 'private' &&
+        channelMembers.some((member) => !canViewSpace(member, sp, teams))
+    );
+    if (blockedPrivateSpace) {
+      return {
+        allowed: false,
+        reason: `Channel members lack access to this agent’s private ${blockedPrivateSpace.name} knowledge space.`,
+        hasExternalGuest,
+      };
+    }
+
+    const otherMembers = channelMembers.filter(
+      (m) => m.id !== invokerId && m.id !== agent.ownerId
+    );
+    if (otherMembers.length > 0 && boundSpaces.length > 0) {
+      const anyOtherMemberHasSpaceAccess = otherMembers.some((member) =>
+        boundSpaces.some((sp) => canViewSpace(member, sp, teams))
+      );
+      if (!anyOtherMemberHasSpaceAccess) {
+        return {
+          allowed: false,
+          reason: 'Channel members lack access to this agent’s team knowledge space.',
+          hasExternalGuest,
+        };
+      }
+    }
+  }
+
+  return { allowed: true, hasExternalGuest };
+}
+
+export function canInviteAgentToChannel(
+  invoker: UserProfile,
+  agent: AgentDefinition,
+  channel: ChatChannel,
+  users: UserProfile[],
+  teams: Team[],
+  spaces: WorkspaceSpace[],
+  projects: TaskProject[]
+): { allowed: boolean; reason?: string } {
+  if (channel.kind !== 'channel') {
+    return { allowed: false, reason: 'Only group channels support inviting additional agents.' };
+  }
+  if (invoker.orgRole === 'guest') {
+    return { allowed: false, reason: 'External guests cannot invite agents to channels.' };
+  }
+  if (!canViewChannel(invoker, channel) || !canViewAgent(invoker, agent, teams, projects)) {
+    return { allowed: false, reason: 'You do not have access to both this channel and agent.' };
+  }
+
+  const compat = checkAgentChannelCompatibility(
+    agent,
+    channel,
+    users,
+    teams,
+    spaces,
+    projects,
+    invoker.id
+  );
+  return compat.allowed
+    ? { allowed: true }
+    : { allowed: false, reason: compat.reason };
+}
+
+export function canAgentRetrieveAssetInContext(
+  agent: AgentDefinition,
+  invokingUser: UserProfile,
+  channelMembers: UserProfile[] | null,
+  asset: WorkspaceAsset,
+  spaces: WorkspaceSpace[],
+  teams: Team[],
+  projects: TaskProject[],
+  aiExcludedFolders: AiExcludedFolder[]
+): { allowed: boolean; reason?: string } {
+  if (!canViewAgent(invokingUser, agent, teams, projects)) {
+    return { allowed: false, reason: 'Agent not accessible to current user' };
+  }
+
+  const invokerAiCheck = canAiRetrieveAsset(
+    invokingUser,
+    asset,
+    spaces,
+    teams,
+    aiExcludedFolders
+  );
+  if (!invokerAiCheck.allowed) {
+    return {
+      allowed: false,
+      reason:
+        invokerAiCheck.reason === 'confidential_excluded'
+          ? 'Excluded: confidential file'
+          : invokerAiCheck.reason === 'folder_excluded'
+            ? 'Excluded by AI Governance folder policy'
+            : 'No access to source file',
+    };
+  }
+
+  const inBoundSpaces = Boolean(
+    asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId)
+  );
+  const inBoundProjects = Boolean(
+    asset.projectIds?.some((pid) => agent.knowledgeProjectIds.includes(pid))
+  );
+  const inBoundAssets = agent.knowledgeAssetIds.includes(asset.id);
+  const hasExplicitBindings =
+    agent.knowledgeSpaceIds.length > 0 ||
+    agent.knowledgeProjectIds.length > 0 ||
+    agent.knowledgeAssetIds.length > 0;
+  const inPersonalDefault =
+    agent.visibility === 'personal' &&
+    !hasExplicitBindings &&
+    asset.ownerId === agent.ownerId &&
+    asset.driveSection === 'my-drive';
+
+  if (!inBoundSpaces && !inBoundProjects && !inBoundAssets && !inPersonalDefault) {
+    return { allowed: false, reason: 'Outside agent knowledge scope' };
+  }
+
+  if (channelMembers && channelMembers.length > 0) {
+    for (const member of channelMembers) {
+      if (
+        !canViewAsset(member, asset, spaces, teams) ||
+        !canAiRetrieveAsset(member, asset, spaces, teams, aiExcludedFolders).allowed
+      ) {
+        return {
+          allowed: false,
+          reason: 'Suppressed by Group Chat Zero-Leak RBAC intersection',
+        };
+      }
+    }
+  }
+
+  return { allowed: true };
 }

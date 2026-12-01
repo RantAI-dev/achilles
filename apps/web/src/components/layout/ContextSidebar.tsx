@@ -2,7 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import NumberFlow from '@number-flow/react';
 import {
+  Activity,
   Archive,
+  Bot,
   Building2,
   Calendar as CalendarIcon,
   CheckCircle2,
@@ -34,6 +36,7 @@ import {
 import { useAchilles, type ChatFilter } from '../../store/AchillesContext';
 import type { CalendarLayer, DriveSection, MailFolder } from '../../types/achilles';
 import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
+import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
 import { GroupAvatar } from '../ui/GroupAvatar';
 import { SearchInput } from '../ui/SearchInput';
@@ -45,6 +48,7 @@ import { UserAvatar } from '../ui/UserAvatar';
 import {
   canCreateSpace,
   canManageProject,
+  canViewAgent,
   canViewApproval,
   canViewAsset,
   canViewChannel,
@@ -52,6 +56,7 @@ import {
   canViewMeeting,
   canViewProject,
   canViewSpace,
+  getAllowedAgentVisibilities,
   getChannelUnreadCount,
   getDmPartnerId,
   isApprovalPendingForUser,
@@ -135,6 +140,14 @@ export const ContextSidebar: React.FC = () => {
     // Admin
     adminTab,
     setAdminTab,
+    // Agents
+    agents,
+    activeAgentId,
+    activeAgentsView,
+    openAgent,
+    openAgentsDirectory,
+    openOrCreateAgentDm,
+    setAgentDialogOpen,
     // Global
     openWorkspaceAsset,
   } = useAchilles();
@@ -164,18 +177,42 @@ export const ContextSidebar: React.FC = () => {
     [activeAssetId, assets]
   );
 
+  const viewableAgents = useMemo(
+    () => agents.filter((a) => canViewAgent(currentUser, a, teams, projects)),
+    [agents, currentUser, teams, projects]
+  );
+
+  const viewablePublishedAgents = useMemo(
+    () => viewableAgents.filter((a) => a.status === 'published'),
+    [viewableAgents]
+  );
+
+  const canCreateAgentHere = useMemo(
+    () => getAllowedAgentVisibilities(currentUser, teams).length > 0,
+    [currentUser, teams]
+  );
+
   const filteredConversations = useMemo(() => {
     const q = chatSearch.trim().toLowerCase();
     return channels
       .filter((ch) => {
         if (!canViewChannel(currentUser, ch)) return false;
+        if (ch.agentDmId) {
+          const ag = agents.find((a) => a.id === ch.agentDmId);
+          if (!ag || !canViewAgent(currentUser, ag, teams, projects)) return false;
+        }
         if (chatFilter === 'unread' && getChannelUnreadCount(ch, currentUser.id) === 0) return false;
         if (chatFilter === 'groups' && ch.kind !== 'channel') return false;
         if (chatFilter === 'dms' && ch.kind !== 'dm') return false;
         if (q) {
-          const peerId = ch.kind === 'dm' ? getDmPartnerId(ch, currentUser.id) : null;
+          const dmAgent = ch.agentDmId ? agents.find((a) => a.id === ch.agentDmId) : null;
+          const peerId =
+            ch.kind === 'dm' && !ch.agentDmId ? getDmPartnerId(ch, currentUser.id) : null;
           const peerName = peerId ? getUserById(peerId).name.toLowerCase() : '';
-          const matchName = ch.name.toLowerCase().includes(q) || peerName.includes(q);
+          const agentMatch = dmAgent
+            ? dmAgent.name.toLowerCase().includes(q) || dmAgent.handle.toLowerCase().includes(q)
+            : false;
+          const matchName = ch.name.toLowerCase().includes(q) || peerName.includes(q) || agentMatch;
           const matchDesc = ch.description.toLowerCase().includes(q);
           return matchName || matchDesc;
         }
@@ -186,7 +223,7 @@ export const ContextSidebar: React.FC = () => {
         const lastMsg = chMessages[chMessages.length - 1];
         return { channel: ch, lastMsg };
       });
-  }, [channels, messages, chatFilter, chatSearch, currentUser, getUserById]);
+  }, [channels, messages, chatFilter, chatSearch, currentUser, getUserById, agents, teams, projects]);
 
   if (!sidebarOpen || activeModule === 'home') return null;
 
@@ -263,7 +300,7 @@ export const ContextSidebar: React.FC = () => {
             />
           </div>
 
-          {/* Unified Lark Conversation List */}
+          {/* Unified Lark Conversation List + Agents Quick-DM */}
           <div className="flex-1 overflow-y-auto p-2.5 pb-20 space-y-0.5">
             {filteredConversations.length === 0 ? (
               <div className="py-8 px-3 text-center text-sm text-muted-foreground">
@@ -273,13 +310,21 @@ export const ContextSidebar: React.FC = () => {
               filteredConversations.map(({ channel: ch, lastMsg }) => {
                 const active = activeChannelId === ch.id;
                 const unreadCount = getChannelUnreadCount(ch, currentUser.id);
-                const peerId = ch.kind === 'dm' ? getDmPartnerId(ch, currentUser.id) : null;
+                const dmAgent = ch.agentDmId
+                  ? agents.find((a) => a.id === ch.agentDmId) ?? null
+                  : null;
+                const peerId =
+                  ch.kind === 'dm' && !ch.agentDmId ? getDmPartnerId(ch, currentUser.id) : null;
                 const peer = peerId ? getUserById(peerId) : null;
                 const snippet = lastMsg
                   ? lastMsg.isSystem
                     ? lastMsg.content
-                    : `${ch.kind === 'channel' ? `${getUserById(lastMsg.senderId).name.split(' ')[0]}: ` : ''}${lastMsg.content}`
-                  : ch.description;
+                    : lastMsg.senderAgentId
+                      ? `@${agents.find((a) => a.id === lastMsg.senderAgentId)?.handle ?? 'agent'}: ${lastMsg.content}`
+                      : `${ch.kind === 'channel' ? `${getUserById(lastMsg.senderId).name.split(' ')[0]}: ` : ''}${lastMsg.content}`
+                  : dmAgent
+                    ? `@${dmAgent.handle} · ${dmAgent.tagline}`
+                    : ch.description;
 
                 return (
                   <button
@@ -292,7 +337,13 @@ export const ContextSidebar: React.FC = () => {
                         : 'hover:bg-sidebar-accent text-foreground'
                     }`}
                   >
-                    {peer ? (
+                    {dmAgent ? (
+                      <AgentAvatar
+                        icon={dmAgent.icon}
+                        tone={dmAgent.accentTone}
+                        size="sm"
+                      />
+                    ) : peer ? (
                       <UserAvatar user={peer} size="sm" showPresence />
                     ) : (
                       <GroupAvatar
@@ -311,11 +362,17 @@ export const ContextSidebar: React.FC = () => {
                             active || unreadCount > 0 ? 'font-semibold text-foreground' : 'font-medium text-foreground'
                           }`}
                         >
-                          {ch.kind === 'channel' ? ch.name : peer?.name ?? ch.name}
+                          {dmAgent ? dmAgent.name : ch.kind === 'channel' ? ch.name : peer?.name ?? ch.name}
                         </span>
-                        <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                          {lastMsg?.timestamp ?? ''}
-                        </span>
+                        {dmAgent ? (
+                          <span className="rounded border border-border bg-background px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground shrink-0">
+                            AI
+                          </span>
+                        ) : (
+                          <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
+                            {lastMsg?.timestamp ?? ''}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-1.5 mt-0.5">
@@ -330,6 +387,42 @@ export const ContextSidebar: React.FC = () => {
                   </button>
                 );
               })
+            )}
+
+            {/* Quick-DM Agents Section */}
+            {viewablePublishedAgents.length > 0 && (
+              <div className="pt-3 mt-2 border-t border-sidebar-border/80 space-y-1">
+                <div className="px-2.5 py-1 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Agents
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openAgentsDirectory('directory')}
+                    className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                  >
+                    Directory
+                  </button>
+                </div>
+                {viewablePublishedAgents.map((ag) => (
+                  <button
+                    key={ag.id}
+                    type="button"
+                    onClick={() => openOrCreateAgentDm(ag.id)}
+                    className="w-full flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left hover:bg-sidebar-accent transition-colors duration-150 cursor-pointer"
+                  >
+                    <AgentAvatar icon={ag.icon} tone={ag.accentTone} size="xs" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-medium text-foreground truncate">
+                        {ag.name}
+                      </div>
+                      <div className="text-[10px] font-mono text-muted-foreground truncate">
+                        @{ag.handle}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>
@@ -1220,17 +1313,27 @@ export const ContextSidebar: React.FC = () => {
       {/* CONTACTS SIDEBAR */}
       {activeModule === 'contacts' && (() => {
         const isGuest = currentUser.orgRole === 'guest';
-        const directoryTabs = isGuest
-          ? ([
+        const viewablePublishedAgentsCount = agents.filter(
+          (a) => a.status === 'published' && canViewAgent(currentUser, a, teams, projects)
+        ).length;
+        const directoryTabs: {
+          id: 'org' | 'teams' | 'groups' | 'external' | 'agents';
+          label: string;
+          Icon: typeof Users;
+          count?: number;
+        }[] = isGuest
+          ? [
               { id: 'org', label: 'Collaborators', Icon: Users },
               { id: 'external', label: 'My Organization', Icon: Globe },
-            ] as const)
-          : ([
+              { id: 'agents', label: 'AI Agents', Icon: Bot, count: viewablePublishedAgentsCount },
+            ]
+          : [
               { id: 'org', label: 'Org Chart', Icon: Building2 },
               { id: 'teams', label: 'Teams', Icon: Users },
               { id: 'groups', label: 'User Groups', Icon: UsersRound },
               { id: 'external', label: 'External Contacts', Icon: Globe },
-            ] as const);
+              { id: 'agents', label: 'AI Agents', Icon: Bot, count: viewablePublishedAgentsCount },
+            ];
 
         return (
           <div className="flex flex-col h-full overflow-hidden">
@@ -1243,19 +1346,26 @@ export const ContextSidebar: React.FC = () => {
                 Directory
               </p>
               <div className="space-y-0.5 mb-5">
-                {directoryTabs.map(({ id, label, Icon }) => (
+                {directoryTabs.map(({ id, label, Icon, count }) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() => setContactsTab(id)}
-                    className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       contactsTab === id
                         ? 'bg-primary/10 text-primary font-semibold'
                         : 'text-foreground hover:bg-sidebar-accent'
                     }`}
                   >
-                    <Icon className="h-4 w-4 opacity-75" />
-                    <span>{label}</span>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="h-4 w-4 opacity-75 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {typeof count === 'number' && (
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground shrink-0">
+                        {count}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1357,6 +1467,134 @@ export const ContextSidebar: React.FC = () => {
                   <span>{label}</span>
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AGENTS SIDEBAR */}
+      {activeModule === 'agents' && (
+        <div className="flex flex-col h-full overflow-hidden">
+          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
+            <h2 className="text-base font-semibold text-foreground">Agents</h2>
+            {canCreateAgentHere && (
+              <Tooltip content="New Agent">
+                <button
+                  type="button"
+                  onClick={() => setAgentDialogOpen(true)}
+                  aria-label="New Agent"
+                  className="h-8 w-8 rounded-md border border-border bg-background hover:bg-accent text-foreground inline-flex items-center justify-center transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </Tooltip>
+            )}
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 pb-20 space-y-4">
+            <div className="space-y-0.5">
+              {(
+                [
+                  { id: 'directory', label: 'All Agents', Icon: Bot, count: viewableAgents.length },
+                  ...(currentUser.orgRole !== 'guest'
+                    ? [
+                        {
+                          id: 'my-agents' as const,
+                          label: 'My Personal',
+                          Icon: Lock,
+                          count: viewableAgents.filter((a) => a.visibility === 'personal').length,
+                        },
+                        {
+                          id: 'team-org' as const,
+                          label: 'Team & Org',
+                          Icon: Users,
+                          count: viewableAgents.filter((a) => a.visibility !== 'personal').length,
+                        },
+                        {
+                          id: 'audit' as const,
+                          label: 'Activity',
+                          Icon: Activity,
+                          count: undefined,
+                        },
+                      ]
+                    : []),
+                ] satisfies {
+                  id: 'directory' | 'my-agents' | 'team-org' | 'audit';
+                  label: string;
+                  Icon: React.ComponentType<{ className?: string }>;
+                  count?: number;
+                }[]
+              ).map(({ id, label, Icon, count }) => {
+                const active = !activeAgentId && activeAgentsView === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => openAgentsDirectory(id)}
+                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                      active
+                        ? 'bg-primary/10 text-primary font-semibold'
+                        : 'text-foreground hover:bg-sidebar-accent'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="h-4 w-4 opacity-75 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {count !== undefined && (
+                      <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-3 border-t border-sidebar-border/80 space-y-0.5">
+              <div className="px-3 mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                <span>Available</span>
+                <span className="font-mono tabular-nums">{viewableAgents.length}</span>
+              </div>
+              {viewableAgents.map((ag) => {
+                const active = activeAgentId === ag.id;
+                return (
+                  <button
+                    key={ag.id}
+                    type="button"
+                    onClick={() => openAgent(ag.id, 'playground')}
+                    className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                      active
+                        ? 'bg-primary/10 text-foreground'
+                        : 'hover:bg-sidebar-accent text-foreground'
+                    }`}
+                  >
+                    <AgentAvatar icon={ag.icon} tone={ag.accentTone} size="xs" />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className={`text-xs truncate ${
+                            active ? 'font-semibold text-primary' : 'font-medium text-foreground'
+                          }`}
+                        >
+                          {ag.name}
+                        </span>
+                        {ag.status !== 'published' && (
+                          <Tooltip content={ag.status === 'paused' ? 'Paused' : 'Draft'}>
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0"
+                              aria-label={ag.status === 'paused' ? 'Paused' : 'Draft'}
+                            />
+                          </Tooltip>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono text-muted-foreground truncate">
+                        @{ag.handle}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

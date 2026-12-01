@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Bot,
   Building2,
   Clock,
   Globe,
@@ -12,17 +13,34 @@ import {
   Video,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import type { AgentVisibility } from '../../types/achilles';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
+import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { SpaceIcon } from '../../components/ui/SpaceIcon';
 import { STATUS_LABELS, UserAvatar } from '../../components/ui/UserAvatar';
-import { canManageTeam, canViewSpace, getCollaboratorIdsForGuest } from '../../lib/permissions';
+import {
+  canManageAgent,
+  canManageTeam,
+  canViewAgent,
+  canViewProject,
+  canViewSpace,
+  getCollaboratorIdsForGuest,
+} from '../../lib/permissions';
+
+const AGENT_VISIBILITY_LABEL: Record<AgentVisibility, string> = {
+  organization: 'Organization',
+  team: 'Team',
+  project: 'Project',
+  personal: 'Personal',
+};
 
 export const ContactsModule: React.FC = () => {
   const {
     currentUser,
     contactsTab,
+    setContactsTab,
     departments,
     selectedDepartmentId,
     users,
@@ -31,11 +49,14 @@ export const ContactsModule: React.FC = () => {
     teams,
     spaces,
     groups,
+    agents,
     externalContacts,
     getUserById,
     openDmWithUser,
     openCreateGroupModal,
     openComposeMail,
+    openAgent,
+    openOrCreateAgentDm,
     setActiveModule,
     setSelectedSpaceId,
     setDriveSection,
@@ -120,27 +141,51 @@ export const ContactsModule: React.FC = () => {
     );
   }, [isGuest, externalContacts, currentUser.email, search]);
 
+  const viewablePublishedAgents = useMemo(
+    () =>
+      agents.filter(
+        (a) => a.status === 'published' && canViewAgent(currentUser, a, teams, projects)
+      ),
+    [agents, currentUser, teams, projects]
+  );
+
+  const filteredAgents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return viewablePublishedAgents;
+    return viewablePublishedAgents.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) ||
+        a.handle.toLowerCase().includes(q) ||
+        a.tagline.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q)
+    );
+  }, [viewablePublishedAgents, search]);
+
   const sectionTitle =
-    effectiveTab === 'org'
-      ? isGuest
-        ? 'Shared Collaborators'
-        : 'Org Chart'
-      : effectiveTab === 'teams'
-        ? 'Teams'
-        : effectiveTab === 'groups'
-          ? 'User Groups'
-          : isGuest
-            ? 'My Organization'
-            : 'External Contacts';
+    effectiveTab === 'agents'
+      ? 'AI Agents'
+      : effectiveTab === 'org'
+        ? isGuest
+          ? 'Shared Collaborators'
+          : 'Org Chart'
+        : effectiveTab === 'teams'
+          ? 'Teams'
+          : effectiveTab === 'groups'
+            ? 'User Groups'
+            : isGuest
+              ? 'My Organization'
+              : 'External Contacts';
 
   const sectionCount =
-    effectiveTab === 'org'
-      ? deptMembers.length
-      : effectiveTab === 'teams'
-        ? filteredTeams.length
-        : effectiveTab === 'groups'
-          ? groups.length
-          : visibleExternalContacts.length;
+    effectiveTab === 'agents'
+      ? filteredAgents.length
+      : effectiveTab === 'org'
+        ? deptMembers.length
+        : effectiveTab === 'teams'
+          ? filteredTeams.length
+          : effectiveTab === 'groups'
+            ? groups.length
+            : visibleExternalContacts.length;
 
   return (
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
@@ -159,7 +204,7 @@ export const ContactsModule: React.FC = () => {
           <SearchInput
             value={search}
             onChange={setSearch}
-            placeholder="Search contacts..."
+            placeholder={effectiveTab === 'agents' ? 'Search AI agents...' : 'Search contacts & AI agents...'}
             className="w-52 sm:w-56"
           />
           {!isGuest && (
@@ -536,6 +581,200 @@ export const ContactsModule: React.FC = () => {
                     </div>
                   ))
                 )}
+              </div>
+            </div>
+          )}
+
+          {effectiveTab === 'agents' && (
+            <div className="rounded-lg border border-border bg-card overflow-hidden">
+              <div className="divide-y divide-border">
+                {filteredAgents.length === 0 ? (
+                  <div className="py-12 px-6 text-center space-y-1.5">
+                    <Bot className="h-7 w-7 mx-auto text-muted-foreground/70" />
+                    <p className="text-sm font-medium text-foreground">
+                      {search.trim()
+                        ? `No AI agents match “${search}”`
+                        : 'No AI agents available'}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Agents available to {currentUser.name} appear here.
+                    </p>
+                  </div>
+                ) : (
+                  filteredAgents.map((agent) => {
+                    const scopeLabel = AGENT_VISIBILITY_LABEL[agent.visibility];
+                    const canManage = !isGuest && canManageAgent(currentUser, agent, teams);
+                    const ownerVisible =
+                      !isGuest || Boolean(guestCollaboratorIds?.has(agent.ownerId));
+                    const owner = ownerVisible ? getUserById(agent.ownerId) : null;
+                    const ownerTeam =
+                      !isGuest && agent.ownerTeamId
+                        ? teams.find((t) => t.id === agent.ownerTeamId) ?? null
+                        : null;
+                    const scopedProject = agent.projectId
+                      ? projects.find(
+                          (p) =>
+                            p.id === agent.projectId &&
+                            p.status !== 'archived' &&
+                            canViewProject(currentUser, p, teams)
+                        ) ?? null
+                      : null;
+                    const boundSpaces = agent.knowledgeSpaceIds
+                      .map((sid) => spaces.find((s) => s.id === sid))
+                      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+                      .filter((s) => canViewSpace(currentUser, s, teams));
+                    const boundProjects = agent.knowledgeProjectIds
+                      .map((pid) => projects.find((p) => p.id === pid))
+                      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+                      .filter(
+                        (p) =>
+                          p.status !== 'archived' && canViewProject(currentUser, p, teams)
+                      );
+                    const totalSources = boundSpaces.length + boundProjects.length;
+                    const sourcesText =
+                      totalSources > 0
+                        ? `${totalSources} ${totalSources === 1 ? 'source' : 'sources'}`
+                        : agent.visibility === 'personal'
+                          ? 'My Drive'
+                          : 'Workspace';
+                    const metaParts = [
+                      owner ? `Owner: ${owner.name}` : null,
+                      ownerTeam
+                        ? ownerTeam.name
+                        : scopedProject
+                          ? `${scopedProject.key} · ${scopedProject.name}`
+                          : scopeLabel,
+                      sourcesText,
+                      agent.autonomyMode === 'hitl-confirm' ? 'Ask before write' : 'Read-only',
+                    ].filter((part): part is string => Boolean(part));
+
+                    return (
+                      <div
+                        key={agent.id}
+                        className="px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-muted/35 transition-colors"
+                      >
+                        <div className="flex items-start sm:items-center gap-3 min-w-0">
+                          <AgentAvatar
+                            icon={agent.icon}
+                            tone={agent.accentTone}
+                            size="md"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h3 className="text-sm font-semibold text-foreground truncate">
+                                {agent.name}
+                              </h3>
+                              <span className="text-xs font-mono text-muted-foreground">
+                                @{agent.handle}
+                              </span>
+                            </div>
+                            <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">
+                              {agent.tagline}
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-1 truncate">
+                              {metaParts.join(' · ')}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openOrCreateAgentDm(agent.id)}
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            Message
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openAgent(agent.id, 'playground')}
+                          >
+                            Open
+                          </Button>
+                          {canManage && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openAgent(agent.id, 'studio')}
+                            >
+                              <Settings2 className="h-3.5 w-3.5" />
+                              Configure
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {effectiveTab !== 'agents' && search.trim().length > 0 && filteredAgents.length > 0 && (
+            <div className="space-y-2.5 pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-foreground">
+                    AI Agents
+                  </h2>
+                  <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-muted-foreground">
+                    {filteredAgents.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setContactsTab('agents')}
+                  className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                >
+                  View all
+                </button>
+              </div>
+              <div className="rounded-lg border border-border bg-card divide-y divide-border">
+                {filteredAgents.map((agent) => (
+                  <div
+                    key={agent.id}
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-muted/35 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <AgentAvatar icon={agent.icon} tone={agent.accentTone} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-foreground truncate">
+                            {agent.name}
+                          </span>
+                          <span className="text-xs font-mono text-muted-foreground">
+                            @{agent.handle}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            · {AGENT_VISIBILITY_LABEL[agent.visibility]}
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground truncate mt-0.5">
+                          {agent.tagline}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openOrCreateAgentDm(agent.id)}
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        Message
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openAgent(agent.id, 'playground')}
+                      >
+                        Open
+                      </Button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

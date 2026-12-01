@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import {
   ArrowUpRight,
+  Bot,
   CheckCircle2,
   Cpu,
   Eye,
@@ -22,6 +23,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import { CreateSpaceDialog } from '../../components/overlays/CreateSpaceDialog';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
+import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SearchInput } from '../../components/ui/SearchInput';
@@ -68,6 +70,10 @@ export const AdminModule: React.FC = () => {
     setSpaceCreationPolicy,
     assets,
     projects,
+    agents,
+    toggleAgentStatus,
+    openAgentsDirectory,
+    openAgent,
     setActiveModule,
     setDriveSection,
     setSelectedSpaceId,
@@ -792,6 +798,110 @@ export const AdminModule: React.FC = () => {
                   ))}
                 </div>
               </div>
+
+              {/* Agents Governance */}
+              {(() => {
+                const governedAgents = agents.filter(
+                  (a) =>
+                    a.visibility !== 'personal' &&
+                    (a.status === 'published' || a.status === 'paused')
+                );
+                return (
+                  <div className="rounded-lg border border-border bg-card overflow-hidden shadow-2xs">
+                    <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Bot className="h-4 w-4 text-primary shrink-0" />
+                        <div className="min-w-0">
+                          <h2 className="text-sm font-semibold text-foreground">
+                            Agents Governance
+                          </h2>
+                          <p className="text-xs text-muted-foreground">
+                            Shared Organization, Team, and Project agents (Personal agents remain strictly private)
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openAgentsDirectory('audit')}
+                        className="shrink-0"
+                      >
+                        <span>Agent Audit Log</span>
+                        <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
+                      </Button>
+                    </div>
+                    <div className="divide-y divide-border">
+                      {governedAgents.map((ag) => {
+                        const isPublished = ag.status === 'published';
+                        const owner = getUserById(ag.ownerId);
+                        return (
+                          <div
+                            key={ag.id}
+                            className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-muted/25 transition-colors duration-150"
+                          >
+                            <div className="flex items-start gap-3 min-w-0">
+                              <AgentAvatar icon={ag.icon} tone={ag.accentTone} size="sm" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => openAgent(ag.id, 'studio')}
+                                    className="text-sm font-semibold text-foreground hover:text-primary transition-colors cursor-pointer truncate"
+                                  >
+                                    {ag.name}
+                                  </button>
+                                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground">
+                                    @{ag.handle}
+                                  </span>
+                                  <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium capitalize text-muted-foreground">
+                                    {ag.visibility}
+                                  </span>
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                                      ag.autonomyMode === 'hitl-confirm'
+                                        ? 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                        : 'border-border bg-muted/40 text-muted-foreground'
+                                    }`}
+                                  >
+                                    {ag.autonomyMode === 'hitl-confirm'
+                                      ? 'HITL Confirm'
+                                      : 'Read-Only'}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                                  Owner: {owner.name} ·{' '}
+                                  <span className="font-mono tabular-nums">
+                                    {ag.usageCount} runs
+                                  </span>
+                                  {ag.allowExternalGuests ? ' · External Guests Allowed' : ''}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
+                              <span
+                                className={`rounded-md border px-2 py-0.5 text-xs font-medium ${
+                                  isPublished
+                                    ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                {isPublished ? 'Published' : 'Paused'}
+                              </span>
+                              <Switch
+                                checked={isPublished}
+                                onCheckedChange={() => toggleAgentStatus(ag.id)}
+                                aria-label={`Toggle published status for ${ag.name}`}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

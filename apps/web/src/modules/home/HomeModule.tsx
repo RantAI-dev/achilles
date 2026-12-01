@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Bell,
   BellOff,
+  Bot,
   Calendar,
   Check,
   CheckCircle2,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CopilotScope, WorkspaceAssetType } from '../../types/achilles';
+import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { ASSET_META, AssetIcon } from '../../components/ui/AssetBadge';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -34,6 +36,7 @@ import { CopilotMessageList } from '../../components/overlays/CopilotMessageList
 import { cn } from '../../lib/cn';
 import {
   canManageProject,
+  canViewAgent,
   canViewAsset,
   canViewCopilotSession,
   canViewMeeting,
@@ -117,6 +120,11 @@ export const HomeModule: React.FC = () => {
     markAllNotificationsRead,
     dndEnabled,
     toggleDnd,
+    agents,
+    homeSelectedAgentId,
+    setHomeSelectedAgentId,
+    invokeAgentPrompt,
+    openAgentsDirectory,
   } = useAchilles();
 
   const [promptInput, setPromptInput] = useState('');
@@ -294,10 +302,36 @@ export const HomeModule: React.FC = () => {
   const activeScopeOption =
     SCOPE_OPTIONS.find((opt) => opt.id === copilotScope) ?? SCOPE_OPTIONS[0];
 
+  const viewablePublishedAgents = useMemo(
+    () =>
+      agents.filter(
+        (a) =>
+          a.status === 'published' &&
+          canViewAgent(currentUser, a, teams, projects)
+      ),
+    [agents, currentUser, teams, projects]
+  );
+
+  const selectedHomeAgent = useMemo(
+    () =>
+      homeSelectedAgentId
+        ? viewablePublishedAgents.find((a) => a.id === homeSelectedAgentId) ?? null
+        : null,
+    [homeSelectedAgentId, viewablePublishedAgents]
+  );
+
   const handleSendPrompt = (text?: string, scopeOverride?: CopilotScope) => {
     const query = (text ?? promptInput).trim();
     if (!query) return;
-    sendCopilotPrompt(query, scopeOverride ?? copilotScope);
+    if (selectedHomeAgent) {
+      invokeAgentPrompt({
+        agentId: selectedHomeAgent.id,
+        prompt: query,
+        surface: 'home',
+      });
+    } else {
+      sendCopilotPrompt(query, scopeOverride ?? copilotScope);
+    }
     if (!text) {
       setPromptInput('');
     }
@@ -552,6 +586,98 @@ export const HomeModule: React.FC = () => {
     </Menu.Root>
   );
 
+  const renderAgentSelectorMenu = (side: 'top' | 'bottom') => (
+    <Menu.Root>
+      <Menu.Trigger
+        className={cn(
+          'h-7 rounded-lg border px-2 text-xs font-medium inline-flex items-center gap-1.5 transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer',
+          selectedHomeAgent
+            ? 'border-primary/40 bg-primary/10 text-primary'
+            : 'border-border bg-muted/45 hover:bg-accent text-foreground'
+        )}
+      >
+        {selectedHomeAgent ? (
+          <AgentAvatar
+            icon={selectedHomeAgent.icon}
+            tone={selectedHomeAgent.accentTone}
+            size="xs"
+            className="h-4 w-4"
+          />
+        ) : (
+          <Bot className="h-3.5 w-3.5 text-muted-foreground" />
+        )}
+        <span className="truncate max-w-[140px]">
+          {selectedHomeAgent ? selectedHomeAgent.name : 'Achilles Copilot'}
+        </span>
+        <ChevronDown className="h-3 w-3 opacity-75 shrink-0" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner side={side} sideOffset={6} align="start" className="z-50">
+          <Menu.Popup className="w-72 rounded-xl border border-border bg-popover text-popover-foreground shadow-lg p-1.5 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+            <Menu.Item
+              onClick={() => setHomeSelectedAgentId(null)}
+              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="h-5 w-5 rounded-md bg-primary/10 text-primary inline-flex items-center justify-center shrink-0">
+                  <Sparkles className="h-3 w-3" />
+                </span>
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">Achilles Copilot</div>
+                  <div className="text-[10px] text-muted-foreground truncate">
+                    General workspace assistant
+                  </div>
+                </div>
+              </div>
+              {!selectedHomeAgent && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+            </Menu.Item>
+
+            {viewablePublishedAgents.length > 0 && (
+              <>
+                <div className="my-1 border-t border-border" />
+                <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Specialized Agents
+                </p>
+                <div className="max-h-56 overflow-y-auto space-y-0.5">
+                  {viewablePublishedAgents.map((ag) => {
+                    const selected = selectedHomeAgent?.id === ag.id;
+                    return (
+                      <Menu.Item
+                        key={ag.id}
+                        onClick={() => setHomeSelectedAgentId(ag.id)}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <AgentAvatar icon={ag.icon} tone={ag.accentTone} size="xs" />
+                          <div className="min-w-0">
+                            <div className="font-medium truncate">{ag.name}</div>
+                            <div className="text-[10px] font-mono text-muted-foreground truncate">
+                              @{ag.handle} · {ag.visibility}
+                            </div>
+                          </div>
+                        </div>
+                        {selected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                      </Menu.Item>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            <div className="my-1 border-t border-border" />
+            <Menu.Item
+              onClick={() => openAgentsDirectory('directory')}
+              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-primary cursor-pointer outline-none data-[highlighted]:bg-accent"
+            >
+              <span>Browse Agents Directory</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Menu.Item>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+
   const renderSummaryLine = (centered = false) => (
     <div
       className={cn(
@@ -727,19 +853,49 @@ export const HomeModule: React.FC = () => {
             }}
             className="mt-5 rounded-2xl border border-border bg-card shadow-sm text-left focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10 transition-[border-color,box-shadow] duration-150"
           >
+            {selectedHomeAgent && (
+              <div className="px-4 pt-3 pb-0.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/8 px-2.5 py-0.5 text-xs font-medium text-primary">
+                  <AgentAvatar
+                    icon={selectedHomeAgent.icon}
+                    tone={selectedHomeAgent.accentTone}
+                    size="xs"
+                    className="h-4 w-4"
+                  />
+                  <span>@{selectedHomeAgent.name}</span>
+                  <button
+                    type="button"
+                    aria-label="Clear selected agent"
+                    onClick={() => setHomeSelectedAgentId(null)}
+                    className="ml-0.5 rounded-full p-0.5 hover:bg-primary/15 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  {selectedHomeAgent.autonomyMode === 'hitl-confirm' ? 'HITL Confirm' : 'Read-Only'}
+                </span>
+              </div>
+            )}
+
             <textarea
               ref={composerRef}
               rows={2}
               value={promptInput}
               onChange={(e) => setPromptInput(e.target.value)}
               onKeyDown={handleComposerKeyDown}
-              placeholder="Ask Copilot anything, or tell it what to do..."
+              placeholder={
+                selectedHomeAgent
+                  ? `Message @${selectedHomeAgent.handle} (${selectedHomeAgent.name})...`
+                  : 'Ask Copilot anything, or tell it what to do...'
+              }
               className="w-full resize-none bg-transparent px-4 pt-3.5 pb-1.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
 
             <div className="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                {renderScopeMenu('bottom')}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {renderAgentSelectorMenu('bottom')}
+                {!selectedHomeAgent && renderScopeMenu('bottom')}
 
                 <Tooltip content="Only searches files and spaces you have access to" side="top">
                   <button
@@ -765,25 +921,37 @@ export const HomeModule: React.FC = () => {
             </div>
           </form>
 
-          {/* 4 Compact Starter Pills */}
+          {/* Compact Starter Pills (Copilot or Selected Agent) */}
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-            {STARTER_PROMPTS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => {
-                    setCopilotScope(item.scope);
-                    handleSendPrompt(item.label, item.scope);
-                  }}
-                  className="h-8 px-3 rounded-full border border-border bg-card/80 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-card hover:border-border/80 transition-[transform,background-color,color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+            {selectedHomeAgent
+              ? selectedHomeAgent.starterPrompts.slice(0, 3).map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => handleSendPrompt(prompt)}
+                    className="h-8 px-3 rounded-full border border-primary/30 bg-primary/5 text-xs font-medium text-foreground hover:bg-primary/10 hover:border-primary/50 transition-[transform,background-color,color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Bot className="h-3.5 w-3.5 text-primary shrink-0" />
+                    <span>{prompt}</span>
+                  </button>
+                ))
+              : STARTER_PROMPTS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        setCopilotScope(item.scope);
+                        handleSendPrompt(item.label, item.scope);
+                      }}
+                      className="h-8 px-3 rounded-full border border-border bg-card/80 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-card hover:border-border/80 transition-[transform,background-color,color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
           </div>
         </section>
 
@@ -1305,10 +1473,25 @@ export const HomeModule: React.FC = () => {
         {/* Top Header */}
         <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="h-6 w-6 rounded-md bg-primary/10 text-primary inline-flex items-center justify-center shrink-0">
-              <Sparkles className="h-3 w-3" />
-            </span>
-            <span className="text-sm font-semibold text-foreground shrink-0">Copilot</span>
+            {selectedHomeAgent ? (
+              <>
+                <AgentAvatar
+                  icon={selectedHomeAgent.icon}
+                  tone={selectedHomeAgent.accentTone}
+                  size="xs"
+                />
+                <span className="text-sm font-semibold text-foreground shrink-0">
+                  {selectedHomeAgent.name}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="h-6 w-6 rounded-md bg-primary/10 text-primary inline-flex items-center justify-center shrink-0">
+                  <Sparkles className="h-3 w-3" />
+                </span>
+                <span className="text-sm font-semibold text-foreground shrink-0">Copilot</span>
+              </>
+            )}
             {scopedProject && (
               <Tooltip
                 content={scopedProject.description || 'Active project scope'}
@@ -1358,6 +1541,7 @@ export const HomeModule: React.FC = () => {
             ) : (
               <CopilotMessageList
                 messages={copilotMessages}
+                agents={agents}
                 onConfirmAction={confirmCopilotAction}
                 onDismissAction={dismissCopilotAction}
                 onNavigate={navigateToEntity}
@@ -1377,19 +1561,46 @@ export const HomeModule: React.FC = () => {
             }}
             className="max-w-2xl mx-auto rounded-2xl border border-border bg-card shadow-sm focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10 transition-[border-color,box-shadow] duration-150"
           >
+            {selectedHomeAgent && (
+              <div className="px-4 pt-2.5 pb-0.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/8 px-2.5 py-0.5 text-xs font-medium text-primary">
+                  <AgentAvatar
+                    icon={selectedHomeAgent.icon}
+                    tone={selectedHomeAgent.accentTone}
+                    size="xs"
+                    className="h-4 w-4"
+                  />
+                  <span>@{selectedHomeAgent.name}</span>
+                  <button
+                    type="button"
+                    aria-label="Clear selected agent"
+                    onClick={() => setHomeSelectedAgentId(null)}
+                    className="ml-0.5 rounded-full p-0.5 hover:bg-primary/15 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              </div>
+            )}
+
             <textarea
               ref={composerRef}
               rows={2}
               value={promptInput}
               onChange={(e) => setPromptInput(e.target.value)}
               onKeyDown={handleComposerKeyDown}
-              placeholder="Ask Copilot anything, or tell it what to do..."
+              placeholder={
+                selectedHomeAgent
+                  ? `Message @${selectedHomeAgent.handle} (${selectedHomeAgent.name})...`
+                  : 'Ask Copilot anything, or tell it what to do...'
+              }
               className="w-full resize-none bg-transparent px-4 pt-3.5 pb-1.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
 
             <div className="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                {renderScopeMenu('top')}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {renderAgentSelectorMenu('top')}
+                {!selectedHomeAgent && renderScopeMenu('top')}
 
                 <Tooltip content="Only searches files and spaces you have access to" side="top">
                   <button

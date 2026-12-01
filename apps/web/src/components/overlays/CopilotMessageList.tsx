@@ -5,9 +5,16 @@ import {
   CheckCircle2,
   ChevronDown,
   FileText,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import type { CopilotCitation, CopilotMessage, ModuleId } from '../../types/achilles';
+import type {
+  AgentDefinition,
+  CopilotCitation,
+  CopilotMessage,
+  ModuleId,
+} from '../../types/achilles';
+import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/cn';
 
@@ -18,6 +25,7 @@ interface CopilotMessageListProps {
   onNavigate: (module: ModuleId, entityId?: string) => void;
   variant?: 'inline' | 'drawer';
   scrollEndRef?: React.RefObject<HTMLDivElement | null>;
+  agents?: AgentDefinition[];
 }
 
 const CitationGroup: React.FC<{
@@ -74,6 +82,7 @@ export const CopilotMessageList: React.FC<CopilotMessageListProps> = ({
   onNavigate,
   variant = 'inline',
   scrollEndRef,
+  agents,
 }) => {
   const isInline = variant === 'inline';
 
@@ -82,6 +91,7 @@ export const CopilotMessageList: React.FC<CopilotMessageListProps> = ({
       {messages.map((m) => {
         const isUser = m.role === 'user';
         const proposal = m.actionProposal;
+        const msgAgent = m.agentId && agents ? agents.find((a) => a.id === m.agentId) : undefined;
 
         return (
           <div
@@ -111,13 +121,34 @@ export const CopilotMessageList: React.FC<CopilotMessageListProps> = ({
               >
                 {isInline && (
                   <div className="flex items-center gap-2 mb-2">
-                    <span className="h-5 w-5 rounded-md bg-primary/10 text-primary inline-flex items-center justify-center shrink-0">
-                      <Sparkles className="h-3 w-3" />
-                    </span>
-                    <span className="text-xs font-semibold text-foreground">Copilot</span>
+                    {msgAgent ? (
+                      <>
+                        <AgentAvatar icon={msgAgent.icon} tone={msgAgent.accentTone} size="xs" />
+                        <span className="text-xs font-semibold text-foreground">
+                          {msgAgent.name}
+                        </span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                          @{msgAgent.handle}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="h-5 w-5 rounded-md bg-primary/10 text-primary inline-flex items-center justify-center shrink-0">
+                          <Sparkles className="h-3 w-3" />
+                        </span>
+                        <span className="text-xs font-semibold text-foreground">Copilot</span>
+                      </>
+                    )}
                     <span className="text-xs text-muted-foreground tabular-nums">
                       {m.timestamp}
                     </span>
+                  </div>
+                )}
+
+                {m.rbacFilterNotice && (
+                  <div className="mb-2.5 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>{m.rbacFilterNotice}</span>
                   </div>
                 )}
 

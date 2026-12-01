@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Command } from 'cmdk';
 import {
   BookOpen,
+  Bot,
   CheckCircle2,
   CheckSquare,
   Mail,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
 import {
+  canViewAgent,
   canViewApproval,
   canViewAsset,
   canViewChannel,
@@ -22,6 +24,7 @@ import {
   getDmPartnerId,
 } from '../../lib/permissions';
 import { TaskProject } from '../../types/achilles';
+import { AgentAvatar } from '../ui/AgentAvatar';
 import { AssetIcon } from '../ui/AssetBadge';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { GroupAvatar } from '../ui/GroupAvatar';
@@ -37,6 +40,7 @@ export const CommandPalette: React.FC = () => {
     spaces,
     teams,
     projects,
+    agents,
     activeProjectScope,
     setActiveProjectScope,
     channels,
@@ -49,6 +53,7 @@ export const CommandPalette: React.FC = () => {
     openWorkspaceAsset,
     openDmWithUser,
     openDocsSection,
+    openAgent,
     setCopilotOpen,
     sendCopilotPrompt,
   } = useAchilles();
@@ -86,9 +91,20 @@ export const CommandPalette: React.FC = () => {
     [activeProjectScope, projectMap]
   );
 
+  const viewableAgents = useMemo(
+    () => agents.filter((a) => canViewAgent(currentUser, a, teams, projects)),
+    [agents, currentUser, teams, projects]
+  );
+
   const visibleChannels = useMemo(
-    () => channels.filter((c) => canViewChannel(currentUser, c)),
-    [channels, currentUser]
+    () =>
+      channels.filter((c) => {
+        if (!canViewChannel(currentUser, c)) return false;
+        if (!c.agentDmId) return true;
+        const ag = agents.find((a) => a.id === c.agentDmId);
+        return Boolean(ag && canViewAgent(currentUser, ag, teams, projects));
+      }),
+    [channels, currentUser, agents, teams, projects]
   );
 
   const unreadEmails = useMemo(
@@ -121,7 +137,9 @@ export const CommandPalette: React.FC = () => {
   }, [visibleAssets, scopedProject]);
 
   const orderedTasks = useMemo(() => {
-    const viewable = tasks.filter((t) => !t.projectId || projectMap.has(t.projectId));
+    const viewable = tasks.filter((t) =>
+      t.projectId ? projectMap.has(t.projectId) : currentUser.orgRole !== 'guest'
+    );
     if (!scopedProject) return viewable;
     const matches: typeof viewable = [];
     const rest: typeof viewable = [];
@@ -133,7 +151,7 @@ export const CommandPalette: React.FC = () => {
       }
     }
     return [...matches, ...rest];
-  }, [tasks, projectMap, scopedProject]);
+  }, [tasks, projectMap, scopedProject, currentUser.orgRole]);
 
   return (
     <Dialog open={searchOpen} onOpenChange={handleOpenChange}>
@@ -152,7 +170,7 @@ export const CommandPalette: React.FC = () => {
               autoFocus
               value={query}
               onValueChange={setQuery}
-              placeholder="Search Docs, Sheets, Base, Chat, Mail, Contacts, Approvals, or PRD..."
+              placeholder="Search Agents, Docs, Sheets, Base, Chat, Mail, Contacts, or Approvals..."
               className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             {scopedProject && (
@@ -258,6 +276,39 @@ export const CommandPalette: React.FC = () => {
               })}
             </Command.Group>
 
+            {viewableAgents.length > 0 && (
+              <Command.Group
+                heading="Agents"
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {viewableAgents.map((ag) => (
+                  <Command.Item
+                    key={ag.id}
+                    value={`agent ${ag.name} @${ag.handle} ${ag.tagline} ${ag.visibility}`}
+                    onSelect={() => closeAnd(() => openAgent(ag.id))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <AgentAvatar icon={ag.icon} tone={ag.accentTone} size="xs" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">{ag.name}</p>
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground shrink-0">
+                            @{ag.handle}
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground truncate">{ag.tagline}</p>
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground shrink-0">
+                      <Bot className="h-3 w-3 text-primary" />
+                      <span>{ag.status === 'published' ? ag.visibility : ag.status}</span>
+                    </span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
             <Command.Group
               heading="Workspace Assets"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
@@ -316,9 +367,15 @@ export const CommandPalette: React.FC = () => {
             >
               {visibleChannels.map((c) => {
                 const unreadCount = getChannelUnreadCount(c, currentUser.id);
-                const peerId = c.kind === 'dm' ? getDmPartnerId(c, currentUser.id) : null;
+                const dmAgent = c.agentDmId ? agents.find((a) => a.id === c.agentDmId) ?? null : null;
+                const peerId = !dmAgent && c.kind === 'dm' ? getDmPartnerId(c, currentUser.id) : null;
                 const peer = peerId ? getUserById(peerId) : null;
-                const displayName = c.kind === 'channel' ? c.name : peer?.name ?? c.name;
+                const displayName =
+                  c.kind === 'channel'
+                    ? c.name
+                    : dmAgent
+                      ? dmAgent.name
+                      : peer?.name ?? c.name;
                 return (
                   <Command.Item
                     key={c.id}
@@ -327,7 +384,9 @@ export const CommandPalette: React.FC = () => {
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {peer ? (
+                      {dmAgent ? (
+                        <AgentAvatar icon={dmAgent.icon} tone={dmAgent.accentTone} size="xs" />
+                      ) : peer ? (
                         <UserAvatar user={peer} size="xs" showPresence />
                       ) : (
                         <GroupAvatar name={c.name} id={c.id} isPrivate={c.private} size="xs" />

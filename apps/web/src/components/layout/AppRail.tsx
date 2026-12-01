@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
 import {
+  Bot,
   Calendar,
   Check,
   CheckCircle2,
@@ -41,6 +42,7 @@ interface NavItem {
 
 const PRIMARY_ITEMS: NavItem[] = [
   { id: 'home', label: 'Home', Icon: Home },
+  { id: 'agents', label: 'Agents', Icon: Bot },
   { id: 'chat', label: 'Chat', Icon: MessageSquare },
   { id: 'mail', label: 'Mail', Icon: Mail },
   { id: 'calendar', label: 'Calendar', Icon: Calendar },
@@ -80,6 +82,7 @@ export const AppRail: React.FC = () => {
     openCreateGroupModal,
     openStartDmModal,
     openComposeMail,
+    setAgentDialogOpen,
     unreadChatCount,
     unreadMailCount,
     openTasksCount,
@@ -283,6 +286,15 @@ export const AppRail: React.FC = () => {
               <MessageSquarePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>New Direct Message</span>
             </Menu.Item>
+            {currentUser.orgRole !== 'guest' && (
+              <Menu.Item
+                onClick={() => setAgentDialogOpen(true)}
+                className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+              >
+                <Bot className="h-4 w-4 text-primary shrink-0" />
+                <span>New Custom Agent</span>
+              </Menu.Item>
+            )}
             <Menu.Item
               onClick={() => openComposeMail()}
               className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"

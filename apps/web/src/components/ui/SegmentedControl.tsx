@@ -17,6 +17,7 @@ export interface SegmentedControlProps<T extends string = string> {
   size?: 'sm' | 'md';
   iconOnly?: boolean;
   fullWidth?: boolean;
+  disabled?: boolean;
   ariaLabel?: string;
   className?: string;
 }
@@ -28,6 +29,7 @@ export function SegmentedControl<T extends string = string>({
   size = 'md',
   iconOnly = false,
   fullWidth = false,
+  disabled = false,
   ariaLabel,
   className,
 }: SegmentedControlProps<T>) {
@@ -35,10 +37,12 @@ export function SegmentedControl<T extends string = string>({
     <div
       role="group"
       aria-label={ariaLabel}
+      aria-disabled={disabled || undefined}
       className={cn(
         'items-center rounded-md border border-border bg-muted/60 p-0.5',
         fullWidth ? 'flex w-full' : 'inline-flex shrink-0',
         size === 'md' ? 'h-9' : 'h-8',
+        disabled && 'opacity-65 cursor-not-allowed',
         className
       )}
     >
@@ -50,18 +54,24 @@ export function SegmentedControl<T extends string = string>({
           <button
             key={opt.value}
             type="button"
+            disabled={disabled}
             aria-label={opt.label}
             aria-pressed={isActive}
-            onClick={() => onValueChange(opt.value)}
+            onClick={() => {
+              if (!disabled) onValueChange(opt.value);
+            }}
             className={cn(
-              'h-full inline-flex items-center justify-center gap-1.5 rounded-[5px] font-medium whitespace-nowrap select-none cursor-pointer',
-              'transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98]',
+              'h-full inline-flex items-center justify-center gap-1.5 rounded-[5px] font-medium whitespace-nowrap select-none',
+              'transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+              disabled ? 'cursor-not-allowed' : 'cursor-pointer active:scale-[0.98]',
               size === 'md' ? 'px-2.5 text-sm' : 'px-2.5 text-xs',
               fullWidth && 'flex-1 min-w-0',
               isActive
                 ? 'bg-background text-foreground shadow-2xs'
-                : 'text-muted-foreground hover:text-foreground'
+                : disabled
+                  ? 'text-muted-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
             )}
           >
             {opt.icon && (

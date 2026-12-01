@@ -2,6 +2,7 @@ export type AppMode = 'prototype' | 'docs';
 
 export type ModuleId =
   | 'home'
+  | 'agents'
   | 'chat'
   | 'calendar'
   | 'meetings'
@@ -170,6 +171,7 @@ export interface ChatMessage {
   id: string;
   channelId: string;
   senderId: string;
+  senderAgentId?: string;
   timestamp: string;
   content: string;
   urgent?: boolean;
@@ -179,6 +181,9 @@ export interface ChatMessage {
   approvalId?: string;
   convertedTaskId?: string;
   threadReplies?: number;
+  citations?: CopilotCitation[];
+  proposedAction?: CopilotActionProposal;
+  rbacFilterNotice?: string;
 }
 
 export interface ChatChannel {
@@ -192,6 +197,8 @@ export interface ChatChannel {
   memberIds: string[];
   dmUserId?: string;
   pinnedAssetId?: string;
+  agentIds?: string[];
+  agentDmId?: string;
 }
 
 export type CalendarLayer = 'personal' | 'team' | 'rooms';
@@ -518,6 +525,7 @@ export interface CopilotActionProposal {
     dayIndex?: number;
     startHour?: number;
     approvalId?: string;
+    projectId?: string;
     location?: string;
     attendeeIds?: string[];
   };
@@ -530,6 +538,8 @@ export interface CopilotMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
+  agentId?: string;
+  rbacFilterNotice?: string;
   citations?: CopilotCitation[];
   actionProposal?: CopilotActionProposal;
 }
@@ -541,7 +551,100 @@ export interface CopilotSession {
   messages: CopilotMessage[];
   projectId?: string;
   ownerId?: string;
+  agentId?: string | null;
 }
+
+export type AgentVisibility = 'personal' | 'team' | 'organization' | 'project';
+export type AgentStatus = 'published' | 'draft' | 'paused';
+export type AgentAutonomyMode = 'read-only' | 'hitl-confirm';
+export type AgentToolId =
+  | 'search_workspace'
+  | 'query_base'
+  | 'search_tasks'
+  | 'search_meetings'
+  | 'search_approvals'
+  | 'create_task'
+  | 'draft_email'
+  | 'summarize_thread';
+export type AgentAccentTone = 'blue' | 'emerald' | 'amber' | 'teal' | 'slate' | 'rose' | 'sky';
+export type AgentIconId =
+  | 'book-open'
+  | 'clipboard-list'
+  | 'bug'
+  | 'receipt'
+  | 'pen-line'
+  | 'compass'
+  | 'bot';
+
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  handle: string;
+  tagline: string;
+  description: string;
+  icon: AgentIconId;
+  accentTone: AgentAccentTone;
+  visibility: AgentVisibility;
+  status: AgentStatus;
+  ownerId: string;
+  ownerTeamId?: string;
+  projectId?: string;
+  instructions: string;
+  starterPrompts: string[];
+  knowledgeSpaceIds: string[];
+  knowledgeProjectIds: string[];
+  knowledgeAssetIds: string[];
+  allowedTools: AgentToolId[];
+  autonomyMode: AgentAutonomyMode;
+  allowExternalGuests: boolean;
+  createdAt: string;
+  updatedAt: string;
+  usageCount: number;
+}
+
+export type AgentAuditOutcome = 'allowed' | 'filtered' | 'blocked';
+export type AgentAuditSurface = 'agents-playground' | 'home' | 'chat-dm' | 'chat-group';
+
+export interface AgentAuditEntry {
+  id: string;
+  agentId: string;
+  agentName: string;
+  agentVisibility?: AgentVisibility;
+  agentOwnerId?: string;
+  agentOwnerTeamId?: string;
+  invokedByUserId: string;
+  surface: AgentAuditSurface;
+  channelId?: string;
+  prompt: string;
+  outcome: AgentAuditOutcome;
+  reason: string;
+  retrievedAssetIds: string[];
+  blockedAssetIds: string[];
+  timestamp: string;
+}
+
+export interface CreateAgentInput {
+  name: string;
+  handle?: string;
+  tagline?: string;
+  description?: string;
+  icon?: AgentIconId;
+  accentTone?: AgentAccentTone;
+  visibility: AgentVisibility;
+  status?: AgentStatus;
+  ownerTeamId?: string;
+  projectId?: string;
+  instructions: string;
+  starterPrompts?: string[];
+  knowledgeSpaceIds?: string[];
+  knowledgeProjectIds?: string[];
+  knowledgeAssetIds?: string[];
+  allowedTools?: AgentToolId[];
+  autonomyMode?: AgentAutonomyMode;
+  allowExternalGuests?: boolean;
+}
+
+export type UpdateAgentInput = Partial<CreateAgentInput>;
 
 export interface InboxNotification {
   id: string;

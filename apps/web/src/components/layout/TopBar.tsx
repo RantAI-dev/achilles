@@ -31,6 +31,7 @@ const SCOPED_MODULES: ModuleId[] = ['home', 'workspace', 'tasks'];
 
 const MODULE_TITLES: Record<ModuleId, string> = {
   home: 'Home',
+  agents: 'Agents',
   chat: 'Chat',
   mail: 'Mail',
   calendar: 'Calendar',
@@ -64,6 +65,7 @@ const CONTACTS_TAB_LABELS: Record<ContactsTab, string> = {
   teams: 'Teams',
   groups: 'Groups',
   external: 'External',
+  agents: 'AI Agents',
 };
 
 interface BreadcrumbItem {
@@ -114,6 +116,11 @@ export const TopBar: React.FC = () => {
     setAdminTab,
     contactsTab,
     setContactsTab,
+    agents,
+    activeAgentId,
+    setActiveAgentId,
+    activeAgentsView,
+    setActiveAgentsView,
   } = useAchilles();
 
   const [scopePopoverOpen, setScopePopoverOpen] = useState(false);
@@ -255,6 +262,41 @@ export const TopBar: React.FC = () => {
       return [{ label: 'Tasks' }];
     }
 
+    if (activeModule === 'agents') {
+      const resetAgents = () => {
+        setActiveAgentId(null);
+        setActiveAgentsView('directory');
+      };
+      if (activeAgentId) {
+        const ag = agents.find((a) => a.id === activeAgentId);
+        if (ag) {
+          return [
+            { label: 'Agents', onClick: resetAgents },
+            { label: ag.name },
+          ];
+        }
+      }
+      if (activeAgentsView === 'audit') {
+        return [
+          { label: 'Agents', onClick: resetAgents },
+          { label: 'Activity' },
+        ];
+      }
+      if (activeAgentsView === 'my-agents') {
+        return [
+          { label: 'Agents', onClick: resetAgents },
+          { label: 'My Personal' },
+        ];
+      }
+      if (activeAgentsView === 'team-org') {
+        return [
+          { label: 'Agents', onClick: resetAgents },
+          { label: 'Team & Org' },
+        ];
+      }
+      return [{ label: 'Agents' }];
+    }
+
     if (activeModule === 'admin') {
       return [
         { label: 'Admin', onClick: () => setAdminTab('dlp') },
@@ -264,11 +306,13 @@ export const TopBar: React.FC = () => {
 
     if (activeModule === 'contacts') {
       const tabLabel =
-        currentUser.orgRole === 'guest'
-          ? contactsTab === 'external'
-            ? 'My Organization'
-            : 'Collaborators'
-          : CONTACTS_TAB_LABELS[contactsTab];
+        contactsTab === 'agents'
+          ? 'AI Agents'
+          : currentUser.orgRole === 'guest'
+            ? contactsTab === 'external'
+              ? 'My Organization'
+              : 'Collaborators'
+            : CONTACTS_TAB_LABELS[contactsTab];
       return [
         { label: 'Contacts', onClick: () => setContactsTab('org') },
         { label: tabLabel },
@@ -301,6 +345,11 @@ export const TopBar: React.FC = () => {
     setAdminTab,
     contactsTab,
     setContactsTab,
+    agents,
+    activeAgentId,
+    setActiveAgentId,
+    activeAgentsView,
+    setActiveAgentsView,
   ]);
 
   return (
