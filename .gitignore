@@ -1,8 +1,10 @@
 node_modules/
+target/
 dist/
-.agents/
 .DS_Store
 *.local
 .env
 .env.*
 !.env.example
+.plans/
+.t3/
