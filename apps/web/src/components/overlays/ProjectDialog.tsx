@@ -4,7 +4,13 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { ProjectVisibility } from '../../types/achilles';
 import { canManageProject, canViewSpace, isOrgAdmin, isTeamLead } from '../../lib/permissions';
 import { Button } from '../ui/button';
-import { Dialog, DialogContent } from '../ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../ui/dialog';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
@@ -212,13 +218,12 @@ export const ProjectDialog: React.FC = () => {
               <FolderKanban className="h-4 w-4" style={{ color }} />
             </div>
             <div className="min-w-0 flex-1">
-              <h2 className="text-base font-semibold text-foreground">
-                {mode === 'edit' ? 'Edit Project' : 'New Project'}
-              </h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
+              <DialogTitle>{mode === 'edit' ? 'Edit Project' : 'New Project'}</DialogTitle>
+              <DialogDescription className="mt-0.5">
                 Group related files, tasks, and Copilot conversations under a shared focus.
-              </p>
+              </DialogDescription>
             </div>
+            <DialogClose />
           </div>
 
           <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">

@@ -72,6 +72,7 @@ export interface BaseGridViewProps {
   rows: BaseRecord[];
   accounts: BaseAccount[];
   milestones: BaseMilestone[];
+  canEdit?: boolean;
   onOpenRecordDrawer: (recordId: string) => void;
 }
 
@@ -341,14 +342,19 @@ const SpreadsheetInput: React.FC<SpreadsheetInputProps> = ({
         initialValueRef.current = String(value);
         onFocus?.(e);
       }}
-      onChange={(e) => onValueChange(e.target.value)}
+      onChange={(e) => {
+        if (rest.readOnly) return;
+        onValueChange(e.target.value);
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
           e.currentTarget.blur();
         } else if (e.key === 'Escape') {
           e.preventDefault();
-          onValueChange(initialValueRef.current);
+          if (!rest.readOnly) {
+            onValueChange(initialValueRef.current);
+          }
           e.currentTarget.blur();
         }
         onKeyDown?.(e);
@@ -363,6 +369,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
   rows,
   accounts,
   milestones,
+  canEdit = true,
   onOpenRecordDrawer,
 }) => {
   const {
@@ -816,13 +823,21 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
   };
 
   const focusInlineAddRow = () => {
+    if (!canEdit) return;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     requestAnimationFrame(() => {
-      inlineAddInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      inlineAddInputRef.current?.scrollIntoView({
+        block: 'nearest',
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
       inlineAddInputRef.current?.focus();
     });
   };
 
   const handleInlineAddSubmit = () => {
+    if (!canEdit) return;
     const trimmed = inlineDraft.trim();
     if (!trimmed) return;
     if (activeTable === 'initiatives') {
@@ -853,6 +868,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
 
   const handleAddField = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) return;
     if (!newFieldName.trim()) return;
     const parsedOptions =
       newFieldType === 'select'
@@ -1048,7 +1064,8 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
     'aiSummary',
   ].filter((k) => !hiddenFields.includes(k));
   const visibleCustomFields = customFields.filter((f) => !hiddenFields.includes(f.id));
-  const initiativesColCount = 2 + visibleCoreInitiativeKeys.length + visibleCustomFields.length + 1;
+  const initiativesColCount =
+    2 + visibleCoreInitiativeKeys.length + visibleCustomFields.length + (canEdit ? 1 : 0);
 
   const visibleAccountKeys = [
     'segment',
@@ -1068,7 +1085,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
 
   // Render an initiative row
   const renderInitiativeRow = (rec: BaseRecord, rowIndex: number) => {
-    const isChecked = selectedIds.includes(rec.id);
+    const isChecked = canEdit && selectedIds.includes(rec.id);
     const linkedMs = milestones.filter((m) => m.recordId === rec.id);
     const completedMs = linkedMs.filter((m) => m.status === 'Completed').length;
 
@@ -1084,20 +1101,26 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <div className="relative flex items-center justify-center w-12 h-full">
             <span
               className={`text-xs font-mono text-muted-foreground tabular-nums ${
-                isChecked ? 'hidden' : 'group-hover:hidden group-focus-within:hidden'
+                !canEdit
+                  ? ''
+                  : isChecked
+                    ? 'hidden'
+                    : 'group-hover:hidden group-focus-within:hidden'
               }`}
             >
               {rowIndex + 1}
             </span>
-            <input
-              type="checkbox"
-              checked={isChecked}
-              onChange={() => toggleSelectRow(rec.id)}
-              aria-label={`Select ${rec.title}`}
-              className={`h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer ${
-                isChecked ? 'block' : 'hidden group-hover:block group-focus-within:block'
-              }`}
-            />
+            {canEdit && (
+              <input
+                type="checkbox"
+                checked={isChecked}
+                onChange={() => toggleSelectRow(rec.id)}
+                aria-label={`Select ${rec.title}`}
+                className={`h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer ${
+                  isChecked ? 'block' : 'hidden group-hover:block group-focus-within:block'
+                }`}
+              />
+            )}
           </div>
         </td>
 
@@ -1105,6 +1128,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
         <td className="sticky left-12 z-20 w-[270px] min-w-[270px] bg-card group-hover:bg-muted/35 backdrop-blur-xs border-r-2 border-r-border border-b border-b-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
           <SpreadsheetInput
             type="text"
+            readOnly={!canEdit}
             value={rec.title}
             onValueChange={(next) => updateBaseRecord(rec.id, { title: next })}
             aria-label={`Title for ${rec.title}`}
@@ -1113,7 +1137,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenRecordDrawer(rec.id)}
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded border border-border bg-card/95 backdrop-blur-xs px-2 py-0.5 text-xs font-medium text-foreground shadow-2xs opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:border-primary/45 hover:text-primary transition-opacity duration-150 active:scale-[0.97] cursor-pointer"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded border border-border bg-card/95 backdrop-blur-xs px-2 py-0.5 text-xs font-medium text-foreground shadow-2xs opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:border-primary/45 hover:text-primary transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
             title="Open record details"
           >
             <PanelRightOpen className="h-3 w-3" />
@@ -1126,6 +1150,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[146px] min-w-[146px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={rec.stage}
               onValueChange={(next) => updateBaseRecordStage(rec.id, next)}
               options={STAGE_OPTIONS}
@@ -1157,6 +1182,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[144px] min-w-[144px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={rec.priority}
               onValueChange={(next) => updateBaseRecord(rec.id, { priority: next })}
               options={PRIORITY_OPTIONS}
@@ -1188,6 +1214,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[168px] min-w-[168px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={rec.ownerId}
               onValueChange={(next) => updateBaseRecord(rec.id, { ownerId: next })}
               options={userSelectOptions}
@@ -1220,6 +1247,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[180px] min-w-[180px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={rec.accountId ?? '__none__'}
               onValueChange={(next) =>
                 updateBaseRecord(rec.id, {
@@ -1250,6 +1278,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[138px] min-w-[138px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <SpreadsheetInput
               type="text"
+              readOnly={!canEdit}
               value={rec.department}
               onValueChange={(next) => updateBaseRecord(rec.id, { department: next })}
               aria-label={`Department for ${rec.title}`}
@@ -1266,6 +1295,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               <SpreadsheetInput
                 type="number"
                 min={0}
+                readOnly={!canEdit}
                 value={rec.budget}
                 onValueChange={(next) => {
                   const parsed = Number(next);
@@ -1285,6 +1315,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[152px] min-w-[152px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <SpreadsheetInput
               type="date"
+              readOnly={!canEdit}
               value={rec.targetDate}
               onValueChange={(next) => updateBaseRecord(rec.id, { targetDate: next })}
               aria-label={`Target date for ${rec.title}`}
@@ -1317,6 +1348,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="min-w-[240px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <SpreadsheetInput
               type="text"
+              readOnly={!canEdit}
               value={rec.aiFieldSummary}
               placeholder="Add or run AI Summarize..."
               onValueChange={(val) => {
@@ -1346,6 +1378,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               >
                 <Select
                   variant="cell"
+                  disabled={!canEdit}
                   value={val || '__empty__'}
                   onValueChange={(next) =>
                     updateBaseRecordCustomField(
@@ -1377,6 +1410,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
             >
               <SpreadsheetInput
                 type={field.type === 'number' ? 'number' : 'text'}
+                readOnly={!canEdit}
                 value={val}
                 placeholder="—"
                 onValueChange={(next) =>
@@ -1394,7 +1428,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
         })}
 
         {/* Trailing spacer cell under "+" column */}
-        <td className="w-11 min-w-[44px] border-b border-border/80 bg-muted/[0.06]" />
+        {canEdit && <td className="w-11 min-w-[44px] border-b border-border/80 bg-muted/[0.06]" />}
       </tr>
     );
   };
@@ -1418,6 +1452,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
             <Building2 className="h-3.5 w-3.5 text-primary shrink-0" />
             <SpreadsheetInput
               type="text"
+              readOnly={!canEdit}
               value={acc.name}
               onValueChange={(next) => updateBaseAccount(acc.id, { name: next })}
               aria-label={`Account name for ${acc.name}`}
@@ -1431,6 +1466,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[148px] min-w-[148px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={acc.segment}
               onValueChange={(next) => updateBaseAccount(acc.id, { segment: next })}
               options={SEGMENT_OPTIONS}
@@ -1449,6 +1485,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[155px] min-w-[155px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <SpreadsheetInput
               type="text"
+              readOnly={!canEdit}
               value={acc.region}
               onValueChange={(next) => updateBaseAccount(acc.id, { region: next })}
               aria-label={`Region for ${acc.name}`}
@@ -1462,6 +1499,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[168px] min-w-[168px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={acc.ownerId}
               onValueChange={(next) => updateBaseAccount(acc.id, { ownerId: next })}
               options={userSelectOptions}
@@ -1494,6 +1532,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[144px] min-w-[144px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={acc.health}
               onValueChange={(next) => updateBaseAccount(acc.id, { health: next })}
               options={HEALTH_OPTIONS}
@@ -1528,6 +1567,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               <SpreadsheetInput
                 type="number"
                 min={0}
+                readOnly={!canEdit}
                 value={acc.arr}
                 onValueChange={(next) => {
                   const parsed = Number(next);
@@ -1577,6 +1617,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
             <Flag className="h-3.5 w-3.5 text-primary shrink-0" />
             <SpreadsheetInput
               type="text"
+              readOnly={!canEdit}
               value={ms.title}
               onValueChange={(next) => updateBaseMilestone(ms.id, { title: next })}
               aria-label={`Milestone title for ${ms.title}`}
@@ -1590,6 +1631,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="min-w-[230px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={ms.recordId}
               onValueChange={(next) => updateBaseMilestone(ms.id, { recordId: next })}
               options={initiativeSelectOptions}
@@ -1616,6 +1658,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[168px] min-w-[168px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={ms.ownerId}
               onValueChange={(next) => updateBaseMilestone(ms.id, { ownerId: next })}
               options={userSelectOptions}
@@ -1648,6 +1691,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[152px] min-w-[152px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <SpreadsheetInput
               type="date"
+              readOnly={!canEdit}
               value={ms.dueDate}
               onValueChange={(next) => updateBaseMilestone(ms.id, { dueDate: next })}
               aria-label={`Due date for ${ms.title}`}
@@ -1661,6 +1705,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <td className="w-[152px] min-w-[152px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
             <Select
               variant="cell"
+              disabled={!canEdit}
               value={ms.status}
               onValueChange={(next) => updateBaseMilestone(ms.id, { status: next })}
               options={MILESTONE_STATUS_OPTIONS}
@@ -1821,17 +1866,19 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           <div className="h-3.5 w-px bg-border mx-1 shrink-0" />
 
           {/* Concise + Add */}
-          <Tooltip content="Add new record">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={focusInlineAddRow}
-              className="h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add</span>
-            </Button>
-          </Tooltip>
+          {canEdit && (
+            <Tooltip content="Add new record">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={focusInlineAddRow}
+                className="h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add</span>
+              </Button>
+            </Tooltip>
+          )}
 
           {/* Customize / Hide Fields Popover */}
           <Popover.Root>
@@ -2121,7 +2168,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
           </Tooltip>
 
           {/* Contextual Delete (N) when checkboxes selected */}
-          {activeTable === 'initiatives' && selectedIds.length > 0 && (
+          {canEdit && activeTable === 'initiatives' && selectedIds.length > 0 && (
             <Button
               variant="destructive"
               size="sm"
@@ -2198,13 +2245,17 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               <tr className="h-9 text-xs font-medium text-muted-foreground">
                 <th className="sticky left-0 z-30 w-12 min-w-[48px] max-w-[48px] bg-muted border-r border-b border-border/80 p-0 text-center align-middle">
                   <div className="w-12 flex items-center justify-center">
-                    <input
-                      type="checkbox"
-                      checked={allVisibleSelected}
-                      onChange={toggleSelectAll}
-                      aria-label="Select all visible records"
-                      className="h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer align-middle"
-                    />
+                    {canEdit ? (
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAll}
+                        aria-label="Select all visible records"
+                        className="h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer align-middle"
+                      />
+                    ) : (
+                      '#'
+                    )}
                   </div>
                 </th>
                 <th className="sticky left-12 z-30 w-[270px] min-w-[270px] bg-muted border-r-2 border-r-border border-b border-b-border/80 px-3 font-medium">
@@ -2303,90 +2354,92 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
                   </th>
                 ))}
                 {/* Rightmost "+" Add Field Column Header */}
-                <th className="w-11 min-w-[44px] border-b border-border/80 p-0 text-center">
-                  <Popover.Root open={addFieldOpen} onOpenChange={setAddFieldOpen}>
-                    <Tooltip content="Add Field">
-                      <Popover.Trigger
-                        aria-label="Add Field"
-                        className="w-full h-9 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors cursor-pointer"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </Popover.Trigger>
-                    </Tooltip>
-                    <Popover.Portal>
-                      <Popover.Positioner sideOffset={6} align="end" className="z-50">
-                        <Popover.Popup className={`w-72 ${POPOVER_SURFACE_CLASS}`}>
-                          <form onSubmit={handleAddField} className="space-y-3">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-semibold text-foreground">Add Field</span>
-                              <button
-                                type="button"
-                                onClick={() => setAddFieldOpen(false)}
-                                className="text-muted-foreground hover:text-foreground cursor-pointer"
-                                aria-label="Close Add Field"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-[11px] font-medium text-muted-foreground">
-                                Field Name
-                              </label>
-                              <input
-                                type="text"
-                                autoFocus
-                                value={newFieldName}
-                                onChange={(e) => setNewFieldName(e.target.value)}
-                                placeholder="e.g. Region, Quarter, Confidence..."
-                                className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-[11px] font-medium text-muted-foreground">
-                                Field Type
-                              </label>
-                              <Select
-                                size="sm"
-                                value={newFieldType}
-                                onValueChange={setNewFieldType}
-                                options={FIELD_TYPE_OPTIONS}
-                                aria-label="New field type"
-                                className="w-full"
-                              />
-                            </div>
-                            {newFieldType === 'select' && (
+                {canEdit && (
+                  <th className="w-11 min-w-[44px] border-b border-border/80 p-0 text-center">
+                    <Popover.Root open={addFieldOpen} onOpenChange={setAddFieldOpen}>
+                      <Tooltip content="Add Field">
+                        <Popover.Trigger
+                          aria-label="Add Field"
+                          className="w-full h-9 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors cursor-pointer"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </Popover.Trigger>
+                      </Tooltip>
+                      <Popover.Portal>
+                        <Popover.Positioner sideOffset={6} align="end" className="z-50">
+                          <Popover.Popup className={`w-72 ${POPOVER_SURFACE_CLASS}`}>
+                            <form onSubmit={handleAddField} className="space-y-3">
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-foreground">Add Field</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setAddFieldOpen(false)}
+                                  className="text-muted-foreground hover:text-foreground cursor-pointer"
+                                  aria-label="Close Add Field"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                               <div className="space-y-1">
                                 <label className="text-[11px] font-medium text-muted-foreground">
-                                  Options (comma-separated)
+                                  Field Name
                                 </label>
                                 <input
                                   type="text"
-                                  value={newFieldOptionsText}
-                                  onChange={(e) => setNewFieldOptionsText(e.target.value)}
-                                  placeholder="Option 1, Option 2, Option 3"
+                                  autoFocus
+                                  value={newFieldName}
+                                  onChange={(e) => setNewFieldName(e.target.value)}
+                                  placeholder="e.g. Region, Quarter, Confidence..."
                                   className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
                                 />
                               </div>
-                            )}
-                            <div className="flex justify-end gap-1.5 pt-1">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setAddFieldOpen(false)}
-                              >
-                                Cancel
-                              </Button>
-                              <Button type="submit" size="sm" disabled={!newFieldName.trim()}>
-                                Add
-                              </Button>
-                            </div>
-                          </form>
-                        </Popover.Popup>
-                      </Popover.Positioner>
-                    </Popover.Portal>
-                  </Popover.Root>
-                </th>
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-medium text-muted-foreground">
+                                  Field Type
+                                </label>
+                                <Select
+                                  size="sm"
+                                  value={newFieldType}
+                                  onValueChange={setNewFieldType}
+                                  options={FIELD_TYPE_OPTIONS}
+                                  aria-label="New field type"
+                                  className="w-full"
+                                />
+                              </div>
+                              {newFieldType === 'select' && (
+                                <div className="space-y-1">
+                                  <label className="text-[11px] font-medium text-muted-foreground">
+                                    Options (comma-separated)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={newFieldOptionsText}
+                                    onChange={(e) => setNewFieldOptionsText(e.target.value)}
+                                    placeholder="Option 1, Option 2, Option 3"
+                                    className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                                  />
+                                </div>
+                              )}
+                              <div className="flex justify-end gap-1.5 pt-1">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setAddFieldOpen(false)}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button type="submit" size="sm" disabled={!newFieldName.trim()}>
+                                  Add
+                                </Button>
+                              </div>
+                            </form>
+                          </Popover.Popup>
+                        </Popover.Positioner>
+                      </Popover.Portal>
+                    </Popover.Root>
+                  </th>
+                )}
               </tr>
             </thead>
 
@@ -2397,7 +2450,9 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
                     colSpan={initiativesColCount}
                     className="py-10 text-center text-sm text-muted-foreground border-b border-border/80"
                   >
-                    No matching initiatives. Adjust filters or add a record below.
+                    {canEdit
+                      ? 'No matching initiatives. Adjust filters or add a record below.'
+                      : 'No matching initiatives.'}
                   </td>
                 </tr>
               ) : initiativeGroups ? (
@@ -2437,41 +2492,43 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               )}
 
               {/* Bottom Inline "+ Add record" Ghost Row */}
-              <tr className={`${rowHeightCls} bg-muted/[0.12] hover:bg-muted/30 transition-colors`}>
-                <td className="sticky left-0 z-20 w-12 min-w-[48px] max-w-[48px] bg-card border-r border-b border-border/80 text-center text-muted-foreground">
-                  <Plus className="h-3.5 w-3.5 mx-auto" />
-                </td>
-                <td
-                  colSpan={initiativesColCount - 1}
-                  className="border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]"
-                >
-                  <div className="flex items-center h-full pr-3">
-                    <input
-                      ref={inlineAddInputRef}
-                      type="text"
-                      value={inlineDraft}
-                      onChange={(e) => setInlineDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleInlineAddSubmit();
-                        } else if (e.key === 'Escape') {
-                          setInlineDraft('');
-                          inlineAddInputRef.current?.blur();
-                        }
-                      }}
-                      placeholder="+ Add record — type title and press Enter..."
-                      aria-label="Add new initiative record inline"
-                      className="w-full h-full bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
-                    />
-                    {inlineDraft.trim() && (
-                      <Button size="sm" onClick={handleInlineAddSubmit} className="h-6 px-2 text-xs shrink-0">
-                        Add
-                      </Button>
-                    )}
-                  </div>
-                </td>
-              </tr>
+              {canEdit && (
+                <tr className={`${rowHeightCls} bg-muted/[0.12] hover:bg-muted/30 transition-colors`}>
+                  <td className="sticky left-0 z-20 w-12 min-w-[48px] max-w-[48px] bg-card border-r border-b border-border/80 text-center text-muted-foreground">
+                    <Plus className="h-3.5 w-3.5 mx-auto" />
+                  </td>
+                  <td
+                    colSpan={initiativesColCount - 1}
+                    className="border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]"
+                  >
+                    <div className="flex items-center h-full pr-3">
+                      <input
+                        ref={inlineAddInputRef}
+                        type="text"
+                        value={inlineDraft}
+                        onChange={(e) => setInlineDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleInlineAddSubmit();
+                          } else if (e.key === 'Escape') {
+                            setInlineDraft('');
+                            inlineAddInputRef.current?.blur();
+                          }
+                        }}
+                        placeholder="+ Add record — type title and press Enter..."
+                        aria-label="Add new initiative record inline"
+                        className="w-full h-full bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+                      />
+                      {inlineDraft.trim() && (
+                        <Button size="sm" onClick={handleInlineAddSubmit} className="h-6 px-2 text-xs shrink-0">
+                          Add
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         )}
@@ -2552,7 +2609,9 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
                     colSpan={accountsColCount}
                     className="py-10 text-center text-sm text-muted-foreground border-b border-border/80"
                   >
-                    No matching accounts. Adjust filters or add an account below.
+                    {canEdit
+                      ? 'No matching accounts. Adjust filters or add an account below.'
+                      : 'No matching accounts.'}
                   </td>
                 </tr>
               ) : accountGroups ? (
@@ -2592,41 +2651,43 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               )}
 
               {/* Bottom Inline "+ Add record" Ghost Row */}
-              <tr className={`${rowHeightCls} bg-muted/[0.12] hover:bg-muted/30 transition-colors`}>
-                <td className="sticky left-0 z-20 w-12 min-w-[48px] max-w-[48px] bg-card border-r border-b border-border/80 text-center text-muted-foreground">
-                  <Plus className="h-3.5 w-3.5 mx-auto" />
-                </td>
-                <td
-                  colSpan={accountsColCount - 1}
-                  className="border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]"
-                >
-                  <div className="flex items-center h-full pr-3">
-                    <input
-                      ref={inlineAddInputRef}
-                      type="text"
-                      value={inlineDraft}
-                      onChange={(e) => setInlineDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleInlineAddSubmit();
-                        } else if (e.key === 'Escape') {
-                          setInlineDraft('');
-                          inlineAddInputRef.current?.blur();
-                        }
-                      }}
-                      placeholder="+ Add record — type account name and press Enter..."
-                      aria-label="Add new account record inline"
-                      className="w-full h-full bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
-                    />
-                    {inlineDraft.trim() && (
-                      <Button size="sm" onClick={handleInlineAddSubmit} className="h-6 px-2 text-xs shrink-0">
-                        Add
-                      </Button>
-                    )}
-                  </div>
-                </td>
-              </tr>
+              {canEdit && (
+                <tr className={`${rowHeightCls} bg-muted/[0.12] hover:bg-muted/30 transition-colors`}>
+                  <td className="sticky left-0 z-20 w-12 min-w-[48px] max-w-[48px] bg-card border-r border-b border-border/80 text-center text-muted-foreground">
+                    <Plus className="h-3.5 w-3.5 mx-auto" />
+                  </td>
+                  <td
+                    colSpan={accountsColCount - 1}
+                    className="border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]"
+                  >
+                    <div className="flex items-center h-full pr-3">
+                      <input
+                        ref={inlineAddInputRef}
+                        type="text"
+                        value={inlineDraft}
+                        onChange={(e) => setInlineDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleInlineAddSubmit();
+                          } else if (e.key === 'Escape') {
+                            setInlineDraft('');
+                            inlineAddInputRef.current?.blur();
+                          }
+                        }}
+                        placeholder="+ Add record — type account name and press Enter..."
+                        aria-label="Add new account record inline"
+                        className="w-full h-full bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+                      />
+                      {inlineDraft.trim() && (
+                        <Button size="sm" onClick={handleInlineAddSubmit} className="h-6 px-2 text-xs shrink-0">
+                          Add
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         )}
@@ -2683,7 +2744,9 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
                     colSpan={milestonesColCount}
                     className="py-10 text-center text-sm text-muted-foreground border-b border-border/80"
                   >
-                    No matching milestones. Adjust filters or add a milestone below.
+                    {canEdit
+                      ? 'No matching milestones. Adjust filters or add a milestone below.'
+                      : 'No matching milestones.'}
                   </td>
                 </tr>
               ) : milestoneGroups ? (
@@ -2723,46 +2786,48 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               )}
 
               {/* Bottom Inline "+ Add record" Ghost Row */}
-              <tr className={`${rowHeightCls} bg-muted/[0.12] hover:bg-muted/30 transition-colors`}>
-                <td className="sticky left-0 z-20 w-12 min-w-[48px] max-w-[48px] bg-card border-r border-b border-border/80 text-center text-muted-foreground">
-                  <Plus className="h-3.5 w-3.5 mx-auto" />
-                </td>
-                <td
-                  colSpan={milestonesColCount - 1}
-                  className="border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]"
-                >
-                  <div className="flex items-center h-full pr-3">
-                    <input
-                      ref={inlineAddInputRef}
-                      type="text"
-                      value={inlineDraft}
-                      disabled={rows.length === 0}
-                      onChange={(e) => setInlineDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleInlineAddSubmit();
-                        } else if (e.key === 'Escape') {
-                          setInlineDraft('');
-                          inlineAddInputRef.current?.blur();
+              {canEdit && (
+                <tr className={`${rowHeightCls} bg-muted/[0.12] hover:bg-muted/30 transition-colors`}>
+                  <td className="sticky left-0 z-20 w-12 min-w-[48px] max-w-[48px] bg-card border-r border-b border-border/80 text-center text-muted-foreground">
+                    <Plus className="h-3.5 w-3.5 mx-auto" />
+                  </td>
+                  <td
+                    colSpan={milestonesColCount - 1}
+                    className="border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]"
+                  >
+                    <div className="flex items-center h-full pr-3">
+                      <input
+                        ref={inlineAddInputRef}
+                        type="text"
+                        value={inlineDraft}
+                        disabled={rows.length === 0}
+                        onChange={(e) => setInlineDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleInlineAddSubmit();
+                          } else if (e.key === 'Escape') {
+                            setInlineDraft('');
+                            inlineAddInputRef.current?.blur();
+                          }
+                        }}
+                        placeholder={
+                          rows.length === 0
+                            ? 'Create an Initiative first to link a milestone...'
+                            : '+ Add record — type milestone title and press Enter...'
                         }
-                      }}
-                      placeholder={
-                        rows.length === 0
-                          ? 'Create an Initiative first to link a milestone...'
-                          : '+ Add record — type milestone title and press Enter...'
-                      }
-                      aria-label="Add new milestone record inline"
-                      className="w-full h-full bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground/75 focus:outline-none disabled:opacity-50"
-                    />
-                    {inlineDraft.trim() && rows.length > 0 && (
-                      <Button size="sm" onClick={handleInlineAddSubmit} className="h-6 px-2 text-xs shrink-0">
-                        Add
-                      </Button>
-                    )}
-                  </div>
-                </td>
-              </tr>
+                        aria-label="Add new milestone record inline"
+                        className="w-full h-full bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground/75 focus:outline-none disabled:opacity-50"
+                      />
+                      {inlineDraft.trim() && rows.length > 0 && (
+                        <Button size="sm" onClick={handleInlineAddSubmit} className="h-6 px-2 text-xs shrink-0">
+                          Add
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         )}

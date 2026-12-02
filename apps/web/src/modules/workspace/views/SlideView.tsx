@@ -1,22 +1,42 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import { Play, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
+import { canEditAsset, canViewAsset } from '../../../lib/permissions';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
 
-export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
-  const { baseRecords, showToast } = useAchilles();
+export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
+  asset,
+  canEdit: canEditProp,
+}) => {
+  const { organization, currentUser, assets, spaces, teams, baseRecords, showToast } =
+    useAchilles();
+  const canEdit = canEditProp ?? canEditAsset(currentUser, asset, spaces, teams);
   const [activeSlide, setActiveSlide] = useState(0);
   const [presenterMode, setPresenterMode] = useState(false);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const closePresenterBtnRef = useRef<HTMLButtonElement | null>(null);
   const [notes, setNotes] = useState<string[]>([
     'Highlight our top Q4 goals: ship the unified team workspace, simplify customer onboarding, and keep cross-team handoffs clear.',
-    'Point out that this KPI bar chart is live-linked to the Product Roadmap Base and Q4 Marketing Budget sheet.',
+    'Point out that this KPI bar chart summarizes Q4 priorities across Product, Design, and Operations.',
     'Walk the team through our phased rollout milestones from kickoff to customer launch.',
   ]);
 
-  const roadmap = baseRecords.filter((r) => r.tableId === 'asset-base-1');
+  const embeddedBaseAsset = asset.embeddedBaseId
+    ? assets.find((a) => a.id === asset.embeddedBaseId)
+    : undefined;
+  const canViewRoadmapBase = Boolean(
+    embeddedBaseAsset && canViewAsset(currentUser, embeddedBaseAsset, spaces, teams)
+  );
+  const linkedSheet = assets.find(
+    (a) => a.type === 'sheet' && canViewAsset(currentUser, a, spaces, teams)
+  );
+  const roadmap =
+    embeddedBaseAsset && canViewRoadmapBase
+      ? baseRecords.filter((r) => r.tableId === embeddedBaseAsset.id)
+      : [];
   const stageCounts = {
     Done: roadmap.filter((r) => r.stage === 'Done').length,
     Review: roadmap.filter((r) => r.stage === 'Review').length,
@@ -27,13 +47,16 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
   const slides = [
     {
       title: asset.title,
-      subtitle: 'Q4 Priorities, Milestones & Cross-Team Goals · Acme Workspace',
+      subtitle: `Q4 Priorities, Milestones & Cross-Team Goals · ${organization.name}`,
       tag: 'SLIDE 01 · OVERVIEW',
     },
     {
-      title: 'Live Delivery & Budget KPIs',
-      subtitle: 'Real-time linked widgets from Product Roadmap Base & Q4 Marketing Budget',
-      tag: 'SLIDE 02 · LIVE DATA EMBED',
+      title: 'Delivery & Milestone Snapshot',
+      subtitle:
+        canViewRoadmapBase && embeddedBaseAsset
+          ? `Real-time linked widgets from ${embeddedBaseAsset.title}`
+          : 'Quarterly executive summary highlights & milestone readiness',
+      tag: canViewRoadmapBase ? 'SLIDE 02 · LIVE DATA EMBED' : 'SLIDE 02 · HIGHLIGHTS',
     },
     {
       title: 'Q4 Launch Rollout Plan',
@@ -41,6 +64,45 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
       tag: 'SLIDE 03 · TIMELINE',
     },
   ];
+
+  useEffect(() => {
+    if (!presenterMode) {
+      if (previousFocusRef.current) {
+        previousFocusRef.current.focus();
+        previousFocusRef.current = null;
+      }
+      return;
+    }
+
+    const focusTimer = window.setTimeout(() => {
+      closePresenterBtnRef.current?.focus();
+    }, 0);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPresenterMode(false);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveSlide((s) => Math.max(0, s - 1));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveSlide((s) => Math.min(slides.length - 1, s + 1));
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [presenterMode, slides.length]);
+
+  const openPresenter = () => {
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPresenterMode(true);
+  };
 
   const renderSlideCanvas = (idx: number, large = false) => (
     <div
@@ -53,7 +115,7 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           {slides[idx].tag}
         </span>
         <span className="text-xs font-semibold text-muted-foreground tabular-nums">
-          Acme Workspace · Q4
+          {organization.name} · Q4
         </span>
       </div>
 
@@ -78,9 +140,17 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
             </div>
             <div className="rounded-lg border border-border bg-muted/35 p-3.5">
               <p className="text-xl font-bold text-primary font-mono tabular-nums">
-                <NumberFlow value={roadmap.length} /> Items
+                {canViewRoadmapBase ? (
+                  <>
+                    <NumberFlow value={roadmap.length} /> Items
+                  </>
+                ) : (
+                  'Q4 Rollout'
+                )}
               </p>
-              <p className="text-xs text-muted-foreground mt-0.5">Active Roadmap Track</p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {canViewRoadmapBase ? 'Active Roadmap Track' : 'Shared Release Track'}
+              </p>
             </div>
           </div>
         </div>
@@ -95,65 +165,90 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
               </h2>
               <p className="text-xs text-muted-foreground">{slides[1].subtitle}</p>
             </div>
-            <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
-              Live Synced: Base (<NumberFlow value={roadmap.length} /> items)
-            </span>
+            {canViewRoadmapBase && (
+              <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
+                Live Synced: Base (<NumberFlow value={roadmap.length} /> items)
+              </span>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Roadmap Stage Distribution (Base)
-              </p>
-              {Object.entries(stageCounts).map(([stage, count]) => (
-                <div key={stage} className="space-y-1">
+          {canViewRoadmapBase ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Roadmap Stage Distribution (Base)
+                </p>
+                {Object.entries(stageCounts).map(([stage, count]) => (
+                  <div key={stage} className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="font-medium text-foreground">{stage}</span>
+                      <span className="font-mono text-muted-foreground tabular-nums">
+                        <NumberFlow value={count} />
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-muted overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                          stage === 'Done'
+                            ? 'bg-emerald-500'
+                            : stage === 'Review'
+                              ? 'bg-amber-500'
+                              : stage === 'In Progress'
+                                ? 'bg-primary'
+                                : 'bg-muted-foreground/50'
+                        }`}
+                        style={{ width: `${Math.max(12, (count / Math.max(roadmap.length, 1)) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-lg border border-border bg-muted/35 p-4 flex flex-col justify-between">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {linkedSheet ? `${linkedSheet.title} Snapshot` : 'Budget Snapshot'}
+                </p>
+                <div className="space-y-2 my-2">
                   <div className="flex justify-between text-xs">
-                    <span className="font-medium text-foreground">{stage}</span>
-                    <span className="font-mono text-muted-foreground tabular-nums">
-                      <NumberFlow value={count} />
+                    <span className="text-muted-foreground">Planned Budget</span>
+                    <span className="font-mono font-semibold text-foreground/85 tabular-nums">$19,000</span>
+                  </div>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-muted-foreground">Actual Spent</span>
+                    <span className="font-mono font-semibold text-primary tabular-nums">$13,950</span>
+                  </div>
+                  <div className="pt-2 border-t border-border flex justify-between text-sm font-bold">
+                    <span className="text-foreground">Remaining Buffer</span>
+                    <span className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                      $5,050 (26.6%)
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-muted overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                        stage === 'Done'
-                          ? 'bg-emerald-500'
-                          : stage === 'Review'
-                            ? 'bg-amber-500'
-                            : stage === 'In Progress'
-                              ? 'bg-primary'
-                              : 'bg-muted-foreground/50'
-                      }`}
-                      style={{ width: `${Math.max(12, (count / Math.max(roadmap.length, 1)) * 100)}%` }}
-                    />
-                  </div>
                 </div>
-              ))}
-            </div>
-
-            <div className="rounded-lg border border-border bg-muted/35 p-4 flex flex-col justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Q4 Marketing Budget Snapshot
-              </p>
-              <div className="space-y-2 my-2">
-                <div className="flex justify-between text-xs">
-                  <span className="text-muted-foreground">Planned Budget</span>
-                  <span className="font-mono font-semibold text-foreground/85 tabular-nums">$19,000</span>
-                </div>
-                <div className="flex justify-between text-xs">
-                  <span className="text-muted-foreground">Actual Spent</span>
-                  <span className="font-mono font-semibold text-primary tabular-nums">$13,950</span>
-                </div>
-                <div className="pt-2 border-t border-border flex justify-between text-sm font-bold">
-                  <span className="text-foreground">Remaining Buffer</span>
-                  <span className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-                    $5,050 (26.6%)
-                  </span>
-                </div>
+                <p className="text-xs text-muted-foreground">
+                  Source: {linkedSheet?.title ?? 'Workspace Sheet'}
+                </p>
               </div>
-              <p className="text-xs text-muted-foreground">Source: Q4 Marketing Budget Sheet</p>
             </div>
-          </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Shared Delivery Focus
+                </p>
+                <p className="text-sm text-foreground/90 leading-relaxed">
+                  Phased onboarding, partner enablement, and shared customer readiness reviews are tracking on schedule for Q4.
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/35 p-4 space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Linked Metrics
+                </p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Internal Base roadmap metrics are visible to workspace members with Base access.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -200,20 +295,28 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
       {/* Toolbar */}
       <div className="px-6 py-2.5 border-b border-border bg-card flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => showToast('Live KPI data refreshed', 'Pulled latest metrics from Product Roadmap Base & Sheets.', 'success')}
-          >
-            <RefreshCw className="h-3.5 w-3.5 text-emerald-500" />
-            Refresh Live Data
-          </Button>
+          {canViewRoadmapBase && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                showToast(
+                  'Live KPI data refreshed',
+                  'Pulled latest metrics from Product Roadmap Base & Sheets.',
+                  'success'
+                )
+              }
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-emerald-500" />
+              Refresh Live Data
+            </Button>
+          )}
           <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1 text-xs font-medium text-muted-foreground">
             <Sparkles className="h-3.5 w-3.5 text-primary" />
             Doc-to-Slides Ready
           </span>
         </div>
-        <Button variant="default" size="sm" onClick={() => setPresenterMode(true)}>
+        <Button variant="default" size="sm" onClick={openPresenter}>
           <Play className="h-3.5 w-3.5" />
           Presenter Mode
         </Button>
@@ -247,18 +350,26 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
 
             {/* Speaker Notes */}
             <div className="rounded-lg border border-border bg-card p-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 tabular-nums">
-                Speaker Notes (Slide 0{activeSlide + 1})
-              </p>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">
+                  Speaker Notes (Slide 0{activeSlide + 1})
+                </p>
+                {!canEdit && (
+                  <span className="text-[11px] font-medium text-muted-foreground">Read-only</span>
+                )}
+              </div>
               <textarea
                 value={notes[activeSlide]}
+                readOnly={!canEdit}
+                disabled={!canEdit}
                 onChange={(e) => {
+                  if (!canEdit) return;
                   const next = [...notes];
                   next[activeSlide] = e.target.value;
                   setNotes(next);
                 }}
                 rows={2}
-                className="w-full bg-transparent text-sm text-foreground/90 focus:outline-none resize-none"
+                className="w-full bg-transparent text-sm text-foreground/90 focus:outline-none resize-none disabled:opacity-85 disabled:cursor-default"
               />
             </div>
           </div>
@@ -267,7 +378,12 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
 
       {/* Fullscreen Presenter Mode Overlay */}
       {presenterMode && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/95 flex flex-col items-center justify-center p-6">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Presenter Mode — ${asset.title}`}
+          className="fixed inset-0 z-50 bg-zinc-950/95 flex flex-col items-center justify-center p-6"
+        >
           <div className="w-full max-w-5xl space-y-4">
             <div className="flex items-center justify-between text-zinc-100">
               <span className="text-xs font-mono text-zinc-400 tabular-nums">
@@ -289,8 +405,9 @@ export const SlideView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                 >
                   Next →
                 </Button>
-                <Tooltip content="Exit presenter mode">
+                <Tooltip content="Exit presenter mode (Esc)">
                   <Button
+                    ref={closePresenterBtnRef}
                     variant="secondary"
                     size="iconSm"
                     onClick={() => setPresenterMode(false)}

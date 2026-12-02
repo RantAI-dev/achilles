@@ -240,7 +240,7 @@ export const AgentDialog: React.FC = () => {
       <DialogContent
         title="New Agent"
         description="Set up an assistant scoped to your workspace permissions."
-        className="max-w-2xl"
+        className="max-w-2xl p-0 overflow-hidden max-h-[82vh] flex flex-col"
       >
         {allowedVisibilities.length === 0 ? (
           <div className="p-6 text-center space-y-3">
@@ -260,10 +260,10 @@ export const AgentDialog: React.FC = () => {
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="max-h-[78vh] overflow-y-auto">
-            <div className="p-5 divide-y divide-border space-y-5">
+          <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
+            <div className="p-5 flex-1 min-h-0 overflow-y-auto divide-y divide-border">
               {/* Identity */}
-              <div className="space-y-4">
+              <div className="pb-5 space-y-4">
                 <div className="flex items-start gap-3.5">
                   <div className="pt-5">
                     <AgentAvatar icon={icon} tone={accentTone} size="lg" />
@@ -368,7 +368,7 @@ export const AgentDialog: React.FC = () => {
               </div>
 
               {/* Access & Mode */}
-              <div className="pt-5 space-y-3.5">
+              <div className="py-5 space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1.5">
@@ -451,7 +451,7 @@ export const AgentDialog: React.FC = () => {
               </div>
 
               {/* Instructions & Starter Prompts */}
-              <div className="pt-5 space-y-3.5">
+              <div className="py-5 space-y-3.5">
                 <div>
                   <label className="block text-xs font-medium text-foreground mb-1.5">
                     Instructions
@@ -598,7 +598,7 @@ export const AgentDialog: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-border bg-muted/20">
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-border bg-muted/20 shrink-0">
               <Button
                 type="button"
                 variant="outline"

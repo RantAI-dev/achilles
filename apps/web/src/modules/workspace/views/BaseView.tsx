@@ -28,7 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
-import { canShareAsset } from '../../../lib/permissions';
+import { canEditAsset, canShareAsset } from '../../../lib/permissions';
 import type {
   BaseAccount,
   BaseMilestone,
@@ -80,7 +80,10 @@ function milestoneStatusClass(status: BaseMilestone['status']): string {
   return 'border-border bg-muted/60 text-muted-foreground';
 }
 
-export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
+export const BaseView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
+  asset,
+  canEdit,
+}) => {
   const {
     currentUser,
     spaces,
@@ -108,6 +111,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
     getUserById,
   } = useAchilles();
 
+  const resolvedCanEdit = canEdit ?? canEditAsset(currentUser, asset, spaces, teams);
   const view = activeBaseViewMode;
   const setView = setActiveBaseViewMode;
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -209,6 +213,11 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           <h1 className="text-[15px] font-semibold leading-tight tracking-[-0.015em] text-foreground truncate">
             {asset.title}
           </h1>
+          {!resolvedCanEdit && (
+            <span className="rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0">
+              Read-only
+            </span>
+          )}
           {asset.aiExcluded && (
             <Tooltip content="Confidential — excluded from AI indexing">
               <span className="inline-flex items-center justify-center rounded border border-amber-500/25 bg-amber-500/10 p-1 text-amber-600 dark:text-amber-300 shrink-0">
@@ -368,7 +377,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
 
           <span aria-hidden="true" className="h-5 w-px bg-border shrink-0 hidden sm:block" />
 
-          {view === 'board' && (
+          {view === 'board' && resolvedCanEdit && (
             <Button
               variant="outline"
               size="md"
@@ -391,47 +400,51 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
             <Menu.Portal>
               <Menu.Positioner sideOffset={6} align="end" className="z-50">
                 <Menu.Popup className="w-56 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0">
-                  <Menu.Item
-                    disabled={unfilledCount === 0}
-                    onClick={() => {
-                      if (unfilledCount > 0) runAiFillOnBase(tableId);
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent data-[disabled]:opacity-60 data-[disabled]:cursor-default"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      {unfilledCount === 0 ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5 text-primary" />
-                      )}
-                      <span>
-                        {unfilledCount === 0 ? 'All Records Summarized' : 'AI Summarize Records'}
-                      </span>
-                    </span>
-                    {unfilledCount > 0 && (
-                      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-primary">
-                        {unfilledCount}
-                      </span>
-                    )}
-                  </Menu.Item>
-                  <Menu.Item
-                    onClick={() => {
-                      createWorkspaceAsset('form', `${asset.title} Intake Form`, {
-                        backingBaseId: asset.id,
-                        skipToast: true,
-                      });
-                      showToast(
-                        `Intake Form generated & linked to ${asset.title}`,
-                        'Submissions write directly into this Base.',
-                        'success'
-                      );
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent"
-                  >
-                    <ClipboardList className="h-3.5 w-3.5 text-primary" />
-                    <span>Generate Linked Form</span>
-                  </Menu.Item>
-                  <Menu.Separator className="my-1 h-px bg-border" />
+                  {resolvedCanEdit && (
+                    <>
+                      <Menu.Item
+                        disabled={unfilledCount === 0}
+                        onClick={() => {
+                          if (unfilledCount > 0) runAiFillOnBase(tableId);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent data-[disabled]:opacity-60 data-[disabled]:cursor-default"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          {unfilledCount === 0 ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5 text-primary" />
+                          )}
+                          <span>
+                            {unfilledCount === 0 ? 'All Records Summarized' : 'AI Summarize Records'}
+                          </span>
+                        </span>
+                        {unfilledCount > 0 && (
+                          <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-primary">
+                            {unfilledCount}
+                          </span>
+                        )}
+                      </Menu.Item>
+                      <Menu.Item
+                        onClick={() => {
+                          createWorkspaceAsset('form', `${asset.title} Intake Form`, {
+                            backingBaseId: asset.id,
+                            skipToast: true,
+                          });
+                          showToast(
+                            `Intake Form generated & linked to ${asset.title}`,
+                            'Submissions write directly into this Base.',
+                            'success'
+                          );
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-foreground outline-none cursor-pointer data-[highlighted]:bg-accent"
+                      >
+                        <ClipboardList className="h-3.5 w-3.5 text-primary" />
+                        <span>Generate Linked Form</span>
+                      </Menu.Item>
+                      <Menu.Separator className="my-1 h-px bg-border" />
+                    </>
+                  )}
                   <Menu.Item
                     onClick={() => {
                       setView('apps');
@@ -441,7 +454,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                   >
                     <span className="inline-flex items-center gap-2">
                       <Layers className="h-3.5 w-3.5 text-primary" />
-                      <span>Build App</span>
+                      <span>{resolvedCanEdit ? 'Build App' : 'View Apps'}</span>
                     </span>
                     {apps.length > 0 && (
                       <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground">
@@ -484,7 +497,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
       </div>
 
       {/* Inline Add Bar — Board View */}
-      {addingItem && view === 'board' && (
+      {addingItem && view === 'board' && resolvedCanEdit && (
         <form
           onSubmit={handleAddRow}
           className="px-6 py-2.5 border-b border-border bg-muted/30 flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0"
@@ -532,13 +545,14 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
 
       {/* View Content */}
       {view === 'apps' ? (
-        <BaseAppStudio asset={asset} />
+        <BaseAppStudio asset={asset} canEdit={resolvedCanEdit} />
       ) : view === 'table' ? (
         activeCustomTable ? (
-          <BaseCustomTableGrid table={activeCustomTable} />
+          <BaseCustomTableGrid table={activeCustomTable} canEdit={resolvedCanEdit} />
         ) : (
           <BaseGridView
             asset={asset}
+            canEdit={resolvedCanEdit}
             activeTable={coreActiveTable}
             rows={rows}
             accounts={accounts}
@@ -580,16 +594,18 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                             <span className="rounded border border-border bg-muted/60 px-2 py-0.5 text-xs font-mono font-semibold text-muted-foreground tabular-nums">
                               {rec.priority}
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                updateBaseRecordStage(rec.id, nextStage);
-                              }}
-                              className="text-xs font-medium text-primary opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:underline transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                            >
-                              Move → {nextStage}
-                            </button>
+                            {resolvedCanEdit && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  updateBaseRecordStage(rec.id, nextStage);
+                                }}
+                                className="text-xs font-medium text-primary opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:underline transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                              >
+                                Move → {nextStage}
+                              </button>
+                            )}
                           </div>
                           <p className="text-sm font-semibold text-foreground leading-snug">
                             {rec.title}
@@ -869,7 +885,9 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           )}
 
           {/* AUTOMATIONS VIEW */}
-          {view === 'automations' && <BaseAutomationsView asset={asset} rows={rows} />}
+          {view === 'automations' && (
+            <BaseAutomationsView asset={asset} canEdit={resolvedCanEdit} />
+          )}
         </div>
       )}
 
@@ -905,7 +923,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                   </Drawer.Close>
                 </div>
 
-                <div className="flex-1 p-5 pb-24 space-y-4 overflow-y-auto text-sm">
+                <div className="flex-1 p-5 pb-8 space-y-4 overflow-y-auto text-sm">
                   <div className="grid grid-cols-2 gap-3">
                     <div className="rounded-md border border-border bg-muted/35 p-3">
                       <p className="text-xs text-muted-foreground font-medium">Department</p>
@@ -926,8 +944,12 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                       <p className="text-xs text-muted-foreground font-medium">Stage</p>
                       <Select
                         size="sm"
+                        disabled={!resolvedCanEdit}
                         value={selectedRecord.stage}
-                        onValueChange={(next) => updateBaseRecordStage(selectedRecord.id, next)}
+                        onValueChange={(next) => {
+                          if (!resolvedCanEdit) return;
+                          updateBaseRecordStage(selectedRecord.id, next);
+                        }}
                         options={STAGE_OPTIONS}
                         aria-label="Edit stage"
                         className="w-full"
@@ -937,12 +959,14 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                       <p className="text-xs text-muted-foreground font-medium">Linked Account</p>
                       <Select
                         size="sm"
+                        disabled={!resolvedCanEdit}
                         value={selectedRecord.accountId ?? '__none__'}
-                        onValueChange={(next) =>
+                        onValueChange={(next) => {
+                          if (!resolvedCanEdit) return;
                           updateBaseRecord(selectedRecord.id, {
                             accountId: next === '__none__' ? undefined : next,
-                          })
-                        }
+                          });
+                        }}
                         options={accountSelectOptions}
                         aria-label="Edit linked account"
                         className="w-full"
@@ -963,14 +987,16 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                       </label>
                       <input
                         type="number"
+                        readOnly={!resolvedCanEdit}
                         value={selectedRecord.budget}
                         onChange={(e) => {
+                          if (!resolvedCanEdit) return;
                           const val = Number(e.target.value);
                           updateBaseRecord(selectedRecord.id, {
                             budget: Number.isFinite(val) && val >= 0 ? val : 0,
                           });
                         }}
-                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-sm font-mono tabular-nums text-foreground focus:outline-none focus:border-primary"
+                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-sm font-mono tabular-nums text-foreground focus:outline-none focus:border-primary read-only:opacity-80"
                       />
                     </div>
                   </div>
@@ -986,7 +1012,7 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                       </span>
                     </div>
                     {milestones.filter((m) => m.recordId === selectedRecord.id).length === 0 ? (
-                      <p className="text-xs text-muted-foreground rounded-md border border-dashed border-border p-3">
+                      <p className="text-xs text-muted-foreground rounded-md border border-border bg-muted/25 p-3">
                         No milestones linked yet. Add one from the Milestones table.
                       </p>
                     ) : (
@@ -1006,18 +1032,28 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                                   Due {ms.dueDate}
                                 </p>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateBaseMilestoneStatus(ms.id, nextMilestoneStatus(ms.status))
-                                }
-                                className={`rounded border px-2 py-0.5 text-xs font-medium transition-[transform,background-color] duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${milestoneStatusClass(
-                                  ms.status
-                                )}`}
-                                title="Click to cycle status"
-                              >
-                                {ms.status}
-                              </button>
+                              {resolvedCanEdit ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateBaseMilestoneStatus(ms.id, nextMilestoneStatus(ms.status))
+                                  }
+                                  className={`rounded border px-2 py-0.5 text-xs font-medium transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0 ${milestoneStatusClass(
+                                    ms.status
+                                  )}`}
+                                  title="Click to cycle status"
+                                >
+                                  {ms.status}
+                                </button>
+                              ) : (
+                                <span
+                                  className={`rounded border px-2 py-0.5 text-xs font-medium shrink-0 ${milestoneStatusClass(
+                                    ms.status
+                                  )}`}
+                                >
+                                  {ms.status}
+                                </span>
+                              )}
                             </div>
                           ))}
                       </div>
@@ -1044,14 +1080,16 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                               {cf.type === 'select' ? (
                                 <Select
                                   size="sm"
+                                  disabled={!resolvedCanEdit}
                                   value={val || '__empty__'}
-                                  onValueChange={(next) =>
+                                  onValueChange={(next) => {
+                                    if (!resolvedCanEdit) return;
                                     updateBaseRecordCustomField(
                                       selectedRecord.id,
                                       cf.id,
                                       next === '__empty__' ? '' : next
-                                    )
-                                  }
+                                    );
+                                  }}
                                   options={[
                                     { value: '__empty__', label: '—' },
                                     ...(cf.options ?? []).map((o) => ({ value: o, label: o })),
@@ -1062,16 +1100,18 @@ export const BaseView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                               ) : (
                                 <input
                                   type={cf.type === 'number' ? 'number' : 'text'}
+                                  readOnly={!resolvedCanEdit}
                                   value={val}
                                   placeholder="—"
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    if (!resolvedCanEdit) return;
                                     updateBaseRecordCustomField(
                                       selectedRecord.id,
                                       cf.id,
                                       e.target.value
-                                    )
-                                  }
-                                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                                    );
+                                  }}
+                                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary read-only:opacity-80"
                                 />
                               )}
                             </div>

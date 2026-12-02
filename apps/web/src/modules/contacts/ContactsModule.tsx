@@ -6,6 +6,7 @@ import {
   Globe,
   Mail,
   MessageSquare,
+  Plus,
   Settings2,
   UserPlus,
   Users,
@@ -208,9 +209,14 @@ export const ContactsModule: React.FC = () => {
             className="w-52 sm:w-56"
           />
           {!isGuest && (
-            <Button variant="default" size="md" onClick={() => openCreateGroupModal([])}>
-              <UserPlus className="h-4 w-4" />
-              New Group
+            <Button
+              variant="default"
+              size="md"
+              onClick={() => openCreateGroupModal([])}
+              className="shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Group Chat</span>
             </Button>
           )}
         </div>
@@ -314,7 +320,7 @@ export const ContactsModule: React.FC = () => {
                               onClick={() => openCreateGroupModal([member.id])}
                             >
                               <UserPlus className="h-3.5 w-3.5" />
-                              New Group
+                              <span>New Group Chat</span>
                             </Button>
                           )}
                           <Button

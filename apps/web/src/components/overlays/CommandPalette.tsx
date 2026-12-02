@@ -3,13 +3,14 @@ import { Command } from 'cmdk';
 import {
   BookOpen,
   Bot,
+  Calendar,
   CheckCircle2,
   CheckSquare,
   Mail,
   Search,
-  ShieldCheck,
   Sparkles,
   User,
+  Video,
   X,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
@@ -19,17 +20,33 @@ import {
   canViewAsset,
   canViewChannel,
   canViewEmail,
+  canViewMeeting,
   canViewProject,
+  getAllowedAgentVisibilities,
+  getCalendarEventVisibility,
   getChannelUnreadCount,
+  getCollaboratorIdsForGuest,
   getDmPartnerId,
+  isOrgAdmin,
 } from '../../lib/permissions';
-import { TaskProject } from '../../types/achilles';
+import { formatHour, WORK_DAYS } from '../../lib/schedule';
+import type { TaskProject } from '../../types/achilles';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { AssetIcon } from '../ui/AssetBadge';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { GroupAvatar } from '../ui/GroupAvatar';
 import { UserAvatar } from '../ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
+
+interface QuickAction {
+  id: string;
+  label: string;
+  hint: string;
+  keywords: string;
+  Icon: React.FC<{ className?: string }>;
+  iconClass: string;
+  run: () => void;
+}
 
 export const CommandPalette: React.FC = () => {
   const {
@@ -46,19 +63,29 @@ export const CommandPalette: React.FC = () => {
     channels,
     tasks,
     approvals,
+    calendarEvents,
+    meetings,
     users,
     emails,
     getUserById,
     navigateToEntity,
+    setActiveModule,
     openWorkspaceAsset,
     openDmWithUser,
     openDocsSection,
     openAgent,
+    openComposeMail,
     setCopilotOpen,
     sendCopilotPrompt,
+    setCreateIssueModalOpen,
+    setCreateEventModalOpen,
+    setCreateMeetingModalOpen,
+    setCreateApprovalModalOpen,
+    setAgentDialogOpen,
   } = useAchilles();
 
   const [query, setQuery] = useState('');
+  const isGuest = currentUser.orgRole === 'guest';
 
   const handleOpenChange = (open: boolean) => {
     setSearchOpen(open);
@@ -112,6 +139,113 @@ export const CommandPalette: React.FC = () => {
     [emails, currentUser]
   );
 
+  const guestCollaboratorIds = useMemo(
+    () =>
+      isGuest
+        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+        : null,
+    [isGuest, currentUser, channels, projects, spaces, teams]
+  );
+
+  const visibleCalendarEvents = useMemo(
+    () =>
+      calendarEvents.filter((e) => {
+        if (getCalendarEventVisibility(currentUser, e, teams) !== 'full') return false;
+        return e.attendeeIds.includes(currentUser.id) || isOrgAdmin(currentUser);
+      }),
+    [calendarEvents, currentUser, teams]
+  );
+
+  const visibleMeetings = useMemo(
+    () => meetings.filter((m) => canViewMeeting(currentUser, m)),
+    [meetings, currentUser]
+  );
+
+  const canCreateAgent = useMemo(
+    () => getAllowedAgentVisibilities(currentUser, teams).length > 0,
+    [currentUser, teams]
+  );
+
+  const quickActions: QuickAction[] = [
+    {
+      id: 'new-issue',
+      label: 'New Issue',
+      hint: 'Tasks',
+      keywords: 'task ticket story bug issue',
+      Icon: CheckSquare,
+      iconClass: 'text-sky-600 dark:text-sky-400',
+      run: () => {
+        setActiveModule('tasks');
+        setCreateIssueModalOpen(true);
+      },
+    },
+    {
+      id: 'new-event',
+      label: 'New Event',
+      hint: 'Calendar',
+      keywords: 'event calendar schedule appointment',
+      Icon: Calendar,
+      iconClass: 'text-primary',
+      run: () => {
+        setActiveModule('calendar');
+        setCreateEventModalOpen(true);
+      },
+    },
+    ...(isGuest
+      ? []
+      : [
+          {
+            id: 'new-meeting',
+            label: 'New Meeting',
+            hint: 'Meetings',
+            keywords: 'meeting video room call',
+            Icon: Video,
+            iconClass: 'text-emerald-600 dark:text-emerald-400',
+            run: () => {
+              setActiveModule('meetings');
+              setCreateMeetingModalOpen(true);
+            },
+          },
+          {
+            id: 'new-request',
+            label: 'New Request',
+            hint: 'Approvals',
+            keywords: 'request approval approve sign off',
+            Icon: CheckCircle2,
+            iconClass: 'text-amber-600 dark:text-amber-400',
+            run: () => {
+              setActiveModule('approvals');
+              setCreateApprovalModalOpen(true);
+            },
+          },
+        ]),
+    ...(canCreateAgent
+      ? [
+          {
+            id: 'new-agent',
+            label: 'New Agent',
+            hint: 'Agents',
+            keywords: 'agent bot assistant',
+            Icon: Bot,
+            iconClass: 'text-primary',
+            run: () => {
+              setActiveModule('agents');
+              setAgentDialogOpen(true);
+            },
+          },
+        ]
+      : []),
+    {
+      id: 'compose-email',
+      label: 'Compose Email',
+      hint: 'Mail',
+      keywords: 'compose email mail message write',
+      Icon: Mail,
+      iconClass: 'text-sky-600 dark:text-sky-400',
+      run: () => openComposeMail(),
+    },
+  ];
+
   const visibleApprovals = useMemo(
     () => approvals.filter((a) => canViewApproval(currentUser, a)),
     [approvals, currentUser]
@@ -137,9 +271,14 @@ export const CommandPalette: React.FC = () => {
   }, [visibleAssets, scopedProject]);
 
   const orderedTasks = useMemo(() => {
-    const viewable = tasks.filter((t) =>
-      t.projectId ? projectMap.has(t.projectId) : currentUser.orgRole !== 'guest'
-    );
+    const viewable = tasks.filter((t) => {
+      if (t.projectId) return projectMap.has(t.projectId);
+      return (
+        (t.status === 'triage' && currentUser.orgRole !== 'guest') ||
+        t.assigneeId === currentUser.id ||
+        t.reporterId === currentUser.id
+      );
+    });
     if (!scopedProject) return viewable;
     const matches: typeof viewable = [];
     const rest: typeof viewable = [];
@@ -151,14 +290,15 @@ export const CommandPalette: React.FC = () => {
       }
     }
     return [...matches, ...rest];
-  }, [tasks, projectMap, scopedProject, currentUser.orgRole]);
+  }, [tasks, projectMap, scopedProject, currentUser.orgRole, currentUser.id]);
 
   return (
     <Dialog open={searchOpen} onOpenChange={handleOpenChange}>
       <DialogContent
         alignTop
+        instant
         showCloseButton={false}
-        className="max-w-2xl p-0 overflow-hidden shadow-xl duration-100"
+        className="max-w-2xl p-0 overflow-hidden shadow-xl"
       >
         <Command
           label="Global Workspace Command Palette"
@@ -170,7 +310,7 @@ export const CommandPalette: React.FC = () => {
               autoFocus
               value={query}
               onValueChange={setQuery}
-              placeholder="Search Agents, Docs, Sheets, Base, Chat, Mail, Contacts, or Approvals..."
+              placeholder="Search Agents, Docs, Base, Chat, Mail, Calendar, Meetings, Contacts, or Approvals..."
               className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             {scopedProject && (
@@ -182,10 +322,6 @@ export const CommandPalette: React.FC = () => {
                 <span className="max-w-[110px] truncate">{scopedProject.name}</span>
               </span>
             )}
-            <span className="hidden sm:inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Permission-Filtered
-            </span>
           </div>
 
           <Command.List className="max-h-[54vh] overflow-y-auto p-2 space-y-1.5">
@@ -227,6 +363,26 @@ export const CommandPalette: React.FC = () => {
                 </Command.Item>
               </Command.Group>
             )}
+
+            <Command.Group
+              heading="Quick Actions"
+              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+            >
+              {quickActions.map((action) => (
+                <Command.Item
+                  key={action.id}
+                  value={`quick action ${action.label} ${action.keywords}`}
+                  onSelect={() => closeAnd(action.run)}
+                  className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <action.Icon className={`h-4 w-4 shrink-0 ${action.iconClass}`} />
+                    <p className="text-sm font-medium text-foreground truncate">{action.label}</p>
+                  </div>
+                  <span className="text-xs text-muted-foreground shrink-0">{action.hint}</span>
+                </Command.Item>
+              ))}
+            </Command.Group>
 
             <Command.Group
               heading="Project Scope"
@@ -440,9 +596,7 @@ export const CommandPalette: React.FC = () => {
               {users
                 .filter((u) => {
                   if (u.id === currentUser.id) return false;
-                  if (currentUser.orgRole === 'guest') {
-                    return visibleChannels.some((ch) => ch.memberIds.includes(u.id));
-                  }
+                  if (guestCollaboratorIds) return guestCollaboratorIds.has(u.id);
                   return true;
                 })
                 .map((u) => (
@@ -499,7 +653,7 @@ export const CommandPalette: React.FC = () => {
                     value={`task ${t.title} ${t.sourceLabel} ${
                       taskProj ? `${taskProj.key} ${taskProj.name}` : ''
                     }`}
-                    onSelect={() => closeAnd(() => navigateToEntity('tasks'))}
+                    onSelect={() => closeAnd(() => navigateToEntity('tasks', t.id))}
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -532,6 +686,61 @@ export const CommandPalette: React.FC = () => {
                 );
               })}
             </Command.Group>
+
+            {visibleCalendarEvents.length > 0 && (
+              <Command.Group
+                heading="Calendar Events"
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {visibleCalendarEvents.slice(0, 6).map((ev) => (
+                  <Command.Item
+                    key={ev.id}
+                    value={`calendar event ${ev.title} ${ev.location ?? ''}`}
+                    onSelect={() => closeAnd(() => setActiveModule('calendar'))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Calendar className="h-4 w-4 text-primary shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{ev.title}</p>
+                        {ev.location && (
+                          <p className="text-xs text-muted-foreground truncate">{ev.location}</p>
+                        )}
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-xs font-mono text-muted-foreground tabular-nums">
+                      {WORK_DAYS[ev.dayIndex]?.shortLabel ?? ''} · {formatHour(ev.startHour)}
+                    </span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {visibleMeetings.length > 0 && (
+              <Command.Group
+                heading="Meetings"
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {visibleMeetings.slice(0, 6).map((m) => (
+                  <Command.Item
+                    key={m.id}
+                    value={`meeting ${m.title} ${m.status} ${m.executiveSummary}`}
+                    onSelect={() => closeAnd(() => navigateToEntity('meetings', m.id))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Video className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{m.title}</p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {m.status} · {m.timeLabel}
+                        </p>
+                      </div>
+                    </div>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
 
             <Command.Group
               heading="Requirements & Architecture"

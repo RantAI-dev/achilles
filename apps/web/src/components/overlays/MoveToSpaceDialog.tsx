@@ -2,10 +2,16 @@ import React, { useMemo } from 'react';
 import { Check, FolderInput, Globe, HardDrive, Lock, Users } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { WorkspaceAsset } from '../../types/achilles';
-import { canEditInSpace } from '../../lib/permissions';
+import { canEditInSpace, canManageSpace } from '../../lib/permissions';
 import { AssetIcon } from '../ui/AssetBadge';
 import { Button } from '../ui/button';
-import { Dialog, DialogContent } from '../ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../ui/dialog';
 
 interface MoveToSpaceDialogProps {
   asset: WorkspaceAsset | null;
@@ -25,6 +31,17 @@ export const MoveToSpaceDialog: React.FC<MoveToSpaceDialogProps> = ({
     [spaces, currentUser, teams]
   );
 
+  const sourceSpace = useMemo(
+    () => (asset?.spaceId ? spaces.find((s) => s.id === asset.spaceId) ?? null : null),
+    [asset?.spaceId, spaces]
+  );
+
+  const canRemoveFromSpace = useMemo(() => {
+    if (!asset || !asset.spaceId) return true;
+    if (asset.ownerId === currentUser.id) return true;
+    return Boolean(sourceSpace && canManageSpace(currentUser, sourceSpace, teams));
+  }, [asset, currentUser, sourceSpace, teams]);
+
   const handleMove = (targetSpaceId: string | null) => {
     if (!asset) return;
     moveAssetToSpace(asset.id, targetSpaceId);
@@ -36,17 +53,18 @@ export const MoveToSpaceDialog: React.FC<MoveToSpaceDialogProps> = ({
       <DialogContent className="max-w-sm p-0 overflow-hidden" showCloseButton={false}>
         {asset && (
           <>
-            <div className="px-4 py-3.5 border-b border-border flex items-center gap-3">
+            <div className="px-4 py-3.5 border-b border-border flex items-center gap-3 shrink-0">
               <div className="h-8 w-8 rounded-lg border border-border bg-muted/60 text-foreground flex items-center justify-center shrink-0">
                 <FolderInput className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <h2 className="text-sm font-semibold text-foreground">Move to Space</h2>
+                <DialogTitle className="text-sm">Move to Space</DialogTitle>
                 <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
                   <AssetIcon type={asset.type} size="sm" />
-                  <p className="text-xs text-muted-foreground truncate">{asset.title}</p>
+                  <DialogDescription className="truncate">{asset.title}</DialogDescription>
                 </div>
               </div>
+              <DialogClose />
             </div>
 
             <div className="p-2 max-h-72 overflow-y-auto space-y-0.5">
@@ -105,11 +123,14 @@ export const MoveToSpaceDialog: React.FC<MoveToSpaceDialogProps> = ({
 
               <button
                 type="button"
+                disabled={!canRemoveFromSpace}
                 onClick={() => handleMove(null)}
-                className={`w-full flex items-center justify-between gap-2.5 rounded-md px-3 py-2 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] cursor-pointer ${
-                  !asset.spaceId
-                    ? 'bg-primary/10 text-foreground'
-                    : 'hover:bg-accent text-foreground'
+                className={`w-full flex items-center justify-between gap-2.5 rounded-md px-3 py-2 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                  !canRemoveFromSpace
+                    ? 'opacity-50 cursor-not-allowed text-muted-foreground'
+                    : !asset.spaceId
+                      ? 'bg-primary/10 text-foreground cursor-pointer active:scale-[0.985]'
+                      : 'hover:bg-accent text-foreground cursor-pointer active:scale-[0.985]'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -119,7 +140,9 @@ export const MoveToSpaceDialog: React.FC<MoveToSpaceDialogProps> = ({
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">My Drive (No Space)</p>
                     <p className="text-[11px] text-muted-foreground truncate">
-                      Unassign from Space
+                      {canRemoveFromSpace
+                        ? 'Unassign from Space'
+                        : 'Owner or Space Manager required'}
                     </p>
                   </div>
                 </div>

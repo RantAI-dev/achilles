@@ -4,7 +4,13 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { SpaceAccessLevel, SpaceVisibility, WorkspaceSpace } from '../../types/achilles';
 import { canEditInSpace, canManageSpace, canViewSpace, isOrgAdmin } from '../../lib/permissions';
 import { Button } from '../ui/button';
-import { Dialog, DialogContent } from '../ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
 import { SPACE_ICON_OPTIONS, SpaceIcon } from '../ui/SpaceIcon';
 import { Tooltip } from '../ui/tooltip';
@@ -172,17 +178,18 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                   <SpaceIcon icon={icon} className="h-4 w-4" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-foreground truncate">
-                    Space Settings
-                  </h2>
-                  <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                  <DialogTitle className="truncate">Space Settings</DialogTitle>
+                  <DialogDescription className="mt-0.5 truncate">
                     Configure name, visibility, default member access, and ownership.
-                  </p>
+                  </DialogDescription>
                 </div>
               </div>
-              <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                {assetCount} {assetCount === 1 ? 'file' : 'files'}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
+                  {assetCount} {assetCount === 1 ? 'file' : 'files'}
+                </span>
+                <DialogClose />
+              </div>
             </div>
 
             {/* Body */}
@@ -291,7 +298,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                       className="w-full"
                     />
                   ) : (
-                    <p className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                    <p className="rounded-md border border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
                       No Teams available yet. Create a Team in Admin → Teams &amp; Spaces.
                     </p>
                   )}

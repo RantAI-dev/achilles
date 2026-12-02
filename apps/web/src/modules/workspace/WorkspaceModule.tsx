@@ -89,7 +89,14 @@ export const WorkspaceModule: React.FC = () => {
   const [movingAssetId, setMovingAssetId] = useState<string | null>(null);
   const [linkingAssetId, setLinkingAssetId] = useState<string | null>(null);
 
-  const activeAsset = activeAssetId ? assets.find((a) => a.id === activeAssetId) ?? null : null;
+  const activeAsset = useMemo(() => {
+    if (!activeAssetId) return null;
+    const foundAsset = assets.find((a) => a.id === activeAssetId);
+    if (!foundAsset || !canViewAsset(currentUser, foundAsset, spaces, teams)) {
+      return null;
+    }
+    return foundAsset;
+  }, [activeAssetId, assets, currentUser, spaces, teams]);
   const movingAsset = movingAssetId ? assets.find((a) => a.id === movingAssetId) ?? null : null;
   const linkingAsset = linkingAssetId ? assets.find((a) => a.id === linkingAssetId) ?? null : null;
 
@@ -149,11 +156,11 @@ export const WorkspaceModule: React.FC = () => {
       if (driveSection === 'starred' && !a.starred) return false;
       if (driveSection === 'my-drive' && (a.driveSection !== 'my-drive' || a.ownerId !== currentUser.id)) return false;
       if (driveSection === 'shared-with-me') {
+        if (a.ownerId === currentUser.id) return false;
         const isSharedWithCurrentUser = a.guests.some(
           (g) => g.email.toLowerCase() === currentUser.email.toLowerCase()
         );
-        const isUnownedSharedWithMe =
-          a.driveSection === 'shared-with-me' && a.ownerId !== currentUser.id;
+        const isUnownedSharedWithMe = a.driveSection === 'shared-with-me';
         if (!isSharedWithCurrentUser && !isUnownedSharedWithMe) return false;
       }
       if (driveSection === 'shared-drives' && a.driveSection !== 'shared-drives') return false;
@@ -257,20 +264,21 @@ export const WorkspaceModule: React.FC = () => {
 
   // Active Asset Interactive Editor/Preview
   if (activeAsset) {
-    if (activeAsset.type === 'base') {
-      return (
-        <div className="h-full flex flex-col bg-background overflow-hidden">
-          <BaseView asset={activeAsset} />
-        </div>
-      );
-    }
-
     const activeAssetSpace = activeAsset.spaceId
       ? spaces.find((s) => s.id === activeAsset.spaceId)
       : undefined;
     const canEditActiveAsset = canEditAsset(currentUser, activeAsset, spaces, teams);
     const canMoveActiveAsset = canMoveAssetPermission(currentUser, activeAsset, spaces, teams);
     const canShareActiveAsset = canShareAsset(currentUser, activeAsset, spaces, teams);
+
+    if (activeAsset.type === 'base') {
+      return (
+        <div className="h-full flex flex-col bg-background overflow-hidden">
+          <BaseView asset={activeAsset} canEdit={canEditActiveAsset} />
+        </div>
+      );
+    }
+
     const activeAssetProjects = (activeAsset.projectIds ?? [])
       .map((pid) => projectMap.get(pid))
       .filter((p): p is TaskProject => Boolean(p));
@@ -369,10 +377,10 @@ export const WorkspaceModule: React.FC = () => {
         </div>
 
         {/* Route to appropriate asset engine */}
-        {activeAsset.type === 'doc' && <DocView asset={activeAsset} />}
-        {activeAsset.type === 'sheet' && <SheetView asset={activeAsset} />}
-        {activeAsset.type === 'slide' && <SlideView asset={activeAsset} />}
-        {activeAsset.type === 'form' && <FormView asset={activeAsset} />}
+        {activeAsset.type === 'doc' && <DocView asset={activeAsset} canEdit={canEditActiveAsset} />}
+        {activeAsset.type === 'sheet' && <SheetView asset={activeAsset} canEdit={canEditActiveAsset} />}
+        {activeAsset.type === 'slide' && <SlideView asset={activeAsset} canEdit={canEditActiveAsset} />}
+        {activeAsset.type === 'form' && <FormView asset={activeAsset} canEdit={canEditActiveAsset} />}
 
         <MoveToSpaceDialog
           asset={movingAsset}

@@ -511,7 +511,7 @@ export const TopBar: React.FC = () => {
                 scopedProject
                   ? isScopeAppliedModule
                     ? 'border-primary/35 bg-primary/[0.06] text-foreground'
-                    : 'border-dashed border-border bg-muted/40 text-muted-foreground'
+                    : 'border-border bg-muted/45 text-muted-foreground'
                   : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
               }`}
             >

@@ -271,7 +271,13 @@ export const AgentsModule: React.FC = () => {
 
   useEffect(() => {
     if (playgroundMessages.length > 0) {
-      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      scrollEndRef.current?.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'end',
+      });
     }
   }, [playgroundMessages.length]);
 
@@ -1480,6 +1486,17 @@ export const AgentsModule: React.FC = () => {
               aria-label="Filter by status"
               className="w-36"
             />
+            {allowedVisibilities.length > 0 && (
+              <Button
+                variant="default"
+                size="md"
+                onClick={() => setAgentDialogOpen(true)}
+                className="shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                <span>New Agent</span>
+              </Button>
+            )}
           </div>
         </header>
 
@@ -1557,7 +1574,12 @@ export const AgentsModule: React.FC = () => {
           )}
 
           {allowedVisibilities.length > 0 && (
-            <Button variant="default" size="md" onClick={() => setAgentDialogOpen(true)}>
+            <Button
+              variant="default"
+              size="md"
+              onClick={() => setAgentDialogOpen(true)}
+              className="shrink-0"
+            >
               <Plus className="h-4 w-4" />
               <span>New Agent</span>
             </Button>

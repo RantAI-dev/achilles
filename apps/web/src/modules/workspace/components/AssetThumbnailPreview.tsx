@@ -70,8 +70,8 @@ export const AssetThumbnailPreview: React.FC<AssetThumbnailPreviewProps> = ({
   }
 
   if (asset.type === 'sheet') {
-    const isBudgetSeed = asset.id === 'asset-sheet-1';
-    const rows = isBudgetSeed
+    const isBudgetTemplate = asset.templateKind === 'budget';
+    const rows = isBudgetTemplate
       ? SHEET_PREVIEW_ROWS
       : [
           { label: 'Q1 Forecast', plan: '$12,000', actual: '$11,400' },
@@ -113,7 +113,10 @@ export const AssetThumbnailPreview: React.FC<AssetThumbnailPreviewProps> = ({
   }
 
   if (asset.type === 'slide') {
-    const roadmapCount = baseRecords.filter((r) => r.tableId === 'asset-base-1').length;
+    const embeddedBaseId = asset.embeddedBaseId;
+    const roadmapCount = embeddedBaseId
+      ? baseRecords.filter((r) => r.tableId === embeddedBaseId).length
+      : 0;
     return (
       <div className="relative h-full w-full flex items-center justify-center pb-2.5">
         <div className="w-full h-full rounded-md border border-border/85 bg-card shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-2.5 flex flex-col justify-between overflow-hidden transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:-translate-y-0.5">
@@ -161,8 +164,10 @@ export const AssetThumbnailPreview: React.FC<AssetThumbnailPreviewProps> = ({
   }
 
   if (asset.type === 'form') {
-    const backingId = asset.backingBaseId ?? 'asset-base-2';
-    const responseCount = baseRecords.filter((r) => r.tableId === backingId).length;
+    const backingId = asset.backingBaseId;
+    const responseCount = backingId
+      ? baseRecords.filter((r) => r.tableId === backingId).length
+      : 0;
     return (
       <div className="relative h-full w-full rounded-t-md border border-b-0 border-t-2 border-border/80 border-t-rose-500/80 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:-translate-y-0.5">
         <div className="p-2.5 space-y-2">

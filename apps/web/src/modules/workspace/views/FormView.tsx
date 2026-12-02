@@ -5,10 +5,12 @@ import {
   Database,
   GitBranch,
   Globe,
+  Lock,
   Plus,
   Send,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
+import { canEditAsset, canViewAsset } from '../../../lib/permissions';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
@@ -21,18 +23,56 @@ const DEPT_OPTIONS: SelectOption[] = [
   { value: 'Operations', label: 'Operations' },
 ];
 
-export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
-  const { assets, baseRecords, addBaseRecord, openWorkspaceAsset, showToast } = useAchilles();
+export const FormView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
+  asset,
+  canEdit: canEditProp,
+}) => {
+  const {
+    currentUser,
+    assets,
+    spaces,
+    teams,
+    baseRecords,
+    addBaseRecord,
+    openWorkspaceAsset,
+    showToast,
+  } = useAchilles();
   const [tab, setTab] = useState<'builder' | 'summary'>('builder');
   const [sampleTitle, setSampleTitle] = useState('');
   const [sampleDept, setSampleDept] = useState('Engineering');
 
-  const backingBaseId = asset.backingBaseId ?? 'asset-base-2';
-  const backingBase = assets.find((a) => a.id === backingBaseId);
-  const feedbackRows = baseRecords.filter((r) => r.tableId === backingBaseId);
+  const canEdit = canEditProp ?? canEditAsset(currentUser, asset, spaces, teams);
+  // Explicit link first, otherwise the first Base the viewer can see. Undefined when none exists.
+  const backingBaseId =
+    asset.backingBaseId ??
+    assets.find((a) => a.type === 'base' && canViewAsset(currentUser, a, spaces, teams))?.id;
+  const backingBase = backingBaseId ? assets.find((a) => a.id === backingBaseId) : undefined;
+  const canViewBackingBase = Boolean(
+    backingBase && canViewAsset(currentUser, backingBase, spaces, teams)
+  );
+  const canEditBackingBase = Boolean(
+    backingBase && canEditAsset(currentUser, backingBase, spaces, teams)
+  );
+  const canSubmitToBackingBase = canEdit && canViewBackingBase && canEditBackingBase;
+  const feedbackRows =
+    backingBaseId && canViewBackingBase
+      ? baseRecords.filter((r) => r.tableId === backingBaseId)
+      : [];
+
+  const openBackingBase = () => {
+    if (backingBaseId) openWorkspaceAsset(backingBaseId);
+  };
 
   const handleTestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSubmitToBackingBase || !backingBaseId) {
+      showToast(
+        'Submission restricted',
+        'You need edit access to the linked Base table to write live form responses.',
+        'info'
+      );
+      return;
+    }
     if (!sampleTitle.trim()) return;
     addBaseRecord(backingBaseId, sampleTitle.trim(), sampleDept);
     setSampleTitle('');
@@ -55,20 +95,26 @@ export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
               value: 'summary',
               label: 'Summary',
               icon: <BarChart3 className="h-3.5 w-3.5" />,
-              count: feedbackRows.length,
+              count: canViewBackingBase ? feedbackRows.length : undefined,
             },
           ]}
         />
 
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-            <Globe className="h-3.5 w-3.5" />
-            Public Submission Enabled
+        <div className="flex items-center gap-2.5">
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            {canSubmitToBackingBase ? (
+              <Globe className="h-3.5 w-3.5" />
+            ) : (
+              <Lock className="h-3.5 w-3.5" />
+            )}
+            {canSubmitToBackingBase ? 'Accepting responses' : 'Read-only'}
           </span>
-          <Button variant="default" size="sm" onClick={() => openWorkspaceAsset(backingBaseId)}>
-            <Database className="h-4 w-4" />
-            Open in Base →
-          </Button>
+          {canViewBackingBase && (
+            <Button variant="default" size="sm" onClick={openBackingBase}>
+              <Database className="h-4 w-4" />
+              Open in Base →
+            </Button>
+          )}
         </div>
       </div>
 
@@ -84,13 +130,17 @@ export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
               <h2 className="mt-1 text-xl font-bold tracking-[-0.02em] text-foreground">{asset.title}</h2>
               <p className="mt-1.5 text-sm text-muted-foreground">
                 Every submission automatically creates a record in{' '}
-                <button
-                  type="button"
-                  onClick={() => openWorkspaceAsset(backingBaseId)}
-                  className="font-semibold text-primary hover:underline cursor-pointer"
-                >
-                  {backingBase?.title ?? 'Customer Feedback Tracker'} (Base)
-                </button>
+                {canViewBackingBase ? (
+                  <button
+                    type="button"
+                    onClick={openBackingBase}
+                    className="font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    {backingBase?.title ?? 'Linked Base'} (Base)
+                  </button>
+                ) : (
+                  <span className="font-medium text-foreground">the linked Base table</span>
+                )}
                 .
               </p>
             </div>
@@ -128,7 +178,7 @@ export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
               </div>
             </div>
 
-            {/* Interactive Live Test Submission (actually inserts into Base!) */}
+            {/* Interactive Live Test Submission (writes to Base when authorized) */}
             <form
               onSubmit={handleTestSubmit}
               className="rounded-lg border border-border bg-card p-5 space-y-3.5"
@@ -137,8 +187,18 @@ export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                 <span className="text-sm font-semibold text-foreground">
                   Try Live Submission (writes directly to Base Table)
                 </span>
-                <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-                  <Plus className="h-3.5 w-3.5" /> Live Sync
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                  {canSubmitToBackingBase ? (
+                    <>
+                      <Plus className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Live Sync</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-3.5 w-3.5" />
+                      Read-only
+                    </>
+                  )}
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -146,19 +206,30 @@ export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
                   value={sampleDept}
                   onValueChange={setSampleDept}
                   options={DEPT_OPTIONS}
+                  disabled={!canSubmitToBackingBase}
                   aria-label="Department"
                   className="w-full"
                 />
                 <input
                   type="text"
                   value={sampleTitle}
+                  disabled={!canSubmitToBackingBase}
                   onChange={(e) => setSampleTitle(e.target.value)}
-                  placeholder="Enter feedback headline (e.g. 'Add export to PDF')..."
-                  className="sm:col-span-2 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                  placeholder={
+                    canSubmitToBackingBase
+                      ? "Enter feedback headline (e.g. 'Add export to PDF')..."
+                      : 'Edit permission on linked Base required to submit responses'
+                  }
+                  className="sm:col-span-2 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary disabled:opacity-60 disabled:cursor-not-allowed"
                 />
               </div>
               <div className="flex justify-end">
-                <Button type="submit" variant="default" size="md">
+                <Button
+                  type="submit"
+                  variant="default"
+                  size="md"
+                  disabled={!canSubmitToBackingBase || !sampleTitle.trim()}
+                >
                   <Send className="h-4 w-4" />
                   Submit Response to Base
                 </Button>
@@ -167,50 +238,64 @@ export const FormView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           </div>
         ) : (
           <div className="max-w-4xl mx-auto space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="rounded-lg border border-border bg-card p-4">
-                <p className="text-xs text-muted-foreground">Total Responses</p>
-                <p className="text-2xl font-bold font-mono text-foreground mt-1 tabular-nums">
-                  <NumberFlow value={feedbackRows.length} />
+            {!canViewBackingBase ? (
+              <div className="rounded-lg border border-border bg-card p-8 text-center space-y-2">
+                <Lock className="h-6 w-6 text-muted-foreground mx-auto" />
+                <p className="text-sm font-semibold text-foreground">
+                  Response summary restricted
+                </p>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                  You do not have permission to view records in the backing Base table for this form.
                 </p>
               </div>
-              <div className="rounded-lg border border-border bg-card p-4">
-                <p className="text-xs text-muted-foreground">Avg. Satisfaction</p>
-                <p className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-                  4.7 / 5.0
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-card p-4 flex flex-col justify-between">
-                <p className="text-xs text-muted-foreground">Connected Table</p>
-                <button
-                  type="button"
-                  onClick={() => openWorkspaceAsset(backingBaseId)}
-                  className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline cursor-pointer"
-                >
-                  <Database className="h-4 w-4" />
-                  Open Base Table →
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-border bg-card overflow-hidden">
-              <div className="px-4 py-3 border-b border-border text-sm font-semibold text-foreground">
-                Individual Responses (Live from Base)
-              </div>
-              <div className="divide-y divide-border">
-                {feedbackRows.map((row) => (
-                  <div key={row.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-foreground">{row.title}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">{row.notes}</p>
-                    </div>
-                    <span className="shrink-0 rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-                      {row.department}
-                    </span>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="rounded-lg border border-border bg-card p-4">
+                    <p className="text-xs text-muted-foreground">Total Responses</p>
+                    <p className="text-2xl font-bold font-mono text-foreground mt-1 tabular-nums">
+                      <NumberFlow value={feedbackRows.length} />
+                    </p>
                   </div>
-                ))}
-              </div>
-            </div>
+                  <div className="rounded-lg border border-border bg-card p-4">
+                    <p className="text-xs text-muted-foreground">Avg. Satisfaction</p>
+                    <p className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
+                      4.7 / 5.0
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-card p-4 flex flex-col justify-between">
+                    <p className="text-xs text-muted-foreground">Connected Table</p>
+                    <button
+                      type="button"
+                      onClick={openBackingBase}
+                      className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline cursor-pointer"
+                    >
+                      <Database className="h-4 w-4" />
+                      Open Base Table →
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-card overflow-hidden">
+                  <div className="px-4 py-3 border-b border-border text-sm font-semibold text-foreground">
+                    Individual Responses (Live from Base)
+                  </div>
+                  <div className="divide-y divide-border">
+                    {feedbackRows.map((row) => (
+                      <div key={row.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-semibold text-foreground">{row.title}</p>
+                          <p className="text-xs text-muted-foreground mt-0.5">{row.notes}</p>
+                        </div>
+                        <span className="shrink-0 rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                          {row.department}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>

@@ -23,10 +23,11 @@ import { MeetingsModule } from './modules/meetings/MeetingsModule';
 import { TasksModule } from './modules/tasks/TasksModule';
 import { WorkspaceModule } from './modules/workspace/WorkspaceModule';
 import { TooltipProvider } from './components/ui/tooltip';
+import { canAccessAdminConsole } from './lib/permissions';
 import { AchillesProvider, useAchilles } from './store/AchillesContext';
 
 const AchillesShell: React.FC = () => {
-  const { appMode, activeModule, darkMode } = useAchilles();
+  const { appMode, activeModule, darkMode, currentUser } = useAchilles();
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
@@ -49,7 +50,7 @@ const AchillesShell: React.FC = () => {
                 {activeModule === 'approvals' && <ApprovalsModule />}
                 {activeModule === 'contacts' && <ContactsModule />}
                 {activeModule === 'mail' && <MailModule />}
-                {activeModule === 'admin' && <AdminModule />}
+                {activeModule === 'admin' && canAccessAdminConsole(currentUser) && <AdminModule />}
               </main>
               <CopilotDrawer dockLayer="bottom" />
             </div>

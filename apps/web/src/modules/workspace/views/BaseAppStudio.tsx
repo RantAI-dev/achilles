@@ -192,8 +192,12 @@ ${kpiBlock}${quickCreateBlock}      <DataView
 }`;
 }
 
-export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
+export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
+  asset,
+  canEdit = true,
+}) => {
   const {
+    organization,
     baseRecords,
     baseAccounts,
     baseMilestones,
@@ -321,9 +325,11 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
   );
 
   const handleCreateAppFromPrompt = (rawPrompt: string) => {
+    if (!canEdit) return;
     const trimmed = rawPrompt.trim();
     if (!trimmed) return;
     const created = createBaseAppFromPrompt(asset.id, trimmed);
+    if (!created) return;
     setSelectedAppId(created.id);
     setArtifactTab('live');
     setPromptInput('');
@@ -333,6 +339,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
   };
 
   const handleRefineActiveApp = (rawPrompt: string) => {
+    if (!canEdit) return;
     if (!activeApp) return;
     const trimmed = rawPrompt.trim();
     if (!trimmed) return;
@@ -410,6 +417,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
   };
 
   const handleToggleTableBinding = (tableKey: 'initiatives' | 'accounts' | 'milestones') => {
+    if (!canEdit) return;
     if (!activeApp) return;
     const exists = activeApp.sourceTables.includes(tableKey);
     if (exists && activeApp.sourceTables.length === 1) {
@@ -424,6 +432,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
 
   const handleQuickCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) return;
     if (!quickTitle.trim()) return;
     const boundAccountId = quickAccountId !== '__none__' ? quickAccountId : undefined;
     addBaseRecord(asset.id, quickTitle.trim(), quickDept.trim() || 'Product', {
@@ -435,6 +444,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
 
   const handleIntakeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) return;
     if (!intakeTitle.trim()) return;
     const boundAccountId = intakeAccountId !== '__none__' ? intakeAccountId : undefined;
     addBaseRecord(asset.id, intakeTitle.trim(), intakeDept, {
@@ -449,7 +459,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
 
   const handleCopyShareLink = () => {
     if (!activeApp) return;
-    const url = `https://apps.acme.test/${activeApp.shareSlug}`;
+    const url = `${organization.appBaseUrl}/${activeApp.shareSlug}`;
     navigator.clipboard?.writeText(url).catch(() => {});
     showToast('Published link copied', url, 'success');
   };
@@ -479,60 +489,67 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                 Base App Studio
               </span>
               <h2 className="text-lg font-semibold tracking-[-0.02em] text-foreground mt-0.5">
-                Build a live app on top of {asset.title}
+                {canEdit
+                  ? `Build a live app on top of ${asset.title}`
+                  : `No apps created for ${asset.title}`}
               </h2>
               <p className="text-sm text-muted-foreground mt-1">
-                Turn your relational tables ({rows.length} initiatives, {accounts.length} accounts,{' '}
-                {milestones.length} milestones) into an interactive internal portal or tracker.
+                {canEdit
+                  ? `Turn your relational tables (${rows.length} initiatives, ${accounts.length} accounts, ${milestones.length} milestones) into an interactive internal portal or tracker.`
+                  : 'You have read-only access to this Base. Editors can create and publish internal apps from this studio.'}
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {QUICK_TEMPLATES.map(({ title, description, prompt, Icon }) => (
-              <button
-                key={title}
-                type="button"
-                onClick={() => handleCreateAppFromPrompt(prompt)}
-                className="group text-left rounded-lg border border-border bg-background hover:border-primary/50 p-3.5 transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <Icon className="h-4 w-4 text-primary" />
-                  <ArrowRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" />
-                </div>
-                <p className="text-sm font-semibold text-foreground">{title}</p>
-                <p className="text-xs text-muted-foreground leading-relaxed">{description}</p>
-              </button>
-            ))}
-          </div>
+          {canEdit && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {QUICK_TEMPLATES.map(({ title, description, prompt, Icon }) => (
+                  <button
+                    key={title}
+                    type="button"
+                    onClick={() => handleCreateAppFromPrompt(prompt)}
+                    className="group text-left rounded-lg border border-border bg-background hover:border-primary/50 p-3.5 transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <Icon className="h-4 w-4 text-primary" />
+                      <ArrowRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" />
+                    </div>
+                    <p className="text-sm font-semibold text-foreground">{title}</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">{description}</p>
+                  </button>
+                ))}
+              </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleCreateAppFromPrompt(emptyPrompt);
-            }}
-            className="space-y-2.5 pt-1"
-          >
-            <label className="block text-xs font-medium text-muted-foreground">
-              Or describe the app you want to generate
-            </label>
-            <textarea
-              value={emptyPrompt}
-              onChange={(e) => setEmptyPrompt(e.target.value)}
-              rows={3}
-              placeholder="e.g. Build a Client Portal showing account health, active initiatives, and a quick intake form..."
-              className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                Wired directly to {asset.title} · Read/Write live CRUD
-              </span>
-              <Button type="submit" disabled={!emptyPrompt.trim()}>
-                <Wand2 className="h-4 w-4" />
-                Generate Live App
-              </Button>
-            </div>
-          </form>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleCreateAppFromPrompt(emptyPrompt);
+                }}
+                className="space-y-2.5 pt-1"
+              >
+                <label className="block text-xs font-medium text-muted-foreground">
+                  Or describe the app you want to generate
+                </label>
+                <textarea
+                  value={emptyPrompt}
+                  onChange={(e) => setEmptyPrompt(e.target.value)}
+                  rows={3}
+                  placeholder="e.g. Build a Client Portal showing account health, active initiatives, and a quick intake form..."
+                  className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    Wired directly to {asset.title} · Read/Write live CRUD
+                  </span>
+                  <Button type="submit" disabled={!emptyPrompt.trim()}>
+                    <Wand2 className="h-4 w-4" />
+                    Generate Live App
+                  </Button>
+                </div>
+              </form>
+            </>
+          )}
         </div>
       </div>
     );
@@ -553,18 +570,20 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                 aria-label="Select Base app"
                 className="flex-1 min-w-0"
               />
-              <Button
-                variant={newAppBarOpen ? 'secondary' : 'outline'}
-                size="md"
-                onClick={() => setNewAppBarOpen((v) => !v)}
-                className="shrink-0"
-              >
-                <Plus className="h-4 w-4" />
-                New
-              </Button>
+              {canEdit && (
+                <Button
+                  variant={newAppBarOpen ? 'secondary' : 'outline'}
+                  size="md"
+                  onClick={() => setNewAppBarOpen((v) => !v)}
+                  className="shrink-0"
+                >
+                  <Plus className="h-4 w-4" />
+                  New
+                </Button>
+              )}
             </div>
 
-            {newAppBarOpen && (
+            {canEdit && newAppBarOpen && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -605,7 +624,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
               <button
                 type="button"
                 onClick={() => setBuilderMode('prompt')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-[5px] h-8 text-xs font-medium transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-[5px] h-8 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
                   builderMode === 'prompt'
                     ? 'bg-background text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -617,7 +636,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
               <button
                 type="button"
                 onClick={() => setBuilderMode('manual')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-[5px] h-8 text-xs font-medium transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-[5px] h-8 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
                   builderMode === 'manual'
                     ? 'bg-background text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -630,7 +649,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
           </div>
 
           {/* Builder Body */}
-          <div className="flex-1 overflow-y-auto p-3.5 pb-24 space-y-4">
+          <div className="flex-1 overflow-y-auto p-3.5 pb-10 space-y-4">
             {builderMode === 'prompt' ? (
               <>
                 {/* Prompt History */}
@@ -656,59 +675,67 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                   </div>
                 </div>
 
-                {/* 4 Clickable Starter / Refinement Prompts */}
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block">
-                    Quick Prompts
-                  </span>
-                  <div className="space-y-1.5">
-                    {STARTER_PROMPTS.map((starter) => (
-                      <button
-                        key={starter}
-                        type="button"
-                        onClick={() => setPromptInput(starter)}
-                        className="w-full text-left rounded-md border border-border bg-background hover:border-primary/45 hover:bg-muted/40 px-2.5 py-2 text-xs text-foreground transition-[transform,border-color,background-color] duration-150 active:scale-[0.98] cursor-pointer flex items-center justify-between gap-2"
-                      >
-                        <span className="truncate">{starter}</span>
-                        <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                {canEdit ? (
+                  <>
+                    {/* 4 Clickable Starter / Refinement Prompts */}
+                    <div className="space-y-2">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block">
+                        Quick Prompts
+                      </span>
+                      <div className="space-y-1.5">
+                        {STARTER_PROMPTS.map((starter) => (
+                          <button
+                            key={starter}
+                            type="button"
+                            onClick={() => setPromptInput(starter)}
+                            className="w-full text-left rounded-md border border-border bg-background hover:border-primary/45 hover:bg-muted/40 px-2.5 py-2 text-xs text-foreground transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer flex items-center justify-between gap-2"
+                          >
+                            <span className="truncate">{starter}</span>
+                            <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                {/* Prompt Textarea & Actions */}
-                <div className="space-y-2 pt-1 border-t border-border">
-                  <label className="block text-xs font-medium text-foreground">
-                    Refine or generate app
-                  </label>
-                  <textarea
-                    value={promptInput}
-                    onChange={(e) => setPromptInput(e.target.value)}
-                    rows={3}
-                    placeholder="e.g. Switch to Delivery Pipeline kanban view, hide kpi, show account..."
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      variant="default"
-                      size="md"
-                      disabled={!promptInput.trim()}
-                      onClick={() => handleRefineActiveApp(promptInput)}
-                    >
-                      <Wand2 className="h-4 w-4" />
-                      Update App
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="md"
-                      disabled={!promptInput.trim()}
-                      onClick={() => handleCreateAppFromPrompt(promptInput)}
-                    >
-                      <Plus className="h-4 w-4" />
-                      New App
-                    </Button>
+                    {/* Prompt Textarea & Actions */}
+                    <div className="space-y-2 pt-1 border-t border-border">
+                      <label className="block text-xs font-medium text-foreground">
+                        Refine or generate app
+                      </label>
+                      <textarea
+                        value={promptInput}
+                        onChange={(e) => setPromptInput(e.target.value)}
+                        rows={3}
+                        placeholder="e.g. Switch to Delivery Pipeline kanban view, hide kpi, show account..."
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button
+                          variant="default"
+                          size="md"
+                          disabled={!promptInput.trim()}
+                          onClick={() => handleRefineActiveApp(promptInput)}
+                        >
+                          <Wand2 className="h-4 w-4" />
+                          Update App
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="md"
+                          disabled={!promptInput.trim()}
+                          onClick={() => handleCreateAppFromPrompt(promptInput)}
+                        >
+                          <Plus className="h-4 w-4" />
+                          New App
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-md border border-border bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground">
+                    Read-only mode: you can inspect this app&apos;s prompt history, bindings, and SDK code.
                   </div>
-                </div>
+                )}
               </>
             ) : (
               <>
@@ -720,9 +747,13 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                     </label>
                     <input
                       type="text"
+                      readOnly={!canEdit}
                       value={activeApp.name}
-                      onChange={(e) => updateBaseApp(activeApp.id, { name: e.target.value })}
-                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:border-primary"
+                      onChange={(e) => {
+                        if (!canEdit) return;
+                        updateBaseApp(activeApp.id, { name: e.target.value });
+                      }}
+                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:border-primary read-only:opacity-80"
                     />
                   </div>
                   <div>
@@ -731,9 +762,13 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                     </label>
                     <textarea
                       rows={2}
+                      readOnly={!canEdit}
                       value={activeApp.description}
-                      onChange={(e) => updateBaseApp(activeApp.id, { description: e.target.value })}
-                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary resize-none"
+                      onChange={(e) => {
+                        if (!canEdit) return;
+                        updateBaseApp(activeApp.id, { description: e.target.value });
+                      }}
+                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary resize-none read-only:opacity-80"
                     />
                   </div>
                 </div>
@@ -750,8 +785,12 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                         <button
                           key={id}
                           type="button"
-                          onClick={() => updateBaseApp(activeApp.id, { layout: id })}
-                          className={`rounded-lg border p-2.5 text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.97] cursor-pointer space-y-1 ${
+                          disabled={!canEdit}
+                          onClick={() => {
+                            if (!canEdit) return;
+                            updateBaseApp(activeApp.id, { layout: id });
+                          }}
+                          className={`rounded-lg border p-2.5 text-left transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-75 cursor-pointer space-y-1 ${
                             active
                               ? 'border-primary bg-primary/[0.06]'
                               : 'border-border bg-background hover:border-primary/40'
@@ -785,14 +824,17 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                       return (
                         <label
                           key={tbl}
-                          className="flex items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-sm cursor-pointer hover:bg-muted/35 transition-colors"
+                          className={`flex items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-sm transition-colors ${
+                            canEdit ? 'cursor-pointer hover:bg-muted/35' : 'opacity-80'
+                          }`}
                         >
                           <span className="flex items-center gap-2">
                             <input
                               type="checkbox"
+                              disabled={!canEdit}
                               checked={checked}
                               onChange={() => handleToggleTableBinding(tbl)}
-                              className="h-4 w-4 rounded border-border accent-primary cursor-pointer"
+                              className="h-4 w-4 rounded border-border accent-primary cursor-pointer disabled:cursor-default"
                             />
                             <span className="font-medium text-foreground">{TABLE_LABELS[tbl]}</span>
                           </span>
@@ -823,12 +865,14 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                     <div key={key} className="flex items-center justify-between gap-2 py-0.5">
                       <span className="text-sm text-foreground">{label}</span>
                       <Switch
+                        disabled={!canEdit}
                         checked={activeApp.widgets[key]}
-                        onCheckedChange={(checked) =>
+                        onCheckedChange={(checked) => {
+                          if (!canEdit) return;
                           updateBaseApp(activeApp.id, {
                             widgets: { ...activeApp.widgets, [key]: checked },
-                          })
-                        }
+                          });
+                        }}
                         aria-label={label}
                       />
                     </div>
@@ -879,7 +923,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                 key={id}
                 type="button"
                 onClick={() => setArtifactTab(id)}
-                className={`inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
+                className={`inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
                   artifactTab === id
                     ? 'bg-background text-primary shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -914,14 +958,16 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
               </Button>
             )}
 
-            <Button
-              variant={activeApp.published ? 'outline' : 'default'}
-              size="sm"
-              onClick={() => toggleBaseAppPublish(activeApp.id)}
-            >
-              <Globe className="h-3.5 w-3.5" />
-              {activeApp.published ? 'Unpublish' : 'Publish'}
-            </Button>
+            {canEdit && (
+              <Button
+                variant={activeApp.published ? 'outline' : 'default'}
+                size="sm"
+                onClick={() => toggleBaseAppPublish(activeApp.id)}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                {activeApp.published ? 'Unpublish' : 'Publish'}
+              </Button>
+            )}
           </div>
         </div>
 
@@ -1017,7 +1063,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                             key={st}
                             type="button"
                             onClick={() => setLiveStageFilter(st)}
-                            className={`rounded-[5px] px-2.5 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
+                            className={`rounded-[5px] px-2.5 py-1 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
                               liveStageFilter === st
                                 ? 'bg-background text-primary shadow-2xs'
                                 : 'text-muted-foreground hover:text-foreground'
@@ -1039,12 +1085,14 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                   >
                     <input
                       type="text"
+                      disabled={!canEdit}
                       value={quickTitle}
                       onChange={(e) => setQuickTitle(e.target.value)}
-                      placeholder="Quick-add initiative title..."
-                      className="flex-1 min-w-[200px] h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                      placeholder={canEdit ? 'Quick-add initiative title...' : 'Quick-add disabled (read-only)'}
+                      className="flex-1 min-w-[200px] h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary disabled:opacity-60"
                     />
                     <Select
+                      disabled={!canEdit}
                       value={quickDept}
                       onValueChange={setQuickDept}
                       options={DEPARTMENT_OPTIONS}
@@ -1053,6 +1101,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                     />
                     {accounts.length > 0 && (
                       <Select
+                        disabled={!canEdit}
                         value={quickAccountId}
                         onValueChange={setQuickAccountId}
                         options={accountSelectOptions}
@@ -1060,7 +1109,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                         className="w-44"
                       />
                     )}
-                    <Button type="submit" size="md" disabled={!quickTitle.trim()}>
+                    <Button type="submit" size="md" disabled={!canEdit || !quickTitle.trim()}>
                       <Plus className="h-4 w-4" />
                       Add to Base
                     </Button>
@@ -1115,8 +1164,12 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                                   </div>
                                   <Select
                                     size="sm"
+                                    disabled={!canEdit}
                                     value={acc.health}
-                                    onValueChange={(next) => updateBaseAccountHealth(acc.id, next)}
+                                    onValueChange={(next) => {
+                                      if (!canEdit) return;
+                                      updateBaseAccountHealth(acc.id, next);
+                                    }}
                                     options={HEALTH_OPTIONS}
                                     aria-label={`Health for ${acc.name}`}
                                     className="w-28"
@@ -1141,7 +1194,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                       </div>
 
                       {filteredRows.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
+                        <div className="rounded-lg border border-border bg-muted/25 py-10 text-center text-sm text-muted-foreground">
                           No initiatives match your current filter.
                         </div>
                       ) : (
@@ -1190,8 +1243,12 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                                   {activeApp.widgets.allowInlineStageUpdate ? (
                                     <Select
                                       size="sm"
+                                      disabled={!canEdit}
                                       value={rec.stage}
-                                      onValueChange={(next) => updateBaseRecordStage(rec.id, next)}
+                                      onValueChange={(next) => {
+                                        if (!canEdit) return;
+                                        updateBaseRecordStage(rec.id, next);
+                                      }}
                                       options={STAGE_OPTIONS}
                                       aria-label={`Stage for ${rec.title}`}
                                       className="w-32 shrink-0"
@@ -1219,21 +1276,31 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                                             {ms.dueDate}
                                           </span>
                                         </div>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            updateBaseMilestoneStatus(
-                                              ms.id,
-                                              nextMilestoneStatus(ms.status)
-                                            )
-                                          }
-                                          className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-[transform,background-color] duration-150 active:scale-[0.97] cursor-pointer shrink-0 ${milestoneBadgeClass(
-                                            ms.status
-                                          )}`}
-                                          title="Click to cycle milestone status"
-                                        >
-                                          {ms.status}
-                                        </button>
+                                        {canEdit ? (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateBaseMilestoneStatus(
+                                                ms.id,
+                                                nextMilestoneStatus(ms.status)
+                                              )
+                                            }
+                                            className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0 ${milestoneBadgeClass(
+                                              ms.status
+                                            )}`}
+                                            title="Click to cycle milestone status"
+                                          >
+                                            {ms.status}
+                                          </button>
+                                        ) : (
+                                          <span
+                                            className={`rounded border px-2 py-0.5 text-[11px] font-medium shrink-0 ${milestoneBadgeClass(
+                                              ms.status
+                                            )}`}
+                                          >
+                                            {ms.status}
+                                          </span>
+                                        )}
                                       </div>
                                     ))}
                                   </div>
@@ -1267,7 +1334,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                             </span>
                           </div>
                           {colRows.length === 0 ? (
-                            <div className="rounded-md border border-dashed border-border/80 py-6 text-center text-xs text-muted-foreground">
+                            <div className="rounded-md border border-border/80 bg-muted/20 py-6 text-center text-xs text-muted-foreground">
                               Empty
                             </div>
                           ) : (
@@ -1283,11 +1350,11 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                                     <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-muted-foreground tabular-nums">
                                       {rec.priority}
                                     </span>
-                                    {activeApp.widgets.allowInlineStageUpdate && (
+                                    {canEdit && activeApp.widgets.allowInlineStageUpdate && (
                                       <button
                                         type="button"
                                         onClick={() => updateBaseRecordStage(rec.id, nextStage)}
-                                        className="text-xs font-medium text-primary hover:underline cursor-pointer active:scale-[0.97]"
+                                        className="text-xs font-medium text-primary hover:underline cursor-pointer transition-[transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
                                       >
                                         Move → {nextStage}
                                       </button>
@@ -1422,8 +1489,12 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                                   {activeApp.widgets.allowInlineStageUpdate ? (
                                     <Select
                                       size="sm"
+                                      disabled={!canEdit}
                                       value={rec.stage}
-                                      onValueChange={(next) => updateBaseRecordStage(rec.id, next)}
+                                      onValueChange={(next) => {
+                                        if (!canEdit) return;
+                                        updateBaseRecordStage(rec.id, next);
+                                      }}
                                       options={STAGE_OPTIONS}
                                       aria-label={`Stage for ${rec.title}`}
                                       className="w-32"
@@ -1459,7 +1530,9 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                             Submit New Request
                           </h3>
                           <p className="text-xs text-muted-foreground mt-0.5">
-                            Writes live to {asset.title} and appears immediately in the triage queue.
+                            {canEdit
+                              ? `Writes live to ${asset.title} and appears immediately in the triage queue.`
+                              : `Read-only preview — submission into ${asset.title} requires Editor access.`}
                           </p>
                         </div>
 
@@ -1469,10 +1542,11 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                           </label>
                           <input
                             type="text"
+                            disabled={!canEdit}
                             value={intakeTitle}
                             onChange={(e) => setIntakeTitle(e.target.value)}
                             placeholder="e.g. Support CSV export in Billing..."
-                            className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                            className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary disabled:opacity-60"
                           />
                         </div>
 
@@ -1482,6 +1556,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                               Department
                             </label>
                             <Select
+                              disabled={!canEdit}
                               value={intakeDept}
                               onValueChange={setIntakeDept}
                               options={DEPARTMENT_OPTIONS}
@@ -1494,6 +1569,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                               Priority
                             </label>
                             <Select
+                              disabled={!canEdit}
                               value={intakePriority}
                               onValueChange={setIntakePriority}
                               options={PRIORITY_OPTIONS}
@@ -1509,6 +1585,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                               Account
                             </label>
                             <Select
+                              disabled={!canEdit}
                               value={intakeAccountId}
                               onValueChange={setIntakeAccountId}
                               options={accountSelectOptions}
@@ -1524,17 +1601,18 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                           </label>
                           <textarea
                             rows={2}
+                            disabled={!canEdit}
                             value={intakeNotes}
                             onChange={(e) => setIntakeNotes(e.target.value)}
                             placeholder="Optional context for triage team..."
-                            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
+                            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none disabled:opacity-60"
                           />
                         </div>
 
                         <Button
                           type="submit"
                           className="w-full"
-                          disabled={!intakeTitle.trim()}
+                          disabled={!canEdit || !intakeTitle.trim()}
                         >
                           <Send className="h-4 w-4" />
                           Submit to Base
@@ -1585,10 +1663,12 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                                 <div className="flex items-center gap-2 shrink-0">
                                   <Select
                                     size="sm"
+                                    disabled={!canEdit}
                                     value={rec.priority}
-                                    onValueChange={(next) =>
-                                      updateBaseRecord(rec.id, { priority: next })
-                                    }
+                                    onValueChange={(next) => {
+                                      if (!canEdit) return;
+                                      updateBaseRecord(rec.id, { priority: next });
+                                    }}
                                     options={PRIORITY_OPTIONS}
                                     aria-label={`Priority for ${rec.title}`}
                                     className="w-28"
@@ -1596,8 +1676,12 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                                   {activeApp.widgets.allowInlineStageUpdate && (
                                     <Select
                                       size="sm"
+                                      disabled={!canEdit}
                                       value={rec.stage}
-                                      onValueChange={(next) => updateBaseRecordStage(rec.id, next)}
+                                      onValueChange={(next) => {
+                                        if (!canEdit) return;
+                                        updateBaseRecordStage(rec.id, next);
+                                      }}
                                       options={STAGE_OPTIONS}
                                       aria-label={`Stage for ${rec.title}`}
                                       className="w-32"
@@ -1667,7 +1751,7 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) =>
                       className={`rounded-lg border p-4 space-y-3 ${
                         isBound
                           ? 'border-border bg-card'
-                          : 'border-dashed border-border bg-muted/20 opacity-75'
+                          : 'border-border bg-muted/25 opacity-80'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">

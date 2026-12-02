@@ -20,12 +20,19 @@ import {
   Users,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import { canAccessAdminConsole } from '../../lib/permissions';
 import { CreateSpaceDialog } from '../../components/overlays/CreateSpaceDialog';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent } from '../../components/ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../../components/ui/dialog';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { SpaceIcon } from '../../components/ui/SpaceIcon';
@@ -61,6 +68,7 @@ function slugifyHandle(input: string): string {
 
 export const AdminModule: React.FC = () => {
   const {
+    organization,
     currentUser,
     users,
     teams,
@@ -172,6 +180,27 @@ export const AdminModule: React.FC = () => {
     resetCreateTeamForm();
   };
 
+  if (!canAccessAdminConsole(currentUser)) {
+    return (
+      <div className="h-full flex items-center justify-center bg-muted/25 p-6">
+        <div className="max-w-sm rounded-xl border border-border bg-card p-6 text-center space-y-3 shadow-2xs">
+          <div className="mx-auto h-10 w-10 rounded-full border border-border bg-muted/60 text-muted-foreground flex items-center justify-center">
+            <Lock className="h-4 w-4" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-base font-semibold text-foreground">Admin Console Restricted</h1>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Only Organization Admins can view or modify workspace security, teams, and audit policies.
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => setActiveModule('home')}>
+            Back to Home
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
       {/* Flush h-14 Header */}
@@ -205,7 +234,7 @@ export const AdminModule: React.FC = () => {
                 }}
               >
                 <Plus className="h-4 w-4" />
-                Create Team
+                <span>New Team</span>
               </Button>
             </div>
           </>
@@ -221,8 +250,8 @@ export const AdminModule: React.FC = () => {
                 </h1>
               </div>
             </div>
-            <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
-              SOC 2 / ISO 27001 Ready
+            <span className="rounded-md border border-border bg-muted/50 px-2.5 py-1 text-xs font-medium text-muted-foreground shrink-0">
+              Enterprise DLP Controls
             </span>
           </>
         )}
@@ -284,7 +313,7 @@ export const AdminModule: React.FC = () => {
           {adminTab === 'teams' && (
             <div className="space-y-5">
               <p className="text-xs text-muted-foreground">
-                3-Pillar Architecture: <strong className="font-medium text-foreground">Organization</strong> (Acme Workspace) → <strong className="font-medium text-foreground">Teams</strong> (People &amp; RBAC) + <strong className="font-medium text-foreground">Spaces</strong> (Workspace Docs &amp; Bases) → <strong className="font-medium text-foreground">Projects</strong> (Tasks)
+                3-Pillar Architecture: <strong className="font-medium text-foreground">Organization</strong> ({organization.name}) → <strong className="font-medium text-foreground">Teams</strong> (People &amp; RBAC) + <strong className="font-medium text-foreground">Spaces</strong> (Workspace Docs &amp; Bases) → <strong className="font-medium text-foreground">Projects</strong> (Tasks)
               </p>
 
               {/* 4-Card KPI Strip */}
@@ -305,7 +334,7 @@ export const AdminModule: React.FC = () => {
                   {
                     label: 'Members',
                     value: users.length,
-                    sub: 'Active Acme Workspace seats',
+                    sub: `Active ${organization.name} seats`,
                     Icon: CheckCircle2,
                   },
                   {
@@ -344,8 +373,8 @@ export const AdminModule: React.FC = () => {
                       <h2 className="text-sm font-semibold text-foreground">
                         Workspace Governance Policy
                       </h2>
-                      <span className="inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                        AI Copilot RBAC/ABAC Guardrail Active
+                      <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        RBAC/ABAC Enforced
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
@@ -975,21 +1004,24 @@ export const AdminModule: React.FC = () => {
 
       {/* Create Team Dialog */}
       <Dialog open={createTeamOpen} onOpenChange={setCreateTeamOpen}>
-        <DialogContent className="max-w-md p-0 overflow-hidden" showCloseButton={false}>
-          <form onSubmit={handleCreateTeamSubmit}>
-            <div className="px-5 py-4 border-b border-border flex items-start gap-3">
-              <div className="h-9 w-9 rounded-lg border border-border bg-muted/60 text-foreground flex items-center justify-center shrink-0">
-                <Users className="h-4 w-4" />
+        <DialogContent className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col" showCloseButton={false}>
+          <form onSubmit={handleCreateTeamSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
+            <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3 shrink-0">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="h-9 w-9 rounded-lg border border-border bg-muted/60 text-foreground flex items-center justify-center shrink-0">
+                  <Users className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <DialogTitle>New Team</DialogTitle>
+                  <DialogDescription className="mt-0.5">
+                    Add a people &amp; permissions group for Approvals, Projects, and Spaces.
+                  </DialogDescription>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h2 className="text-base font-semibold text-foreground">Create Team</h2>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Add a people &amp; permissions group for Approvals, Projects, and Spaces.
-                </p>
-              </div>
+              <DialogClose />
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="p-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
               <div className="space-y-1.5">
                 <label htmlFor="create-team-name" className="text-xs font-medium text-foreground block">
                   Team Name
@@ -1074,7 +1106,7 @@ export const AdminModule: React.FC = () => {
               </div>
             </div>
 
-            <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2">
+            <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
               <Button
                 type="button"
                 variant="ghost"

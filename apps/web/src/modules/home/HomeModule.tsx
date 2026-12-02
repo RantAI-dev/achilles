@@ -34,6 +34,7 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { CopilotMessageList } from '../../components/overlays/CopilotMessageList';
 import { cn } from '../../lib/cn';
+import { getDynamicGreeting } from '../../lib/schedule';
 import {
   canManageProject,
   canViewAgent,
@@ -180,7 +181,13 @@ export const HomeModule: React.FC = () => {
 
   useEffect(() => {
     if (inConversation && copilotMessages.length > 0) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      messagesEndRef.current?.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'end',
+      });
     }
   }, [inConversation, copilotMessages.length, activeCopilotSessionId]);
 
@@ -692,7 +699,13 @@ export const HomeModule: React.FC = () => {
             if (inConversation) {
               setRailTab('today');
             } else {
-              overviewTodayRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              const reducedMotion =
+                typeof window !== 'undefined' &&
+                window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              overviewTodayRef.current?.scrollIntoView({
+                behavior: reducedMotion ? 'auto' : 'smooth',
+                block: 'nearest',
+              });
             }
           }}
           className="hover:text-foreground transition-colors cursor-pointer"
@@ -715,7 +728,13 @@ export const HomeModule: React.FC = () => {
             if (inConversation) {
               setRailTab('inbox');
             } else {
-              overviewInboxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              const reducedMotion =
+                typeof window !== 'undefined' &&
+                window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              overviewInboxRef.current?.scrollIntoView({
+                behavior: reducedMotion ? 'auto' : 'smooth',
+                block: 'nearest',
+              });
             }
           }}
           className="hover:text-foreground transition-colors cursor-pointer"
@@ -780,7 +799,7 @@ export const HomeModule: React.FC = () => {
         {/* 2. Centered Agentic Hero */}
         <section className="max-w-2xl mx-auto px-6 pt-4 pb-7 text-center">
           <h1 className="text-2xl font-semibold tracking-[-0.02em] text-foreground">
-            Good afternoon, {firstName}
+            {getDynamicGreeting()}, {firstName}
           </h1>
 
           {renderSummaryLine(true)}
@@ -855,14 +874,17 @@ export const HomeModule: React.FC = () => {
           >
             {selectedHomeAgent && (
               <div className="px-4 pt-3 pb-0.5 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/8 px-2.5 py-0.5 text-xs font-medium text-primary">
+                <span
+                  title={selectedHomeAgent.name}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/8 px-2.5 py-0.5 text-xs font-medium text-primary"
+                >
                   <AgentAvatar
                     icon={selectedHomeAgent.icon}
                     tone={selectedHomeAgent.accentTone}
                     size="xs"
                     className="h-4 w-4"
                   />
-                  <span>@{selectedHomeAgent.name}</span>
+                  <span className="font-mono">@{selectedHomeAgent.handle}</span>
                   <button
                     type="button"
                     aria-label="Clear selected agent"
@@ -898,13 +920,13 @@ export const HomeModule: React.FC = () => {
                 {!selectedHomeAgent && renderScopeMenu('bottom')}
 
                 <Tooltip content="Only searches files and spaces you have access to" side="top">
-                  <button
-                    type="button"
+                  <span
+                    role="img"
                     aria-label="Workspace access scope"
-                    className="size-7 rounded-md text-muted-foreground/80 hover:text-foreground hover:bg-accent/60 inline-flex items-center justify-center transition-colors duration-150 cursor-default"
+                    className="size-7 rounded-md text-muted-foreground/80 inline-flex items-center justify-center"
                   >
                     <Lock className="h-3.5 w-3.5" />
-                  </button>
+                  </span>
                 </Tooltip>
               </div>
 
@@ -969,7 +991,7 @@ export const HomeModule: React.FC = () => {
                   ·
                 </span>
                 <span className="text-xs text-muted-foreground font-mono tabular-nums shrink-0">
-                  {liveMeeting.id === 'mtg-1' ? '14:00 – 15:00' : liveMeeting.timeLabel}
+                  {liveMeeting.timeLabel}
                 </span>
               </div>
               <Button
@@ -1307,54 +1329,60 @@ export const HomeModule: React.FC = () => {
                   </div>
 
                   <div className="divide-y divide-border">
-                    {todayEvents.slice(0, 3).map((ev) => {
-                      const wholeHour = Math.floor(ev.startHour);
-                      const mins = Math.round((ev.startHour - wholeHour) * 60);
-                      const timeStr = `${String(wholeHour).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-                      return (
-                        <div
-                          key={ev.id}
-                          className="px-4 py-2.5 flex items-center justify-between gap-2.5 hover:bg-muted/30 transition-colors"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              ev.meetingId
-                                ? navigateToEntity('meetings', ev.meetingId)
-                                : setActiveModule('calendar')
-                            }
-                            className="flex-1 min-w-0 flex items-baseline gap-2.5 text-left cursor-pointer"
+                    {todayEvents.length === 0 ? (
+                      <div className="px-4 py-5 text-center text-sm text-muted-foreground">
+                        No meetings scheduled for today.
+                      </div>
+                    ) : (
+                      todayEvents.slice(0, 3).map((ev) => {
+                        const wholeHour = Math.floor(ev.startHour);
+                        const mins = Math.round((ev.startHour - wholeHour) * 60);
+                        const timeStr = `${String(wholeHour).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+                        return (
+                          <div
+                            key={ev.id}
+                            className="px-4 py-2.5 flex items-center justify-between gap-2.5 hover:bg-muted/30 transition-colors"
                           >
-                            <span className="font-mono text-xs text-muted-foreground tabular-nums shrink-0">
-                              {timeStr}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-foreground truncate">
-                                {ev.title}
-                              </p>
-                              {ev.location && (
-                                <p className="text-xs text-muted-foreground truncate">
-                                  {ev.location}
-                                </p>
-                              )}
-                            </div>
-                          </button>
-
-                          {ev.meetingId ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => navigateToEntity('meetings', ev.meetingId)}
-                              className="h-7 px-2.5 text-xs shrink-0"
+                            <button
+                              type="button"
+                              onClick={() =>
+                                ev.meetingId
+                                  ? navigateToEntity('meetings', ev.meetingId)
+                                  : setActiveModule('calendar')
+                              }
+                              className="flex-1 min-w-0 flex items-baseline gap-2.5 text-left cursor-pointer"
                             >
-                              Join
-                            </Button>
-                          ) : (
-                            <Calendar className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
-                          )}
-                        </div>
-                      );
-                    })}
+                              <span className="font-mono text-xs text-muted-foreground tabular-nums shrink-0">
+                                {timeStr}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-foreground truncate">
+                                  {ev.title}
+                                </p>
+                                {ev.location && (
+                                  <p className="text-xs text-muted-foreground truncate">
+                                    {ev.location}
+                                  </p>
+                                )}
+                              </div>
+                            </button>
+
+                            {ev.meetingId ? (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => navigateToEntity('meetings', ev.meetingId)}
+                                className="h-7 px-2.5 text-xs shrink-0"
+                              >
+                                Join
+                              </Button>
+                            ) : (
+                              <Calendar className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               </div>
@@ -1563,14 +1591,17 @@ export const HomeModule: React.FC = () => {
           >
             {selectedHomeAgent && (
               <div className="px-4 pt-2.5 pb-0.5 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/8 px-2.5 py-0.5 text-xs font-medium text-primary">
+                <span
+                  title={selectedHomeAgent.name}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/8 px-2.5 py-0.5 text-xs font-medium text-primary"
+                >
                   <AgentAvatar
                     icon={selectedHomeAgent.icon}
                     tone={selectedHomeAgent.accentTone}
                     size="xs"
                     className="h-4 w-4"
                   />
-                  <span>@{selectedHomeAgent.name}</span>
+                  <span className="font-mono">@{selectedHomeAgent.handle}</span>
                   <button
                     type="button"
                     aria-label="Clear selected agent"
@@ -1603,13 +1634,13 @@ export const HomeModule: React.FC = () => {
                 {!selectedHomeAgent && renderScopeMenu('top')}
 
                 <Tooltip content="Only searches files and spaces you have access to" side="top">
-                  <button
-                    type="button"
+                  <span
+                    role="img"
                     aria-label="Workspace access scope"
-                    className="size-7 rounded-md text-muted-foreground/80 hover:text-foreground hover:bg-accent/60 inline-flex items-center justify-center transition-colors duration-150 cursor-default"
+                    className="size-7 rounded-md text-muted-foreground/80 inline-flex items-center justify-center"
                   >
                     <Lock className="h-3.5 w-3.5" />
-                  </button>
+                  </span>
                 </Tooltip>
               </div>
 
@@ -1850,6 +1881,14 @@ export const HomeModule: React.FC = () => {
                 </div>
               )}
 
+              {inboxFilter === 'all' &&
+                pendingApprovals.length === 0 &&
+                visibleNotifications.length === 0 && (
+                  <div className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
+                    Your inbox is clear.
+                  </div>
+                )}
+
               {inboxFilter === 'approvals' && pendingApprovals.length === 0 && (
                 <div className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
                   You’re all caught up on approvals.
@@ -2001,54 +2040,60 @@ export const HomeModule: React.FC = () => {
                 </div>
 
                 <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
-                  {todayEvents.map((ev) => {
-                    const wholeHour = Math.floor(ev.startHour);
-                    const mins = Math.round((ev.startHour - wholeHour) * 60);
-                    const timeStr = `${String(wholeHour).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-                    return (
-                      <div
-                        key={ev.id}
-                        className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-muted/35 transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            ev.meetingId
-                              ? navigateToEntity('meetings', ev.meetingId)
-                              : setActiveModule('calendar')
-                          }
-                          className="flex-1 min-w-0 flex items-baseline gap-2.5 text-left cursor-pointer"
+                  {todayEvents.length === 0 ? (
+                    <div className="px-3.5 py-4 text-sm text-muted-foreground">
+                      No meetings scheduled for today.
+                    </div>
+                  ) : (
+                    todayEvents.map((ev) => {
+                      const wholeHour = Math.floor(ev.startHour);
+                      const mins = Math.round((ev.startHour - wholeHour) * 60);
+                      const timeStr = `${String(wholeHour).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+                      return (
+                        <div
+                          key={ev.id}
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-muted/35 transition-colors"
                         >
-                          <span className="font-mono text-xs text-muted-foreground tabular-nums shrink-0">
-                            {timeStr}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-foreground truncate">
-                              {ev.title}
-                            </p>
-                            {ev.location && (
-                              <p className="text-xs text-muted-foreground truncate">
-                                {ev.location}
-                              </p>
-                            )}
-                          </div>
-                        </button>
-
-                        {ev.meetingId ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => navigateToEntity('meetings', ev.meetingId)}
-                            className="h-7 px-2.5 text-xs shrink-0"
+                          <button
+                            type="button"
+                            onClick={() =>
+                              ev.meetingId
+                                ? navigateToEntity('meetings', ev.meetingId)
+                                : setActiveModule('calendar')
+                            }
+                            className="flex-1 min-w-0 flex items-baseline gap-2.5 text-left cursor-pointer"
                           >
-                            Join
-                          </Button>
-                        ) : (
-                          <Calendar className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
-                        )}
-                      </div>
-                    );
-                  })}
+                            <span className="font-mono text-xs text-muted-foreground tabular-nums shrink-0">
+                              {timeStr}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-foreground truncate">
+                                {ev.title}
+                              </p>
+                              {ev.location && (
+                                <p className="text-xs text-muted-foreground truncate">
+                                  {ev.location}
+                                </p>
+                              )}
+                            </div>
+                          </button>
+
+                          {ev.meetingId ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => navigateToEntity('meetings', ev.meetingId)}
+                              className="h-7 px-2.5 text-xs shrink-0"
+                            >
+                              Join
+                            </Button>
+                          ) : (
+                            <Calendar className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             </>

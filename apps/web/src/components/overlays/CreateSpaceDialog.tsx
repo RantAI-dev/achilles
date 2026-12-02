@@ -4,7 +4,13 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { SpaceAccessLevel, SpaceVisibility, WorkspaceSpace } from '../../types/achilles';
 import { isOrgAdmin, isTeamLead } from '../../lib/permissions';
 import { Button } from '../ui/button';
-import { Dialog, DialogContent } from '../ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
 
@@ -122,12 +128,13 @@ export const CreateSpaceDialog: React.FC<CreateSpaceDialogProps> = ({
             <div className="h-9 w-9 rounded-lg border border-border bg-muted/60 text-foreground flex items-center justify-center shrink-0">
               <Layers className="h-4 w-4" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-foreground">Create Space</h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
+            <div className="min-w-0 flex-1">
+              <DialogTitle>Create Space</DialogTitle>
+              <DialogDescription className="mt-0.5">
                 Organize Docs, Bases, Sheets, and Slides in a flat Workspace container.
-              </p>
+              </DialogDescription>
             </div>
+            <DialogClose />
           </div>
 
           <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">

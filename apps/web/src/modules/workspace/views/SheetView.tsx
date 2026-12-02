@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Cpu, Download, Sparkles } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { WorkspaceAsset } from '../../../types/achilles';
@@ -7,42 +7,11 @@ import { Button } from '../../../components/ui/button';
 const COLS = ['A', 'B', 'C', 'D', 'E'];
 const ROWS = [1, 2, 3, 4, 5, 6, 7];
 
-const INITIAL_CELLS: Record<string, string> = {
-  A1: 'Budget Category',
-  B1: 'Planned ($)',
-  C1: 'Actual Spent ($)',
-  D1: 'Remaining ($)',
-  E1: 'Spent %',
-  A2: 'Social Media Campaigns',
-  B2: '4500',
-  C2: '3200',
-  D2: '=B2-C2',
-  E2: '=C2/B2',
-  A3: 'Event Sponsorships',
-  B3: '6000',
-  C3: '4800',
-  D3: '=B3-C3',
-  E3: '=C3/B3',
-  A4: 'Content & Design Production',
-  B4: '3500',
-  C4: '2400',
-  D4: '=B4-C4',
-  E4: '=C4/B4',
-  A5: 'Email & Lifecycle Tools',
-  B5: '1800',
-  C5: '1450',
-  D5: '=B5-C5',
-  E5: '=C5/B5',
-  A6: 'Partner Co-Marketing',
-  B6: '3200',
-  C6: '2100',
-  D6: '=B6-C6',
-  E6: '=C6/B6',
-  A7: 'TOTAL Q4 BUDGET',
-  B7: '=SUM(B2:B6)',
-  C7: '=SUM(C2:C6)',
-  D7: '=SUM(D2:D6)',
-  E7: '=C7/B7',
+const DEFAULT_FALLBACK_CELLS: Record<string, string> = {
+  A1: 'Item',
+  B1: 'Category',
+  C1: 'Amount',
+  D1: 'Notes',
 };
 
 function evaluateCell(ref: string, cells: Record<string, string>, depth = 0): string {
@@ -101,11 +70,20 @@ function evaluateCell(ref: string, cells: Record<string, string>, depth = 0): st
   return '#FORMULA';
 }
 
-export const SheetView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
+export const SheetView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
+  asset,
+  canEdit = false,
+}) => {
   const { showToast } = useAchilles();
-  const [cells, setCells] = useState<Record<string, string>>(INITIAL_CELLS);
+  const [cells, setCells] = useState<Record<string, string>>(
+    () => asset.sheetCells ?? DEFAULT_FALLBACK_CELLS
+  );
   const [selectedRef, setSelectedRef] = useState<string>('D7');
   const [copilotPrompt, setCopilotPrompt] = useState('');
+
+  useEffect(() => {
+    setCells(asset.sheetCells ?? DEFAULT_FALLBACK_CELLS);
+  }, [asset.id, asset.sheetCells]);
 
   const computed = useMemo(() => {
     const out: Record<string, string> = {};
@@ -130,6 +108,7 @@ export const SheetView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
   };
 
   const applyCopilotFormula = () => {
+    if (!canEdit) return;
     const lower = copilotPrompt.toLowerCase();
     let formula = '=SUM(D2:D6)';
     let target = selectedRef;
@@ -161,7 +140,7 @@ export const SheetView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
             .xlsx Compatible
           </span>
           <span className="text-xs text-muted-foreground hidden sm:inline tabular-nums">
-            Instant Cell Recalculation
+            {canEdit ? 'Instant Cell Recalculation' : 'Read-only workbook'}
           </span>
         </div>
 
@@ -187,9 +166,14 @@ export const SheetView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           <input
             type="text"
             value={cells[selectedRef] ?? ''}
-            onChange={(e) => setCells((prev) => ({ ...prev, [selectedRef]: e.target.value }))}
-            className="flex-1 bg-transparent font-mono text-sm text-foreground focus:outline-none"
-            placeholder="Enter value or Excel formula e.g. =SUM(B2:B6)"
+            readOnly={!canEdit}
+            disabled={!canEdit}
+            onChange={(e) => {
+              if (!canEdit) return;
+              setCells((prev) => ({ ...prev, [selectedRef]: e.target.value }));
+            }}
+            className="flex-1 bg-transparent font-mono text-sm text-foreground focus:outline-none disabled:opacity-75 disabled:cursor-default"
+            placeholder={canEdit ? 'Enter value or Excel formula e.g. =SUM(B2:B6)' : 'Read-only cell'}
           />
         </div>
 
@@ -197,11 +181,14 @@ export const SheetView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
           <input
             type="text"
             value={copilotPrompt}
+            disabled={!canEdit}
             onChange={(e) => setCopilotPrompt(e.target.value)}
-            placeholder="Copilot Formula: e.g. 'spent %' or 'average spend'"
-            className="w-64 h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+            placeholder={
+              canEdit ? "Copilot Formula: e.g. 'spent %' or 'average spend'" : 'Read-only workbook'
+            }
+            className="w-64 h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary disabled:opacity-60 disabled:cursor-not-allowed"
           />
-          <Button variant="copilot" size="md" onClick={applyCopilotFormula}>
+          <Button variant="copilot" size="md" disabled={!canEdit} onClick={applyCopilotFormula}>
             <Sparkles className="h-4 w-4" />
             Generate
           </Button>
@@ -264,8 +251,14 @@ export const SheetView: React.FC<{ asset: WorkspaceAsset }> = ({ asset }) => {
         </table>
 
         <div className="px-6 py-4 text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2">
-          <span>Tip: Click any cell (e.g. B2 or C2) and edit its number in the formula bar above — totals and spent % recalculate live!</span>
-          <span className="font-mono text-emerald-600 dark:text-emerald-400">Sheet1 · Q4 Marketing Budget</span>
+          <span>
+            {canEdit
+              ? 'Tip: Click any cell (e.g. B2 or C2) and edit its number in the formula bar above — totals and spent % recalculate live!'
+              : 'Read-only access: click any cell to inspect its formula in the formula bar above.'}
+          </span>
+          <span className="font-mono text-emerald-600 dark:text-emerald-400">
+            Sheet1 · {asset.title}
+          </span>
         </div>
       </div>
     </div>

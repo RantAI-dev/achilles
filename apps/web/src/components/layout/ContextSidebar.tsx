@@ -37,7 +37,7 @@ import { useAchilles, type ChatFilter } from '../../store/AchillesContext';
 import type { CalendarLayer, DriveSection, MailFolder } from '../../types/achilles';
 import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
 import { AgentAvatar } from '../ui/AgentAvatar';
-import { Button } from '../ui/button';
+import { Button, buttonVariants } from '../ui/button';
 import { GroupAvatar } from '../ui/GroupAvatar';
 import { SearchInput } from '../ui/SearchInput';
 import { SegmentedControl } from '../ui/SegmentedControl';
@@ -47,6 +47,7 @@ import { Tooltip } from '../ui/tooltip';
 import { UserAvatar } from '../ui/UserAvatar';
 import {
   canCreateSpace,
+  canEditAsset,
   canManageProject,
   canViewAgent,
   canViewApproval,
@@ -63,6 +64,32 @@ import {
   isTeamMember,
 } from '../../lib/permissions';
 import { getTaskDateBucket } from '../../lib/taskDates';
+import {
+  TODAY_DAY_INDEX,
+  WORK_DAYS,
+  WORK_WEEK_MONTH_LABEL,
+  WORK_WEEK_RANGE_LABEL,
+} from '../../lib/schedule';
+
+const TODAY_DAY_NUMBER = WORK_DAYS[TODAY_DAY_INDEX]?.dayNumber;
+const WORK_WEEK_DAY_NUMBERS = WORK_DAYS.map((d) => d.dayNumber);
+
+const SidebarSectionAddButton: React.FC<{
+  tooltip: string;
+  ariaLabel?: string;
+  onClick: () => void;
+}> = ({ tooltip, ariaLabel, onClick }) => (
+  <Tooltip content={tooltip}>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={ariaLabel ?? tooltip}
+      className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
+    >
+      <Plus className="h-3.5 w-3.5" />
+    </button>
+  </Tooltip>
+);
 
 export const ContextSidebar: React.FC = () => {
   const {
@@ -92,6 +119,7 @@ export const ContextSidebar: React.FC = () => {
     meetings,
     activeMeetingId,
     setActiveMeetingId,
+    setCreateMeetingModalOpen,
     // Workspace & Spaces
     assets,
     spaces,
@@ -113,6 +141,7 @@ export const ContextSidebar: React.FC = () => {
     setActiveBaseViewMode,
     addBaseCustomTable,
     // Tasks & Teams
+    organization,
     currentUser,
     teams,
     tasks,
@@ -271,10 +300,10 @@ export const ContextSidebar: React.FC = () => {
           <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
             <h2 className="text-base font-semibold text-foreground">Messenger</h2>
             <Menu.Root>
-              <Tooltip content="New Group Chat or DM">
+              <Tooltip content="New Conversation">
                 <Menu.Trigger
-                  aria-label="New conversation"
-                  className="h-8 w-8 rounded-md border border-border bg-background hover:bg-accent text-foreground inline-flex items-center justify-center transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                  aria-label="New Conversation"
+                  className={buttonVariants({ variant: 'outline', size: 'iconSm' })}
                 >
                   <Plus className="h-4 w-4" />
                 </Menu.Trigger>
@@ -538,7 +567,7 @@ export const ContextSidebar: React.FC = () => {
             <div className="mt-auto pt-3 border-t border-sidebar-border px-2 flex items-center justify-between text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5 truncate">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-                <span className="truncate">Connected: acme.test</span>
+                <span className="truncate">Connected: {organization.domain}</span>
               </span>
               <button
                 type="button"
@@ -557,13 +586,13 @@ export const ContextSidebar: React.FC = () => {
         <div className="flex flex-col h-full overflow-hidden">
           <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
             <h2 className="text-base font-semibold text-foreground">Calendar</h2>
-            <span className="text-xs text-muted-foreground tabular-nums">Nov 30 – Dec 4</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{WORK_WEEK_RANGE_LABEL}</span>
           </div>
 
           <div className="flex-1 p-3 pb-20 overflow-y-auto">
             <div className="mb-5 rounded-lg border border-border bg-background/70 p-3">
               <div className="flex items-center justify-between text-sm font-semibold text-foreground mb-2.5">
-                <span>December 2026</span>
+                <span>{WORK_WEEK_MONTH_LABEL}</span>
                 <CalendarIcon className="h-4 w-4 text-muted-foreground" />
               </div>
               <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground mb-1">
@@ -576,9 +605,9 @@ export const ContextSidebar: React.FC = () => {
                   <span
                     key={day}
                     className={`py-1 rounded ${
-                      day === 30
+                      day === TODAY_DAY_NUMBER
                         ? 'bg-primary text-primary-foreground font-semibold'
-                        : day <= 4
+                        : WORK_WEEK_DAY_NUMBERS.includes(day)
                           ? 'bg-primary/10 text-primary font-medium'
                           : 'text-muted-foreground'
                     }`}
@@ -666,9 +695,18 @@ export const ContextSidebar: React.FC = () => {
           </div>
 
           <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              Active &amp; Recorded
-            </p>
+            <div className="px-3 mb-1.5 flex items-center justify-between">
+              <p className="text-xs font-medium text-muted-foreground">
+                Rooms &amp; Schedule
+              </p>
+              {currentUser.orgRole !== 'guest' && (
+                <SidebarSectionAddButton
+                  tooltip="New Meeting"
+                  ariaLabel="New Meeting"
+                  onClick={() => setCreateMeetingModalOpen(true)}
+                />
+              )}
+            </div>
             <div className="space-y-2">
               {meetings
                 .filter((m) => canViewMeeting(currentUser, m))
@@ -690,11 +728,17 @@ export const ContextSidebar: React.FC = () => {
                           className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                             m.status === 'live'
                               ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                              : 'bg-muted text-muted-foreground'
+                              : m.status === 'upcoming'
+                                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                : 'bg-muted text-muted-foreground'
                           }`}
                         >
                           <Video className="h-3 w-3" />
-                          {m.status === 'live' ? 'LIVE' : 'RECORDED'}
+                          {m.status === 'live'
+                            ? 'LIVE'
+                            : m.status === 'upcoming'
+                              ? 'UPCOMING'
+                              : 'RECORDED'}
                         </span>
                         <span className="text-xs font-mono text-muted-foreground tabular-nums">
                           {m.duration}
@@ -735,6 +779,8 @@ export const ContextSidebar: React.FC = () => {
           ? allTables.filter((t) => t.name.toLowerCase().includes(q))
           : allTables;
 
+        const canEditBase = canEditAsset(currentUser, activeBaseAsset, spaces, teams);
+
         const handleCreateCustomTable = (e: React.FormEvent) => {
           e.preventDefault();
           if (!newBaseTableName.trim()) return;
@@ -769,11 +815,63 @@ export const ContextSidebar: React.FC = () => {
             {/* Tables List */}
             <div className="flex-1 px-2.5 pb-20 overflow-y-auto">
               <div className="px-3 mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
-                <span>Tables</span>
-                <span className="font-mono tabular-nums">{allTables.length}</span>
+                <div className="flex items-center gap-1.5">
+                  <span>Tables</span>
+                  <span className="font-mono tabular-nums">{allTables.length}</span>
+                </div>
+                {canEditBase && (
+                  <SidebarSectionAddButton
+                    tooltip="New Table"
+                    onClick={() => setAddingBaseTable(true)}
+                  />
+                )}
               </div>
 
               <div className="space-y-0.5">
+                {addingBaseTable && canEditBase && (
+                  <form
+                    onSubmit={handleCreateCustomTable}
+                    className="mb-1.5 rounded-md border border-border bg-card p-2 space-y-2"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newBaseTableName}
+                      onChange={(e) => setNewBaseTableName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setAddingBaseTable(false);
+                          setNewBaseTableName('');
+                        }
+                      }}
+                      placeholder="Table name (e.g. QA Cases)..."
+                      className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                    />
+                    <div className="flex items-center justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => {
+                          setAddingBaseTable(false);
+                          setNewBaseTableName('');
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        className="h-7 text-xs"
+                        disabled={!newBaseTableName.trim()}
+                      >
+                        Create
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
                 {visibleTables.length === 0 ? (
                   <p className="px-2 py-4 text-center text-xs text-muted-foreground">
                     No tables match &ldquo;{baseTableSearch}&rdquo;.
@@ -819,62 +917,6 @@ export const ContextSidebar: React.FC = () => {
                     );
                   })
                 )}
-
-                {/* + New Table directly below the last table */}
-                <div className="pt-1">
-                  {addingBaseTable ? (
-                    <form
-                      onSubmit={handleCreateCustomTable}
-                      className="rounded-md border border-border bg-card p-2 space-y-2"
-                    >
-                      <input
-                        type="text"
-                        autoFocus
-                        value={newBaseTableName}
-                        onChange={(e) => setNewBaseTableName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            setAddingBaseTable(false);
-                            setNewBaseTableName('');
-                          }
-                        }}
-                        placeholder="Table name (e.g. QA Cases)..."
-                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                      />
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={() => {
-                            setAddingBaseTable(false);
-                            setNewBaseTableName('');
-                          }}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          type="submit"
-                          size="sm"
-                          className="h-7 text-xs"
-                          disabled={!newBaseTableName.trim()}
-                        >
-                          Create
-                        </Button>
-                      </div>
-                    </form>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setAddingBaseTable(true)}
-                      className="w-full h-9 flex items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98]"
-                    >
-                      <Plus className="h-3.5 w-3.5 shrink-0" />
-                      <span>New Table</span>
-                    </button>
-                  )}
-                </div>
               </div>
             </div>
           </div>
@@ -925,16 +967,10 @@ export const ContextSidebar: React.FC = () => {
                 Spaces
               </p>
               {canCreateSpaceHere && (
-                <Tooltip content="New Space">
-                  <button
-                    type="button"
-                    onClick={() => setCreateSpaceOpen(true)}
-                    aria-label="New Space"
-                    className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
+                <SidebarSectionAddButton
+                  tooltip="New Space"
+                  onClick={() => setCreateSpaceOpen(true)}
+                />
               )}
             </div>
             <div className="space-y-0.5">
@@ -1141,17 +1177,10 @@ export const ContextSidebar: React.FC = () => {
                   Projects
                 </p>
                 {currentUser.orgRole !== 'guest' && (
-                  <Tooltip content="Create new project">
-                    <button
-                      type="button"
-                      onClick={() => openCreateProjectDialog()}
-                      aria-label="New Project"
-                      className="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>New</span>
-                    </button>
-                  </Tooltip>
+                  <SidebarSectionAddButton
+                    tooltip="New Project"
+                    onClick={() => openCreateProjectDialog()}
+                  />
                 )}
               </div>
 
@@ -1326,7 +1355,16 @@ export const ContextSidebar: React.FC = () => {
               </div>
 
               {(() => {
-                const archiveAsset = assets.find((a) => a.id === 'asset-base-1');
+                const archiveAsset =
+                  approvals
+                    .map((a) => a.archiveBaseId)
+                    .filter((id): id is string => Boolean(id))
+                    .map((id) => assets.find((a) => a.id === id))
+                    .find(
+                      (a): a is (typeof assets)[number] =>
+                        Boolean(a && canViewAsset(currentUser, a, spaces, teams))
+                    ) ??
+                  assets.find((a) => a.type === 'base' && canViewAsset(currentUser, a, spaces, teams));
                 const canOpenArchive = Boolean(
                   archiveAsset && canViewAsset(currentUser, archiveAsset, spaces, teams)
                 );
@@ -1339,10 +1377,10 @@ export const ContextSidebar: React.FC = () => {
                     <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
                       Every decision is synced to Chat cards and logged in Base.
                     </p>
-                    {canOpenArchive ? (
+                    {archiveAsset && canOpenArchive ? (
                       <button
                         type="button"
-                        onClick={() => openWorkspaceAsset('asset-base-1')}
+                        onClick={() => openWorkspaceAsset(archiveAsset.id)}
                         className="mt-2.5 text-xs font-semibold text-primary hover:underline cursor-pointer"
                       >
                         Open Archive in Base →
@@ -1428,7 +1466,9 @@ export const ContextSidebar: React.FC = () => {
                   <div className="space-y-0.5">
                     {departments.map((dept) => {
                       const isChild = Boolean(dept.parentId);
-                      const isGrandChild = dept.parentId === 'dept-eng';
+                      const isGrandChild = Boolean(
+                        dept.parentId && departments.find((p) => p.id === dept.parentId)?.parentId
+                      );
                       return (
                         <button
                           key={dept.id}
@@ -1525,20 +1565,8 @@ export const ContextSidebar: React.FC = () => {
       {/* AGENTS SIDEBAR */}
       {activeModule === 'agents' && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
+          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
             <h2 className="text-base font-semibold text-foreground">Agents</h2>
-            {canCreateAgentHere && (
-              <Tooltip content="New Agent">
-                <button
-                  type="button"
-                  onClick={() => setAgentDialogOpen(true)}
-                  aria-label="New Agent"
-                  className="h-8 w-8 rounded-md border border-border bg-background hover:bg-accent text-foreground inline-flex items-center justify-center transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
-              </Tooltip>
-            )}
           </div>
 
           <div className="flex-1 overflow-y-auto p-3 pb-20 space-y-4">
@@ -1603,8 +1631,16 @@ export const ContextSidebar: React.FC = () => {
 
             <div className="pt-3 border-t border-sidebar-border/80 space-y-0.5">
               <div className="px-3 mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
-                <span>Available</span>
-                <span className="font-mono tabular-nums">{viewableAgents.length}</span>
+                <div className="flex items-center gap-1.5">
+                  <span>Available</span>
+                  <span className="font-mono tabular-nums">{viewableAgents.length}</span>
+                </div>
+                {canCreateAgentHere && (
+                  <SidebarSectionAddButton
+                    tooltip="New Agent"
+                    onClick={() => setAgentDialogOpen(true)}
+                  />
+                )}
               </div>
               {viewableAgents.map((ag) => {
                 const active = activeAgentId === ag.id;

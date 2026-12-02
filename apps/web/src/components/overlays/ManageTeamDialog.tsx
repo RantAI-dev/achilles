@@ -4,7 +4,13 @@ import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
 import { canDeleteOrCreateTeam, canManageTeam, canViewSpace } from '../../lib/permissions';
 import { Button } from '../ui/button';
-import { Dialog, DialogContent } from '../ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
 
@@ -145,19 +151,20 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                   <Users className="h-4 w-4" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-foreground truncate">
-                    Manage Team
-                  </h2>
-                  <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                  <DialogTitle className="truncate">Manage Team</DialogTitle>
+                  <DialogDescription className="mt-0.5 truncate">
                     {isOrgAdminUser
                       ? `Edit members, lead assignment, and default Space for @${team.handle}.`
                       : `Team Lead self-service · Manage members & Space for @${team.handle}.`}
-                  </p>
+                  </DialogDescription>
                 </div>
               </div>
-              <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                {memberIds.length} {memberIds.length === 1 ? 'member' : 'members'}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
+                  {memberIds.length} {memberIds.length === 1 ? 'member' : 'members'}
+                </span>
+                <DialogClose />
+              </div>
             </div>
 
             {/* Body */}

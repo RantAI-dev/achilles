@@ -3,7 +3,13 @@ import { Bug, Database, FolderKanban, Table2, Users } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { BaseTemplateId } from '../../types/achilles';
 import { Button } from '../ui/button';
-import { Dialog, DialogContent } from '../ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../ui/dialog';
 
 const TEMPLATES: {
   id: BaseTemplateId;
@@ -62,12 +68,13 @@ export const BaseTemplateModal: React.FC = () => {
             <div className="h-9 w-9 rounded-lg border border-border bg-muted/60 text-foreground flex items-center justify-center shrink-0">
               <Database className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-foreground">New Base</h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
+            <div className="min-w-0 flex-1">
+              <DialogTitle>New Base</DialogTitle>
+              <DialogDescription className="mt-0.5">
                 Structured tables, Kanban boards, and dashboards for your team.
-              </p>
+              </DialogDescription>
             </div>
+            <DialogClose />
           </div>
 
           <div className="p-5 space-y-4">

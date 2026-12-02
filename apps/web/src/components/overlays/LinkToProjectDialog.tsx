@@ -5,7 +5,7 @@ import type { WorkspaceAsset } from '../../types/achilles';
 import { canViewProject } from '../../lib/permissions';
 import { AssetIcon } from '../ui/AssetBadge';
 import { Button } from '../ui/button';
-import { Dialog, DialogContent } from '../ui/dialog';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 
 interface LinkToProjectDialogProps {
   asset: WorkspaceAsset | null;
@@ -57,12 +57,13 @@ export const LinkToProjectDialog: React.FC<LinkToProjectDialogProps> = ({
                 <FolderKanban className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <h2 className="text-sm font-semibold text-foreground">Link to Project</h2>
+                <DialogTitle className="text-sm">Link to Project</DialogTitle>
                 <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
                   <AssetIcon type={asset.type} size="sm" />
-                  <p className="text-xs text-muted-foreground truncate">{asset.title}</p>
+                  <DialogDescription className="truncate">{asset.title}</DialogDescription>
                 </div>
               </div>
+              <DialogClose />
             </div>
 
             <div className="p-2 max-h-72 overflow-y-auto space-y-0.5">

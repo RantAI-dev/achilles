@@ -32,6 +32,7 @@ import {
   canInviteAgentToChannel,
   canManageAgent,
   canViewAgent,
+  canViewApproval,
   canViewAsset,
   canViewChannel,
   getCollaboratorIdsForGuest,
@@ -145,27 +146,32 @@ export const ChatModule: React.FC = () => {
   const channel =
     visibleChannels.find((c) => c.id === activeChannelId) ??
     visibleChannels[0] ??
-    channels[0];
+    null;
   const dmAgent = useMemo(
-    () => (channel.agentDmId ? agents.find((a) => a.id === channel.agentDmId) ?? null : null),
-    [channel.agentDmId, agents]
+    () => (channel?.agentDmId ? agents.find((a) => a.id === channel.agentDmId) ?? null : null),
+    [channel?.agentDmId, agents]
   );
-  const dmPartnerId = dmAgent ? null : getDmPartnerId(channel, currentUser.id);
+  const dmPartnerId = channel && !dmAgent ? getDmPartnerId(channel, currentUser.id) : null;
   const dmPartner = dmPartnerId ? getUserById(dmPartnerId) : null;
-  const channelMessages = messages.filter((m) => m.channelId === channel.id);
+  const resolvedDmUser =
+    dmPartner ??
+    (channel?.dmUserId ? users.find((u) => u.id === channel.dmUserId) : undefined) ??
+    users.find((u) => u.id !== currentUser.id) ??
+    currentUser;
+  const channelMessages = channel ? messages.filter((m) => m.channelId === channel.id) : [];
 
   const channelInvitedAgents = useMemo<AgentDefinition[]>(() => {
-    if (channel.kind !== 'channel') return [];
+    if (!channel || channel.kind !== 'channel') return [];
     return (channel.agentIds ?? [])
       .map((id) => agents.find((a) => a.id === id))
       .filter(
         (a): a is AgentDefinition =>
           Boolean(a && a.status === 'published' && canViewAgent(currentUser, a, teams, projects))
       );
-  }, [channel.kind, channel.agentIds, agents, currentUser, teams, projects]);
+  }, [channel, agents, currentUser, teams, projects]);
 
   const invitableAgentCandidates = useMemo(() => {
-    if (channel.kind !== 'channel') return [];
+    if (!channel || channel.kind !== 'channel') return [];
     const currentSet = new Set(channel.agentIds ?? []);
     return agents
       .filter((a) => !currentSet.has(a.id) && canViewAgent(currentUser, a, teams, projects))
@@ -184,9 +190,9 @@ export const ChatModule: React.FC = () => {
   }, [channel, agents, currentUser, users, teams, spaces, projects]);
 
   const mentionMatch = useMemo(() => {
-    if (channel.kind !== 'channel' || channelInvitedAgents.length === 0) return null;
+    if (!channel || channel.kind !== 'channel' || channelInvitedAgents.length === 0) return null;
     return /(?:^|\s)@([a-z0-9-]*)$/i.exec(draft);
-  }, [channel.kind, channelInvitedAgents.length, draft]);
+  }, [channel, channelInvitedAgents.length, draft]);
 
   const mentionSuggestions = useMemo(() => {
     if (!mentionMatch || mentionDismissed) return [];
@@ -208,15 +214,19 @@ export const ChatModule: React.FC = () => {
     ? attachableAssets.find((a) => a.id === attachedAssetId)
     : undefined;
 
-  const pinnedAsset = channel.pinnedAssetId
+  const pinnedAsset = channel?.pinnedAssetId
     ? attachableAssets.find((a) => a.id === channel.pinnedAssetId)
     : undefined;
 
   const hasExternalMember = useMemo(
     () =>
-      channel.id === 'ch-pilot-ext' ||
-      channel.memberIds.some((uid) => getUserById(uid).orgRole === 'guest'),
-    [channel, getUserById]
+      Boolean(
+        channel &&
+          channel.memberIds.some(
+            (uid) => users.find((u) => u.id === uid)?.orgRole === 'guest'
+          )
+      ),
+    [channel, users]
   );
 
   const guestCollaboratorIds = useMemo(
@@ -260,6 +270,7 @@ export const ChatModule: React.FC = () => {
   }, [otherUsers, dmSearch]);
 
   const addableMembers = useMemo(() => {
+    if (!channel) return [];
     const q = addMemberSearch.trim().toLowerCase();
     return otherUsers.filter((u) => {
       if (channel.memberIds.includes(u.id)) return false;
@@ -270,7 +281,7 @@ export const ChatModule: React.FC = () => {
         u.departmentName.toLowerCase().includes(q)
       );
     });
-  }, [otherUsers, channel.memberIds, addMemberSearch]);
+  }, [otherUsers, channel, addMemberSearch]);
 
   const insertMention = (handle: string) => {
     const token = `@${handle} `;
@@ -291,6 +302,7 @@ export const ChatModule: React.FC = () => {
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!channel) return;
     const trimmed = draft.trim();
     if (!trimmed && !attachedAsset) return;
     let preview: ChatLinkPreview | undefined;
@@ -337,7 +349,7 @@ export const ChatModule: React.FC = () => {
   };
 
   const handleAgentStarterClick = (promptText: string) => {
-    if (!dmAgent) return;
+    if (!dmAgent || !channel) return;
     sendMessage(channel.id, promptText, false);
     invokeAgentPrompt({
       agentId: dmAgent.id,
@@ -372,6 +384,19 @@ export const ChatModule: React.FC = () => {
     });
   };
 
+  if (!channel) {
+    return (
+      <div className="h-full flex items-center justify-center bg-background p-8">
+        <div className="max-w-sm text-center space-y-2">
+          <p className="text-base font-semibold text-foreground">No channels available</p>
+          <p className="text-sm text-muted-foreground">
+            You do not currently have access to any chat channels or direct messages.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col bg-background">
       {/* Flush h-14 Channel / DM Header */}
@@ -382,7 +407,7 @@ export const ChatModule: React.FC = () => {
           ) : dmAgent ? (
             <AgentAvatar icon={dmAgent.icon} tone={dmAgent.accentTone} size="sm" />
           ) : (
-            <UserAvatar user={dmPartner ?? getUserById(channel.dmUserId ?? 'u-jordan')} size="sm" showPresence />
+            <UserAvatar user={resolvedDmUser} size="sm" showPresence />
           )}
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
             {channel.kind === 'channel'
@@ -459,7 +484,8 @@ export const ChatModule: React.FC = () => {
             <>
               <Button variant="copilot" size="sm" onClick={summarizeActiveChatThread}>
                 <Sparkles className="h-3.5 w-3.5 text-primary" />
-                Summarize Thread
+                <span className="hidden sm:inline">Summarize Thread</span>
+                <span className="sm:hidden">Summarize</span>
               </Button>
               {channel.kind === 'channel' && (
                 <Popover.Root>
@@ -478,14 +504,9 @@ export const ChatModule: React.FC = () => {
                     <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-50">
                       <Popover.Popup className="w-80 max-h-[70vh] overflow-y-auto rounded-xl border border-border bg-popover text-popover-foreground shadow-lg p-3 space-y-3 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
                         <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-foreground">
-                              Channel Agents in #{channel.name}
-                            </p>
-                            <span className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                              Zero-Leak
-                            </span>
-                          </div>
+                          <p className="text-xs font-semibold text-foreground">
+                            Channel Agents in #{channel.name}
+                          </p>
                           <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
                             Intersection RBAC across {channel.memberIds.length} channel members
                           </p>
@@ -496,7 +517,7 @@ export const ChatModule: React.FC = () => {
                             Active in Channel ({channelInvitedAgents.length})
                           </p>
                           {channelInvitedAgents.length === 0 ? (
-                            <p className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                            <p className="rounded-md border border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
                               No agents invited yet.
                             </p>
                           ) : (
@@ -630,7 +651,7 @@ export const ChatModule: React.FC = () => {
                     key={sp}
                     type="button"
                     onClick={() => handleAgentStarterClick(sp)}
-                    className="rounded-full border border-border bg-card hover:border-primary/40 hover:bg-accent px-3 py-1.5 text-xs font-medium text-foreground transition-colors cursor-pointer active:scale-[0.98]"
+                    className="rounded-full border border-border bg-card hover:border-primary/40 hover:bg-accent px-3 py-1.5 text-xs font-medium text-foreground transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98]"
                   >
                     {sp}
                   </button>
@@ -857,107 +878,148 @@ export const ChatModule: React.FC = () => {
                 )}
 
                 {/* Rich Workspace Link Preview */}
-                {msg.linkPreview && (
-                  <button
-                    type="button"
-                    onClick={() => openWorkspaceAsset(msg.linkPreview!.assetId)}
-                    className="mt-2.5 w-full max-w-md flex items-center justify-between gap-3 rounded-lg border border-border bg-card hover:border-primary/50 p-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <AssetIcon type={msg.linkPreview.type} size="md" />
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-foreground truncate">
-                          {msg.linkPreview.title}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {msg.linkPreview.type.toUpperCase()} · {msg.linkPreview.ownerName} · {msg.linkPreview.updatedAt}
-                        </p>
+                {msg.linkPreview && (() => {
+                  const linkedAsset = assets.find((a) => a.id === msg.linkPreview!.assetId);
+                  const canViewPreview = Boolean(
+                    linkedAsset && canViewAsset(currentUser, linkedAsset, spaces, teams)
+                  );
+                  if (!canViewPreview) {
+                    return (
+                      <div className="mt-2.5 w-full max-w-md flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 p-3 text-left text-muted-foreground">
+                        <Lock className="h-4 w-4 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-foreground">
+                            Restricted workspace link
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            You don&apos;t have permission to view this workspace item.
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    <ExternalLink className="h-4 w-4 text-primary shrink-0" />
-                  </button>
-                )}
-
-                {/* Interactive Approval Card (Synced live with Approvals Inbox & Badge) */}
-                {linkedApproval && (
-                  <div className="mt-2.5 max-w-lg rounded-lg border border-border bg-card p-4">
-                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border">
-                      <div className="flex items-center gap-2">
-                        <CheckCircle2 className="h-4 w-4 text-amber-500" />
-                        <span className="text-xs font-semibold text-foreground">
-                          Approval Action Card · {linkedApproval.code}
-                        </span>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => openWorkspaceAsset(msg.linkPreview!.assetId)}
+                      className="mt-2.5 w-full max-w-md flex items-center justify-between gap-3 rounded-lg border border-border bg-card hover:border-primary/50 p-3 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <AssetIcon type={msg.linkPreview.type} size="md" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-foreground truncate">
+                            {msg.linkPreview.title}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {msg.linkPreview.type.toUpperCase()} · {msg.linkPreview.ownerName} · {msg.linkPreview.updatedAt}
+                          </p>
+                        </div>
                       </div>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase ${
-                          linkedApproval.status === 'pending'
-                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                            : linkedApproval.status === 'approved'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                        }`}
-                      >
-                        {linkedApproval.status}
-                      </span>
-                    </div>
+                      <ExternalLink className="h-4 w-4 text-primary shrink-0" />
+                    </button>
+                  );
+                })()}
 
-                    <div className="mt-3 space-y-1">
-                      <p className="text-sm font-semibold text-foreground">{linkedApproval.title}</p>
-                      <p className="text-xs text-muted-foreground">{linkedApproval.summary}</p>
-                      {linkedApproval.amount && (
-                        <p className="text-sm font-mono font-semibold text-primary pt-1 tabular-nums">
-                          {linkedApproval.amount}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="mt-3 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => navigateToEntity('approvals', linkedApproval.id)}
-                        className="text-xs font-medium text-primary hover:underline cursor-pointer"
-                      >
-                        View Approval Chain →
-                      </button>
-
-                      {linkedApproval.status === 'pending' ? (
-                        canDecideApproval(currentUser, linkedApproval) ? (
-                          <div className="flex items-center gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => decideApproval(linkedApproval.id, 'rejected')}
-                              className="hover:bg-rose-500/10 hover:text-rose-600"
-                            >
-                              <X className="h-3.5 w-3.5" /> Reject
-                            </Button>
-                            <Button
-                              variant="default"
-                              size="sm"
-                              onClick={() => decideApproval(linkedApproval.id, 'approved')}
-                            >
-                              <Check className="h-3.5 w-3.5" /> Approve
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">
-                            Waiting on{' '}
-                            <strong className="font-medium text-foreground">
-                              {(() => {
-                                const step = linkedApproval.chain.find((s) => s.state === 'current');
-                                return step ? getUserById(step.approverId).name : 'approver';
-                              })()}
-                            </strong>
+                {/* Interactive Approval Card (Synced live with Approvals Inbox & Badge, RBAC-gated) */}
+                {msg.approvalId && (() => {
+                  const canViewCard = Boolean(
+                    linkedApproval && canViewApproval(currentUser, linkedApproval)
+                  );
+                  if (!canViewCard || !linkedApproval) {
+                    return (
+                      <div className="mt-2.5 w-full max-w-lg flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 p-3.5 text-left text-muted-foreground">
+                        <Lock className="h-4 w-4 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-foreground">
+                            Approval Request · Restricted
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Details visible only to the requester, approvers, and workspace admins.
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="mt-2.5 max-w-lg rounded-lg border border-border bg-card p-4">
+                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border">
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="h-4 w-4 text-amber-500" />
+                          <span className="text-xs font-semibold text-foreground">
+                            Approval Action Card · {linkedApproval.code}
                           </span>
-                        )
-                      ) : (
-                        <span className="text-xs text-muted-foreground italic">
-                          Synced live with Approvals Inbox
+                        </div>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase ${
+                            linkedApproval.status === 'pending'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : linkedApproval.status === 'approved'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {linkedApproval.status}
                         </span>
-                      )}
+                      </div>
+
+                      <div className="mt-3 space-y-1">
+                        <p className="text-sm font-semibold text-foreground">{linkedApproval.title}</p>
+                        <p className="text-xs text-muted-foreground">{linkedApproval.summary}</p>
+                        {linkedApproval.amount && (
+                          <p className="text-sm font-mono font-semibold text-primary pt-1 tabular-nums">
+                            {linkedApproval.amount}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => navigateToEntity('approvals', linkedApproval.id)}
+                          className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                        >
+                          View Approval Chain →
+                        </button>
+
+                        {linkedApproval.status === 'pending' ? (
+                          canDecideApproval(currentUser, linkedApproval) ? (
+                            <div className="flex items-center gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => decideApproval(linkedApproval.id, 'rejected')}
+                                className="hover:bg-rose-500/10 hover:text-rose-600"
+                              >
+                                <X className="h-3.5 w-3.5" /> Reject
+                              </Button>
+                              <Button
+                                variant="default"
+                                size="sm"
+                                onClick={() => decideApproval(linkedApproval.id, 'approved')}
+                              >
+                                <Check className="h-3.5 w-3.5" /> Approve
+                              </Button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              Waiting on{' '}
+                              <strong className="font-medium text-foreground">
+                                {(() => {
+                                  const step = linkedApproval.chain.find((s) => s.state === 'current');
+                                  return step ? getUserById(step.approverId).name : 'approver';
+                                })()}
+                              </strong>
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-xs text-muted-foreground italic">
+                            Synced live with Approvals Inbox
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Reactions */}
                 {(msg.reactions?.length ?? 0) > 0 && (
@@ -990,7 +1052,7 @@ export const ChatModule: React.FC = () => {
         <div className="relative rounded-lg border border-input bg-background p-2.5 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
           {/* Lightweight @mention Autocomplete Popover */}
           {mentionSuggestions.length > 0 && (
-            <div className="absolute left-2 bottom-full mb-2 z-40 w-80 max-w-[calc(100%-1rem)] rounded-xl border border-border bg-popover text-popover-foreground shadow-lg p-1.5 space-y-0.5">
+            <div className="absolute left-2 bottom-full mb-2 z-40 w-80 max-w-[calc(100%-1rem)] rounded-xl border border-border bg-popover text-popover-foreground shadow-lg p-1.5 space-y-0.5 origin-bottom-left transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] starting:opacity-0 starting:scale-[0.96]">
               <div className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <span>Mention Channel Agent</span>
                 <button
@@ -1084,7 +1146,7 @@ export const ChatModule: React.FC = () => {
                   ? channelInvitedAgents.length > 0
                     ? `Message #${channel.name} (type @ to mention ${channelInvitedAgents.map((a) => `@${a.handle}`).join(', ')})...`
                     : `Message #${channel.name}...`
-                  : `Message ${getUserById(channel.dmUserId ?? 'u-jordan').name}...`
+                  : `Message ${resolvedDmUser.name}...`
             }
             className="w-full h-9 px-2 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
@@ -1093,7 +1155,7 @@ export const ChatModule: React.FC = () => {
               <Menu.Root>
                 <Menu.Trigger
                   type="button"
-                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer active:scale-[0.97]"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
                 >
                   <Paperclip className="h-3.5 w-3.5" />
                   <span>Attach Workspace Asset</span>
@@ -1125,7 +1187,7 @@ export const ChatModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setUrgent((u) => !u)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium transition-colors cursor-pointer active:scale-[0.97] ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
                   urgent
                     ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -1153,10 +1215,10 @@ export const ChatModule: React.FC = () => {
         <DialogContent
           title="New Group Chat"
           description="Create a team group conversation synced with Contacts."
-          className="max-w-lg p-0 overflow-hidden"
+          className="max-w-lg p-0 overflow-hidden max-h-[82vh] flex flex-col"
         >
-          <form onSubmit={handleCreateGroupSubmit}>
-            <div className="p-5 space-y-3.5">
+          <form onSubmit={handleCreateGroupSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
+            <div className="p-5 space-y-3.5 flex-1 min-h-0 overflow-y-auto">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
                   Group Name
@@ -1288,7 +1350,7 @@ export const ChatModule: React.FC = () => {
               </div>
             </div>
 
-            <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2">
+            <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0">
               <Button variant="ghost" size="sm" onClick={() => setCreateGroupOpen(false)}>
                 Cancel
               </Button>
@@ -1305,9 +1367,9 @@ export const ChatModule: React.FC = () => {
         <DialogContent
           title="New Direct Message"
           description="Select a colleague from Contacts to open a 1:1 conversation."
-          className="max-w-md p-0 overflow-hidden"
+          className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col"
         >
-          <div className="p-5 space-y-3">
+          <div className="p-5 space-y-3 flex-1 min-h-0 overflow-y-auto">
             <div className="relative">
               <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1350,9 +1412,9 @@ export const ChatModule: React.FC = () => {
         <DialogContent
           title={`Add Members to ${channel.name}`}
           description="Invite additional colleagues from Contacts into this group."
-          className="max-w-md p-0 overflow-hidden"
+          className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col"
         >
-          <div className="p-5 space-y-3">
+          <div className="p-5 space-y-3 flex-1 min-h-0 overflow-y-auto">
             <div className="relative">
               <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1402,7 +1464,7 @@ export const ChatModule: React.FC = () => {
             )}
           </div>
 
-          <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2">
+          <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0">
             <Button variant="ghost" size="sm" onClick={() => setAddMembersOpen(false)}>
               Cancel
             </Button>

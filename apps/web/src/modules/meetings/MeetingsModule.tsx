@@ -1,29 +1,57 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Calendar as CalendarIcon,
   Check,
   CheckCircle2,
   Mic,
   MicOff,
   MonitorUp,
+  Play,
+  Plus,
   PlusCircle,
   ShieldCheck,
   Sparkles,
+  Square,
   Users,
   Video,
   VideoOff,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
-import { canViewMeeting } from '../../lib/permissions';
+import { canViewAsset, canViewMeeting } from '../../lib/permissions';
+import {
+  START_TIME_OPTIONS,
+  TODAY_DAY_INDEX,
+  WORK_DAYS,
+  formatHour,
+} from '../../lib/schedule';
 import { Button } from '../../components/ui/button';
+import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
+import { Select, type SelectOption } from '../../components/ui/select';
+import { Switch } from '../../components/ui/switch';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
+
+const DAY_OPTIONS: SelectOption<string>[] = WORK_DAYS.map((d) => ({
+  value: String(d.index),
+  label: `${d.label}, ${d.date}`,
+}));
 
 export const MeetingsModule: React.FC = () => {
   const {
     currentUser,
+    users,
     meetings,
+    calendarEvents,
+    assets,
+    spaces,
+    teams,
     activeMeetingId,
+    createMeetingModalOpen,
+    setCreateMeetingModalOpen,
+    createMeeting,
+    startMeeting,
+    endMeeting,
     getUserById,
     pushMeetingActionToTasks,
     openWorkspaceAsset,
@@ -33,16 +61,295 @@ export const MeetingsModule: React.FC = () => {
   const [muted, setMuted] = useState(false);
   const [camOn, setCamOn] = useState(true);
 
+  // + New Meeting dialog state
+  const [title, setTitle] = useState('');
+  const [roomStatus, setRoomStatus] = useState<'live' | 'upcoming'>('live');
+  const [dayIndex, setDayIndex] = useState<string>(String(TODAY_DAY_INDEX));
+  const [startHour, setStartHour] = useState<string>('15');
+  const [addToCalendar, setAddToCalendar] = useState(false);
+  const [participantIds, setParticipantIds] = useState<string[]>([]);
+  const [agendaNotes, setAgendaNotes] = useState('');
+
+  const isGuest = currentUser.orgRole === 'guest';
+
+  useEffect(() => {
+    if (createMeetingModalOpen) {
+      setTitle('');
+      setRoomStatus('live');
+      setDayIndex(String(TODAY_DAY_INDEX));
+      setStartHour('15');
+      setAddToCalendar(false);
+      setParticipantIds([]);
+      setAgendaNotes('');
+    }
+  }, [createMeetingModalOpen]);
+
+  const otherUsers = useMemo(
+    () => users.filter((u) => u.id !== currentUser.id),
+    [users, currentUser.id]
+  );
+
+  const toggleParticipant = (uid: string) => {
+    setParticipantIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const handleRoomStatusChange = (nextStatus: 'live' | 'upcoming') => {
+    setRoomStatus(nextStatus);
+    if (nextStatus === 'live') {
+      setDayIndex(String(TODAY_DAY_INDEX));
+    }
+    setAddToCalendar(nextStatus === 'upcoming');
+  };
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || isGuest) return;
+    const resolvedDayIndex = roomStatus === 'live' ? TODAY_DAY_INDEX : Number(dayIndex);
+    const startHourNum = Number(startHour);
+    const timeLabel =
+      roomStatus === 'live'
+        ? 'Live Now · Started Just now'
+        : `${WORK_DAYS[resolvedDayIndex]?.shortLabel ?? 'Upcoming'} · ${formatHour(startHourNum)}`;
+
+    const created = createMeeting({
+      title: title.trim(),
+      status: roomStatus,
+      timeLabel,
+      participantIds: [currentUser.id, ...participantIds],
+      agendaNotes: agendaNotes.trim() || undefined,
+      addToCalendar,
+      dayIndex: resolvedDayIndex,
+      startHour: startHourNum,
+    });
+    if (created) {
+      setCreateMeetingModalOpen(false);
+      setRightTab('minutes');
+    }
+  };
+
   const visibleMeetings = meetings.filter((m) => canViewMeeting(currentUser, m));
   const meeting = visibleMeetings.find((m) => m.id === activeMeetingId) ?? visibleMeetings[0];
 
+  const newMeetingDialog = (
+    <Dialog
+      open={createMeetingModalOpen && !isGuest}
+      onOpenChange={setCreateMeetingModalOpen}
+    >
+      <DialogContent
+        title="New Meeting"
+        description="Start an instant video room or schedule an upcoming meeting."
+        className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col"
+      >
+        <form onSubmit={handleCreateSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+            <div className="space-y-1.5">
+              <label htmlFor="new-meeting-title" className="text-xs font-medium text-foreground block">
+                Meeting Title
+              </label>
+              <input
+                id="new-meeting-title"
+                type="text"
+                autoFocus
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Q4 Launch Architecture Sync"
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-foreground block">Room Type</span>
+              <SegmentedControl<'live' | 'upcoming'>
+                size="md"
+                fullWidth
+                value={roomStatus}
+                onValueChange={handleRoomStatusChange}
+                ariaLabel="Meeting room type"
+                options={[
+                  {
+                    value: 'live',
+                    label: 'Start Now (Live)',
+                    icon: <Video className="h-3.5 w-3.5" />,
+                  },
+                  {
+                    value: 'upcoming',
+                    label: 'Schedule (Upcoming)',
+                    icon: <CalendarIcon className="h-3.5 w-3.5" />,
+                  },
+                ]}
+              />
+            </div>
+
+            {(roomStatus === 'upcoming' || addToCalendar) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-foreground block">Day</span>
+                  <Select
+                    value={roomStatus === 'live' ? String(TODAY_DAY_INDEX) : dayIndex}
+                    onValueChange={setDayIndex}
+                    options={DAY_OPTIONS}
+                    disabled={roomStatus === 'live'}
+                    aria-label="Meeting day"
+                    className="w-full"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-foreground block">Start Time</span>
+                  <Select
+                    value={startHour}
+                    onValueChange={setStartHour}
+                    options={START_TIME_OPTIONS}
+                    aria-label="Meeting start time"
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/35 px-3.5 py-2.5">
+              <label htmlFor="new-meeting-calendar" className="flex items-center gap-2.5 min-w-0 cursor-pointer">
+                <div className="h-7 w-7 rounded-md border border-primary/25 bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <CalendarIcon className="h-3.5 w-3.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-foreground">Add to Calendar (Work Week)</p>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    Blocks this time on your Work Week calendar
+                  </p>
+                </div>
+              </label>
+              <Switch
+                id="new-meeting-calendar"
+                checked={addToCalendar}
+                onCheckedChange={setAddToCalendar}
+                aria-label="Add to Calendar (Work Week)"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  Participants ({1 + participantIds.length})
+                </span>
+                <span className="text-[11px] text-muted-foreground">Host is auto-included</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs font-medium text-foreground">
+                  <UserAvatar user={currentUser} size="xs" />
+                  <span>{currentUser.name.split(' ')[0]} (Host)</span>
+                </span>
+
+                {otherUsers.map((u) => {
+                  const selected = participantIds.includes(u.id);
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => toggleParticipant(u.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
+                        selected
+                          ? 'border-primary bg-primary/10 text-foreground'
+                          : 'border-border bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50'
+                      }`}
+                    >
+                      <UserAvatar user={u} size="xs" />
+                      <span>{u.name}</span>
+                      {selected && <Check className="h-3 w-3 text-primary shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="new-meeting-agenda" className="text-xs font-medium text-foreground block">
+                Agenda / Kickoff Notes (Optional)
+              </label>
+              <textarea
+                id="new-meeting-agenda"
+                rows={3}
+                value={agendaNotes}
+                onChange={(e) => setAgendaNotes(e.target.value)}
+                placeholder="Share goals, links, or decisions to align on..."
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 resize-none"
+              />
+            </div>
+          </div>
+
+          <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setCreateMeetingModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="default" size="sm" disabled={!title.trim()}>
+              {roomStatus === 'live' ? 'Start Meeting' : 'Schedule Meeting'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+
   if (!meeting) {
     return (
-      <div className="h-full flex items-center justify-center bg-muted/25 p-6 text-sm text-muted-foreground">
-        No active or recorded meetings for {currentUser.name}.
+      <div className="h-full flex flex-col items-center justify-center bg-muted/25 p-6 text-center gap-3">
+        <div className="h-11 w-11 rounded-xl border border-border bg-card flex items-center justify-center text-muted-foreground">
+          <Video className="h-5 w-5" />
+        </div>
+        <div className="space-y-1 max-w-sm">
+          <p className="text-sm font-medium text-foreground">
+            No active, upcoming, or recorded meetings for {currentUser.name}.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {isGuest
+              ? 'Meetings you are invited to will appear here.'
+              : 'Start an instant video room or schedule an upcoming team sync.'}
+          </p>
+        </div>
+        {!isGuest && (
+          <Button
+            variant="default"
+            size="md"
+            onClick={() => setCreateMeetingModalOpen(true)}
+          >
+            <Plus className="h-4 w-4" />
+            <span>New Meeting</span>
+          </Button>
+        )}
+        {newMeetingDialog}
       </div>
     );
   }
+
+  const eventAgendaId = calendarEvents.find(
+    (ev) => ev.meetingId === meeting.id && ev.agendaDocId
+  )?.agendaDocId;
+  const linkedAssetId = eventAgendaId ?? meeting.linkedAssetId;
+  const linkedAsset = linkedAssetId ? assets.find((a) => a.id === linkedAssetId) : undefined;
+  const canViewLinkedAsset = Boolean(
+    linkedAsset && canViewAsset(currentUser, linkedAsset, spaces, teams)
+  );
+
+  const statusPillClass =
+    meeting.status === 'live'
+      ? 'border-border bg-muted/40 text-rose-600 dark:text-rose-400'
+      : meeting.status === 'upcoming'
+        ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+        : 'border-border bg-muted/40 text-muted-foreground';
+
+  const statusPillLabel =
+    meeting.status === 'live'
+      ? `● REC ${meeting.duration}`
+      : meeting.status === 'upcoming'
+        ? `UPCOMING · ${meeting.duration}`
+        : `RECORDED · ${meeting.duration}`;
 
   return (
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
@@ -52,18 +359,34 @@ export const MeetingsModule: React.FC = () => {
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
             {meeting.title}
           </h1>
-          <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 shrink-0">
+          <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium text-muted-foreground shrink-0">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Authenticated Accounts Only
+            Verified Room
           </span>
           <span className="hidden lg:inline text-xs text-muted-foreground tabular-nums truncate">
-            {meeting.timeLabel} · Encrypted Room · AI Notes On
+            {meeting.timeLabel} · Encrypted Room ·{' '}
+            {meeting.status === 'upcoming' ? 'AI Notes Ready' : 'AI Notes On'}
           </span>
         </div>
 
-        <span className="rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs font-mono font-semibold text-rose-600 dark:text-rose-400 tabular-nums shrink-0">
-          ● REC {meeting.duration}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span
+            className={`rounded-md border px-2.5 py-1 text-xs font-mono font-semibold tabular-nums shrink-0 ${statusPillClass}`}
+          >
+            {statusPillLabel}
+          </span>
+          {!isGuest && (
+            <Button
+              variant="default"
+              size="md"
+              onClick={() => setCreateMeetingModalOpen(true)}
+              className="shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Meeting</span>
+            </Button>
+          )}
+        </div>
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
@@ -74,11 +397,21 @@ export const MeetingsModule: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 flex-1">
               {meeting.participantIds.map((uid, idx) => {
                 const p = getUserById(uid);
-                const isSpeaking = idx === 0 || idx === 2;
+                const isSpeaking =
+                  meeting.status === 'live' && (idx === 0 || idx === 2);
+                const tileBadge =
+                  meeting.status === 'upcoming'
+                    ? uid === meeting.hostId
+                      ? 'Host'
+                      : 'Invited'
+                    : isSpeaking
+                      ? 'Speaking...'
+                      : 'Verified';
+
                 return (
                   <div
                     key={uid}
-                    className={`relative rounded-lg bg-zinc-900/90 border flex flex-col items-center justify-center p-4 transition-colors ${
+                    className={`relative rounded-lg bg-zinc-900/90 border flex flex-col items-center justify-center p-4 transition-[border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
                       isSpeaking
                         ? 'border-primary ring-1 ring-primary/40'
                         : 'border-white/10'
@@ -88,21 +421,25 @@ export const MeetingsModule: React.FC = () => {
                     <p className="mt-2.5 text-sm font-semibold text-zinc-100">{p.name}</p>
                     <p className="text-xs text-zinc-400">{p.role}</p>
                     <span className="absolute bottom-2.5 left-2.5 rounded border border-white/10 bg-zinc-950/80 px-2 py-0.5 text-xs text-zinc-300">
-                      {isSpeaking ? 'Speaking...' : 'Verified'}
+                      {tileBadge}
                     </span>
                   </div>
                 );
               })}
-              {/* Co-view Live Doc Tile */}
-              <button
-                type="button"
-                onClick={() => openWorkspaceAsset('asset-doc-1')}
-                className="rounded-lg border border-dashed border-white/20 hover:border-primary/70 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col items-center justify-center text-center transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
-              >
-                <MonitorUp className="h-5 w-5 text-primary mb-2" />
-                <p className="text-sm font-semibold text-zinc-200">Co-Viewing Active Doc</p>
-                <p className="text-xs text-zinc-400 mt-0.5">Open Q4 Product Launch Plan →</p>
-              </button>
+              {/* Co-view Live Doc Tile (strictly gated with canViewAsset) */}
+              {canViewLinkedAsset && linkedAsset && (
+                <button
+                  type="button"
+                  onClick={() => openWorkspaceAsset(linkedAsset.id)}
+                  className="rounded-lg border border-white/15 hover:border-primary/70 bg-white/[0.04] hover:bg-white/[0.07] p-4 flex flex-col items-center justify-center text-center transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
+                >
+                  <MonitorUp className="h-5 w-5 text-primary mb-2" />
+                  <p className="text-sm font-semibold text-zinc-200">Co-Viewing Active Doc</p>
+                  <p className="text-xs text-zinc-400 mt-0.5 line-clamp-1">
+                    Open {linkedAsset.title} →
+                  </p>
+                </button>
+              )}
             </div>
 
             {/* Controls Bar */}
@@ -111,7 +448,27 @@ export const MeetingsModule: React.FC = () => {
                 <Users className="h-4 w-4" />
                 <span>{meeting.participantIds.length} verified workspace participants</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {!isGuest && meeting.status === 'upcoming' && (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={() => startMeeting(meeting.id)}
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    <span>Start Meeting</span>
+                  </Button>
+                )}
+                {!isGuest && meeting.status === 'live' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => endMeeting(meeting.id)}
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    <span>End &amp; Save Recording</span>
+                  </Button>
+                )}
                 <Button
                   variant={muted ? 'destructive' : 'secondary'}
                   size="md"
@@ -164,7 +521,7 @@ export const MeetingsModule: React.FC = () => {
               <>
                 <div className="rounded-lg border border-border bg-muted/40 p-4">
                   <p className="text-xs font-semibold uppercase tracking-wider text-primary mb-1.5">
-                    Executive Summary
+                    {meeting.status === 'upcoming' ? 'Agenda & Kickoff Brief' : 'Executive Summary'}
                   </p>
                   <p className="text-sm text-foreground/90 leading-relaxed">
                     {meeting.executiveSummary}
@@ -175,17 +532,23 @@ export const MeetingsModule: React.FC = () => {
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
                     Key Decisions
                   </h3>
-                  <ul className="space-y-2">
-                    {meeting.keyDecisions.map((d, i) => (
-                      <li
-                        key={i}
-                        className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/35 p-3 text-sm text-foreground/90"
-                      >
-                        <CheckCircle2 className="h-4 w-4 text-emerald-500 mt-0.5 shrink-0" />
-                        <span>{d}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  {meeting.keyDecisions.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3 text-xs text-muted-foreground">
+                      No key decisions recorded yet.
+                    </div>
+                  ) : (
+                    <ul className="space-y-2">
+                      {meeting.keyDecisions.map((d, i) => (
+                        <li
+                          key={i}
+                          className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/35 p-3 text-sm text-foreground/90"
+                        >
+                          <CheckCircle2 className="h-4 w-4 text-emerald-500 mt-0.5 shrink-0" />
+                          <span>{d}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
 
                 <div>
@@ -197,43 +560,51 @@ export const MeetingsModule: React.FC = () => {
                       Auto-extracted
                     </span>
                   </div>
-                  <div className="space-y-2.5">
-                    {meeting.actionItems.map((item) => {
-                      const pic = getUserById(item.assigneeId);
-                      const pushed = Boolean(item.pushedTaskId);
-                      return (
-                        <div
-                          key={item.id}
-                          className="rounded-lg border border-border bg-background/60 p-3.5 space-y-2.5"
-                        >
-                          <p className="text-sm font-medium text-foreground leading-snug">
-                            {item.title}
-                          </p>
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-                              <UserAvatar user={pic} size="xs" />
-                              <span>{pic.name.split(' ')[0]}</span>
-                              <span>·</span>
-                              <span>{formatTaskDueDate(item.dueDate)}</span>
+                  {meeting.actionItems.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3 text-xs text-muted-foreground">
+                      Action items will appear here once extracted by Copilot.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {meeting.actionItems.map((item) => {
+                        const pic = getUserById(item.assigneeId);
+                        const pushed = Boolean(item.pushedTaskId);
+                        return (
+                          <div
+                            key={item.id}
+                            className="rounded-lg border border-border bg-background/60 p-3.5 space-y-2.5"
+                          >
+                            <p className="text-sm font-medium text-foreground leading-snug">
+                              {item.title}
+                            </p>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                                <UserAvatar user={pic} size="xs" />
+                                <span>{pic.name.split(' ')[0]}</span>
+                                <span>·</span>
+                                <span>{formatTaskDueDate(item.dueDate)}</span>
+                              </div>
+                              {!isGuest && (
+                                <Button
+                                  variant={pushed ? 'outline' : 'default'}
+                                  size="sm"
+                                  onClick={() => pushMeetingActionToTasks(meeting.id, item.id)}
+                                  className={
+                                    pushed
+                                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                                      : ''
+                                  }
+                                >
+                                  {pushed ? <Check className="h-3.5 w-3.5" /> : <PlusCircle className="h-3.5 w-3.5" />}
+                                  {pushed ? 'Pushed to Tasks' : 'Push to Tasks'}
+                                </Button>
+                              )}
                             </div>
-                            <Button
-                              variant={pushed ? 'outline' : 'default'}
-                              size="sm"
-                              onClick={() => pushMeetingActionToTasks(meeting.id, item.id)}
-                              className={
-                                pushed
-                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
-                                  : ''
-                              }
-                            >
-                              {pushed ? <Check className="h-3.5 w-3.5" /> : <PlusCircle className="h-3.5 w-3.5" />}
-                              {pushed ? 'Pushed to Tasks' : 'Push to Tasks'}
-                            </Button>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </>
             ) : (
@@ -241,32 +612,43 @@ export const MeetingsModule: React.FC = () => {
                 <div className="rounded-md bg-muted/40 border border-border px-3 py-2 text-xs text-muted-foreground">
                   Live speaker-tagged transcript synced with verified Achilles accounts (EN / ID).
                 </div>
-                {meeting.transcript.map((entry) => {
-                  const speaker = getUserById(entry.speakerId);
-                  return (
-                    <div key={entry.id} className="flex items-start gap-2.5">
-                      <UserAvatar user={speaker} size="sm" />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-foreground">
-                            {speaker.name}
-                          </span>
-                          <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                            {entry.timestamp}
-                          </span>
+                {meeting.transcript.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border bg-muted/20 p-4 text-xs text-muted-foreground text-center">
+                    {meeting.status === 'upcoming'
+                      ? 'Live transcript will begin automatically when this scheduled room starts.'
+                      : 'No transcript entries recorded yet.'}
+                  </div>
+                ) : (
+                  meeting.transcript.map((entry) => {
+                    const speaker = getUserById(entry.speakerId);
+                    return (
+                      <div key={entry.id} className="flex items-start gap-2.5">
+                        <UserAvatar user={speaker} size="sm" />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-foreground">
+                              {speaker.name}
+                            </span>
+                            <span className="text-xs font-mono text-muted-foreground tabular-nums">
+                              {entry.timestamp}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-sm text-foreground/85 leading-relaxed">
+                            {entry.text}
+                          </p>
                         </div>
-                        <p className="mt-0.5 text-sm text-foreground/85 leading-relaxed">
-                          {entry.text}
-                        </p>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {newMeetingDialog}
     </div>
   );
 };
+

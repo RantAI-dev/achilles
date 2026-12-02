@@ -65,7 +65,11 @@ export function SegmentedControl<T extends string = string>({
               'transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
               disabled ? 'cursor-not-allowed' : 'cursor-pointer active:scale-[0.98]',
-              size === 'md' ? 'px-2.5 text-sm' : 'px-2.5 text-xs',
+              size === 'md'
+                ? 'px-2.5 text-sm'
+                : fullWidth
+                  ? 'px-1.5 text-xs'
+                  : 'px-2.5 text-xs',
               fullWidth && 'flex-1 min-w-0',
               isActive
                 ? 'bg-background text-foreground shadow-2xs'

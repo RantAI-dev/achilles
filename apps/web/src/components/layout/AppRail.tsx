@@ -29,8 +29,13 @@ import {
   Video,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
-import type { ModuleId, PresenceStatus } from '../../types/achilles';
-import { canAccessAdminConsole, getPersonaRoleBadge } from '../../lib/permissions';
+import type { ModuleId, PresenceStatus, Team, UserProfile } from '../../types/achilles';
+import {
+  canAccessAdminConsole,
+  getAllowedAgentVisibilities,
+  getPersonaRoleBadge,
+  isAnyTeamLead,
+} from '../../lib/permissions';
 import { Tooltip } from '../ui/tooltip';
 import { STATUS_LABELS, UserAvatar } from '../ui/UserAvatar';
 
@@ -55,13 +60,23 @@ const PRIMARY_ITEMS: NavItem[] = [
 
 const ADMIN_ITEM: NavItem = { id: 'admin', label: 'Admin', Icon: Shield };
 
-const RBAC_PREVIEW_PERSONAS: Array<{ id: string; tag: string; detail: string }> = [
-  { id: 'u-alex', tag: 'Org Admin', detail: 'Owner · Admin Console + All Spaces' },
-  { id: 'u-jordan', tag: 'Team Lead', detail: 'Non-Admin · Eng Lead & Space Mgr' },
-  { id: 'u-elena', tag: 'Team Lead', detail: 'Finance Lead + Private Exec Space' },
-  { id: 'u-david', tag: 'Member', detail: 'Eng Only · No Admin / No Finance' },
-  { id: 'u-guest', tag: 'Guest', detail: 'External · Pilot Only / No Internal' },
-];
+/** Derives the RBAC preview tag and subtitle from the user record itself. */
+const getPersonaPresetMeta = (
+  user: UserProfile,
+  teams: Team[]
+): { tag: string; detail: string } => {
+  const tag =
+    user.orgRole === 'owner'
+      ? 'Org Owner'
+      : user.orgRole === 'admin'
+        ? 'Org Admin'
+        : user.orgRole === 'guest'
+          ? 'External Guest'
+          : isAnyTeamLead(user.id, teams)
+            ? 'Team Lead'
+            : 'Member';
+  return { tag, detail: `${user.role} · ${user.departmentName}` };
+};
 
 export const AppRail: React.FC = () => {
   const {
@@ -71,10 +86,12 @@ export const AppRail: React.FC = () => {
     toggleNavExpanded,
     darkMode,
     toggleDarkMode,
+    organization,
     currentUser,
     switchCurrentUser,
     users,
     teams,
+    isDemoMode,
     setCurrentUserStatus,
     setSearchOpen,
     createWorkspaceAsset,
@@ -83,6 +100,10 @@ export const AppRail: React.FC = () => {
     openStartDmModal,
     openComposeMail,
     setAgentDialogOpen,
+    setCreateIssueModalOpen,
+    setCreateEventModalOpen,
+    setCreateMeetingModalOpen,
+    setCreateApprovalModalOpen,
     unreadChatCount,
     unreadMailCount,
     openTasksCount,
@@ -92,6 +113,8 @@ export const AppRail: React.FC = () => {
 
   const canAccessAdmin = canAccessAdminConsole(currentUser);
   const personaBadge = getPersonaRoleBadge(currentUser, teams);
+  const canCreateAgent = getAllowedAgentVisibilities(currentUser, teams).length > 0;
+  const isGuest = currentUser.orgRole === 'guest';
 
   const badgeToneClass =
     personaBadge.kind === 'admin'
@@ -99,7 +122,7 @@ export const AppRail: React.FC = () => {
       : personaBadge.kind === 'lead'
         ? 'bg-amber-500/12 text-amber-700 dark:text-amber-400 border-amber-500/25'
         : personaBadge.kind === 'guest'
-          ? 'border-dashed bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30'
+          ? 'bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/30'
           : 'bg-muted text-muted-foreground border-border';
 
   const getBadge = (id: ModuleId): number | undefined => {
@@ -167,49 +190,52 @@ export const AppRail: React.FC = () => {
               ))}
             </div>
 
-            <div className="my-1.5 border-t border-border" />
+            {isDemoMode && (
+              <>
+                <div className="my-1.5 border-t border-border" />
 
-            <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Preview as Role (RBAC Test)
-            </p>
-            <div className="space-y-0.5">
-              {RBAC_PREVIEW_PERSONAS.map((preset) => {
-                const persona = users.find((u) => u.id === preset.id);
-                if (!persona) return null;
-                const active = currentUser.id === persona.id;
-                return (
-                  <button
-                    key={persona.id}
-                    type="button"
-                    onClick={() => {
-                      switchCurrentUser(persona.id);
-                      setStatusMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                      active ? 'bg-primary/10' : 'hover:bg-accent'
-                    }`}
-                  >
-                    <UserAvatar user={persona} size="xs" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`text-xs font-medium truncate ${
-                            active ? 'text-primary' : 'text-foreground'
-                          }`}
-                        >
-                          {persona.name}
-                        </span>
-                        <span className="text-[10px] font-medium text-muted-foreground shrink-0">
-                          · {preset.tag}
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-muted-foreground truncate">{preset.detail}</p>
-                    </div>
-                    {active && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
+                <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Preview as Role (RBAC Test)
+                </p>
+                <div className="space-y-0.5">
+                  {users.map((persona) => {
+                    const active = currentUser.id === persona.id;
+                    const meta = getPersonaPresetMeta(persona, teams);
+                    return (
+                      <button
+                        key={persona.id}
+                        type="button"
+                        onClick={() => {
+                          switchCurrentUser(persona.id);
+                          setStatusMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                          active ? 'bg-primary/10' : 'hover:bg-accent'
+                        }`}
+                      >
+                        <UserAvatar user={persona} size="xs" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-xs font-medium truncate ${
+                                active ? 'text-primary' : 'text-foreground'
+                              }`}
+                            >
+                              {persona.name}
+                            </span>
+                            <span className="text-[10px] font-medium text-muted-foreground shrink-0">
+                              · {meta.tag}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground truncate">{meta.detail}</p>
+                        </div>
+                        {active && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -232,6 +258,53 @@ export const AppRail: React.FC = () => {
       <Menu.Portal>
         <Menu.Positioner side="right" align="start" sideOffset={8} className="z-50">
           <Menu.Popup className="w-56 rounded-xl border border-border bg-popover text-popover-foreground shadow-lg p-1.5 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+            <Menu.Item
+              onClick={() => {
+                setActiveModule('tasks');
+                setCreateIssueModalOpen(true);
+              }}
+              className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+            >
+              <CheckSquare className="h-4 w-4 text-sky-700 dark:text-sky-400 shrink-0" />
+              <span>New Issue</span>
+            </Menu.Item>
+            <Menu.Item
+              onClick={() => {
+                setActiveModule('calendar');
+                setCreateEventModalOpen(true);
+              }}
+              className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+            >
+              <Calendar className="h-4 w-4 text-primary shrink-0" />
+              <span>New Event</span>
+            </Menu.Item>
+            {!isGuest && (
+              <Menu.Item
+                onClick={() => {
+                  setActiveModule('meetings');
+                  setCreateMeetingModalOpen(true);
+                }}
+                className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+              >
+                <Video className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <span>New Meeting</span>
+              </Menu.Item>
+            )}
+            {!isGuest && (
+              <Menu.Item
+                onClick={() => {
+                  setActiveModule('approvals');
+                  setCreateApprovalModalOpen(true);
+                }}
+                className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+              >
+                <CheckCircle2 className="h-4 w-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                <span>New Request</span>
+              </Menu.Item>
+            )}
+
+            <Menu.Separator className="my-1.5 border-t border-border" />
+
             <Menu.Item
               onClick={() => createWorkspaceAsset('doc')}
               className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
@@ -270,7 +343,7 @@ export const AppRail: React.FC = () => {
 
             <Menu.Separator className="my-1.5 border-t border-border" />
 
-            {currentUser.orgRole !== 'guest' && (
+            {!isGuest && (
               <Menu.Item
                 onClick={() => openCreateGroupModal([])}
                 className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
@@ -286,13 +359,13 @@ export const AppRail: React.FC = () => {
               <MessageSquarePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>New Direct Message</span>
             </Menu.Item>
-            {currentUser.orgRole !== 'guest' && (
+            {canCreateAgent && (
               <Menu.Item
                 onClick={() => setAgentDialogOpen(true)}
                 className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
               >
                 <Bot className="h-4 w-4 text-primary shrink-0" />
-                <span>New Custom Agent</span>
+                <span>New Agent</span>
               </Menu.Item>
             )}
             <Menu.Item
@@ -446,9 +519,9 @@ export const AppRail: React.FC = () => {
           <div className="rounded-lg border border-border/80 bg-background/80 px-2.5 py-2 flex items-center justify-between gap-2 shadow-2xs">
             <div className="flex items-center gap-2 min-w-0">
               <div className="h-6 w-6 rounded-md bg-[#050a30] text-white dark:bg-primary dark:text-primary-foreground text-xs font-bold flex items-center justify-center shrink-0">
-                A
+                {organization.monogram}
               </div>
-              <span className="text-sm font-medium text-foreground truncate">Acme Workspace</span>
+              <span className="text-sm font-medium text-foreground truncate">{organization.name}</span>
             </div>
             <Tooltip
               content={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}

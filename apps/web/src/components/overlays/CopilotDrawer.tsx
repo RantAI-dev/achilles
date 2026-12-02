@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
-import { canViewCopilotSession, canViewProject } from '../../lib/permissions';
+import { canViewAsset, canViewCopilotSession, canViewProject } from '../../lib/permissions';
 import { Tooltip } from '../ui/tooltip';
 import { CopilotMessageList } from './CopilotMessageList';
 
@@ -28,6 +28,8 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
     appMode,
     activeModule,
     currentUser,
+    assets,
+    spaces,
     teams,
     projects,
     activeProjectScope,
@@ -77,6 +79,15 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
   const activeSession =
     scopedSessions.find((s) => s.id === activeCopilotSessionId) ?? scopedSessions[0];
 
+  const firstViewableSheet = useMemo(
+    () => assets.find((a) => a.type === 'sheet' && canViewAsset(currentUser, a, spaces, teams)),
+    [assets, currentUser, spaces, teams]
+  );
+  const firstViewableDoc = useMemo(
+    () => assets.find((a) => a.type === 'doc' && canViewAsset(currentUser, a, spaces, teams)),
+    [assets, currentUser, spaces, teams]
+  );
+
   useEffect(() => {
     if (copilotOpen && !(appMode === 'prototype' && activeModule === 'home')) {
       requestAnimationFrame(() => {
@@ -87,7 +98,13 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
 
   useEffect(() => {
     if (copilotOpen && !(appMode === 'prototype' && activeModule === 'home')) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      messagesEndRef.current?.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'end',
+      });
     }
   }, [copilotMessages.length, copilotOpen, appMode, activeModule]);
 
@@ -109,10 +126,22 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
         ? ['Summarize my shared channels & next actions', 'Schedule a 45m sync with project contacts']
         : ['Give me today’s workspace brief', 'Schedule a 45m sync with project contacts']
       : activeModule === 'chat'
-        ? ['Summarize #product & extract tasks', 'Find a 45m slot with Jordan, Maya & Chris']
+        ? ['Summarize #product & extract tasks', 'Find a 45m slot with my teammates']
         : activeModule === 'workspace'
-          ? ['Explain Q4 Marketing Budget formula', 'Summarize Q4 Product Launch Plan']
-          : ['Give me today’s workspace brief', 'Schedule a 45m Q4 Launch & Budget sync'];
+          ? [
+              firstViewableSheet
+                ? `Explain ${firstViewableSheet.title} formula`
+                : 'Summarize my top workspace updates',
+              firstViewableDoc
+                ? `Summarize ${firstViewableDoc.title}`
+                : 'List open blockers across my projects',
+            ]
+          : [
+              'Give me today’s workspace brief',
+              scopedProject
+                ? `Schedule a 45m ${scopedProject.name} sync`
+                : 'Schedule a 45m team sync',
+            ];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

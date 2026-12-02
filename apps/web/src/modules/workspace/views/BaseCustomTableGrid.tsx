@@ -44,12 +44,23 @@ const InlineCellInput: React.FC<{
   type?: 'text' | 'number' | 'date';
   placeholder?: string;
   className?: string;
-}> = ({ value, onCommit, type = 'text', placeholder, className }) => {
+  readOnly?: boolean;
+}> = ({ value, onCommit, type = 'text', placeholder, className, readOnly = false }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const cancelRef = useRef(false);
 
   const displayVal = editing ? draft : value;
+
+  if (readOnly) {
+    return (
+      <div
+        className={`w-full h-full flex items-center px-3 text-sm text-foreground truncate ${className ?? ''}`}
+      >
+        {value || <span className="text-muted-foreground/60">{placeholder ?? '—'}</span>}
+      </div>
+    );
+  }
 
   return (
     <input
@@ -97,7 +108,10 @@ function colTypeIcon(type: BaseCustomTableColumn['type']) {
   return Type;
 }
 
-export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ table }) => {
+export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable; canEdit?: boolean }> = ({
+  table,
+  canEdit = false,
+}) => {
   const {
     addBaseCustomTableRow,
     updateBaseCustomTableCell,
@@ -130,6 +144,7 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
     filteredRows.length > 0 && filteredRows.every((r) => selectedIds.includes(r.id));
 
   const toggleSelectAll = () => {
+    if (!canEdit) return;
     if (allSelected) {
       setSelectedIds([]);
     } else {
@@ -138,6 +153,7 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
   };
 
   const toggleSelectRow = (rowId: string) => {
+    if (!canEdit) return;
     setSelectedIds((prev) =>
       prev.includes(rowId) ? prev.filter((id) => id !== rowId) : [...prev, rowId]
     );
@@ -149,14 +165,14 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
 
   const handleAddInlineRow = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inlineNewTitle.trim()) return;
+    if (!canEdit || !inlineNewTitle.trim()) return;
     addBaseCustomTableRow(table.id, inlineNewTitle.trim());
     setInlineNewTitle('');
   };
 
   const handleAddColumn = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newColLabel.trim()) return;
+    if (!canEdit || !newColLabel.trim()) return;
     const opts =
       newColType === 'select'
         ? newColOptions
@@ -177,19 +193,23 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
       {/* Bar 2 (h-10 / 40px): Unified Slim View & Action Toolbar */}
       <div className="h-10 px-4 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1 min-w-0">
-          <Tooltip content="Add new record">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => inlineInputRef.current?.focus()}
-              className="h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add</span>
-            </Button>
-          </Tooltip>
+          {canEdit && (
+            <>
+              <Tooltip content="Add new record">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => inlineInputRef.current?.focus()}
+                  className="h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add</span>
+                </Button>
+              </Tooltip>
 
-          <div className="h-3.5 w-px bg-border mx-1 shrink-0" />
+              <div className="h-3.5 w-px bg-border mx-1 shrink-0" />
+            </>
+          )}
 
           <Tooltip content={`Row height: ${ROW_HEIGHT_LABEL[rowHeight]}`}>
             <button
@@ -202,7 +222,7 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
             </button>
           </Tooltip>
 
-          {selectedIds.length > 0 && (
+          {canEdit && selectedIds.length > 0 && (
             <Button
               variant="destructive"
               size="sm"
@@ -274,13 +294,17 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
             <tr className="h-9 text-xs font-medium text-muted-foreground">
               <th className="sticky left-0 z-30 w-12 bg-muted border-r border-b border-border/80 p-0 text-center align-middle">
                 <div className="w-12 flex items-center justify-center">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleSelectAll}
-                    aria-label="Select all records"
-                    className="h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer"
-                  />
+                  {canEdit ? (
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={toggleSelectAll}
+                      aria-label="Select all records"
+                      className="h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer"
+                    />
+                  ) : (
+                    <span className="text-[11px] font-mono text-muted-foreground">#</span>
+                  )}
                 </div>
               </th>
               {table.columns.map((col, colIdx) => {
@@ -304,114 +328,119 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
               })}
 
               {/* + Add Field Column */}
-              <th className="w-11 min-w-[44px] bg-muted border-b border-border/80 p-0 text-center">
-                <Popover.Root open={addColOpen} onOpenChange={setAddColOpen}>
-                  <Tooltip content="Add field">
-                    <Popover.Trigger
-                      aria-label="Add field"
-                      className="w-full h-9 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Popover.Trigger>
-                  </Tooltip>
-                  <Popover.Portal>
-                    <Popover.Positioner sideOffset={6} align="end" className="z-50">
-                      <Popover.Popup className="w-68 rounded-lg border border-border bg-popover p-3.5 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                        <form onSubmit={handleAddColumn} className="space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-foreground">Add Field</span>
-                            <button
-                              type="button"
-                              onClick={() => setAddColOpen(false)}
-                              className="text-muted-foreground hover:text-foreground cursor-pointer"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-muted-foreground">
-                              Field Name
-                            </label>
-                            <input
-                              type="text"
-                              autoFocus
-                              value={newColLabel}
-                              onChange={(e) => setNewColLabel(e.target.value)}
-                              placeholder="e.g. Priority, Effort, Link..."
-                              className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-muted-foreground">
-                              Field Type
-                            </label>
-                            <Select
-                              size="sm"
-                              value={newColType}
-                              onValueChange={setNewColType}
-                              options={COL_TYPE_OPTIONS}
-                              aria-label="Field type"
-                              className="w-full"
-                            />
-                          </div>
-                          {newColType === 'select' && (
+              {canEdit && (
+                <th className="w-11 min-w-[44px] bg-muted border-b border-border/80 p-0 text-center">
+                  <Popover.Root open={addColOpen} onOpenChange={setAddColOpen}>
+                    <Tooltip content="Add field">
+                      <Popover.Trigger
+                        aria-label="Add field"
+                        className="w-full h-9 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </Popover.Trigger>
+                    </Tooltip>
+                    <Popover.Portal>
+                      <Popover.Positioner sideOffset={6} align="end" className="z-50">
+                        <Popover.Popup className="w-68 rounded-lg border border-border bg-popover p-3.5 text-popover-foreground shadow-lg outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                          <form onSubmit={handleAddColumn} className="space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-foreground">Add Field</span>
+                              <button
+                                type="button"
+                                onClick={() => setAddColOpen(false)}
+                                aria-label="Close add field"
+                                className="text-muted-foreground hover:text-foreground cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                             <div className="space-y-1">
                               <label className="text-[11px] font-medium text-muted-foreground">
-                                Options (comma-separated)
+                                Field Name
                               </label>
                               <input
                                 type="text"
-                                value={newColOptions}
-                                onChange={(e) => setNewColOptions(e.target.value)}
-                                className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:border-primary"
+                                autoFocus
+                                value={newColLabel}
+                                onChange={(e) => setNewColLabel(e.target.value)}
+                                placeholder="e.g. Priority, Effort, Link..."
+                                className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
                               />
                             </div>
-                          )}
-                          <div className="flex justify-end gap-1.5 pt-1">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setAddColOpen(false)}
-                            >
-                              Cancel
-                            </Button>
-                            <Button type="submit" size="sm" disabled={!newColLabel.trim()}>
-                              Add Field
-                            </Button>
-                          </div>
-                        </form>
-                      </Popover.Popup>
-                    </Popover.Positioner>
-                  </Popover.Portal>
-                </Popover.Root>
-              </th>
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-medium text-muted-foreground">
+                                Field Type
+                              </label>
+                              <Select
+                                size="sm"
+                                value={newColType}
+                                onValueChange={setNewColType}
+                                options={COL_TYPE_OPTIONS}
+                                aria-label="Field type"
+                                className="w-full"
+                              />
+                            </div>
+                            {newColType === 'select' && (
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-medium text-muted-foreground">
+                                  Options (comma-separated)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={newColOptions}
+                                  onChange={(e) => setNewColOptions(e.target.value)}
+                                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:border-primary"
+                                />
+                              </div>
+                            )}
+                            <div className="flex justify-end gap-1.5 pt-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setAddColOpen(false)}
+                              >
+                                Cancel
+                              </Button>
+                              <Button type="submit" size="sm" disabled={!newColLabel.trim()}>
+                                Add Field
+                              </Button>
+                            </div>
+                          </form>
+                        </Popover.Popup>
+                      </Popover.Positioner>
+                    </Popover.Portal>
+                  </Popover.Root>
+                </th>
+              )}
             </tr>
           </thead>
 
           <tbody>
             {filteredRows.map((row, idx) => {
-              const checked = selectedIds.includes(row.id);
+              const checked = canEdit && selectedIds.includes(row.id);
               return (
                 <tr key={row.id} className={`${rowH} group transition-colors hover:bg-muted/30`}>
                   <td className="sticky left-0 z-20 w-12 bg-card group-hover:bg-muted/35 border-r border-b border-border/80 p-0 text-center align-middle select-none">
                     <div className="w-12 flex items-center justify-center">
                       <span
                         className={`text-xs font-mono tabular-nums text-muted-foreground ${
-                          checked ? 'hidden' : 'group-hover:hidden'
+                          canEdit ? (checked ? 'hidden' : 'group-hover:hidden') : ''
                         }`}
                       >
                         {idx + 1}
                       </span>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleSelectRow(row.id)}
-                        aria-label={`Select row ${idx + 1}`}
-                        className={`h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer ${
-                          checked ? 'inline-block' : 'hidden group-hover:inline-block'
-                        }`}
-                      />
+                      {canEdit && (
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSelectRow(row.id)}
+                          aria-label={`Select row ${idx + 1}`}
+                          className={`h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer ${
+                            checked ? 'inline-block' : 'hidden group-hover:inline-block'
+                          }`}
+                        />
+                      )}
                     </div>
                   </td>
 
@@ -430,16 +459,22 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
                           isPrimary
                             ? 'sticky left-12 z-20 w-[260px] min-w-[260px] bg-card group-hover:bg-muted/35 border-r-2 border-r-border border-b border-b-border/80'
                             : 'w-[180px] min-w-[180px] bg-card group-hover:bg-muted/35 border-r border-b border-border/80'
-                        } p-0 align-middle focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]`}
+                        } p-0 align-middle ${
+                          canEdit
+                            ? 'focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]'
+                            : ''
+                        }`}
                       >
                         {col.type === 'select' && selectOpts.length > 0 ? (
                           <div className="px-2">
                             <Select
                               variant="cell"
                               value={val || selectOpts[0].value}
-                              onValueChange={(next) =>
-                                updateBaseCustomTableCell(table.id, row.id, col.key, next)
-                              }
+                              disabled={!canEdit}
+                              onValueChange={(next) => {
+                                if (!canEdit) return;
+                                updateBaseCustomTableCell(table.id, row.id, col.key, next);
+                              }}
                               options={selectOpts}
                               aria-label={col.label}
                               renderValue={(opt) => (
@@ -459,45 +494,49 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
                                   : 'text'
                             }
                             value={val}
+                            readOnly={!canEdit}
                             placeholder={isPrimary ? 'Untitled...' : '—'}
                             className={isPrimary ? 'font-medium' : ''}
-                            onCommit={(next) =>
-                              updateBaseCustomTableCell(table.id, row.id, col.key, next)
-                            }
+                            onCommit={(next) => {
+                              if (!canEdit) return;
+                              updateBaseCustomTableCell(table.id, row.id, col.key, next);
+                            }}
                           />
                         )}
                       </td>
                     );
                   })}
 
-                  <td className="w-11 bg-card border-b border-border/80" />
+                  {canEdit && <td className="w-11 bg-card border-b border-border/80" />}
                 </tr>
               );
             })}
 
             {/* Inline + Add Record Ghost Row */}
-            <tr className="h-10">
-              <td className="sticky left-0 z-20 w-12 bg-card border-r border-b border-border/80 p-0 text-center text-muted-foreground">
-                <div className="w-12 flex items-center justify-center">
-                  <Plus className="h-3.5 w-3.5" />
-                </div>
-              </td>
-              <td
-                colSpan={table.columns.length + 1}
-                className="bg-card border-b border-border/80 p-0"
-              >
-                <form onSubmit={handleAddInlineRow} className="w-full h-full">
-                  <input
-                    ref={inlineInputRef}
-                    type="text"
-                    value={inlineNewTitle}
-                    onChange={(e) => setInlineNewTitle(e.target.value)}
-                    placeholder={`+ Add record to ${table.name} — type and press Enter...`}
-                    className="w-full h-10 bg-transparent px-3 text-xs text-foreground placeholder:text-muted-foreground/75 focus:outline-none focus:bg-primary/[0.03]"
-                  />
-                </form>
-              </td>
-            </tr>
+            {canEdit && (
+              <tr className="h-10">
+                <td className="sticky left-0 z-20 w-12 bg-card border-r border-b border-border/80 p-0 text-center text-muted-foreground">
+                  <div className="w-12 flex items-center justify-center">
+                    <Plus className="h-3.5 w-3.5" />
+                  </div>
+                </td>
+                <td
+                  colSpan={table.columns.length + 1}
+                  className="bg-card border-b border-border/80 p-0"
+                >
+                  <form onSubmit={handleAddInlineRow} className="w-full h-full">
+                    <input
+                      ref={inlineInputRef}
+                      type="text"
+                      value={inlineNewTitle}
+                      onChange={(e) => setInlineNewTitle(e.target.value)}
+                      placeholder={`+ Add record to ${table.name} — type and press Enter...`}
+                      className="w-full h-10 bg-transparent px-3 text-xs text-foreground placeholder:text-muted-foreground/75 focus:outline-none focus:bg-primary/[0.03]"
+                    />
+                  </form>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -505,7 +544,10 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable }> = ({ tabl
       {/* Footer */}
       <div className="px-4 py-2 border-t border-border bg-card flex items-center justify-between text-xs text-muted-foreground shrink-0">
         <span className="font-mono tabular-nums">
-          <strong className="text-foreground">{filteredRows.length}</strong> records · Click any cell to edit inline · Enter commits · Esc cancels
+          <strong className="text-foreground">{filteredRows.length}</strong> records
+          {canEdit
+            ? ' · Click any cell to edit inline · Enter commits · Esc cancels'
+            : ' · Read-only view'}
         </span>
         <span className="font-mono tabular-nums">{table.columns.length} fields</span>
       </div>

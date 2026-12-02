@@ -181,7 +181,7 @@ export const MailModule: React.FC = () => {
           <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
             {FOLDER_LABEL[mailFolder]}
           </h1>
-          <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
+          <span className="shrink-0 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
             {folderEmails.length}
           </span>
         </div>
@@ -193,9 +193,9 @@ export const MailModule: React.FC = () => {
             placeholder="Search mail..."
             className="w-48 sm:w-56"
           />
-          <Button variant="default" size="md" onClick={() => openComposeMail()}>
+          <Button variant="default" size="md" onClick={() => openComposeMail()} className="shrink-0">
             <Pencil className="h-4 w-4" />
-            Compose
+            <span>Compose</span>
           </Button>
         </div>
       </header>
@@ -251,7 +251,7 @@ export const MailModule: React.FC = () => {
                             ev.stopPropagation();
                             toggleStarEmail(em.id);
                           }}
-                          className="p-1 rounded text-muted-foreground hover:text-amber-500 cursor-pointer"
+                          className="p-1 rounded text-muted-foreground hover:text-amber-500 transition-[transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
                           aria-label={em.starred ? 'Unstar email' : 'Star email'}
                         >
                           <Star
@@ -308,19 +308,21 @@ export const MailModule: React.FC = () => {
               {/* Reading Action Bar */}
               <div className="px-6 py-2.5 border-b border-border bg-card/60 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => convertEmailToTask(activeEmail.id)}
-                    className={
-                      activeEmail.convertedTaskId
-                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                        : ''
-                    }
-                  >
-                    <CheckSquare className="h-3.5 w-3.5" />
-                    {activeEmail.convertedTaskId ? 'Synced in Tasks' : 'Turn into Task'}
-                  </Button>
+                  {currentUser.orgRole !== 'guest' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => convertEmailToTask(activeEmail.id)}
+                      className={
+                        activeEmail.convertedTaskId
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : ''
+                      }
+                    >
+                      <CheckSquare className="h-3.5 w-3.5" />
+                      {activeEmail.convertedTaskId ? 'Synced in Tasks' : 'Turn into Task'}
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -481,7 +483,7 @@ export const MailModule: React.FC = () => {
               </div>
 
               {/* Inline Quick Reply */}
-              <form onSubmit={handleReply} className="p-4 pb-20 border-t border-border bg-card">
+              <form onSubmit={handleReply} className="p-4 border-t border-border bg-card">
                 <div className="rounded-lg border border-input bg-background p-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1.5">
                     <Reply className="h-3.5 w-3.5" />
@@ -530,6 +532,14 @@ export const MailModule: React.FC = () => {
                   required
                   value={toInput}
                   onFocus={() => setShowAutocomplete(true)}
+                  onBlur={() => setTimeout(() => setShowAutocomplete(false), 120)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && showAutocomplete) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setShowAutocomplete(false);
+                    }
+                  }}
                   onChange={(e) => {
                     setToInput(e.target.value);
                     setShowAutocomplete(true);
@@ -544,6 +554,7 @@ export const MailModule: React.FC = () => {
                       <button
                         key={c.email}
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           setToInput(c.email);
                           setShowAutocomplete(false);

@@ -325,6 +325,8 @@ const DueDatePresetPills: React.FC<{
 export const TasksModule: React.FC = () => {
   const {
     currentUser,
+    createIssueModalOpen,
+    setCreateIssueModalOpen,
     teams,
     channels,
     spaces,
@@ -382,15 +384,14 @@ export const TasksModule: React.FC = () => {
   const [subtaskInput, setSubtaskInput] = useState('');
   const [commentInput, setCommentInput] = useState('');
 
-  // Create Issue Dialog state
-  const [createIssueOpen, setCreateIssueOpen] = useState(false);
+  // Create Issue Dialog state. Open state lives in context so AppRail and CommandPalette can open it.
   const [draftType, setDraftType] = useState<TaskIssueType>('story');
   const [draftProjectId, setDraftProjectId] = useState<string>(activeProjectId);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftNotes, setDraftNotes] = useState('');
   const [draftStatus, setDraftStatus] = useState<TaskStatus>('todo');
   const [draftPriority, setDraftPriority] = useState<TaskPriority>('medium');
-  const [draftAssigneeId, setDraftAssigneeId] = useState<string>(users[0]?.id ?? 'u-alex');
+  const [draftAssigneeId, setDraftAssigneeId] = useState<string>(currentUser.id);
   const [draftSprintId, setDraftSprintId] = useState<string>('__backlog__');
   const [draftEpicId, setDraftEpicId] = useState<string>('__none__');
   const [draftPoints, setDraftPoints] = useState<string>('3');
@@ -401,10 +402,10 @@ export const TasksModule: React.FC = () => {
   // Triage View state
   const [triageProjectFilter, setTriageProjectFilter] = useState<string>('all');
   const [triageDraftProjectId, setTriageDraftProjectId] = useState<string>(
-    projects[0]?.id ?? 'proj-website'
+    projects[0]?.id ?? '__none__'
   );
   const [triageDraftAssigneeId, setTriageDraftAssigneeId] = useState<string>(
-    projects[0]?.leadId ?? users[0]?.id ?? 'u-alex'
+    projects[0]?.leadId ?? currentUser.id
   );
   const [triageDraftPriority, setTriageDraftPriority] = useState<TaskPriority>('medium');
   const [triageDraftDueDate, setTriageDraftDueDate] = useState<string>('');
@@ -481,9 +482,11 @@ export const TasksModule: React.FC = () => {
     [teams]
   );
 
+  const resolvedActiveProjectId = activeProject?.id ?? '';
+
   const projectSprints = useMemo(
-    () => sprints.filter((s) => s.projectId === activeProjectId),
-    [sprints, activeProjectId]
+    () => sprints.filter((s) => s.projectId === resolvedActiveProjectId),
+    [sprints, resolvedActiveProjectId]
   );
 
   const activeSprint = useMemo(
@@ -598,14 +601,14 @@ export const TasksModule: React.FC = () => {
   useEffect(() => {
     if (!selectedTriageIssue) return;
     const resolvedProjId =
-      selectedTriageIssue.projectId ?? viewableProjects[0]?.id ?? 'proj-website';
+      selectedTriageIssue.projectId ?? viewableProjects[0]?.id ?? '__none__';
     const resolvedProj = projects.find((p) => p.id === resolvedProjId);
     const resolvedActiveSprint = sprints.find(
       (s) => s.projectId === resolvedProjId && s.status === 'active'
     );
     setTriageDraftProjectId(resolvedProjId);
     setTriageDraftAssigneeId(
-      selectedTriageIssue.assigneeId || resolvedProj?.leadId || users[0]?.id || 'u-alex'
+      selectedTriageIssue.assigneeId || resolvedProj?.leadId || currentUser.id
     );
     setTriageDraftPriority(selectedTriageIssue.priority);
     setTriageDraftDueDate(selectedTriageIssue.dueDate || resolvedActiveSprint?.endDate || '');
@@ -643,7 +646,7 @@ export const TasksModule: React.FC = () => {
       }
 
       if (taskScope === 'project') {
-        return t.projectId === activeProjectId;
+        return Boolean(resolvedActiveProjectId && t.projectId === resolvedActiveProjectId);
       }
 
       // My Tasks shows issues assigned specifically to the active persona
@@ -667,7 +670,7 @@ export const TasksModule: React.FC = () => {
     priorityFilter,
     assigneeFilter,
     taskScope,
-    activeProjectId,
+    resolvedActiveProjectId,
     currentUser.id,
     scopedProject,
     tasksFilter,
@@ -698,13 +701,14 @@ export const TasksModule: React.FC = () => {
     () =>
       tasks.filter(
         (t) =>
-          t.projectId === activeProjectId &&
+          resolvedActiveProjectId &&
+          t.projectId === resolvedActiveProjectId &&
           t.issueType !== 'epic' &&
           t.status !== 'triage' &&
           t.status !== 'declined' &&
           !t.completed
       ).length,
-    [tasks, activeProjectId]
+    [tasks, resolvedActiveProjectId]
   );
 
   const activeSprintIssues = useMemo(() => {
@@ -787,7 +791,7 @@ export const TasksModule: React.FC = () => {
     setReportProjectId(
       defaultProjId ??
         (taskScope === 'project'
-          ? activeProjectId
+          ? resolvedActiveProjectId || '__general__'
           : scopedProject?.id ?? '__general__')
     );
     setReportAssigneeId('__auto__');
@@ -816,11 +820,12 @@ export const TasksModule: React.FC = () => {
     setSelectedTaskId(created.id);
   };
 
-  const openCreateIssueDialog = () => {
+  // Resets the Create Issue draft to its defaults for the current scope.
+  const prepareCreateIssueDraft = () => {
     const targetProjId =
       taskScope === 'project'
-        ? activeProjectId
-        : scopedProject?.id ?? viewableProjects[0]?.id ?? 'proj-website';
+        ? resolvedActiveProjectId || viewableProjects[0]?.id || '__none__'
+        : scopedProject?.id ?? viewableProjects[0]?.id ?? '__none__';
     const projActiveSprint = sprints.find(
       (s) => s.projectId === targetProjId && s.status === 'active'
     );
@@ -831,15 +836,26 @@ export const TasksModule: React.FC = () => {
     setDraftNotes('');
     setDraftStatus('todo');
     setDraftPriority('medium');
-    setDraftAssigneeId(users[0]?.id ?? 'u-alex');
+    setDraftAssigneeId(currentUser.id);
     setDraftSprintId(projActiveSprint?.id ?? '__backlog__');
     setDraftEpicId(projEpic?.id ?? '__none__');
     setDraftPoints('3');
     setDraftStartDate(WORKSPACE_TODAY_ISO);
     setDraftDueDate(projActiveSprint?.endDate ?? '2026-12-10');
     setDraftLabels(['frontend']);
-    setCreateIssueOpen(true);
   };
+
+  const openCreateIssueDialog = () => {
+    prepareCreateIssueDraft();
+    setCreateIssueModalOpen(true);
+  };
+
+  // AppRail and CommandPalette open the dialog by flipping the context flag,
+  // so the draft must be prepared whenever the flag turns on.
+  useEffect(() => {
+    if (createIssueModalOpen) prepareCreateIssueDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createIssueModalOpen]);
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -902,15 +918,16 @@ export const TasksModule: React.FC = () => {
       sourceType: 'personal',
       sourceLabel: proj ? proj.name : 'Personal To-Do',
     });
-    setCreateIssueOpen(false);
+    setCreateIssueModalOpen(false);
     setSelectedTaskId(newId);
     showToast('Issue created', `${title} added to ${proj ? proj.name : 'My Tasks'}.`, 'success');
   };
 
   const handleCreateSprintSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!resolvedActiveProjectId) return;
     createSprint(
-      activeProjectId,
+      resolvedActiveProjectId,
       newSprintName || `Sprint ${projectSprints.length + 1}`,
       newSprintGoal
     );
@@ -1337,7 +1354,7 @@ export const TasksModule: React.FC = () => {
                       size="sm"
                       value={task.sprintId ?? '__backlog__'}
                       onValueChange={(next) => handleMoveToSprint(task, next)}
-                      options={getSprintSelectOptions(activeProjectId)}
+                      options={getSprintSelectOptions(resolvedActiveProjectId)}
                       aria-label="Move issue to sprint"
                       className="w-36"
                     />
@@ -1360,7 +1377,10 @@ export const TasksModule: React.FC = () => {
     const groups = epics.map((epic) => {
       const epicChildren = children.filter((c) => c.epicId === epic.id);
       const allProjectChildren = tasks.filter(
-        (c) => c.projectId === activeProjectId && c.epicId === epic.id && c.issueType !== 'epic'
+        (c) =>
+          c.projectId === resolvedActiveProjectId &&
+          c.epicId === epic.id &&
+          c.issueType !== 'epic'
       );
       const doneCount = allProjectChildren.filter((c) => c.completed || c.status === 'done').length;
       const pct =
@@ -1375,7 +1395,7 @@ export const TasksModule: React.FC = () => {
     const epicIdSet = new Set(epics.map((e) => e.id));
     const unlinked = children.filter((c) => !c.epicId || !epicIdSet.has(c.epicId));
     return { groups, unlinked };
-  }, [filteredTasks, tasks, activeProjectId]);
+  }, [filteredTasks, tasks, resolvedActiveProjectId]);
 
   const timelineWindow = useMemo(() => {
     const ranges: Array<{ startDate?: string; endDate?: string }> = [];
@@ -1683,11 +1703,11 @@ export const TasksModule: React.FC = () => {
             />
           ) : null}
 
-          {taskScope === 'project' && (
+          {taskScope === 'project' && resolvedActiveProjectId && (
             <Button
               variant="outline"
               size="md"
-              onClick={() => openReportIssueDialog(activeProjectId)}
+              onClick={() => openReportIssueDialog(resolvedActiveProjectId)}
             >
               <Bug className="h-3.5 w-3.5 text-rose-500" />
               <span className="hidden md:inline">Report Issue</span>
@@ -1700,9 +1720,9 @@ export const TasksModule: React.FC = () => {
               <span>Report Issue</span>
             </Button>
           ) : (
-            <Button size="md" onClick={openCreateIssueDialog}>
+            <Button size="md" onClick={openCreateIssueDialog} className="shrink-0">
               <Plus className="h-4 w-4" />
-              <span>Create Issue</span>
+              <span>New Issue</span>
             </Button>
           )}
         </div>
@@ -1843,7 +1863,7 @@ export const TasksModule: React.FC = () => {
                 </div>
               ) : (
                 visibleTriageIssues.map((issue) => {
-                  const reporter = getUserById(issue.reporterId ?? 'u-alex');
+                  const reporter = getUserById(issue.reporterId ?? currentUser.id);
                   const targetProject = issue.projectId
                     ? projects.find((p) => p.id === issue.projectId)
                     : undefined;
@@ -1929,7 +1949,7 @@ export const TasksModule: React.FC = () => {
                 </div>
               ) : (
                 (() => {
-                  const reporter = getUserById(selectedTriageIssue.reporterId ?? 'u-alex');
+                  const reporter = getUserById(selectedTriageIssue.reporterId ?? currentUser.id);
                   const targetProject = selectedTriageIssue.projectId
                     ? projects.find((p) => p.id === selectedTriageIssue.projectId)
                     : undefined;
@@ -3590,127 +3610,129 @@ export const TasksModule: React.FC = () => {
         <DialogContent
           title="Report Issue"
           description="Submit a bug or issue to Triage. A Project Lead will review, assign, and schedule it."
-          className="max-w-lg"
+          className="max-w-lg p-0 overflow-hidden max-h-[82vh] flex flex-col"
         >
-          <form onSubmit={handleReportIssueSubmit} className="p-5 space-y-4">
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-muted-foreground block">Issue Title</span>
-              <input
-                type="text"
-                autoFocus
-                required
-                value={reportTitle}
-                onChange={(e) => setReportTitle(e.target.value)}
-                placeholder="e.g. Checkout 3DS redirect stalls on iOS Safari"
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Type</span>
-                <Select
-                  value={reportType}
-                  onValueChange={setReportType}
-                  options={REPORT_TYPE_SELECT_OPTIONS}
-                  aria-label="Report issue type"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Priority</span>
-                <Select
-                  value={reportPriority}
-                  onValueChange={setReportPriority}
-                  options={PRIORITY_SELECT_OPTIONS}
-                  aria-label="Report priority"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">
-                  Target Project
-                </span>
-                <Select
-                  value={reportProjectId}
-                  onValueChange={setReportProjectId}
-                  options={reportProjectOptions}
-                  aria-label="Target project"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Assignee</span>
-                <Select
-                  value={reportAssigneeId}
-                  onValueChange={setReportAssigneeId}
-                  options={reportAssigneeOptions}
-                  aria-label="Report assignee"
-                  className="w-full"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+          <form onSubmit={handleReportIssueSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
+            <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
               <label className="space-y-1.5 block">
-                <span className="text-xs font-medium text-muted-foreground block">
-                  Environment <span className="opacity-70">(optional)</span>
-                </span>
+                <span className="text-xs font-medium text-muted-foreground block">Issue Title</span>
                 <input
                   type="text"
-                  value={reportEnvironment}
-                  onChange={(e) => setReportEnvironment(e.target.value)}
-                  placeholder="e.g. iOS 18 Safari · Production"
+                  autoFocus
+                  required
+                  value={reportTitle}
+                  onChange={(e) => setReportTitle(e.target.value)}
+                  placeholder="e.g. Checkout 3DS redirect stalls on iOS Safari"
                   className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
                 />
               </label>
 
-              <label className="space-y-1.5 block">
-                <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                  <Calendar className="h-3.5 w-3.5" /> Target Due Date{' '}
-                  <span className="opacity-70">(optional)</span>
-                </span>
-                <input
-                  type="date"
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Type</span>
+                  <Select
+                    value={reportType}
+                    onValueChange={setReportType}
+                    options={REPORT_TYPE_SELECT_OPTIONS}
+                    aria-label="Report issue type"
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Priority</span>
+                  <Select
+                    value={reportPriority}
+                    onValueChange={setReportPriority}
+                    options={PRIORITY_SELECT_OPTIONS}
+                    aria-label="Report priority"
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">
+                    Target Project
+                  </span>
+                  <Select
+                    value={reportProjectId}
+                    onValueChange={setReportProjectId}
+                    options={reportProjectOptions}
+                    aria-label="Target project"
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Assignee</span>
+                  <Select
+                    value={reportAssigneeId}
+                    onValueChange={setReportAssigneeId}
+                    options={reportAssigneeOptions}
+                    aria-label="Report assignee"
+                    className="w-full"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                <label className="space-y-1.5 block">
+                  <span className="text-xs font-medium text-muted-foreground block">
+                    Environment <span className="opacity-70">(optional)</span>
+                  </span>
+                  <input
+                    type="text"
+                    value={reportEnvironment}
+                    onChange={(e) => setReportEnvironment(e.target.value)}
+                    placeholder="e.g. iOS 18 Safari · Production"
+                    className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                  />
+                </label>
+
+                <label className="space-y-1.5 block">
+                  <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
+                    <Calendar className="h-3.5 w-3.5" /> Target Due Date{' '}
+                    <span className="opacity-70">(optional)</span>
+                  </span>
+                  <input
+                    type="date"
+                    value={reportDueDate}
+                    onChange={(e) => setReportDueDate(e.target.value)}
+                    className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">Requested deadline:</span>
+                <DueDatePresetPills
                   value={reportDueDate}
-                  onChange={(e) => setReportDueDate(e.target.value)}
-                  className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                  onChange={setReportDueDate}
+                  sprintEndDate={
+                    reportProjectId !== '__general__'
+                      ? sprints.find(
+                          (s) => s.projectId === reportProjectId && s.status === 'active'
+                        )?.endDate
+                      : undefined
+                  }
+                />
+              </div>
+
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-medium text-muted-foreground block">
+                  Steps to Reproduce / Details
+                </span>
+                <textarea
+                  rows={4}
+                  value={reportSteps}
+                  onChange={(e) => setReportSteps(e.target.value)}
+                  placeholder="1. Open...&#10;2. Click...&#10;Expected vs actual behavior..."
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
                 />
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">Requested deadline:</span>
-              <DueDatePresetPills
-                value={reportDueDate}
-                onChange={setReportDueDate}
-                sprintEndDate={
-                  reportProjectId !== '__general__'
-                    ? sprints.find(
-                        (s) => s.projectId === reportProjectId && s.status === 'active'
-                      )?.endDate
-                    : undefined
-                }
-              />
-            </div>
-
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-muted-foreground block">
-                Steps to Reproduce / Details
-              </span>
-              <textarea
-                rows={4}
-                value={reportSteps}
-                onChange={(e) => setReportSteps(e.target.value)}
-                placeholder="1. Open...&#10;2. Click...&#10;Expected vs actual behavior..."
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
-              />
-            </label>
-
-            <div className="pt-2 border-t border-border flex items-center justify-end gap-2">
+            <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
               <Button
                 type="button"
                 variant="outline"
@@ -3727,232 +3749,234 @@ export const TasksModule: React.FC = () => {
       </Dialog>
 
       {/* Create Issue Modal (Base UI Dialog) */}
-      <Dialog open={createIssueOpen} onOpenChange={setCreateIssueOpen}>
+      <Dialog open={createIssueModalOpen} onOpenChange={setCreateIssueModalOpen}>
         <DialogContent
-          title="Create Issue"
+          title="New Issue"
           description="Add an Epic, Story, Task, or Bug to your project sprint or personal backlog."
-          className="max-w-xl"
+          className="max-w-xl p-0 overflow-hidden max-h-[82vh] flex flex-col"
         >
-          <form onSubmit={handleCreateIssueSubmit} className="p-5 space-y-4">
-            <div className="grid grid-cols-2 gap-3">
+          <form onSubmit={handleCreateIssueSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
+            <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Project</span>
+                  <Select
+                    value={draftProjectId}
+                    onValueChange={(next) => {
+                      setDraftProjectId(next);
+                      const nextActiveSprint = sprints.find(
+                        (s) => s.projectId === next && s.status === 'active'
+                      );
+                      setDraftSprintId(nextActiveSprint?.id ?? '__backlog__');
+                      setDraftEpicId('__none__');
+                    }}
+                    options={projectOptions}
+                    aria-label="Issue project"
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Issue Type</span>
+                  <Select
+                    value={draftType}
+                    onValueChange={setDraftType}
+                    options={ISSUE_TYPE_SELECT_OPTIONS}
+                    aria-label="Issue type"
+                    className="w-full"
+                  />
+                </div>
+              </div>
+
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-medium text-muted-foreground block">Title</span>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  placeholder="e.g. Polish pricing table mobile breakpoints"
+                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </label>
+
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-medium text-muted-foreground block">Description</span>
+                <textarea
+                  rows={3}
+                  value={draftNotes}
+                  onChange={(e) => setDraftNotes(e.target.value)}
+                  placeholder="Context, acceptance criteria, or related links..."
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Status</span>
+                  <Select
+                    value={draftStatus}
+                    onValueChange={setDraftStatus}
+                    options={STATUS_SELECT_OPTIONS}
+                    aria-label="Issue status"
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Priority</span>
+                  <Select
+                    value={draftPriority}
+                    onValueChange={setDraftPriority}
+                    options={PRIORITY_SELECT_OPTIONS}
+                    aria-label="Issue priority"
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Story Points</span>
+                  <Select
+                    value={draftPoints}
+                    onValueChange={setDraftPoints}
+                    options={STORY_POINTS_OPTIONS}
+                    aria-label="Story points"
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-muted-foreground block">Assignee</span>
+                  <Select
+                    value={draftAssigneeId}
+                    onValueChange={setDraftAssigneeId}
+                    options={assigneeOptions}
+                    aria-label="Assignee"
+                    className="w-full"
+                  />
+                </div>
+
+                {draftProjectId !== '__none__' && draftType !== 'epic' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-medium text-muted-foreground block">Sprint</span>
+                      <Select
+                        value={draftSprintId}
+                        onValueChange={setDraftSprintId}
+                        options={getSprintSelectOptions(draftProjectId)}
+                        aria-label="Sprint"
+                        className="w-full"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-medium text-muted-foreground block">
+                        Parent Epic
+                      </span>
+                      <Select
+                        value={draftEpicId}
+                        onValueChange={setDraftEpicId}
+                        options={[
+                          { value: '__none__', label: 'None' },
+                          ...tasks
+                            .filter((t) => t.projectId === draftProjectId && t.issueType === 'epic')
+                            .map((ep) => ({
+                              value: ep.id,
+                              label: `${ep.key ?? ''} ${ep.title}`.trim(),
+                            })),
+                        ]}
+                        aria-label="Parent epic"
+                        className="w-full"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+
               <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Project</span>
-                <Select
-                  value={draftProjectId}
-                  onValueChange={(next) => {
-                    setDraftProjectId(next);
-                    const nextActiveSprint = sprints.find(
-                      (s) => s.projectId === next && s.status === 'active'
+                <span className="text-xs font-medium text-muted-foreground block">Labels</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_LABELS.map((lbl) => {
+                    const active = draftLabels.includes(lbl);
+                    return (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() =>
+                          setDraftLabels((prev) =>
+                            prev.includes(lbl) ? prev.filter((l) => l !== lbl) : [...prev, lbl]
+                          )
+                        }
+                        className={`rounded-md border px-2 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
+                          active
+                            ? 'border-primary/40 bg-primary/10 text-primary'
+                            : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
                     );
-                    setDraftSprintId(nextActiveSprint?.id ?? '__backlog__');
-                    setDraftEpicId('__none__');
-                  }}
-                  options={projectOptions}
-                  aria-label="Issue project"
-                  className="w-full"
-                />
+                  })}
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Issue Type</span>
-                <Select
-                  value={draftType}
-                  onValueChange={setDraftType}
-                  options={ISSUE_TYPE_SELECT_OPTIONS}
-                  aria-label="Issue type"
-                  className="w-full"
-                />
-              </div>
-            </div>
-
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-muted-foreground block">Title</span>
-              <input
-                type="text"
-                autoFocus
-                required
-                value={draftTitle}
-                onChange={(e) => setDraftTitle(e.target.value)}
-                placeholder="e.g. Polish pricing table mobile breakpoints"
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-              />
-            </label>
-
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-muted-foreground block">Description</span>
-              <textarea
-                rows={3}
-                value={draftNotes}
-                onChange={(e) => setDraftNotes(e.target.value)}
-                placeholder="Context, acceptance criteria, or related links..."
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Status</span>
-                <Select
-                  value={draftStatus}
-                  onValueChange={setDraftStatus}
-                  options={STATUS_SELECT_OPTIONS}
-                  aria-label="Issue status"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Priority</span>
-                <Select
-                  value={draftPriority}
-                  onValueChange={setDraftPriority}
-                  options={PRIORITY_SELECT_OPTIONS}
-                  aria-label="Issue priority"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Story Points</span>
-                <Select
-                  value={draftPoints}
-                  onValueChange={setDraftPoints}
-                  options={STORY_POINTS_OPTIONS}
-                  aria-label="Story points"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Assignee</span>
-                <Select
-                  value={draftAssigneeId}
-                  onValueChange={setDraftAssigneeId}
-                  options={assigneeOptions}
-                  aria-label="Assignee"
-                  className="w-full"
-                />
-              </div>
-
-              {draftProjectId !== '__none__' && draftType !== 'epic' && (
-                <>
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-medium text-muted-foreground block">Sprint</span>
-                    <Select
-                      value={draftSprintId}
-                      onValueChange={setDraftSprintId}
-                      options={getSprintSelectOptions(draftProjectId)}
-                      aria-label="Sprint"
-                      className="w-full"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-medium text-muted-foreground block">
-                      Parent Epic
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="space-y-1.5 block">
+                    <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
+                      <Calendar className="h-3.5 w-3.5" /> Start Date
                     </span>
-                    <Select
-                      value={draftEpicId}
-                      onValueChange={setDraftEpicId}
-                      options={[
-                        { value: '__none__', label: 'None' },
-                        ...tasks
-                          .filter((t) => t.projectId === draftProjectId && t.issueType === 'epic')
-                          .map((ep) => ({
-                            value: ep.id,
-                            label: `${ep.key ?? ''} ${ep.title}`.trim(),
-                          })),
-                      ]}
-                      aria-label="Parent epic"
-                      className="w-full"
+                    <input
+                      type="date"
+                      value={draftStartDate}
+                      onChange={(e) => setDraftStartDate(e.target.value)}
+                      className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
                     />
-                  </div>
-                </>
-              )}
-            </div>
+                  </label>
 
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-muted-foreground block">Labels</span>
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_LABELS.map((lbl) => {
-                  const active = draftLabels.includes(lbl);
-                  return (
-                    <button
-                      key={lbl}
-                      type="button"
-                      onClick={() =>
-                        setDraftLabels((prev) =>
-                          prev.includes(lbl) ? prev.filter((l) => l !== lbl) : [...prev, lbl]
-                        )
-                      }
-                      className={`rounded-md border px-2 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-                        active
-                          ? 'border-primary/40 bg-primary/10 text-primary'
-                          : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                  <label className="space-y-1.5 block">
+                    <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
+                      <Calendar className="h-3.5 w-3.5" /> Due Date
+                    </span>
+                    <input
+                      type="date"
+                      value={draftDueDate}
+                      onChange={(e) => setDraftDueDate(e.target.value)}
+                      className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                    />
+                  </label>
+                </div>
 
-            <div className="space-y-2">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1.5 block">
-                  <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                    <Calendar className="h-3.5 w-3.5" /> Start Date
-                  </span>
-                  <input
-                    type="date"
-                    value={draftStartDate}
-                    onChange={(e) => setDraftStartDate(e.target.value)}
-                    className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
-                  />
-                </label>
-
-                <label className="space-y-1.5 block">
-                  <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                    <Calendar className="h-3.5 w-3.5" /> Due Date
-                  </span>
-                  <input
-                    type="date"
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-muted-foreground">Quick deadline:</span>
+                  <DueDatePresetPills
                     value={draftDueDate}
-                    onChange={(e) => setDraftDueDate(e.target.value)}
-                    className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                    onChange={setDraftDueDate}
+                    sprintEndDate={
+                      draftProjectId !== '__none__'
+                        ? sprints.find(
+                            (s) => s.projectId === draftProjectId && s.status === 'active'
+                          )?.endDate
+                        : undefined
+                    }
                   />
-                </label>
-              </div>
+                </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">Quick deadline:</span>
-                <DueDatePresetPills
-                  value={draftDueDate}
-                  onChange={setDraftDueDate}
-                  sprintEndDate={
-                    draftProjectId !== '__none__'
-                      ? sprints.find(
-                          (s) => s.projectId === draftProjectId && s.status === 'active'
-                        )?.endDate
-                      : undefined
-                  }
-                />
+                {draftStartDate && draftDueDate && draftDueDate < draftStartDate && (
+                  <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Due date cannot be earlier than start date.</span>
+                  </p>
+                )}
               </div>
-
-              {draftStartDate && draftDueDate && draftDueDate < draftStartDate && (
-                <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>Due date cannot be earlier than start date.</span>
-                </p>
-              )}
             </div>
 
-            <div className="pt-2 border-t border-border flex items-center justify-end gap-2">
+            <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setCreateIssueOpen(false)}
+                onClick={() => setCreateIssueModalOpen(false)}
               >
                 Cancel
               </Button>
@@ -3963,7 +3987,7 @@ export const TasksModule: React.FC = () => {
                   Boolean(draftStartDate && draftDueDate && draftDueDate < draftStartDate)
                 }
               >
-                Create Issue
+                New Issue
               </Button>
             </div>
           </form>

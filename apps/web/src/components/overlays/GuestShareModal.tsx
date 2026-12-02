@@ -12,7 +12,13 @@ import { useAchilles } from '../../store/AchillesContext';
 import { canShareAsset } from '../../lib/permissions';
 import { AssetIcon } from '../ui/AssetBadge';
 import { Button } from '../ui/button';
-import { Dialog, DialogContent } from '../ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../ui/dialog';
 import { Select } from '../ui/select';
 import { Switch } from '../ui/switch';
 
@@ -26,6 +32,7 @@ const GUEST_ROLE_OPTIONS: { value: GuestRole; label: string }[] = [
 
 export const GuestShareModal: React.FC = () => {
   const {
+    organization,
     currentUser,
     spaces,
     teams,
@@ -54,14 +61,16 @@ export const GuestShareModal: React.FC = () => {
       email: cleaned,
       name: nameGuess.charAt(0).toUpperCase() + nameGuess.slice(1),
       role,
-      external: !cleaned.endsWith('@acme.test'),
+      external: !cleaned.toLowerCase().endsWith(`@${organization.domain.toLowerCase()}`),
     });
     setEmail('');
   };
 
   const handleCopyLink = () => {
     if (!asset || !canShare) return;
-    navigator.clipboard?.writeText(`https://acme.test/w/${asset.id}`).catch(() => undefined);
+    navigator.clipboard
+      ?.writeText(`${organization.webBaseUrl}/w/${asset.id}`)
+      .catch(() => undefined);
     setCopied(true);
     showToast('Share link copied', `Scoped ${asset.linkAccess.toUpperCase()} link ready to paste.`, 'info');
     setTimeout(() => setCopied(false), 1800);
@@ -77,21 +86,17 @@ export const GuestShareModal: React.FC = () => {
       <DialogContent className="max-w-lg p-0 overflow-hidden" showCloseButton={false}>
         {asset && canShare && (
           <>
-            <div className="px-5 py-4 border-b border-border flex items-center justify-between gap-3">
+            <div className="px-5 py-4 border-b border-border flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <AssetIcon type={asset.type} size="md" />
                 <div className="min-w-0">
-                  <h3 className="text-base font-semibold text-foreground truncate">
+                  <DialogTitle className="truncate">
                     Share &ldquo;{asset.title}&rdquo;
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Guest Sharing &amp; Access Policy
-                  </p>
+                  </DialogTitle>
+                  <DialogDescription>Guest Sharing &amp; Access Policy</DialogDescription>
                 </div>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setShareModalAssetId(null)}>
-                Close
-              </Button>
+              <DialogClose />
             </div>
 
             <div className="p-5 space-y-4">
@@ -121,7 +126,7 @@ export const GuestShareModal: React.FC = () => {
                   External Guests &amp; Direct Shares ({asset.guests.length})
                 </p>
                 {asset.guests.length === 0 ? (
-                  <p className="rounded-md border border-dashed border-border px-3.5 py-3 text-sm text-muted-foreground">
+                  <p className="rounded-md border border-border bg-muted/25 px-3.5 py-3 text-sm text-muted-foreground">
                     No external guests invited yet. Invite an email above to grant scoped access.
                   </p>
                 ) : (
@@ -159,7 +164,7 @@ export const GuestShareModal: React.FC = () => {
                   {(
                     [
                       { id: 'private', label: 'Private', Icon: Lock },
-                      { id: 'org', label: 'Acme Workspace', Icon: Building2 },
+                      { id: 'org', label: organization.name, Icon: Building2 },
                       { id: 'guest', label: 'External Link', Icon: Globe },
                     ] as const
                   ).map(({ id, label, Icon }) => (
@@ -167,7 +172,7 @@ export const GuestShareModal: React.FC = () => {
                       key={id}
                       type="button"
                       onClick={() => updateAssetSharing(asset.id, { linkAccess: id })}
-                      className={`flex flex-col items-center gap-1.5 rounded-md border p-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer active:scale-[0.97] ${
+                      className={`flex flex-col items-center gap-1.5 rounded-md border p-2.5 text-xs font-medium transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
                         asset.linkAccess === id
                           ? 'border-primary bg-primary/10 text-primary'
                           : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground'
