@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import NumberFlow from '@number-flow/react';
 import {
@@ -857,12 +857,11 @@ export const TasksModule: React.FC = () => {
     setCreateIssueModalOpen(true);
   };
 
-  // AppRail and CommandPalette open the dialog by flipping the context flag,
-  // so the draft must be prepared whenever the flag turns on.
-  useEffect(() => {
-    if (createIssueModalOpen) prepareCreateIssueDraft();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [createIssueModalOpen]);
+  // AppRail and CommandPalette open the dialog by flipping the context flag, so
+  // the draft must be prepared whenever the flag turns on.
+  const prepareDraftRef = useRef(prepareCreateIssueDraft);
+  useEffect(() => { prepareDraftRef.current = prepareCreateIssueDraft; });
+  useEffect(() => { if (createIssueModalOpen) prepareDraftRef.current(); }, [createIssueModalOpen]);
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();

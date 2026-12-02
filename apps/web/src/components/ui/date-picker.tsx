@@ -48,7 +48,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
     if (selectedDate) {
       setMonth(selectedDate);
     }
-  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedDate]);
 
   const minDateObj = useMemo(() => {
     if (!minDate) return undefined;
