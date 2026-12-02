@@ -83,7 +83,8 @@ Run inside `apps/web`:
 | `bun run build` | Sync `docs/`, run `tsc -b`, and build for production into `dist/` |
 | `bun run preview` | Preview the production build locally |
 | `bun run sync-docs` | Mirror `docs/REQUIREMENTS.md` and `docs/ARCHITECTURE.md` into `src/content/` |
-| `bun x tsc -p tsconfig.app.json --noEmit` | Run strict app TypeScript typecheck |
+| `bun run typecheck` | Run strict app TypeScript typecheck (`tsconfig.app.json`, test files excluded) |
+| `bun test` | Run unit tests under `src/lib/__tests__/` with `bun:test` |
 
 ## Deployment
 
