@@ -92,6 +92,7 @@ once a lint rule or a test catches it.
 - Editing `docs/REQUIREMENTS.md` or `docs/ARCHITECTURE.md` without running `(cd apps/web && bun run sync-docs)` breaks the docs drift check in `scripts/check.sh`.
 - Several prototype files (`AchillesContext.tsx`, `seedData.ts`, module views) are already > 600 lines and frozen in `.agents/size-baseline.tsv`; extract new code into focused files instead of appending.
 - Never add `Co-Authored-By:` or AI tool attribution lines to commits or PRs; `.githooks/commit-msg` rejects them.
+- Agent worktrees start on a tool-named branch; rename it to `type/short-topic` before the first push (docs/conventions.md).
 
 ## Roles
 

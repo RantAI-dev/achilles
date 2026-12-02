@@ -160,7 +160,7 @@ stderr. Offer `--json` where another program will read the output.
 - Commit subject: `type(scope): summary`, 72 characters at most, no full stop. Types: `feat`,
   `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`, `revert`. The `commit-msg` hook
   checks it. A ticket id goes in the body as `Refs: ABC-123`, not before the type.
-- Branch: `type/short-topic`. Branches a tool creates for a worker keep the tool's name.
+- Branch: `type/short-topic`, using a commit type, for every branch including one a tool or an agent creates. Rename a tool-made branch before the first push. No tool name in a branch.
 - A pull request title is the subject its squash commit will have.
 
 ## Where this repository differs
