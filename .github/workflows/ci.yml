@@ -1,40 +1,106 @@
-name: CI
+name: ci
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  # The backstop for a pull request that ran only some parts: everything, every night.
+  schedule:
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  web:
-    name: Web app
+  # Decides which parts run. A pull request runs the parts its files can affect; a shared or unknown
+  # file runs all of them (scripts/check.sh fails closed). main, the nightly run, a manual run and
+  # the label ci:all-parts run everything.
+  plan:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          SCOPED: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:all-parts') }}
+          CHECK_BASE: origin/${{ github.base_ref }}
+        run: |
+          if [ "$SCOPED" = true ]; then parts="$(scripts/check.sh --plan --changed)"; else parts="$(scripts/check.sh --plan)"; fi
+          echo "parts: $parts"
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
+      - name: Merge lane
+        if: github.event_name == 'pull_request'
+        # Nobody reads the diff, so a script decides who must say yes. The auto lane merges on green.
+        # The owner lane needs the `owner-approved` label, given after reading the evidence in the
+        # pull request, not the code.
+        run: |
+          if ! scripts/merge-lane.sh "origin/${{ github.base_ref }}"; then
+            ${{ contains(github.event.pull_request.labels.*.name, 'owner-approved') }} || {
+              echo "Owner lane: a code owner adds the owner-approved label after reading the plan and the evidence."
+              exit 1
+            }
+          fi
+      - name: Keep AGENTS.md small and filled in
+        run: |
+          lines=$(wc -l < AGENTS.md)
+          [ "$lines" -le 200 ] || { echo "AGENTS.md is $lines lines; the budget is 200. Move detail into docs/ or a skill."; exit 1; }
+          ! grep -n 'TODO(fill)' AGENTS.md || { echo "AGENTS.md still has TODO(fill) lines."; exit 1; }
 
+  # One job per part, side by side. The parts are defined in the CONFIGURE block of scripts/check.sh.
+  check:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    name: check (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Setup Bun
+        if: matrix.part == 'web'
         uses: oven-sh/setup-bun@v2
+      - name: Install web dependencies
+        if: matrix.part == 'web'
+        run: (cd apps/web && bun install --frozen-lockfile)
+      - name: Setup Rust
+        if: matrix.part == 'rust'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Fetch Rust dependencies
+        if: matrix.part == 'rust'
+        run: cargo fetch --locked
+      # The same script people and agents run. If CI needs a step that is not in check.sh, put it in
+      # check.sh, or "green locally" stops meaning "green in CI".
+      - name: Run gate
+        run: scripts/check.sh --part "${{ matrix.part }}"
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+  # The only check branch protection requires. A part that was not selected does not run; a part
+  # that was selected and failed, or was cancelled, fails this job.
+  ci-required:
+    needs: [plan, check]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          PLAN: ${{ needs.plan.result }}
+          CHECK: ${{ needs.check.result }}
+        run: |
+          echo "plan: $PLAN, check: $CHECK"
+          [ "$PLAN" = success ] && [ "$CHECK" = success ]
 
-      - name: Sync docs
-        run: bun run sync-docs
-
-      - name: Guard docs drift
-        working-directory: .
-        run: git diff --exit-code -- apps/web/src/content
-
-      - name: Typecheck
-        run: bun run typecheck
-
-      - name: Test
-        run: bun test
-
-      - name: Build
-        run: bun run build
