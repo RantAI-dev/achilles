@@ -3,7 +3,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Product** | **Achilles** (All-in-One AI-Native Workspace Suite) |
-| **Document Status** | Draft v1.4 (Aligned with `REQUIREMENTS.md` v1.4, Opt-In Project Scope & Centralized RBAC/ReBAC Engine) |
+| **Document Status** | Draft v1.5 (Aligned with `REQUIREMENTS.md` v1.5, First-Class AI Agents & Enterprise Sub-View RBAC Engine) |
 | **Architecture Style** | **Rust Modular Monolith** (Single-Binary Ready → Microservice Splittable) + **Modular React SPA** |
 | **Core Tech Stack** | **Frontend:** Vite, React, TypeScript, WASM (`IronCalc`) · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `yrs`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
 | **Deployment Target** | *Cloud-First, Self-Host Ready* (1-Node Minimal hingga Multi-Node Enterprise Cluster) |
@@ -114,6 +114,7 @@ achilles/
 │               ├── base/           # Multi-Table Grid, Kanban, Dashboard, Schema ER, App Studio
 │               ├── tasks/          # My Tasks & Jira-Level Agile Projects (Board, Backlog, Timeline)
 │               ├── approvals/      # Approval Inbox & Workflow Builder
+│               ├── agents/         # First-Class AI Agents Directory, Playground & Studio Builder
 │               └── admin/          # Enterprise Admin Console & AI Governance
 │
 ├── packages/
@@ -160,7 +161,7 @@ achilles/
   4. **Opt-In Project Scope (`task_projects` / `Project` & `project_assets`):**
      - `TaskProject` / `Project` menyimpan `visibility: 'company' | 'team' | 'private'`, optional `owner_team_id?`, optional `default_space_id?`, `description` / `instructions?` (konteks Copilot level proyek), serta `status: 'active' | 'archived'`.
      - **Many-to-Many Asset Linking (`WorkspaceAsset.projectIds[]`):** Satu aset Workspace dapat ditautkan ke nol, satu, atau banyak Project melalui dialog **`Link to Project...`**, sehingga struktur penyimpanan Space tetap bersih sementara proyek dapat mengumpulkan artefak lintas Space.
-     - **Global `activeProjectScope` & RBAC-Safe Navigation Snapshots:** `TopBar` mengatur `activeProjectScope` (`null` = *All Projects* vs `projectId`) yang memfilter **Home**, **Workspace**, **Tasks**, **Copilot (`⌘J`)**, dan **Global Search (`⌘K`)** secara sinkron. Baik `restoreSnapshot` (Back/Forward History `Alt+←`/`Alt+→`) maupun `switchCurrentUser` melakukan sanitasi otomatis terhadap `activeModule`, `selectedSpaceId`, `activeAssetId`, `activeProjectScope`, `activeChannelId`, `activeEmailId`, `activeMeetingId`, `selectedApprovalId`, dan `activeCopilotSessionId` agar perubahan persona atau traversal history tidak pernah menyisakan state tanpa izin.
+     - **Global `activeProjectScope` & RBAC-Safe Navigation Snapshots:** `TopBar` mengatur `activeProjectScope` (`null` = *All Projects* vs `projectId`) yang memfilter **Home**, **Workspace**, **Tasks**, **Copilot (`⌘J`)**, dan **Global Search (`⌘K`)** secara sinkron. Baik `restoreSnapshot` (Back/Forward History `Alt+←`/`Alt+→`) maupun `switchCurrentUser` melakukan sanitasi otomatis terhadap `activeModule`, `selectedSpaceId`, `driveSection`, `activeAssetId`, `activeProjectScope`, `activeProjectId`, `activeChannelId`, `activeEmailId`, `activeMeetingId`, `selectedApprovalId`, `activeCopilotSessionId`, `activeAgentId`, `activeAgentsView`, `activeAgentDetailTab`, dan `contactsTab` agar perubahan persona atau traversal history tidak pernah menyisakan state tanpa izin.
 - **Guest Access Model (`org_role = 'guest'`):** User eksternal tanpa keanggotaan penuh organisasi memakai identitas Guest terisolasi atau *signed scoped token* yang dibatasi oleh `getCollaboratorIdsForGuest` dan kontrak izin per modul.
 
 ---
@@ -194,6 +195,10 @@ Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / 
      - `canViewNotification(user, notification)` → **fail-closed:** mewajibkan `Boolean(notification.recipientId) && notification.recipientId === user.id`.
      - `canViewCopilotSession(user, session)` → **fail-closed:** mewajibkan `Boolean(session.ownerId) && session.ownerId === user.id`.
      - `getCollaboratorIdsForGuest(user, channels, projects, spaces, teams)` → menghitung himpunan pengguna yang berbagi Channel, Project aktif, atau Space yang dapat diakses oleh Guest untuk membatasi Contacts, Chat member/DM picker, dan saran penerima Mail compose.
+  6. **First-Class Agents, Channel Intersection RBAC & Sub-View Enforcement:**
+     - `canViewAgent(user, agent, teams, projects)` & `canManageAgent(user, agent, teams, projects)` → `personal` bersifat privat ketat (`agent.ownerId === user.id`, tanpa bypass Admin); `team` terbatas untuk anggota `teamId`/Admin; `organization` terbuka untuk internal non-guest; `project` mengikuti `canViewProject`.
+     - `getAllowedAgentVisibilities(user)` & `checkAgentChannelCompatibility(agent, channel, users, teams, projects)` → memastikan Agent yang di-`@mention` atau ditambahkan ke sebuah Channel/DM tidak membocorkan konteks di luar anggota yang berhak (termasuk memblokir `External Guest` dari Agent internal).
+     - **Sub-View & Cross-Asset Enforcement:** Editor Workspace (`DocView`, `SlideView`, `SheetView`, `FormView`, `BaseView`, beserta tabel/automasi/App Studio Base) menegakkan `canEditAsset` secara read-only dan memvalidasi `canViewAsset` pada aset tertaut (*embedded Base*, *backing form table*, *Co-Viewing meeting doc*) serta `canAccessAdminConsole` untuk rute **Admin Console**.
 - **Model Tuple Sederhana di PostgreSQL:**
   ```text
   (org_id, object_type, object_id, relation, subject_type, subject_id)
@@ -331,10 +336,11 @@ flowchart LR
   - **Unified TopBar (`56px`):** Menampilkan tombol Home, **Global Back/Forward History (`Alt+←` / `Alt+→`)** berbasis `NavSnapshot` (maks. 50 item dengan `restoreSnapshot` sanitasi RBAC), **Dynamic Clickable Breadcrumbs**, **Mode Switcher** (`Live Prototype` ↔ `Requirements & Architecture`), **Opt-In Project Scope Switcher** (`All Projects` vs proyek aktif), serta tombol **Copilot (`⌘J`)**.
   - **Lark-Style Collapsible Navigation Sidebar (`220px` ↔ `64px`):** Menampung User Avatar/Presence + **5-Persona Live RBAC Switcher** (`Org Admin`, `Team Lead · Eng`, `Team Lead · Finance`, `Member · Eng`, `External Guest`), tombol `+` Quick Create, **Global Search (`⌘K`)**, daftar modul 1-klik (Admin Console disembunyikan otomatis untuk non-admin), dan Workspace Footer card.
   - **2-State Agentic-First Home (`HomeModule.tsx`):**
-    1. *Overview State:* Greeting, DND toggle, indikator & edit **Opt-In Project Scope**, inline Copilot prompt composer + Scope Selector (`All | Files | Tasks | Chat & Mail`) + History menu, serta panel *Inbox* (`All | Mentions | Approvals`), *Today* (Schedule & Tasks), dan *Recent Files*.
+    1. *Overview State:* Greeting, DND toggle, indikator & edit **Opt-In Project Scope**, inline Copilot prompt composer + `@Agent` Selector + Scope Selector (`All | Files | Tasks | Chat & Mail`) + History menu, serta panel *Inbox* (`All | Mentions | Approvals`), *Today* (Schedule & Tasks), dan *Recent Files*.
     2. *Conversation State:* Kanvas chat Copilot inline berlayar penuh dengan *Overview Rail* ringkas di sisi kanan.
-  - **Contextual Module Sidebar (`264px`, collapsible):** Panel sekunder khusus konteks modul (daftar percakapan Lark-style Chat ber-`unreadByUser`, folder Mail, **Drive & Flat Spaces**, scope Tasks/Projects dengan **Team Filter**, dan **Admin → Teams & Spaces**) dengan header `56px` sejajar rata (*flush*) dengan header modul.
-  - **Workspace Live Card Thumbnails & Multi-Project Linking:** `AssetThumbnailPreview` merender cuplikan konten langsung di Grid view (termasuk blur + badge *Confidential* untuk aset `aiExcluded`), sementara `LinkToProjectDialog` mengelola relasi *many-to-many* `projectIds[]` tanpa memaksa file umum Space ditautkan ke proyek.
+  - **First-Class Agents Studio & Cross-Module Invocation (`AgentsModule.tsx`, `AgentDialog.tsx`):** Menyediakan direktori scope-terfilter (`Personal | Team | Organization | Project`), **Playground** terisolasi, builder dengan filtering knowledge base per persona, serta integrasi langsung di **Command Palette (`⌘K`, instant `0ms`)**, **Contacts → AI Agents**, **Home**, dan **Chat** (`@mention` popover + Agent DM).
+  - **Contextual Module Sidebar (`264px`, collapsible):** Panel sekunder khusus konteks modul (daftar percakapan Lark-style Chat ber-`unreadByUser`, folder Mail, **Drive & Flat Spaces**, scope Tasks/Projects dengan **Team Filter**, **Agents**, dan **Admin → Teams & Spaces**) dengan header `56px` sejajar rata (*flush*) dengan header modul.
+  - **Workspace Live Card Thumbnails, Multi-Project Linking & Sub-View Read-Only Enforcement:** `AssetThumbnailPreview` merender cuplikan konten langsung di Grid view (termasuk blur + badge *Confidential* untuk aset `aiExcluded`), `LinkToProjectDialog` mengelola relasi *many-to-many* `projectIds[]`, dan `WorkspaceModule` meneruskan `canEditAsset` ke `DocView`, `SheetView`, `SlideView`, `FormView`, serta `BaseView` (beserta sub-modulnya) sambil memvalidasi `canViewAsset` pada setiap *embedded Base*, *backing form*, dan *co-viewed meeting doc*.
   - **2-Bar Minimalist Base Header & Progressive Disclosure:** Header `BaseView` dipadatkan menjadi 2 baris ringkas dengan metadata relasional, jumlah record, dan AI quick action diakses via hover `Info` Popover (`@base-ui/react/popover`).
   - **Viewport-Centered Floating & Dockable Copilot (`bottom` ↔ `right`):** Di luar Home, tampil sebagai *viewport-centered floating frosted-glass widget* terhadap area `<main>` (tersembunyi otomatis saat collapsed di `Chat` agar tidak menghalangi input) dan dapat di-dock ke panel kanan `380px`.
 - **Design System & Accessibility Standards:**
@@ -349,6 +355,14 @@ flowchart LR
   - *Message list*, *Drive file tree*, dan *Base Grid* wajib menggunakan **virtual scrolling** (`@tanstack/react-virtual` atau custom Canvas untuk Sheets/Base besar).
   - *Heavy Computation* (`IronCalc` WASM, Markdown/Mermaid parsing, client-side encryption/watermark) dijalankan di **Web Worker**.
 - **Balanced UX Shell:** Mendukung *Split-View* (misal buka **Message** di kiri sambil edit **Docs/Base** di kanan, atau buka **Meetings** video kecil sambil berkolaborasi di **Docs**).
+
+### 4.10 Data Source Adapter, Schedule Config & Event-Driven Automation (`apps/web/src/data`, `apps/web/src/lib/schedule.ts`)
+- **Batas Adapter (`WorkspaceDataSource`):** Seluruh data awal workspace masuk melalui satu kontrak di `src/data/dataSource.ts`. Tipe `WorkspaceSnapshot` mendefinisikan bentuk data (users, teams, spaces, assets, channels, meetings, approvals, agents, baseAutomations, dan lainnya). `WorkspaceDataSource` (`id`, `mode: 'demo' | 'api'`, `loadInitialSnapshot`) adalah titik sambungnya. Implementasi default `seedWorkspaceDataSource` memuat data demo tenant `RantAI` (domain `rantai.test`) dari `seedData.ts`.
+- **Migrasi ke Backend Nyata:** Mengganti data demo dengan REST, GraphQL, atau database cukup dengan membuat adapter baru yang mengembalikan `WorkspaceSnapshot`. Komponen UI tidak perlu diubah. `WorkspaceOrganization` menyimpan identitas tenant, dan `resolveApprovalRoute` menyimpan aturan routing persetujuan (atasan langsung, Team Lead, review Finance) di satu fungsi.
+- **Konfigurasi Jadwal Terpusat (`src/lib/schedule.ts`):** Hari kerja, jam kerja (09:00 sampai 18:00), label rentang minggu kerja, opsi waktu mulai dan durasi, serta `clampEventSlot` didefinisikan di satu file. `clampEventSlot` memastikan event tidak melewati jam kerja. Modul Calendar mengimpor fungsi ini untuk membatasi slot event baru.
+- **Base Automations Berbasis Event:** Rule `baseAutomations` di store dipicu langsung oleh `addBaseRecord` (record baru) dan `updateBaseRecordStage` (perubahan stage). Keduanya memfilter rule yang cocok lalu menjalankannya lewat `executeAutomationRule`.
+- **Chat Approval Card dengan RBAC:** Kartu approval di Chat memanggil `canViewApproval` sebelum menampilkan detail. Pengguna yang tidak berhak melihat hanya placeholder terbatas (`Approval Request · Restricted`), sehingga judul dan isi approval tidak bocor.
+- **Primitive Dialog yang Aksesibel:** `DialogTitle`, `DialogDescription`, dan `DialogClose` di `components/ui/dialog.tsx` membungkus `@base-ui/react/dialog`. Setiap dialog wajib memiliki judul dan deskripsi yang dapat dibaca screen reader, serta tombol tutup yang dapat difokus lewat keyboard.
 
 ---
 

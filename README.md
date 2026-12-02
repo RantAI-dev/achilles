@@ -14,10 +14,17 @@ Achilles brings chat, mail, calendar, meetings, documents, spreadsheets, present
 - **Collaborate in Workspace:** Keep Drive and Spaces (`Company`, `Team`, `Private`) in one hub alongside **Docs**, **Sheets**, **Slides**, **Forms**, and **Base** (multi-table relational tables with templates, Grid, Kanban, Dashboard, Schema ER, App Studio, and automations) with live card thumbnail previews.
 - **Track execution in Tasks and Approvals:** Manage personal work across modules in **My Tasks**, triage incoming issue reports (`Triage` & `Reported by Me`), organize agile **Projects** (Sprint Board, Backlog, List, Epic Timeline), and route approval requests through the org chart.
 - **Coordinate in Calendar and Meetings:** Manage personal, team (with teammate Free/Busy masking that hides private event details), and room calendars across dual timezones, run meetings, and turn AI meeting minutes into tasks.
-- **Ask the assistant (`⌘J`):** Open Achilles Copilot as an inline Home experience, floating dock, or right side panel; switch across saved conversation history scoped per user and project; and follow permission-verified citations back to source items.
-- **Enforce Enterprise Multi-Persona RBAC & Privacy:** Preview 5 personas live (`Org Admin`, `Team Lead · Eng`, `Team Lead · Finance`, `Member · Eng`, `External Guest`) with strict personal `My Drive` privacy (no Org Admin bypass), fail-closed per-user notifications and Copilot sessions, External Guest isolation across modules, DLP and dynamic watermarking, SSO/Passkey policies, AI exclusion rules, and audit logs.
+- **Ask the assistant & build Custom Agents (`⌘J`):** Open Achilles Copilot as an inline Home experience (with `@agent` selection), floating dock, or right side panel; switch across saved conversation history scoped per user and project; and build, configure, or audit permission-scoped **AI Agents** in the first-class **Agents** module (`Personal`, `Team`, `Organization`, `Project`), Chat (`@mention` & Agent DMs with intersection RBAC), and Contacts (`AI Agents` directory tab).
+- **Enforce Enterprise Multi-Persona RBAC & Privacy:** Preview 5 personas live (`Org Admin`, `Team Lead · Eng`, `Team Lead · Finance`, `Member · Eng`, `External Guest`) with strict personal `My Drive` and `Personal` Agent privacy (no Org Admin bypass), workspace sub-view read-only & cross-asset enforcement across Docs/Sheets/Slides/Forms/Base, fail-closed per-user notifications and Copilot sessions, External Guest isolation across modules, DLP and dynamic watermarking, SSO/Passkey policies, AI exclusion rules, and audit logs.
 
 Product scope and system architecture: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Both documents are also viewable inside the web app.
+
+## Architecture highlights
+
+- **Swappable data source:** All workspace data enters the app through the `WorkspaceDataSource` adapter (`apps/web/src/data/dataSource.ts`). The default `seedWorkspaceDataSource` loads demo data for the `RantAI` tenant. To connect a real REST, GraphQL, or database backend, add an adapter that returns a `WorkspaceSnapshot`. UI components do not change.
+- **Unified `+` flows:** Each module exposes a `+ New ...` action in its header, and the AppRail `+` and `⌘K` Quick Actions open the same flows globally. Calendar `+ New Event` can book an Achilles Video Room. Meetings `+ New Meeting` runs `upcoming` → `live` → `recorded` and syncs with the calendar. Approvals notify the requester and post the decision to the linked Chat channel.
+- **Event-driven Base Automations:** Automation rules run on store events (`addBaseRecord` and `updateBaseRecordStage`), not on a polling loop.
+- **Zero-leak RBAC:** Permission checks (`canViewApproval`, `canViewAgent`, and others in `apps/web/src/lib/permissions.ts`) gate module content. Restricted items show a placeholder instead of their content. Schedule rules, such as working hours, live in one file (`apps/web/src/lib/schedule.ts`).
 
 ## Repository layout
 
@@ -26,7 +33,7 @@ achilles/
 ├── apps/
 │   └── web/                # Vite, React, and TypeScript web application
 └── docs/
-    ├── REQUIREMENTS.md     # Product requirements (v1.4)
+    ├── REQUIREMENTS.md     # Product requirements (v1.5)
     └── ARCHITECTURE.md     # System architecture and planned Rust backend workspace
 ```
 

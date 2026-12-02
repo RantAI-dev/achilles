@@ -86,7 +86,10 @@ export const DocsViewerModule: React.FC = () => {
     if (match) {
       setTimeout(() => {
         const el = document.getElementById(match.id);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
         setActiveHeading(match.id);
       }, 80);
     }
@@ -96,7 +99,10 @@ export const DocsViewerModule: React.FC = () => {
   const scrollToHeading = (id: string) => {
     const el = document.getElementById(id);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
       setActiveHeading(id);
     }
   };
@@ -119,12 +125,12 @@ export const DocsViewerModule: React.FC = () => {
           {
             icon: Cpu,
             label: 'Execution Plan',
-            value: 'Phase 14 → Wave 5',
-            sub: 'Opt-In Project Scope & RBAC → Rust Production',
+            value: 'Phase 15 → Wave 5',
+            sub: 'First-Class Agents & Enterprise RBAC → Rust Production',
           },
           {
             icon: ShieldCheck,
-            label: 'Clean-Room ATM',
+            label: 'Licensing',
             value: 'MIT / Apache-2.0 Core',
             sub: 'Zero AGPL contamination or LibreOffice sidecars',
           },
@@ -167,7 +173,7 @@ export const DocsViewerModule: React.FC = () => {
               Specification Index
             </span>
             <span className="rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground">
-              ID · v1.4
+              ID · v1.5
             </span>
           </div>
 
