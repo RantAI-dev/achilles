@@ -42,7 +42,7 @@ export function Calendar({
     [activeWeekDates]
   );
 
-  const cellSizeClass = compact ? 'h-7 w-7 text-xs' : 'h-8 w-8 text-xs';
+  const cellSizeClass = compact ? 'h-7 w-7 max-w-full text-xs' : 'h-8 w-8 text-xs';
 
   const CalendarDayButton = React.useCallback(
     ({ day, modifiers, className: dayBtnClassName, children, ...btnProps }: DayButtonProps) => {
@@ -72,7 +72,7 @@ export function Calendar({
           {...btnProps}
           type="button"
           className={cn(
-            'relative inline-flex items-center justify-center rounded-md font-normal tabular-nums select-none cursor-pointer',
+            'relative inline-flex items-center justify-center rounded-full font-normal tabular-nums select-none cursor-pointer',
             'transition-[transform,background-color,color,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95]',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
             isDisabled && 'opacity-35 pointer-events-none',
@@ -151,13 +151,13 @@ export function Calendar({
           compact ? 'h-6 w-6' : 'h-7 w-7',
           'pointer-events-auto text-muted-foreground hover:text-foreground'
         ),
-        month_grid: 'w-full border-collapse',
+        month_grid: 'w-full table-fixed border-collapse',
         weekdays: 'grid grid-cols-7 w-full',
         weekday:
           'text-[11px] font-medium text-muted-foreground text-center py-1 select-none',
         weeks: 'flex flex-col gap-0.5 w-full',
         week: 'grid grid-cols-7 w-full',
-        day: 'flex items-center justify-center p-0',
+        day: 'flex items-center justify-center p-0 min-w-0',
         day_button: '',
         selected: '',
         today: '',

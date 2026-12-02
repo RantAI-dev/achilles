@@ -7,6 +7,8 @@ import {
   type WorkspaceSnapshot,
 } from '../data/dataSource';
 import {
+  DEFAULT_PRIMARY_TIMEZONE,
+  DEFAULT_SECONDARY_TIMEZONE,
   addDays,
   clampEventSlot,
   formatHour,
@@ -17,6 +19,8 @@ import {
   getTodayIso,
   getWeekDates,
   getWeekday,
+  type SecondaryTimezoneId,
+  type TimezoneId,
 } from '../lib/schedule';
 import {
   WORKSPACE_TODAY_ISO,
@@ -298,8 +302,10 @@ interface AchillesContextValue {
     },
     options?: { skipToast?: boolean }
   ) => boolean;
-  secondaryTimezone: 'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)';
-  setSecondaryTimezone: (tz: 'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)') => void;
+  primaryTimezone: TimezoneId;
+  setPrimaryTimezone: (tz: TimezoneId) => void;
+  secondaryTimezone: SecondaryTimezoneId;
+  setSecondaryTimezone: (tz: SecondaryTimezoneId) => void;
 
   // Meetings
   meetings: MeetingRecord[];
@@ -815,9 +821,14 @@ export const AchillesProvider: React.FC<{
     },
     []
   );
-  const [secondaryTimezone, setSecondaryTimezone] = useState<
-    'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)'
-  >('UTC (UTC+0)');
+  const [primaryTimezone, setPrimaryTimezoneState] = useState<TimezoneId>(DEFAULT_PRIMARY_TIMEZONE);
+  const [secondaryTimezone, setSecondaryTimezone] = useState<SecondaryTimezoneId>(
+    DEFAULT_SECONDARY_TIMEZONE
+  );
+  const setPrimaryTimezone = useCallback((tz: TimezoneId) => {
+    setPrimaryTimezoneState(tz);
+    setSecondaryTimezone((prev) => (prev === tz ? 'none' : prev));
+  }, []);
 
   const [meetings, setMeetings] = useState<MeetingRecord[]>(initialSnapshot.meetings);
   const [activeMeetingId, setActiveMeetingId] = useState<string>(() => {
@@ -8879,6 +8890,8 @@ export const AchillesProvider: React.FC<{
     createEventModalOpen,
     setCreateEventModalOpen,
     addCalendarEvent,
+    primaryTimezone,
+    setPrimaryTimezone,
     secondaryTimezone,
     setSecondaryTimezone,
     meetings,

@@ -77,14 +77,6 @@ import {
   toIsoDate,
 } from '../../lib/schedule';
 
-type SecondaryTimezone = 'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)';
-
-const SECONDARY_TIMEZONE_OPTIONS: SelectOption<SecondaryTimezone>[] = [
-  { value: 'SGT (UTC+8)', label: 'SGT (UTC+8)' },
-  { value: 'UTC (UTC+0)', label: 'UTC (UTC+0)' },
-  { value: 'PST (UTC-8)', label: 'PST (UTC-8)' },
-];
-
 const SidebarSectionAddButton: React.FC<{
   tooltip: string;
   ariaLabel?: string;
@@ -124,8 +116,6 @@ export const ContextSidebar: React.FC = () => {
     // Calendar
     calendarLayers,
     toggleCalendarLayer,
-    secondaryTimezone,
-    setSecondaryTimezone,
     calendarEvents,
     calendarSelectedDate,
     setCalendarSelectedDate,
@@ -653,8 +643,8 @@ export const ContextSidebar: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex-1 min-h-0 p-3 pb-16 overflow-y-auto space-y-4">
-            <div className="rounded-lg border border-border bg-card p-2.5 shadow-2xs">
+          <div className="flex-1 min-h-0 px-3 py-3 pb-16 overflow-y-auto space-y-4">
+            <div className="px-0.5">
               <Calendar
                 mode="single"
                 compact
@@ -673,8 +663,8 @@ export const ContextSidebar: React.FC = () => {
               />
             </div>
 
-            <section className="space-y-1.5">
-              <p className="px-3 text-xs font-medium text-muted-foreground">Calendar Layers</p>
+            <section className="pt-3 border-t border-sidebar-border/80 space-y-1.5">
+              <p className="px-2 text-xs font-medium text-muted-foreground">Calendar Layers</p>
               <div className="space-y-0.5">
                 {(() => {
                   const firstName = currentUser.name.split(' ')[0];
@@ -699,7 +689,7 @@ export const ContextSidebar: React.FC = () => {
                 })().map((layer) => (
                   <label
                     key={layer.id}
-                    className="h-8 flex items-center gap-2.5 rounded-md px-3 text-sm text-foreground hover:bg-sidebar-accent cursor-pointer"
+                    className="h-8 flex items-center gap-2.5 rounded-md px-2 text-sm text-foreground hover:bg-sidebar-accent cursor-pointer"
                   >
                     <input
                       type="checkbox"
@@ -711,7 +701,7 @@ export const ContextSidebar: React.FC = () => {
                     <span className="truncate">{layer.label}</span>
                   </label>
                 ))}
-                <div className="h-8 flex items-center justify-between gap-2.5 rounded-md px-3 text-sm text-foreground">
+                <div className="h-8 flex items-center justify-between gap-2.5 rounded-md px-2 text-sm text-foreground">
                   <span className="truncate">Show non-working days</span>
                   <Switch
                     checked={calendarShowNonWorkingDays}
@@ -722,31 +712,22 @@ export const ContextSidebar: React.FC = () => {
               </div>
             </section>
 
-            <section className="space-y-1.5">
-              <p className="px-3 text-xs font-medium text-muted-foreground">Secondary Timezone</p>
-              <Select
-                value={secondaryTimezone}
-                onValueChange={setSecondaryTimezone}
-                options={SECONDARY_TIMEZONE_OPTIONS}
-                size="sm"
-                className="w-full"
-                aria-label="Secondary timezone"
-              />
-            </section>
-
-            <div className="rounded-lg border border-border bg-card p-2.5 shadow-2xs">
+            <div className="rounded-lg border border-border bg-card p-3 shadow-2xs">
               <div className="flex items-center justify-between gap-2 mb-1.5">
-                <p className="text-xs font-medium text-muted-foreground">Company Schedule</p>
+                <p className="text-xs font-medium text-muted-foreground truncate">
+                  Company Schedule
+                </p>
                 {isOrgAdmin(currentUser) && (
                   <button
                     type="button"
+                    title="Configure working hours & holidays in Admin"
                     onClick={() => {
                       setAdminTab('teams');
                       setActiveModule('admin');
                     }}
-                    className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                    className="text-xs font-medium text-primary hover:underline cursor-pointer shrink-0 whitespace-nowrap"
                   >
-                    Configure in Admin →
+                    Manage →
                   </button>
                 )}
               </div>

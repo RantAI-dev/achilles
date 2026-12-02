@@ -36,6 +36,8 @@ import {
 } from '../../lib/permissions';
 import {
   DURATION_OPTIONS,
+  PRIMARY_TIMEZONE_OPTIONS,
+  TIMEZONE_UTC_OFFSETS,
   addDays,
   addMonths,
   clampEventSlot,
@@ -47,12 +49,16 @@ import {
   getHoursRange,
   getMonthGridDates,
   getRoomConflicts,
+  getSecondaryTimezoneChoices,
   getStartTimeOptions,
+  getTimezoneGmtLabel,
+  getTimezoneShortLabel,
   getTodayIso,
   getWeekDates,
   getWeekday,
   hasTimeOverlap,
   parseIsoDate,
+  type TimezoneId,
 } from '../../lib/schedule';
 import { Button } from '../../components/ui/button';
 import { DatePicker } from '../../components/ui/date-picker';
@@ -94,12 +100,6 @@ const LAYER_COLOR_MAP: Record<CalendarLayer, CalendarEvent['color']> = {
   rooms: 'amber',
 };
 
-const SECONDARY_TZ_OFFSETS: Record<'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)', number> = {
-  'SGT (UTC+8)': 1,
-  'UTC (UTC+0)': -7,
-  'PST (UTC-8)': -15,
-};
-
 type CapacityFilter = 'any' | '4' | '6' | '10';
 
 const CAPACITY_FILTER_OPTIONS: { value: CapacityFilter; label: string; minSeats: number }[] = [
@@ -120,13 +120,15 @@ export const CalendarModule: React.FC = () => {
     meetingRooms,
     calendarEvents,
     calendarLayers,
+    primaryTimezone,
+    setPrimaryTimezone,
     secondaryTimezone,
+    setSecondaryTimezone,
     calendarSelectedDate,
     setCalendarSelectedDate,
     calendarViewMode,
     setCalendarViewMode,
     calendarShowNonWorkingDays,
-    setCalendarShowNonWorkingDays,
     addCalendarEvent,
     createMeeting,
     createEventModalOpen,
@@ -386,11 +388,117 @@ export const CalendarModule: React.FC = () => {
     return formatShortDate(calendarSelectedDate);
   }, [effectiveViewMode, calendarSelectedDate, visibleWeekDates]);
 
-  const tzOffset = SECONDARY_TZ_OFFSETS[secondaryTimezone];
+  const activeSecondaryTz =
+    secondaryTimezone !== 'none' && secondaryTimezone !== primaryTimezone
+      ? secondaryTimezone
+      : null;
+  const hasSecondaryTz = activeSecondaryTz !== null;
+  const primaryTzShort = getTimezoneShortLabel(primaryTimezone);
+  const primaryTzGmt = getTimezoneGmtLabel(primaryTimezone);
+  const secondaryTzShort = activeSecondaryTz ? getTimezoneShortLabel(activeSecondaryTz) : null;
+  const secondaryTzGmt = activeSecondaryTz ? getTimezoneGmtLabel(activeSecondaryTz) : null;
+  const sameGmtOffset = Boolean(activeSecondaryTz && secondaryTzGmt === primaryTzGmt);
+  const primaryAxisLabel = sameGmtOffset ? primaryTzShort : primaryTzGmt;
+  const secondaryAxisLabel = activeSecondaryTz
+    ? sameGmtOffset
+      ? secondaryTzShort
+      : secondaryTzGmt
+    : null;
+  const tzOffset = activeSecondaryTz
+    ? TIMEZONE_UTC_OFFSETS[activeSecondaryTz] - TIMEZONE_UTC_OFFSETS[primaryTimezone]
+    : 0;
   const formatSecondaryHour = (localHour: number) => {
     const h = (localHour + tzOffset + 24) % 24;
     return `${String(h).padStart(2, '0')}:00`;
   };
+  const timeColWidth = hasSecondaryTz ? '104px' : '60px';
+
+  const secondaryTimezoneChoices = useMemo(
+    () => getSecondaryTimezoneChoices(primaryTimezone),
+    [primaryTimezone]
+  );
+
+  const handleToggleSecondaryTimezone = (enabled: boolean) => {
+    if (!enabled) {
+      setSecondaryTimezone('none');
+      return;
+    }
+    const defaultSecondary: TimezoneId =
+      primaryTimezone === 'UTC (GMT+0)' ? 'WIB (GMT+7)' : 'UTC (GMT+0)';
+    setSecondaryTimezone(defaultSecondary);
+  };
+
+  const renderTimezoneHeaderCell = () => (
+    <div className="px-1.5 pb-1.5 pt-2 border-r border-border flex items-end justify-end">
+      <Popover.Root>
+        <Popover.Trigger
+          type="button"
+          title={
+            hasSecondaryTz && activeSecondaryTz
+              ? `Time zones: ${primaryTimezone} & ${activeSecondaryTz} — click to configure`
+              : `Time zone: ${primaryTimezone} — click to configure`
+          }
+          aria-label="Configure calendar time zone"
+          className={`w-full rounded px-1 py-0.5 flex items-center text-[10px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-[background-color,color] duration-150 cursor-pointer tabular-nums ${
+            hasSecondaryTz ? 'justify-between gap-1' : 'justify-end'
+          }`}
+        >
+          {hasSecondaryTz && secondaryAxisLabel && (
+            <span className="opacity-75 truncate">{secondaryAxisLabel}</span>
+          )}
+          <span className="truncate">{primaryAxisLabel}</span>
+        </Popover.Trigger>
+
+        <Popover.Portal>
+          <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-50">
+            <Popover.Popup className="w-64 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-3.5 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96] space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-foreground">Time Zone</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Default is WIB (GMT+7). Secondary axis is optional.
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Primary time zone
+                </span>
+                <Select
+                  value={primaryTimezone}
+                  onValueChange={setPrimaryTimezone}
+                  options={PRIMARY_TIMEZONE_OPTIONS}
+                  size="sm"
+                  className="w-full"
+                  aria-label="Primary time zone"
+                />
+              </div>
+
+              <div className="pt-2.5 border-t border-border space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">Secondary time zone</span>
+                  <Switch
+                    checked={hasSecondaryTz}
+                    onCheckedChange={handleToggleSecondaryTimezone}
+                    aria-label="Display secondary time zone"
+                  />
+                </div>
+                {hasSecondaryTz && activeSecondaryTz && (
+                  <Select
+                    value={activeSecondaryTz}
+                    onValueChange={setSecondaryTimezone}
+                    options={secondaryTimezoneChoices}
+                    size="sm"
+                    className="w-full"
+                    aria-label="Secondary time zone"
+                  />
+                )}
+              </div>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    </div>
+  );
 
   // Live current time indicator position
   const [nowMinuteTick, setNowMinuteTick] = useState(() => Math.floor(Date.now() / 60_000));
@@ -1502,30 +1610,17 @@ export const CalendarModule: React.FC = () => {
             <div
               className="sticky top-0 z-20 grid border-b border-border bg-card/95 backdrop-blur-xs"
               style={{
-                gridTemplateColumns: `112px repeat(${visibleWeekDates.length}, minmax(0, 1fr))`,
+                gridTemplateColumns: `${timeColWidth} repeat(${visibleWeekDates.length}, minmax(0, 1fr))`,
               }}
             >
-              <div className="px-3 py-2 border-r border-border flex flex-col justify-between gap-1">
-                <div className="flex items-center justify-between text-xs font-mono font-medium text-muted-foreground tabular-nums">
-                  <span>{secondaryTimezone.split(' ')[0]}</span>
-                  <span>LOC</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCalendarShowNonWorkingDays(!calendarShowNonWorkingDays)}
-                  className="self-start rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground hover:border-primary/40 transition-[transform,color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer tabular-nums"
-                >
-                  {calendarShowNonWorkingDays
-                    ? '7d · All days'
-                    : `${visibleWeekDates.length}d · Work days`}
-                </button>
-              </div>
+              {renderTimezoneHeaderCell()}
 
-              {visibleWeekDates.map((iso) => {
+              {visibleWeekDates.map((iso, idx) => {
                 const { weekdayShort, dayNumber, monthShort } = formatDayHeader(iso);
                 const isToday = iso === todayIso;
                 const isWorking = calSettings.workingDays.includes(getWeekday(iso));
                 const holiday = holidayByDate.get(iso);
+                const showMonthPrefix = idx === 0 || dayNumber === 1;
 
                 return (
                   <div
@@ -1536,33 +1631,41 @@ export const CalendarModule: React.FC = () => {
                     }}
                     className={`px-3 py-2 border-r border-border last:border-r-0 cursor-pointer transition-colors duration-150 ${
                       isToday
-                        ? 'bg-primary/[0.04]'
+                        ? 'bg-primary/[0.03]'
                         : !isWorking && calendarShowNonWorkingDays
-                          ? 'bg-muted/35'
+                          ? 'bg-muted/30'
                           : 'hover:bg-muted/25'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-medium text-muted-foreground">
+                      <span
+                        className={`text-[11px] font-medium ${
+                          isToday ? 'text-primary' : 'text-muted-foreground'
+                        }`}
+                      >
                         {weekdayShort}
                       </span>
                       {!isWorking && (
-                        <span className="text-[10px] font-medium text-muted-foreground/80">
+                        <span className="text-[10px] font-medium text-muted-foreground/75">
                           Off
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <span
-                        className={`text-sm font-semibold tabular-nums ${
-                          isToday ? 'text-primary' : 'text-foreground'
-                        }`}
-                      >
-                        {monthShort} {dayNumber}
-                      </span>
-                      {isToday && (
-                        <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
-                          TODAY
+                    <div className="flex items-center gap-1.5 mt-1">
+                      {isToday ? (
+                        <>
+                          {showMonthPrefix && (
+                            <span className="text-sm font-medium text-primary tabular-nums">
+                              {monthShort}
+                            </span>
+                          )}
+                          <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground text-sm font-semibold tabular-nums shadow-2xs">
+                            {dayNumber}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="inline-flex h-7 items-center text-base font-medium text-foreground tabular-nums tracking-[-0.01em]">
+                          {showMonthPrefix ? `${monthShort} ${dayNumber}` : dayNumber}
                         </span>
                       )}
                     </div>
@@ -1587,19 +1690,23 @@ export const CalendarModule: React.FC = () => {
             <div
               className="grid relative"
               style={{
-                gridTemplateColumns: `112px repeat(${visibleWeekDates.length}, minmax(0, 1fr))`,
+                gridTemplateColumns: `${timeColWidth} repeat(${visibleWeekDates.length}, minmax(0, 1fr))`,
               }}
             >
-              {/* Dual-Timezone Time Axis */}
-              <div className="border-r border-border bg-muted/25">
+              {/* Primary (+ Optional Secondary) Time Axis */}
+              <div className="border-r border-border bg-background">
                 {hours.map((h) => (
                   <div
                     key={h}
                     style={{ height: `${HOUR_HEIGHT}px` }}
-                    className="px-3 pt-1.5 border-b border-border flex justify-between text-xs font-mono text-muted-foreground tabular-nums"
+                    className={`px-2 pt-1.5 flex items-start text-[11px] font-medium text-muted-foreground tabular-nums select-none ${
+                      hasSecondaryTz ? 'justify-between gap-1' : 'justify-end'
+                    }`}
                   >
-                    <span className="opacity-75">{formatSecondaryHour(h)}</span>
-                    <span className="font-semibold text-foreground/80">{formatHour(h)}</span>
+                    {hasSecondaryTz && (
+                      <span className="opacity-65">{formatSecondaryHour(h)}</span>
+                    )}
+                    <span>{formatHour(h)}</span>
                   </div>
                 ))}
               </div>
@@ -1614,7 +1721,7 @@ export const CalendarModule: React.FC = () => {
                     key={iso}
                     className={`relative border-r border-border last:border-r-0 ${
                       isToday
-                        ? 'bg-primary/[0.015]'
+                        ? 'bg-primary/[0.012]'
                         : !isWorking && calendarShowNonWorkingDays
                           ? 'bg-muted/30'
                           : ''
@@ -1665,32 +1772,39 @@ export const CalendarModule: React.FC = () => {
         return (
           <div className="flex-1 overflow-auto relative bg-background pb-24">
             {/* Sticky Day Header */}
-            <div className="sticky top-0 z-20 grid grid-cols-[112px_1fr] border-b border-border bg-card/95 backdrop-blur-xs">
-              <div className="px-3 py-2.5 border-r border-border flex items-center justify-between text-xs font-mono font-medium text-muted-foreground tabular-nums">
-                <span>{secondaryTimezone.split(' ')[0]}</span>
-                <span>LOC</span>
-              </div>
-              <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="sticky top-0 z-20 grid border-b border-border bg-card/95 backdrop-blur-xs"
+              style={{ gridTemplateColumns: `${timeColWidth} 1fr` }}
+            >
+              {renderTimezoneHeaderCell()}
+
+              <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    {weekdayShort}
-                  </span>
                   <span
-                    className={`text-sm font-semibold tabular-nums ${
-                      isToday ? 'text-primary' : 'text-foreground'
+                    className={`text-[11px] font-medium uppercase tracking-wider ${
+                      isToday ? 'text-primary' : 'text-muted-foreground'
                     }`}
                   >
-                    {monthShort} {dayNumber}
+                    {weekdayShort}
                   </span>
-                  {isToday && (
-                    <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
-                      TODAY
+                  {isToday ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="text-sm font-medium text-primary">{monthShort}</span>
+                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground text-sm font-semibold tabular-nums shadow-2xs">
+                        {dayNumber}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="text-base font-medium text-foreground tabular-nums tracking-[-0.01em]">
+                      {monthShort} {dayNumber}
                     </span>
                   )}
-                  <span className="hidden sm:inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums ml-1">
-                    <Clock className="h-3.5 w-3.5 text-primary" />
-                    Local + {secondaryTimezone}
-                  </span>
+                  {hasSecondaryTz && activeSecondaryTz && (
+                    <span className="hidden sm:inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums ml-1">
+                      <Clock className="h-3.5 w-3.5 text-primary" />
+                      {primaryTzShort} + {activeSecondaryTz}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -1716,16 +1830,23 @@ export const CalendarModule: React.FC = () => {
             </div>
 
             {/* Single-Day Timeline Body */}
-            <div className="grid grid-cols-[112px_1fr] relative">
-              <div className="border-r border-border bg-muted/25">
+            <div
+              className="grid relative"
+              style={{ gridTemplateColumns: `${timeColWidth} 1fr` }}
+            >
+              <div className="border-r border-border bg-background">
                 {hours.map((h) => (
                   <div
                     key={h}
                     style={{ height: `${HOUR_HEIGHT}px` }}
-                    className="px-3 pt-1.5 border-b border-border flex justify-between text-xs font-mono text-muted-foreground tabular-nums"
+                    className={`px-2 pt-1.5 flex items-start text-[11px] font-medium text-muted-foreground tabular-nums select-none ${
+                      hasSecondaryTz ? 'justify-between gap-1' : 'justify-end'
+                    }`}
                   >
-                    <span className="opacity-75">{formatSecondaryHour(h)}</span>
-                    <span className="font-semibold text-foreground/80">{formatHour(h)}</span>
+                    {hasSecondaryTz && (
+                      <span className="opacity-65">{formatSecondaryHour(h)}</span>
+                    )}
+                    <span>{formatHour(h)}</span>
                   </div>
                 ))}
               </div>

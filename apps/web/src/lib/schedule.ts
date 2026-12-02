@@ -331,3 +331,55 @@ export const TODAY_DAY_INDEX = compatTodayIdx >= 0 ? compatTodayIdx : 0;
 export const WORK_WEEK_FULL_RANGE_LABEL = formatWeekRange(COMPAT_WORK_WEEK_ISOS);
 export const WORK_WEEK_RANGE_LABEL = WORK_WEEK_FULL_RANGE_LABEL.replace(/,\s*\d{4}$/, '');
 export const WORK_WEEK_MONTH_LABEL = formatMonthYear(COMPAT_TODAY_ISO);
+
+// ---------------------------------------------------------------------------
+// Timezone configuration (default primary: WIB / GMT+7, optional secondary)
+// ---------------------------------------------------------------------------
+
+export type TimezoneId =
+  | 'WIB (GMT+7)'
+  | 'WITA (GMT+8)'
+  | 'WIT (GMT+9)'
+  | 'SGT (GMT+8)'
+  | 'UTC (GMT+0)'
+  | 'PST (GMT-8)';
+
+export type SecondaryTimezoneId = 'none' | TimezoneId;
+
+export const DEFAULT_PRIMARY_TIMEZONE: TimezoneId = 'WIB (GMT+7)';
+export const DEFAULT_SECONDARY_TIMEZONE: SecondaryTimezoneId = 'none';
+
+export const TIMEZONE_UTC_OFFSETS: Record<TimezoneId, number> = {
+  'WIB (GMT+7)': 7,
+  'WITA (GMT+8)': 8,
+  'WIT (GMT+9)': 9,
+  'SGT (GMT+8)': 8,
+  'UTC (GMT+0)': 0,
+  'PST (GMT-8)': -8,
+};
+
+export const PRIMARY_TIMEZONE_OPTIONS: readonly { value: TimezoneId; label: string }[] = [
+  { value: 'WIB (GMT+7)', label: 'WIB (GMT+7)' },
+  { value: 'WITA (GMT+8)', label: 'WITA (GMT+8)' },
+  { value: 'WIT (GMT+9)', label: 'WIT (GMT+9)' },
+  { value: 'SGT (GMT+8)', label: 'SGT (GMT+8)' },
+  { value: 'UTC (GMT+0)', label: 'UTC (GMT+0)' },
+  { value: 'PST (GMT-8)', label: 'PST (GMT-8)' },
+];
+
+export function getSecondaryTimezoneChoices(
+  primaryTimezone: TimezoneId
+): { value: TimezoneId; label: string }[] {
+  return PRIMARY_TIMEZONE_OPTIONS.filter((opt) => opt.value !== primaryTimezone);
+}
+
+export function getTimezoneShortLabel(tz: TimezoneId): string {
+  return tz.split(' ')[0];
+}
+
+export function getTimezoneGmtLabel(tz: TimezoneId): string {
+  const offset = TIMEZONE_UTC_OFFSETS[tz];
+  return offset >= 0 ? `GMT+${offset}` : `GMT${offset}`;
+}
+
+

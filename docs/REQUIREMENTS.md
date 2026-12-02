@@ -176,7 +176,7 @@ Sistem komunikasi real-time internal dan kolaborasi tamu terisolasi berkecepatan
 ### 4.4 Calendar (Time, Free/Busy Masking & Resource Management)
 Pengelolaan jadwal individu, tim, dan aset organisasi.
 
-- **Multi-Calendar Views:** Day, Week, Month, dan Rooms (tipe `CalendarViewMode`: `day | week | month | rooms`), serta dukungan *Multi-Timezone* lewat kolom zona waktu sekunder (SGT UTC+8, UTC, atau PST UTC-8). Work Week dan Agenda belum tersedia pada prototipe v1.5.
+- **Multi-Calendar Views:** Day, Week, Month, dan Rooms (tipe `CalendarViewMode`: `day | week | month | rooms`), dengan zona waktu utama default `WIB (GMT+7)` serta dukungan *Multi-Timezone* opsional lewat popover header sumbu waktu (`GMT+7`) untuk memilih zona waktu primer maupun mengaktifkan kolom zona waktu sekunder (`WITA`, `WIT`, `SGT`, `UTC`, atau `PST`). Work Week dan Agenda belum tersedia pada prototipe v1.5.
 - **Tipe Kalender:**
   - *Personal Calendar* & *Working Hours / OOO Status*.
   - *Team / Shared Calendar* (misal: jadwal rilis, jadwal cuti tim, jadwal on-call).
