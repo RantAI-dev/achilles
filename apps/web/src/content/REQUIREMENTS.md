@@ -176,11 +176,30 @@ Sistem komunikasi real-time internal dan kolaborasi tamu terisolasi berkecepatan
 ### 4.4 Calendar (Time, Free/Busy Masking & Resource Management)
 Pengelolaan jadwal individu, tim, dan aset organisasi.
 
-- **Multi-Calendar Views:** Day, Week, Work Week, Month, Agenda, serta dukungan *Multi-Timezone* (kolom zona waktu sekunder).
+- **Multi-Calendar Views:** Day, Week, Month, dan Rooms (tipe `CalendarViewMode`: `day | week | month | rooms`), serta dukungan *Multi-Timezone* lewat kolom zona waktu sekunder (SGT UTC+8, UTC, atau PST UTC-8). Work Week dan Agenda belum tersedia pada prototipe v1.5.
 - **Tipe Kalender:**
   - *Personal Calendar* & *Working Hours / OOO Status*.
   - *Team / Shared Calendar* (misal: jadwal rilis, jadwal cuti tim, jadwal on-call).
   - *Resource / Room Calendar* (booking ruang rapat fisik atau perangkat kantor dengan deteksi konflik otomatis; disembunyikan otomatis dari akun *External Guest*).
+- **Full Real-Date Calendar (`Day | Week | Month | Rooms`):**
+  - *Tanggal nyata (ISO `YYYY-MM-DD`):* Setiap event menyimpan tanggal kalendernya sendiri, bukan indeks hari statis. Navigasi Day, Week, dan Month berjalan di atas tanggal nyata, termasuk bulan dengan 28, 29, 30, atau 31 hari dan tahun kabisat.
+  - *Mini-calendar di sidebar:* Panel Calendar menampilkan kalender bulanan interaktif (shadcn `Calendar` di atas `react-day-picker`). Pengguna dapat menelusuri bulan secara terpisah dari tanggal yang dipilih. Sel hari libur, hari non-kerja, dan hari yang memiliki event ditandai secara visual.
+  - *Toggle hari non-kerja:* Tombol toggle menampilkan atau menyembunyikan hari non-kerja, dan nonaktif secara default. Week view menyembunyikan kolom hari non-kerja, sedangkan Month view meredupkan sel hari non-kerja.
+  - *Copilot Smart Schedule:* Tombol *Smart* mencari slot kosong di minggu berjalan. Pencarian hanya memilih hari kerja yang bukan hari libur, mengutamakan pukul 14:00 dan 15:00, dan melewati slot yang bentrok dengan jadwal peserta. Slot dengan ruang rapat yang bebas diutamakan. Jika semua ruang penuh, pencarian memakai slot tanpa ruang fisik. Akun `guest` tidak memakai ruang fisik.
+- **Jam Kerja & Hari Libur per Organisasi:** Owner dan Admin mengatur `OrganizationCalendarSettings` di Admin Console, pada `Admin → Teams & Spaces`, panel *Calendar, Working Hours & Holidays*. Pengaturan meliputi:
+  - `workingDays`: hari kerja dengan skala JS (0 = Minggu sampai 6 = Sabtu).
+  - `workStartHour` dan `workEndHour`: jam kerja organisasi. Event baru otomatis dibatasi ke rentang jam kerja.
+  - `weekStartsOn`: awal minggu, Senin (1) atau Minggu (0).
+  - `holidays`: daftar `CompanyHoliday` dengan jenis `public` (libur nasional) atau `company` (libur perusahaan).
+  
+  Pengaturan berlaku untuk semua kalender, pemilih tanggal, dan jadwal. Hari libur ditandai dan dilewati oleh Smart Schedule, tetapi tidak memblokir event manual. Anggota non-admin hanya dapat membaca.
+- **Meeting Room Booking & Anti Double-Booking:**
+  - Tampilan `Rooms` berupa timeline per ruang rapat. Klik sel jam yang kosong membuka form event dengan ruang dan jam tersebut sudah terisi.
+  - Filter kapasitas (`Any`, `4+`, `6+`, `10+`) dan filter fasilitas dibangun dari field `equipment` pada data ruang organisasi, tanpa daftar fasilitas yang di-hardcode.
+  - Indikator status live (`In use` atau `Available now`) dihitung dari jam saat ini, hanya untuk hari ini di dalam jam kerja.
+  - Bentrok diperiksa di UI dan di store. Form event menampilkan status `Booked` atau `Available` per ruang secara real-time. Store `addCalendarEvent` menolak booking yang bentrok, mencatat audit `ROOM_BOOKING_CONFLICT`, dan memakai helper `getRoomConflicts`.
+  - RBAC: akun `guest` eksternal tidak melihat opsi view Rooms. Upaya booking ruang oleh guest diblokir dan tercatat sebagai `CALENDAR_ROOM_BOOKING_BLOCKED`. Event guest dengan layer `rooms` diturunkan ke layer `personal`.
+- **Unified DatePicker Primitive:** Seluruh pemilihan tanggal memakai `DatePicker` (`components/ui/date-picker.tsx`), yaitu Base UI `Popover` yang berisi shadcn `Calendar`. Picker menandai hari libur dan hari non-kerja perusahaan, serta mendukung `minDate`, `clearable` untuk field opsional, dan `variant="cell"` untuk sel Base Grid. Pemakaian per modul: Calendar (form event), Meetings (tanggal meeting), Tasks (due date), Base Grid (kolom tanggal), dan Admin (form hari libur). Aturan: modul tidak memakai `<input type="date">` maupun `<select>` native.
 - **Free/Busy Teammate Visibility Masking (`getCalendarEventVisibility`):**
   - Evaluasi visibilitas event menghasilkan tiga status tegas: **`full`** (peserta langsung atau *Room Calendar* untuk user internal), **`busy`** (rekan satu `Team` pada kalender internal melihat blok **`Busy · <Nama>`** dengan indikator kunci tanpa membocorkan judul rapat, lokasi, peserta lain, maupun catatan agenda), dan **`hidden`** (event di luar tim atau seluruh jadwal rekan internal bagi *External Guest*).
 - **Event & Scheduling:**
