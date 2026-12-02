@@ -1,72 +1,106 @@
 # Achilles
 
-One workspace for team messaging, documents, structured data, tasks, and an AI assistant.
+**One workspace for team messaging, documents, structured data, tasks, and permission-aware AI.**
 
-Achilles brings chat, mail, calendar, meetings, documents, spreadsheets, presentations, forms, relational databases, tasks, and approvals into a single web application. An AI assistant works across every module while enforcing per-user access permissions, and waits for human confirmation before taking any write action.
+Chat, mail, calendar, meetings, docs, sheets, slides, forms, relational databases, tasks, approvals, and custom AI agents in a single web application.
 
-**Live Demo:** https://achilles-dummy.vercel.app/
+**Live:** [achilles-dummy.vercel.app](https://achilles-dummy.vercel.app) · **Specs:** [Requirements](docs/REQUIREMENTS.md) · [Architecture](docs/ARCHITECTURE.md)
 
-## What you can do with it
+> [!NOTE]
+> Interactive frontend prototype backed by an in-memory `WorkspaceDataSource` (`RantAI` demo tenant). No backend is required to run locally; the planned Rust modular monolith backend is specified in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-- **Work from an Agentic-First Home & Unified Navigation:** Switch seamlessly between a calm 2-state Home (greeting, Do Not Disturb, inline AI Copilot with saved session history, unified Inbox, Today schedule & tasks, and recent files) and a full-height inline Copilot conversation view—backed by global TopBar Back/Forward history (`Alt+←` / `Alt+→`), clickable breadcrumbs, and `⌘K` Command Palette.
-- **Focus work with Opt-In Project Scope:** Use the TopBar Project Switcher (`All Projects` vs. any active project) to filter Home, Workspace, Tasks, Copilot (`⌘J`), and `⌘K` Command Palette without forcing every Space file into a project. Projects support `company`, `team`, or `private` visibility, optional `defaultSpaceId`, project-level Copilot `instructions` / context, and many-to-many Workspace asset linking (`projectIds`) alongside general unlinked Space files.
-- **Communicate in Chat and Mail:** Run Lark-style group chats and direct messages with per-user unread tracking (`unreadByUser`), threads, pinned workspace tabs, link cards, `External Guest` isolation badges, message-to-task conversion, and integrated Mail.
-- **Collaborate in Workspace:** Keep Drive and Spaces (`Company`, `Team`, `Private`) in one hub alongside **Docs**, **Sheets**, **Slides**, **Forms**, and **Base** (multi-table relational tables with templates, Grid, Kanban, Dashboard, Schema ER, App Studio, and automations) with live card thumbnail previews.
-- **Track execution in Tasks and Approvals:** Manage personal work across modules in **My Tasks**, triage incoming issue reports (`Triage` & `Reported by Me`), organize agile **Projects** (Sprint Board, Backlog, List, Epic Timeline), and route approval requests through the org chart.
-- **Coordinate in Calendar and Meetings:** Manage personal, team (with teammate Free/Busy masking that hides private event details), and room calendars across dual timezones, run meetings, and turn AI meeting minutes into tasks.
-- **Ask the assistant & build Custom Agents (`⌘J`):** Open Achilles Copilot as an inline Home experience (with `@agent` selection), floating dock, or right side panel; switch across saved conversation history scoped per user and project; and build, configure, or audit permission-scoped **AI Agents** in the first-class **Agents** module (`Personal`, `Team`, `Organization`, `Project`), Chat (`@mention` & Agent DMs with intersection RBAC), and Contacts (`AI Agents` directory tab).
-- **Enforce Enterprise Multi-Persona RBAC & Privacy:** Preview 5 personas live (`Org Admin`, `Team Lead · Eng`, `Team Lead · Finance`, `Member · Eng`, `External Guest`) with strict personal `My Drive` and `Personal` Agent privacy (no Org Admin bypass), workspace sub-view read-only & cross-asset enforcement across Docs/Sheets/Slides/Forms/Base, fail-closed per-user notifications and Copilot sessions, External Guest isolation across modules, DLP and dynamic watermarking, SSO/Passkey policies, AI exclusion rules, and audit logs.
+## Modules
 
-Product scope and system architecture: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Both documents are also viewable inside the web app.
+| | |
+| --- | --- |
+| **Home** | Two-state hub with greeting, Do Not Disturb, unified Inbox, Today schedule and tasks, recent files, and an inline AI Copilot with per-user saved session history that expands to a full-height view. |
+| **Agents & Copilot (`⌘J`)** | Permission-scoped AI assistant available inline, as a floating dock, or as a right side panel. Build and audit custom agents (`Personal`, `Team`, `Organization`, `Project`), `@mention` them in Chat, or message them directly. |
+| **Chat** | Group channels and direct messages with per-user unread tracking (`unreadByUser`), threads, pinned workspace tabs, link cards, `External Guest` isolation badges, `@agent` mentions, and message-to-task conversion. |
+| **Mail** | Integrated inbox (`Inbox`, `Starred`, `Sent`, `Drafts`, `Archive`) with threaded replies and cross-module references. |
+| **Calendar** | Real ISO date (`YYYY-MM-DD`) `Day`, `Week`, `Month`, and `Rooms` views with a sidebar mini-calendar, non-working day toggle, `WIB (GMT+7)` default with a clickable `GMT+7` time-axis popover for optional secondary timezone (`WITA`, `WIT`, `SGT`, `UTC`, `PST`), teammate Free/Busy masking, Copilot Smart Schedule, and Meeting Room Booking with anti double-booking. |
+| **Meetings** | Video room lifecycle (`upcoming` → `live` → `recorded`) synced with Calendar room availability, turning AI meeting minutes into tracked tasks. |
+| **Workspace** | Drive and Spaces (`Company`, `Team`, `Private`) unifying **Docs**, **Sheets**, **Slides**, **Forms**, and **Base** (multi-table relational databases with templates, Grid, Kanban, Dashboard, Schema ER, App Studio, and event-driven automations) with live card thumbnails. |
+| **Tasks** | Cross-module **My Tasks** (`All`, `Today`, `Upcoming`, `Overdue`, `Completed`), incoming issue **Triage** and **Reported by Me**, plus agile **Projects** (`Sprint Board`, `Backlog`, `List`, `Epic Timeline`). |
+| **Approvals** | Org-chart approval routing that notifies requesters and posts decisions back to linked Chat channels. |
+| **Contacts** | Directory across `Org Chart`, `Teams`, `Groups`, `External`, and `AI Agents` tabs with working hours and timezone metadata. |
+| **Admin** | Organization governance across `DLP`, `SSO / Passkey`, `AI Governance`, `Audit Logs`, and `Teams & Spaces` (including per-organization working days, working hours, week start day, and public or company holidays). |
+| **Navigation & Scoping** | TopBar Back/Forward history (`Alt+←` / `Alt+→`), clickable breadcrumbs, `⌘K` Command Palette, unified `+` quick-create flows, and an opt-in Project Switcher (`All Projects` vs. active project) that scopes Home, Workspace, Tasks, Copilot, and `⌘K` without forcing every Space file into a project. |
 
-## Architecture highlights
+Light and dark themes, keyboard navigation, and a built-in **Requirements & Architecture** viewer synced directly from [`docs/`](docs).
 
-- **Swappable data source:** All workspace data enters the app through the `WorkspaceDataSource` adapter (`apps/web/src/data/dataSource.ts`). The default `seedWorkspaceDataSource` loads demo data for the `RantAI` tenant. To connect a real REST, GraphQL, or database backend, add an adapter that returns a `WorkspaceSnapshot`. UI components do not change.
-- **Unified `+` flows:** Each module exposes a `+ New ...` action in its header, and the AppRail `+` and `⌘K` Quick Actions open the same flows globally. Calendar `+ New Event` can book an Achilles Video Room. Meetings `+ New Meeting` runs `upcoming` → `live` → `recorded` and syncs with the calendar. Approvals notify the requester and post the decision to the linked Chat channel.
-- **Event-driven Base Automations:** Automation rules run on store events (`addBaseRecord` and `updateBaseRecordStage`), not on a polling loop.
-- **Zero-leak RBAC:** Permission checks (`canViewApproval`, `canViewAgent`, and others in `apps/web/src/lib/permissions.ts`) gate module content. Restricted items show a placeholder instead of their content.
-- **Real-date Calendar:** The `Day`, `Week`, `Month`, and `Rooms` views run on real ISO dates (`YYYY-MM-DD`). The sidebar has a clean mini-calendar and non-working day toggle, while clicking the `GMT+7` time-axis header lets users switch primary timezone (default `WIB (GMT+7)`) or enable an optional secondary timezone column (`WITA`, `WIT`, `SGT`, `UTC`, or `PST`). Copilot Smart Schedule picks working days that are not holidays.
-- **Per-organization working schedule:** Owners and admins set working days, working hours, the first day of the week, and public or company holidays under **Admin → Teams & Spaces**. The calendar, date pickers, and smart scheduling read these settings. Date math and conflict checks live in `apps/web/src/lib/schedule.ts`.
-- **Meeting room booking:** The `Rooms` timeline filters by capacity and equipment. The equipment list comes from each organization's room data, not from a hardcoded list. It shows live in-use status and blocks double-booking in both the booking form and the store. External `guest` accounts cannot see or book internal rooms.
-- **Shared date picker:** Calendar, Meetings, Tasks, Base, and Admin use one `DatePicker`, built from a shadcn `Calendar` (on `react-day-picker`) and a Base UI `Popover`. The app has no native `<select>` or `<input type="date">` elements.
+## Principles
 
-## Repository layout
+- **Permission-checked everywhere.** Every module, search result, notification, and Copilot context passes through [`permissions.ts`](apps/web/src/lib/permissions.ts). Personal `My Drive` and `Personal` Agents stay private with no Org Admin bypass, and External Guests are isolated across modules.
+- **Human-in-the-loop AI.** Copilot reads only what the active user can see, honors opt-in project instructions, and asks for confirmation before running write actions.
+- **Real dates and org schedule rules.** Calendar views, date pickers, room availability, and Copilot Smart Schedule read each organization's working days, working hours, week start, and holidays from [`schedule.ts`](apps/web/src/lib/schedule.ts), blocking room double-booking in both the UI and store.
+- **Swappable data boundary.** All workspace data enters through `WorkspaceDataSource` in [`dataSource.ts`](apps/web/src/data/dataSource.ts). Demo seed data lives strictly in [`seedData.ts`](apps/web/src/data/seedData.ts); UI components never hardcode tenant data.
+- **Consistent UI primitives.** Built on shadcn/ui `Calendar` (`react-day-picker`), Base UI (`Dialog`, `Popover`, `Select`, `Switch`, `Menu`, `Tooltip`), `cmdk`, `Sonner`, `Vaul`, and `NumberFlow`, with zero native `<select>` or `<input type="date">` controls.
+
+## Architecture
 
 ```text
-achilles/
-├── apps/
-│   └── web/                # Vite, React, and TypeScript web application
-└── docs/
-    ├── REQUIREMENTS.md     # Product requirements (v1.5)
-    └── ARCHITECTURE.md     # System architecture and planned Rust backend workspace
+WorkspaceDataSource (apps/web/src/data/dataSource.ts)
+  ├── seedWorkspaceDataSource  ──► RantAI demo tenant (seedData.ts)
+  └── future API adapter       ──► Rust modular monolith (docs/ARCHITECTURE.md)
+                │
+                ▼
+AchillesContext (store) ◄── permissions.ts · schedule.ts · taskDates.ts
+                │
+                ├── 11 Workspace Modules (Home, Agents, Chat, Mail, Calendar,
+                │   Meetings, Workspace, Tasks, Approvals, Contacts, Admin)
+                ├── Overlays (Copilot ⌘J, CommandPalette ⌘K, Dialogs, Watermark)
+                └── Docs Viewer ◄── bun run sync-docs ◄── docs/*.md
 ```
 
-## Run locally
+| Part | Role |
+| --- | --- |
+| [`apps/web/src/data`](apps/web/src/data) | `WorkspaceDataSource` contract (`WorkspaceSnapshot`) and isolated `RantAI` seed data. |
+| [`apps/web/src/store`](apps/web/src/store) | `AchillesContext` state, cross-module flows, event-driven Base automations, and room conflict enforcement. |
+| [`apps/web/src/lib`](apps/web/src/lib) | Pure RBAC/ReBAC guards (`permissions.ts`), ISO date & timezone schedule engine (`schedule.ts`), and task date buckets (`taskDates.ts`). |
+| [`apps/web/src/modules`](apps/web/src/modules) | All 11 workspace modules plus the in-app Markdown & Mermaid `docs-viewer`. |
+| [`apps/web/src/components`](apps/web/src/components) | Shell layout (`AppRail`, `ContextSidebar`, `TopBar`), global overlays, and shared UI primitives (`DatePicker`, `Calendar`, `Select`, `Dialog`, `SegmentedControl`). |
+| [`docs`](docs) | Product requirements (`REQUIREMENTS.md`, v1.5) and system architecture (`ARCHITECTURE.md`). |
+
+**Stack:** Bun · Vite 6 · React 19 · TypeScript 5.8 · Tailwind CSS v4 · Base UI · react-day-picker · cmdk · Motion · Sonner · Vaul · NumberFlow · Mermaid
+
+## Getting started
 
 Requires [Bun](https://bun.sh/) `1.3+` (or Node.js `20+`).
 
 ```bash
 cd apps/web
 bun install
-bun run dev
+bun run dev      # syncs docs and starts http://localhost:5173
 ```
 
-To verify a production build locally:
+### Scripts
 
-```bash
-cd apps/web
-bun run build
-bun run preview
-```
+Run inside `apps/web`:
 
-## Deploy
+| Command | Description |
+| --- | --- |
+| `bun run dev` | Sync `docs/` into the in-app viewer and start the Vite dev server |
+| `bun run build` | Sync `docs/`, run `tsc -b`, and build for production into `dist/` |
+| `bun run preview` | Preview the production build locally |
+| `bun run sync-docs` | Mirror `docs/REQUIREMENTS.md` and `docs/ARCHITECTURE.md` into `src/content/` |
+| `bun x tsc -p tsconfig.app.json --noEmit` | Run strict app TypeScript typecheck |
 
-SPA routing is pre-configured for **Vercel** (`apps/web/vercel.json`) and **Cloudflare Pages** (`apps/web/public/_redirects`).
+## Deployment
+
+SPA routing rewrites are pre-configured in [`apps/web/vercel.json`](apps/web/vercel.json) and [`apps/web/public/_redirects`](apps/web/public/_redirects).
 
 | Setting | Value |
-| :--- | :--- |
+| --- | --- |
+| Host | Vercel or Cloudflare Pages |
 | Root Directory | `apps/web` |
 | Framework Preset | `Vite` |
 | Install Command | `bun install` |
 | Build Command | `bun run build` |
 | Output Directory | `dist` |
+
+## Security and RBAC
+
+- **Live persona switching.** Click the profile avatar in the top-left AppRail to test RBAC live across all seeded roles (`Owner`, `Admin`, `Team Leads`, `Members`, and `External Guest`).
+- **Fail-closed visibility.** Restricted approvals, agents, workspace assets, notifications, and Copilot sessions are hidden or masked (`Busy · Free/Busy only`) rather than leaked.
+- **External Guest isolation.** Guest accounts cannot view or book internal meeting rooms, cannot access internal Admin governance, and see explicit isolation badges in shared channels.
+- **Governance controls.** Admin includes DLP policies, dynamic watermark overlay, SSO/Passkey rules, AI exclusion folders, and an append-only audit log.
