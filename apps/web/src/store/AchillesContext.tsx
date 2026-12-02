@@ -1,34 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  CURRENT_USER_ID,
-  INITIAL_SPACES,
-  INITIAL_TEAMS,
-  SEED_AGENTS,
-  SEED_AGENT_AUDIT_LOGS,
-  SEED_AI_EXCLUDED_FOLDERS,
-  SEED_APPROVALS,
-  SEED_ASSETS,
-  SEED_AUDIT_LOGS,
-  SEED_BASE_ACCOUNTS,
-  SEED_BASE_APPS,
-  SEED_BASE_MILESTONES,
-  SEED_BASE_RECORDS,
-  SEED_CALENDAR_EVENTS,
-  SEED_CHANNELS,
-  SEED_COPILOT_SESSIONS,
-  SEED_DEPARTMENTS,
-  SEED_EMAILS,
-  SEED_EXTERNAL_CONTACTS,
-  SEED_GROUPS,
-  SEED_MEETINGS,
-  SEED_MESSAGES,
-  SEED_NOTIFICATIONS,
-  SEED_PROJECTS,
-  SEED_SPRINTS,
-  SEED_TASKS,
-  SEED_USERS,
-} from '../data/seedData';
+  resolveApprovalRoute,
+  seedWorkspaceDataSource,
+  type WorkspaceDataSource,
+  type WorkspaceSnapshot,
+} from '../data/dataSource';
+import { TODAY_DAY_INDEX, clampEventSlot } from '../lib/schedule';
 import {
   WORKSPACE_TODAY_ISO,
   addDaysIso,
@@ -43,10 +21,12 @@ import {
   canAgentRetrieveAssetInContext,
   canAiRetrieveAsset,
   canDecideApproval,
+  canEditAsset,
   canEditInSpace,
   canInviteAgentToChannel,
   canManageAgent,
   canManageProject,
+  canManageSpace,
   canMoveAsset,
   canShareAsset,
   canTriageProject,
@@ -83,6 +63,7 @@ import type {
   AuditLogEntry,
   BaseAccount,
   BaseAppLayout,
+  BaseAutomationRule,
   BaseCustomApp,
   BaseCustomFieldDef,
   BaseCustomTable,
@@ -90,6 +71,7 @@ import type {
   BaseMilestone,
   BaseRecord,
   BaseStage,
+  BaseTemplateDefinition,
   BaseTemplateId,
   BaseViewMode,
   CalendarEvent,
@@ -134,6 +116,7 @@ import type {
   UserProfile,
   WorkspaceAsset,
   WorkspaceAssetType,
+  WorkspaceOrganization,
   WorkspaceSpace,
 } from '../types/achilles';
 
@@ -203,6 +186,8 @@ interface AchillesContextValue {
   setSearchOpen: (open: boolean) => void;
 
   // Current User & Contacts & Organization Teams
+  organization: WorkspaceOrganization;
+  isDemoMode: boolean;
   currentUser: UserProfile;
   switchCurrentUser: (userId: string) => void;
   users: UserProfile[];
@@ -279,7 +264,12 @@ interface AchillesContextValue {
   calendarLayers: Record<CalendarLayer, boolean>;
   toggleCalendarLayer: (layer: CalendarLayer) => void;
   calendarEvents: CalendarEvent[];
-  addCalendarEvent: (ev: Omit<CalendarEvent, 'id'>) => void;
+  createEventModalOpen: boolean;
+  setCreateEventModalOpen: (open: boolean) => void;
+  addCalendarEvent: (
+    ev: Omit<CalendarEvent, 'id'>,
+    options?: { skipToast?: boolean }
+  ) => CalendarEvent;
   secondaryTimezone: 'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)';
   setSecondaryTimezone: (tz: 'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)') => void;
 
@@ -287,6 +277,20 @@ interface AchillesContextValue {
   meetings: MeetingRecord[];
   activeMeetingId: string;
   setActiveMeetingId: (id: string) => void;
+  createMeetingModalOpen: boolean;
+  setCreateMeetingModalOpen: (open: boolean) => void;
+  createMeeting: (input: {
+    title: string;
+    status: 'live' | 'upcoming';
+    timeLabel: string;
+    participantIds: string[];
+    agendaNotes?: string;
+    addToCalendar?: boolean;
+    dayIndex?: number;
+    startHour?: number;
+  }) => MeetingRecord | null;
+  startMeeting: (meetingId: string) => void;
+  endMeeting: (meetingId: string) => void;
   pushMeetingActionToTasks: (meetingId: string, actionItemId: string) => void;
 
   // Workspace & Spaces
@@ -374,9 +378,15 @@ interface AchillesContextValue {
     options?: string[]
   ) => void;
   baseApps: BaseCustomApp[];
-  createBaseAppFromPrompt: (baseAssetId: string, prompt: string) => BaseCustomApp;
+  createBaseAppFromPrompt: (baseAssetId: string, prompt: string) => BaseCustomApp | null;
   updateBaseApp: (appId: string, patch: Partial<Omit<BaseCustomApp, 'id'>>) => void;
   toggleBaseAppPublish: (appId: string) => void;
+  baseAutomations: BaseAutomationRule[];
+  addBaseAutomation: (
+    input: Omit<BaseAutomationRule, 'id' | 'executions' | 'lastTriggered'>
+  ) => BaseAutomationRule | null;
+  toggleBaseAutomation: (ruleId: string, enabled?: boolean) => void;
+  runBaseAutomation: (ruleId: string, triggerRecord?: BaseRecord) => void;
   baseTemplateModalOpen: boolean;
   setBaseTemplateModalOpen: (open: boolean) => void;
   openBaseTemplateModal: () => void;
@@ -404,6 +414,8 @@ interface AchillesContextValue {
   ) => string;
 
   // Tasks, Projects & Agile Sprints
+  createIssueModalOpen: boolean;
+  setCreateIssueModalOpen: (open: boolean) => void;
   activeProjectScope: string | null;
   setActiveProjectScope: (projectId: string | null) => void;
   projectDialogState: ProjectDialogState;
@@ -492,7 +504,15 @@ interface AchillesContextValue {
   setApprovalsFilter: (f: ApprovalsFilter) => void;
   selectedApprovalId: string;
   setSelectedApprovalId: (id: string) => void;
+  createApprovalModalOpen: boolean;
+  setCreateApprovalModalOpen: (open: boolean) => void;
   decideApproval: (approvalId: string, decision: 'approved' | 'rejected', note?: string) => void;
+  createApprovalRequest: (input: {
+    title: string;
+    category: ApprovalRequest['category'];
+    amount?: string;
+    summary: string;
+  }) => ApprovalRequest | null;
 
   // Admin & Enterprise Security
   adminTab: AdminTab;
@@ -582,230 +602,59 @@ interface AchillesContextValue {
 
 const AchillesContext = createContext<AchillesContextValue | null>(null);
 
+let uniqueIdCounter = 0;
+function createUniqueId(prefix: string): string {
+  uniqueIdCounter = (uniqueIdCounter + 1) % 1_000_000;
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `${prefix}-${Date.now()}-${uniqueIdCounter}-${rand}`;
+}
+
 function nowTimeStr() {
   const d = new Date();
   return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
 function buildTemplateRecords(
-  template: BaseTemplateId,
+  templateDef: BaseTemplateDefinition | undefined,
   tableId: string,
-  ownerId: string = CURRENT_USER_ID
+  fallbackOwnerId: string,
+  validUserIds: Set<string>
 ): BaseRecord[] {
-  const ts = Date.now();
-  if (template === 'project') {
+  const ts = `${Date.now()}-${(uniqueIdCounter = (uniqueIdCounter + 1) % 1_000_000)}`;
+  if (!templateDef || templateDef.records.length === 0) {
     return [
       {
         id: `rec-${ts}-1`,
         tableId,
-        title: 'Kickoff & Scope Alignment',
-        ownerId,
-        department: 'Product',
-        stage: 'Done',
-        priority: 'P0',
-        budget: 2500,
-        targetDate: '2026-12-02',
-        notes: 'Confirm deliverables, timeline, and team owners.',
-        aiFieldSummary: 'Completed on schedule; owners assigned across Product & Design.',
-        aiFilled: true,
-      },
-      {
-        id: `rec-${ts}-2`,
-        tableId,
-        title: 'Customer Walkthrough Screens',
-        ownerId: 'u-maya',
-        department: 'Design',
-        stage: 'In Progress',
-        priority: 'P0',
-        budget: 6000,
-        targetDate: '2026-12-08',
-        notes: 'Update interactive flows for onboarding and checkout.',
-        aiFieldSummary: '',
-        aiFilled: false,
-      },
-      {
-        id: `rec-${ts}-3`,
-        tableId,
-        title: 'QA & Launch Readiness Checklist',
-        ownerId: 'u-jordan',
-        department: 'Engineering',
-        stage: 'Review',
-        priority: 'P1',
-        budget: 4000,
-        targetDate: '2026-12-11',
-        notes: 'Verify desktop and mobile checks before launch day.',
-        aiFieldSummary: '',
-        aiFilled: false,
-      },
-      {
-        id: `rec-${ts}-4`,
-        tableId,
-        title: 'Release Newsletter & Blog Post',
-        ownerId: 'u-hannah',
-        department: 'Marketing',
-        stage: 'Backlog',
-        priority: 'P1',
-        budget: 1800,
-        targetDate: '2026-12-15',
-        notes: 'Prepare customer announcement and Help Center links.',
-        aiFieldSummary: '',
-        aiFilled: false,
-      },
-    ];
-  }
-
-  if (template === 'crm') {
-    return [
-      {
-        id: `rec-${ts}-1`,
-        tableId,
-        title: 'Northstar Studio — Annual Team Plan',
-        ownerId,
-        department: 'Sales',
-        stage: 'Review',
-        priority: 'P0',
-        budget: 14400,
-        targetDate: '2026-12-06',
-        notes: 'Proposal sent to Taylor Scott; reviewing 25 team seats.',
-        aiFieldSummary: 'Warm lead — design team already collaborating via guest links.',
-        aiFilled: true,
-      },
-      {
-        id: `rec-${ts}-2`,
-        tableId,
-        title: 'Brightline Legal — Workspace Pilot',
-        ownerId: 'u-chris',
-        department: 'Sales',
-        stage: 'In Progress',
-        priority: 'P1',
-        budget: 9600,
-        targetDate: '2026-12-12',
-        notes: 'Sam Rivera evaluating Docs sharing controls and Approvals.',
-        aiFieldSummary: '',
-        aiFilled: false,
-      },
-      {
-        id: `rec-${ts}-3`,
-        tableId,
-        title: 'CloudHost Inc. — Co-Marketing Partnership',
-        ownerId: 'u-hannah',
-        department: 'Marketing',
-        stage: 'Done',
-        priority: 'P1',
-        budget: 8000,
-        targetDate: '2026-11-30',
-        notes: 'Signed Q4 joint webinar agreement with Casey Nguyen.',
-        aiFieldSummary: 'Closed Won — webinar scheduled for mid-December.',
-        aiFilled: true,
-      },
-      {
-        id: `rec-${ts}-4`,
-        tableId,
-        title: 'Summit Retail — Operations Hub',
-        ownerId: 'u-elena',
-        department: 'Operations',
-        stage: 'Backlog',
-        priority: 'P2',
-        budget: 12000,
-        targetDate: '2026-12-20',
-        notes: 'Introductory discovery call scheduled for next Tuesday.',
-        aiFieldSummary: '',
-        aiFilled: false,
-      },
-    ];
-  }
-
-  if (template === 'issues') {
-    return [
-      {
-        id: `rec-${ts}-1`,
-        tableId,
-        title: 'Mobile menu overlaps filter bar on small screens',
-        ownerId: 'u-david',
-        department: 'Engineering',
-        stage: 'In Progress',
-        priority: 'P0',
-        budget: 0,
-        targetDate: '2026-12-03',
-        notes: 'Reported on iOS Safari viewport width 375px.',
-        aiFieldSummary: 'High priority UI fix; David testing responsive flex wrap.',
-        aiFilled: true,
-      },
-      {
-        id: `rec-${ts}-2`,
-        tableId,
-        title: 'Allow PDF export from Budget Sheets',
-        ownerId: 'u-jordan',
-        department: 'Engineering',
-        stage: 'Review',
-        priority: 'P1',
-        budget: 0,
-        targetDate: '2026-12-06',
-        notes: 'Requested by Finance for monthly board packets.',
-        aiFieldSummary: '',
-        aiFilled: false,
-      },
-      {
-        id: `rec-${ts}-3`,
-        tableId,
-        title: 'Show keyboard shortcut hint in Search bar',
-        ownerId: 'u-maya',
-        department: 'Design',
-        stage: 'Done',
-        priority: 'P2',
-        budget: 0,
-        targetDate: '2026-11-29',
-        notes: 'Added Cmd+K badge inside top navigation search button.',
-        aiFieldSummary: 'Resolved — shipped across desktop breakpoints.',
-        aiFilled: true,
-      },
-      {
-        id: `rec-${ts}-4`,
-        tableId,
-        title: 'Improve empty state copy for new Base tables',
-        ownerId,
+        title: 'Sample Item 1',
+        ownerId: fallbackOwnerId,
         department: 'Product',
         stage: 'Backlog',
-        priority: 'P2',
+        priority: 'P1',
         budget: 0,
-        targetDate: '2026-12-14',
-        notes: 'Add quick button to insert sample rows or import CSV.',
+        targetDate: '2026-12-10',
+        notes: 'Click to edit details, assign owners, or run Copilot AI Fill.',
         aiFieldSummary: '',
         aiFilled: false,
       },
     ];
   }
 
-  return [
-    {
-      id: `rec-${ts}-1`,
-      tableId,
-      title: 'Sample Item 1',
-      ownerId,
-      department: 'Product',
-      stage: 'Backlog',
-      priority: 'P1',
-      budget: 0,
-      targetDate: '2026-12-10',
-      notes: 'Click to edit details, assign owners, or run Copilot AI Fill.',
-      aiFieldSummary: '',
-      aiFilled: false,
-    },
-    {
-      id: `rec-${ts}-2`,
-      tableId,
-      title: 'Sample Item 2',
-      ownerId: 'u-jordan',
-      department: 'Engineering',
-      stage: 'In Progress',
-      priority: 'P1',
-      budget: 0,
-      targetDate: '2026-12-12',
-      notes: 'Switch between Grid, Kanban, Dashboard, and Automation views above.',
-      aiFieldSummary: '',
-      aiFilled: false,
-    },
-  ];
+  return templateDef.records.map((rec, idx) => ({
+    id: `rec-${ts}-${idx + 1}`,
+    tableId,
+    title: rec.title,
+    ownerId: rec.ownerId && validUserIds.has(rec.ownerId) ? rec.ownerId : fallbackOwnerId,
+    department: rec.department,
+    stage: rec.stage,
+    priority: rec.priority,
+    budget: rec.budget,
+    targetDate: rec.targetDate,
+    notes: rec.notes,
+    aiFieldSummary: rec.aiFieldSummary,
+    aiFilled: rec.aiFilled,
+    ...(typeof rec.score === 'number' ? { score: rec.score } : {}),
+  }));
 }
 
 const MAX_NAV_HISTORY = 50;
@@ -831,7 +680,23 @@ function snapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
   );
 }
 
-export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AchillesProvider: React.FC<{
+  children: React.ReactNode;
+  dataSource?: WorkspaceDataSource;
+}> = ({ children, dataSource = seedWorkspaceDataSource }) => {
+  const snapshotRef = useRef<{ sourceId: string; snapshot: WorkspaceSnapshot } | null>(null);
+  if (!snapshotRef.current || snapshotRef.current.sourceId !== dataSource.id) {
+    snapshotRef.current = {
+      sourceId: dataSource.id,
+      snapshot: dataSource.loadInitialSnapshot(),
+    };
+  }
+  const initialSnapshot = snapshotRef.current.snapshot;
+  const isDemoMode = dataSource.mode === 'demo';
+  const initialUserId = initialSnapshot.defaultUserId || initialSnapshot.users[0]?.id || '';
+  const initialUser =
+    initialSnapshot.users.find((u) => u.id === initialUserId) ?? initialSnapshot.users[0];
+
   const [darkMode, setDarkMode] = useState(false);
   const [appMode, setAppMode] = useState<AppMode>('prototype');
   const [docsTab, setDocsTab] = useState<DocsTab>('requirements');
@@ -844,25 +709,48 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
-  const [users, setUsers] = useState<UserProfile[]>(SEED_USERS);
-  const [currentUserId, setCurrentUserId] = useState<string>(CURRENT_USER_ID);
+  const [organization] = useState<WorkspaceOrganization>(initialSnapshot.organization);
+  const [users, setUsers] = useState<UserProfile[]>(initialSnapshot.users);
+  const [currentUserId, setCurrentUserId] = useState<string>(initialUserId);
+  const [departments] = useState<DepartmentNode[]>(initialSnapshot.departments);
+  const [groups] = useState<UserGroup[]>(initialSnapshot.groups);
+  const [externalContacts] = useState<ExternalContact[]>(initialSnapshot.externalContacts);
   const [spaceCreationPolicy, setSpaceCreationPolicyState] =
     useState<SpaceCreationPolicy>('admins_and_leads');
   const [contactsTab, setContactsTab] = useState<ContactsTab>('org');
-  const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>('dept-root');
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>(
+    initialSnapshot.departments[0]?.id ?? ''
+  );
 
-  const [channels, setChannels] = useState<ChatChannel[]>(SEED_CHANNELS);
-  const [activeChannelId, setActiveChannelIdState] = useState<string>('ch-product');
-  const [messages, setMessages] = useState<ChatMessage[]>(SEED_MESSAGES);
+  const [channels, setChannels] = useState<ChatChannel[]>(initialSnapshot.channels);
+  const [activeChannelId, setActiveChannelIdState] = useState<string>(() => {
+    if (!initialUser) return initialSnapshot.channels[0]?.id ?? '';
+    return (
+      initialSnapshot.channels.find(
+        (c) => c.kind === 'channel' && canViewChannel(initialUser, c)
+      )?.id ??
+      initialSnapshot.channels.find((c) => canViewChannel(initialUser, c))?.id ??
+      initialSnapshot.channels[0]?.id ??
+      ''
+    );
+  });
+  const [messages, setMessages] = useState<ChatMessage[]>(initialSnapshot.messages);
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [createGroupPreselectedUserIds, setCreateGroupPreselectedUserIds] = useState<string[]>([]);
   const [startDmOpen, setStartDmOpen] = useState(false);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
 
-  const [emails, setEmails] = useState<EmailMessage[]>(SEED_EMAILS);
+  const [emails, setEmails] = useState<EmailMessage[]>(initialSnapshot.emails);
   const [mailFolder, setMailFolderState] = useState<MailFolder>('inbox');
-  const [activeEmailId, setActiveEmailIdState] = useState<string | null>('mail-1');
+  const [activeEmailId, setActiveEmailIdState] = useState<string | null>(() => {
+    if (!initialUser) return initialSnapshot.emails[0]?.id ?? null;
+    return (
+      initialSnapshot.emails.find((e) => canViewEmail(initialUser, e))?.id ??
+      initialSnapshot.emails[0]?.id ??
+      null
+    );
+  });
   const [composeMailOpen, setComposeMailOpen] = useState(false);
   const [composeMailTo, setComposeMailTo] = useState('');
   const [composeMailSubject, setComposeMailSubject] = useState('');
@@ -872,17 +760,28 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     team: true,
     rooms: true,
   });
-  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>(SEED_CALENDAR_EVENTS);
-  const [secondaryTimezone, setSecondaryTimezone] = useState<'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)'>(
-    'UTC (UTC+0)'
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>(
+    initialSnapshot.calendarEvents
   );
+  const [createEventModalOpen, setCreateEventModalOpen] = useState<boolean>(false);
+  const [secondaryTimezone, setSecondaryTimezone] = useState<
+    'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)'
+  >('UTC (UTC+0)');
 
-  const [meetings, setMeetings] = useState<MeetingRecord[]>(SEED_MEETINGS);
-  const [activeMeetingId, setActiveMeetingId] = useState<string>('mtg-1');
+  const [meetings, setMeetings] = useState<MeetingRecord[]>(initialSnapshot.meetings);
+  const [activeMeetingId, setActiveMeetingId] = useState<string>(() => {
+    if (!initialUser) return initialSnapshot.meetings[0]?.id ?? '';
+    return (
+      initialSnapshot.meetings.find((m) => canViewMeeting(initialUser, m))?.id ??
+      initialSnapshot.meetings[0]?.id ??
+      ''
+    );
+  });
+  const [createMeetingModalOpen, setCreateMeetingModalOpen] = useState<boolean>(false);
 
-  const [teams, setTeams] = useState<Team[]>(INITIAL_TEAMS);
-  const [spaces, setSpaces] = useState<WorkspaceSpace[]>(INITIAL_SPACES);
-  const [assets, setAssets] = useState<WorkspaceAsset[]>(SEED_ASSETS);
+  const [teams, setTeams] = useState<Team[]>(initialSnapshot.teams);
+  const [spaces, setSpaces] = useState<WorkspaceSpace[]>(initialSnapshot.spaces);
+  const [assets, setAssets] = useState<WorkspaceAsset[]>(initialSnapshot.assets);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [workspaceTypeFilter, setWorkspaceTypeFilter] = useState<WorkspaceAssetType | 'all'>('all');
   const [driveSection, setDriveSection] = useState<DriveSection>('all');
@@ -908,14 +807,22 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [spaces]
   );
 
-  const [baseRecords, setBaseRecords] = useState<BaseRecord[]>(SEED_BASE_RECORDS);
-  const [baseAccounts, setBaseAccounts] = useState<BaseAccount[]>(SEED_BASE_ACCOUNTS);
-  const [baseMilestones, setBaseMilestones] = useState<BaseMilestone[]>(SEED_BASE_MILESTONES);
+  const [baseRecords, setBaseRecords] = useState<BaseRecord[]>(initialSnapshot.baseRecords);
+  const [baseAccounts, setBaseAccounts] = useState<BaseAccount[]>(initialSnapshot.baseAccounts);
+  const [baseMilestones, setBaseMilestones] = useState<BaseMilestone[]>(
+    initialSnapshot.baseMilestones
+  );
   const [baseCustomFields, setBaseCustomFields] = useState<BaseCustomFieldDef[]>([]);
   const [activeBaseTableId, setActiveBaseTableId] = useState<string>('initiatives');
   const [activeBaseViewMode, setActiveBaseViewMode] = useState<BaseViewMode>('table');
-  const [baseCustomTables, setBaseCustomTables] = useState<BaseCustomTable[]>([]);
-  const [baseApps, setBaseApps] = useState<BaseCustomApp[]>(SEED_BASE_APPS);
+  const [baseCustomTables, setBaseCustomTables] = useState<BaseCustomTable[]>(
+    initialSnapshot.baseCustomTables
+  );
+  const [baseApps, setBaseApps] = useState<BaseCustomApp[]>(initialSnapshot.baseApps);
+  const [baseAutomations, setBaseAutomations] = useState<BaseAutomationRule[]>(
+    initialSnapshot.baseAutomations
+  );
+  const [baseTemplates] = useState<BaseTemplateDefinition[]>(initialSnapshot.baseTemplates);
   const [baseTemplateModalOpen, setBaseTemplateModalOpen] = useState(false);
 
   useEffect(() => {
@@ -923,11 +830,21 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveBaseViewMode('table');
   }, [activeAssetId]);
 
-  const [tasks, setTasks] = useState<TaskItem[]>(SEED_TASKS);
-  const [projects, setProjects] = useState<TaskProject[]>(SEED_PROJECTS);
-  const [sprints, setSprints] = useState<TaskSprint[]>(SEED_SPRINTS);
+  const [tasks, setTasks] = useState<TaskItem[]>(initialSnapshot.tasks);
+  const [projects, setProjects] = useState<TaskProject[]>(initialSnapshot.projects);
+  const [sprints, setSprints] = useState<TaskSprint[]>(initialSnapshot.sprints);
+  const [createIssueModalOpen, setCreateIssueModalOpen] = useState<boolean>(false);
   const [taskScope, setTaskScope] = useState<TaskScope>('my');
-  const [activeProjectId, setActiveProjectId] = useState<string>('proj-website');
+  const [activeProjectId, setActiveProjectId] = useState<string>(() => {
+    if (!initialUser) return initialSnapshot.projects[0]?.id ?? '';
+    return (
+      initialSnapshot.projects.find(
+        (p) => p.status !== 'archived' && canViewProject(initialUser, p, initialSnapshot.teams)
+      )?.id ??
+      initialSnapshot.projects[0]?.id ??
+      ''
+    );
+  });
   const [activeProjectScope, setActiveProjectScopeState] = useState<string | null>(null);
   const [projectDialogState, setProjectDialogState] = useState<ProjectDialogState>({
     open: false,
@@ -937,36 +854,52 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [tasksFilter, setTasksFilter] = useState<TasksFilter>('today');
   const [tasksSourceFilter, setTasksSourceFilter] = useState<TaskSourceType | 'all'>('all');
 
-  const [approvals, setApprovals] = useState<ApprovalRequest[]>(SEED_APPROVALS);
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>(initialSnapshot.approvals);
   const [approvalsFilter, setApprovalsFilter] = useState<ApprovalsFilter>('pending');
-  const [selectedApprovalId, setSelectedApprovalId] = useState<string>('apr-1');
+  const [selectedApprovalId, setSelectedApprovalId] = useState<string>(() => {
+    if (!initialUser) return initialSnapshot.approvals[0]?.id ?? '';
+    return (
+      initialSnapshot.approvals.find((a) => canViewApproval(initialUser, a))?.id ??
+      initialSnapshot.approvals[0]?.id ??
+      ''
+    );
+  });
+  const [createApprovalModalOpen, setCreateApprovalModalOpen] = useState<boolean>(false);
 
   const [adminTab, setAdminTab] = useState<AdminTab>('dlp');
   const [watermarkEnabled, setWatermarkEnabledState] = useState<boolean>(false);
   const [dlpBlockDownload, setDlpBlockDownload] = useState<boolean>(true);
   const [dlpBlockCopy, setDlpBlockCopy] = useState<boolean>(false);
   const [aiProvider, setAiProviderState] = useState<AiProviderMode>('managed_cloud');
-  const [aiExcludedFolders, setAiExcludedFolders] = useState<AiExcludedFolder[]>(SEED_AI_EXCLUDED_FOLDERS);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(SEED_AUDIT_LOGS);
+  const [aiExcludedFolders, setAiExcludedFolders] = useState<AiExcludedFolder[]>(
+    initialSnapshot.aiExcludedFolders
+  );
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(initialSnapshot.auditLogs);
 
-  const [notifications, setNotifications] = useState<InboxNotification[]>(SEED_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<InboxNotification[]>(
+    initialSnapshot.notifications
+  );
   const [dndEnabled, setDndEnabled] = useState<boolean>(false);
 
-  const [copilotSessions, setCopilotSessions] = useState<CopilotSession[]>(SEED_COPILOT_SESSIONS);
+  const [copilotSessions, setCopilotSessions] = useState<CopilotSession[]>(
+    initialSnapshot.copilotSessions
+  );
   const [activeCopilotSessionId, setActiveCopilotSessionId] = useState<string>(
-    SEED_COPILOT_SESSIONS[0].id
+    initialSnapshot.copilotSessions[0]?.id ?? ''
   );
   const [copilotDockPosition, setCopilotDockPosition] = useState<'bottom' | 'right'>('bottom');
   const [copilotScope, setCopilotScope] = useState<CopilotScope>('all');
   const [copilotFocusTick, setCopilotFocusTick] = useState<number>(0);
 
   // Agents state
-  const [agents, setAgents] = useState<AgentDefinition[]>(SEED_AGENTS);
+  const [agents, setAgents] = useState<AgentDefinition[]>(initialSnapshot.agents);
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
   const [activeAgentsView, setActiveAgentsView] = useState<AgentsView>('directory');
   const [activeAgentDetailTab, setActiveAgentDetailTab] = useState<AgentDetailTab>('playground');
   const [homeSelectedAgentId, setHomeSelectedAgentId] = useState<string | null>(null);
-  const [agentAuditLogs, setAgentAuditLogs] = useState<AgentAuditEntry[]>(SEED_AGENT_AUDIT_LOGS);
+  const [agentAuditLogs, setAgentAuditLogs] = useState<AgentAuditEntry[]>(
+    initialSnapshot.agentAuditLogs
+  );
   const [agentPlaygroundMessages, setAgentPlaygroundMessages] = useState<
     Record<string, CopilotMessage[]>
   >({});
@@ -1005,7 +938,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       actorOverrideId?: string
     ) => {
       const entry: AuditLogEntry = {
-        id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: createUniqueId('aud'),
         timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
         actorId: actorOverrideId ?? currentUserId,
         category,
@@ -1019,13 +952,42 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [currentUserId]
   );
 
+  const currentUser = useMemo(
+    () => users.find((u) => u.id === currentUserId) ?? users[0],
+    [users, currentUserId]
+  );
+
+  const getUserById = useCallback(
+    (id: string) => users.find((u) => u.id === id) ?? users[0],
+    [users]
+  );
+
   const toggleDarkMode = useCallback(() => setDarkMode((d) => !d), []);
   const toggleNavExpanded = useCallback(() => setNavExpanded((prev) => !prev), []);
 
-  const setActiveModule = useCallback((mod: ModuleId) => {
-    setAppMode('prototype');
-    setActiveModuleState(mod);
-  }, []);
+  const setActiveModule = useCallback(
+    (mod: ModuleId) => {
+      setAppMode('prototype');
+      if (mod === 'admin' && !canAccessAdminConsole(currentUser)) {
+        appendAudit(
+          'PERMISSION',
+          'ADMIN_ROUTE_DENIED',
+          'Admin Console',
+          `${currentUser.name} attempted to access Admin Console without owner/admin role.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Admin Console restricted',
+          'Only workspace Owners and Admins can access Organization & Security controls.',
+          'info'
+        );
+        setActiveModuleState('home');
+        return;
+      }
+      setActiveModuleState(mod);
+    },
+    [currentUser, appendAudit, showToast]
+  );
 
   const openDocsSection = useCallback((tab: DocsTab, headingQuery?: string) => {
     setDocsTab(tab);
@@ -1036,16 +998,6 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const clearDocsScrollQuery = useCallback(() => setDocsScrollQuery(null), []);
-
-  const currentUser = useMemo(
-    () => users.find((u) => u.id === currentUserId) ?? users[0],
-    [users, currentUserId]
-  );
-
-  const getUserById = useCallback(
-    (id: string) => users.find((u) => u.id === id) ?? users[0],
-    [users]
-  );
 
   const setShareModalAssetId = useCallback(
     (id: string | null) => {
@@ -1120,10 +1072,13 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           canViewCopilotSession(currentUser, s) &&
           (s.projectId ?? null) === resolvedScope
       );
-      if (matchingSessions.length > 0) {
+      const emptySession = matchingSessions.find((s) => s.messages.length === 0);
+      if (emptySession) {
+        setActiveCopilotSessionId(emptySession.id);
+      } else if (matchingSessions.length > 0) {
         setActiveCopilotSessionId(matchingSessions[0].id);
       } else {
-        const id = `cs-${Date.now()}`;
+        const id = createUniqueId('cs');
         const fresh: CopilotSession = {
           id,
           ownerId: currentUser.id,
@@ -1132,7 +1087,16 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           messages: [],
           projectId: resolvedScope ?? undefined,
         };
-        setCopilotSessions((prev) => [fresh, ...prev]);
+        setCopilotSessions((prev) => {
+          const existingEmpty = prev.find(
+            (s) =>
+              canViewCopilotSession(currentUser, s) &&
+              (s.projectId ?? null) === resolvedScope &&
+              s.messages.length === 0
+          );
+          if (existingEmpty) return prev;
+          return [fresh, ...prev];
+        });
         setActiveCopilotSessionId(id);
       }
       setHomeInConversation(false);
@@ -1315,9 +1279,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setAppMode(target.appMode);
       setDocsTab(target.docsTab);
       setActiveModuleState(safeModule);
-      if (safeChannelId) {
-        setActiveChannelIdState(safeChannelId);
-      }
+      setActiveChannelIdState(safeChannelId ?? '');
       setHomeInConversation(target.homeInConversation);
       setActiveAssetId(safeAssetId);
       setSelectedSpaceId(safeSpaceId);
@@ -1334,7 +1296,12 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         copilotSessions.find((s) => canViewCopilotSession(currentUser, s));
       setActiveCopilotSessionId(matchingScopeSession?.id ?? '');
       setAdminTab(target.adminTab);
-      setContactsTab(target.contactsTab);
+      const safeContactsTab: ContactsTab =
+        currentUser.orgRole === 'guest' &&
+        (target.contactsTab === 'teams' || target.contactsTab === 'groups')
+          ? 'org'
+          : target.contactsTab;
+      setContactsTab(safeContactsTab);
       setActiveAgentId(safeAgentId);
       setActiveAgentsView(safeAgentsView);
       setActiveAgentDetailTab(safeAgentDetailTab);
@@ -1450,7 +1417,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (fallbackSession) {
           setActiveCopilotSessionId(fallbackSession.id);
         } else {
-          const freshId = `cs-${nextUser.id}-${Date.now()}`;
+          const freshId = createUniqueId(`cs-${nextUser.id}`);
           setCopilotSessions((prev) => [
             {
               id: freshId,
@@ -1484,7 +1451,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const ag = agents.find((a) => a.id === c.agentDmId);
           return Boolean(ag && canViewAgent(nextUser, ag, teams, projects));
         });
-        if (nextCh) setActiveChannelIdState(nextCh.id);
+        setActiveChannelIdState(nextCh?.id ?? '');
       }
 
       // Sync active & home-selected Agents
@@ -1569,6 +1536,10 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setSelectedTaskId(null);
       setShareModalAssetIdState(null);
+      setCreateMeetingModalOpen(false);
+      setCreateEventModalOpen(false);
+      setCreateApprovalModalOpen(false);
+      setCreateIssueModalOpen(false);
 
       const badge = getPersonaRoleBadge(nextUser, teams);
       appendAudit(
@@ -1707,9 +1678,9 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return;
       }
       const cleanedName = input.name.trim().replace(/^#/, '').slice(0, 48);
-      const finalName = cleanedName || `Team Group ${Date.now().toString().slice(-3)}`;
+      const finalName = cleanedName || `Team Group ${channels.length + 1}`;
       const uniqueMembers = Array.from(new Set([currentUserId, ...input.memberIds]));
-      const newChannelId = `ch-${Date.now()}`;
+      const newChannelId = createUniqueId('ch');
 
       const initialUnread: Record<string, number> = {};
       for (const uid of uniqueMembers) {
@@ -1734,7 +1705,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         memberNames.length > 0 ? ` with ${memberNames.join(', ')}` : '';
 
       const systemMsg: ChatMessage = {
-        id: `msg-sys-${Date.now()}`,
+        id: createUniqueId('msg-sys'),
         channelId: newChannelId,
         senderId: currentUserId,
         timestamp: nowTimeStr(),
@@ -1752,7 +1723,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         description: `${uniqueMembers.length} members added to the conversation.`,
       });
     },
-    [currentUserId, currentUser.name, currentUser.orgRole, getUserById, showToast]
+    [channels.length, currentUserId, currentUser.name, currentUser.orgRole, getUserById, showToast]
   );
 
   const addMembersToChannel = useCallback(
@@ -1816,7 +1787,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const ts = nowTimeStr();
       const sysMsg: ChatMessage = {
-        id: `msg-sys-${Date.now()}`,
+        id: createUniqueId('msg-sys'),
         channelId,
         senderId: currentUserId,
         timestamp: ts,
@@ -1828,7 +1799,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (removedAgents.length > 0) {
         const removedHandles = removedAgents.map((r) => `@${r.agent.handle}`).join(', ');
         newMessages.push({
-          id: `msg-sys-ag-${Date.now() + 1}`,
+          id: createUniqueId('msg-sys-ag'),
           channelId,
           senderId: currentUserId,
           timestamp: ts,
@@ -1837,8 +1808,8 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
 
         const auditTime = new Date().toLocaleTimeString('en-GB', { hour12: false });
-        const newAgentLogs: AgentAuditEntry[] = removedAgents.map((r, idx) => ({
-          id: `aaud-rm-${Date.now()}-${idx}`,
+        const newAgentLogs: AgentAuditEntry[] = removedAgents.map((r) => ({
+          id: createUniqueId('aaud-rm'),
           agentId: r.agent.id,
           agentName: r.agent.name,
           agentVisibility: r.agent.visibility,
@@ -1898,16 +1869,42 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const sendMessage = useCallback(
     (channelId: string, content: string, urgent = false, linkPreview?: ChatLinkPreview) => {
+      const targetChannel = channels.find((c) => c.id === channelId);
+      if (!targetChannel || !canViewChannel(currentUser, targetChannel)) {
+        showToast('Access restricted', 'You do not have permission to post in this channel.', 'info');
+        return;
+      }
+
+      let safeLinkPreview = linkPreview;
+      if (linkPreview) {
+        const linkedAsset = assets.find((a) => a.id === linkPreview.assetId);
+        if (!linkedAsset || !canViewAsset(currentUser, linkedAsset, spaces, teams)) {
+          appendAudit(
+            'PERMISSION',
+            'CHAT_LINK_PREVIEW_DENIED',
+            linkPreview.title || linkPreview.assetId,
+            `${currentUser.name} attempted to share a restricted workspace link preview in #${targetChannel.name}.`,
+            'BLOCKED'
+          );
+          showToast(
+            'Access restricted',
+            'You do not have permission to share that workspace file.',
+            'info'
+          );
+          safeLinkPreview = undefined;
+        }
+      }
+
       const trimmed = content.trim();
-      if (!trimmed && !linkPreview) return;
+      if (!trimmed && !safeLinkPreview) return;
       const msg: ChatMessage = {
-        id: `msg-${Date.now()}`,
+        id: createUniqueId('msg'),
         channelId,
         senderId: currentUserId,
         timestamp: nowTimeStr(),
-        content: trimmed || `Shared Workspace asset: ${linkPreview?.title}`,
+        content: trimmed || `Shared Workspace asset: ${safeLinkPreview?.title}`,
         urgent,
-        linkPreview,
+        linkPreview: safeLinkPreview,
       };
       setMessages((prev) => [...prev, msg]);
       setChannels((prev) =>
@@ -1924,7 +1921,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
     },
-    [currentUserId]
+    [channels, currentUser, currentUserId, assets, spaces, teams, appendAudit, showToast]
   );
 
   const toggleReaction = useCallback((messageId: string, emoji: string) => {
@@ -1981,7 +1978,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }) => {
       const resolvedProjectId =
         'projectId' in input ? input.projectId : (activeProjectScope ?? undefined);
-      const id = `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const id = createUniqueId('tsk');
       const status: TaskStatus = input.status ?? 'todo';
       const completed = status === 'done' || status === 'declined';
       const startDate =
@@ -2026,8 +2023,57 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [projects, tasks, generateNextTaskKey, currentUserId, activeProjectScope]
   );
 
+  const canMutateTask = useCallback(
+    (task: TaskItem): boolean => {
+      if (task.projectId) {
+        const proj = projects.find((p) => p.id === task.projectId);
+        if (!proj || proj.status === 'archived' || !canViewProject(currentUser, proj, teams)) {
+          return false;
+        }
+        if (currentUser.orgRole === 'guest') {
+          return task.assigneeId === currentUser.id;
+        }
+        return true;
+      }
+      if (task.status === 'triage') {
+        return currentUser.orgRole !== 'guest';
+      }
+      return (
+        task.assigneeId === currentUser.id ||
+        task.reporterId === currentUser.id ||
+        isOrgAdmin(currentUser)
+      );
+    },
+    [projects, currentUser, teams]
+  );
+
   const updateTask = useCallback(
     (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => {
+      const target = tasks.find((t) => t.id === taskId);
+      if (!target) return;
+      if (!canMutateTask(target)) {
+        appendAudit(
+          'PERMISSION',
+          'TASK_UPDATE_DENIED',
+          target.key ?? target.title,
+          `${currentUser.name} attempted to update "${target.title}" without task permission.`,
+          'BLOCKED'
+        );
+        showToast('Access restricted', 'You do not have permission to edit this task.', 'info');
+        return;
+      }
+      if (patch.projectId && patch.projectId !== target.projectId) {
+        const nextProj = projects.find((p) => p.id === patch.projectId);
+        if (
+          !nextProj ||
+          nextProj.status === 'archived' ||
+          !canViewProject(currentUser, nextProj, teams) ||
+          currentUser.orgRole === 'guest'
+        ) {
+          showToast('Access restricted', 'You cannot move this task to that project.', 'info');
+          return;
+        }
+      }
       setTasks((prev) =>
         prev.map((t) => {
           if (t.id !== taskId) return t;
@@ -2046,7 +2092,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           next.bucket = getTaskDateBucket(next.dueDate, next.completed, next.status);
           if (next.status === 'done' && t.status !== 'done' && next.reporterId) {
             const entry: TaskActivityEntry = {
-              id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              id: createUniqueId('act'),
               actorId: currentUserId,
               text: `Marked Done by ${currentUser.name}`,
               timestamp: 'Just now',
@@ -2057,7 +2103,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
     },
-    [currentUser.name, currentUserId]
+    [tasks, canMutateTask, projects, currentUser, teams, currentUserId, appendAudit, showToast]
   );
 
   const reportIssue = useCallback(
@@ -2077,7 +2123,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       reporterId?: string;
       assigneeId?: string;
     }): TaskItem => {
-      const id = `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const id = createUniqueId('tsk');
       const reporterId = input.reporterId ?? currentUserId;
       const reporter = getUserById(reporterId);
       const targetProj = input.projectId
@@ -2097,7 +2143,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const dueDate = input.dueDate !== undefined ? normalizeTaskDate(input.dueDate) : '';
 
       const initialActivity: TaskActivityEntry = {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: createUniqueId('act'),
         actorId: reporterId,
         text: `Reported by ${reporter.name} via ${sourceText}`,
         timestamp: 'Just now',
@@ -2133,7 +2179,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const leadUser = targetProj ? getUserById(targetProj.leadId) : currentUser;
       const notif: InboxNotification = {
-        id: `notif-tri-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: createUniqueId('notif-tri'),
         recipientId: leadUser.id,
         kind: 'task',
         title: targetProj
@@ -2211,7 +2257,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             : 'Backlog';
 
       const entry: TaskActivityEntry = {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: createUniqueId('act'),
         actorId: currentUserId,
         text: `Accepted by ${currentUser.name} → Assigned to ${assignee.name} · Added to ${destLabel}`,
         timestamp: 'Just now',
@@ -2242,7 +2288,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       if (target.reporterId) {
         const notif: InboxNotification = {
-          id: `notif-acc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          id: createUniqueId('notif-acc'),
           recipientId: target.reporterId,
           kind: 'task',
           title: `${nextKey} accepted by ${currentUser.name}`,
@@ -2272,7 +2318,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const trimmedReason = reason?.trim();
       const label = decision === 'duplicate' ? 'Duplicate' : 'Declined';
       const entry: TaskActivityEntry = {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: createUniqueId('act'),
         actorId: currentUserId,
         text: `Marked as ${label} by ${currentUser.name}${
           trimmedReason ? ` · "${trimmedReason}"` : ''
@@ -2298,7 +2344,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       if (target.reporterId) {
         const notif: InboxNotification = {
-          id: `notif-dec-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          id: createUniqueId('notif-dec'),
           recipientId: target.reporterId,
           kind: 'task',
           title: `${target.key ?? 'Issue'} marked ${label}`,
@@ -2335,7 +2381,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return null;
       }
 
-      const id = `proj-${Date.now()}`;
+      const id = createUniqueId('proj');
       const rawName = input.name.trim() || 'Untitled Project';
       const customKey = input.key?.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 5);
       const words = rawName
@@ -2374,7 +2420,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         status: 'active',
       };
       const initialSprint: TaskSprint = {
-        id: `spr-${Date.now()}`,
+        id: createUniqueId('spr'),
         projectId: id,
         name: 'Sprint 1',
         goal: `Kickoff milestones for ${rawName}`,
@@ -2516,7 +2562,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const startDate = latestEnd ? addDaysIso(latestEnd, 1) : addDaysIso(WORKSPACE_TODAY_ISO, 14);
       const endDate = addDaysIso(startDate, 13);
       const newSprint: TaskSprint = {
-        id: `spr-${Date.now()}`,
+        id: createUniqueId('spr'),
         projectId,
         name: trimmedName,
         goal: goal?.trim() || 'Upcoming sprint deliverables',
@@ -2530,41 +2576,62 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [sprints, showToast]
   );
 
-  const toggleTaskSubtask = useCallback((taskId: string, subtaskId: string) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        return {
-          ...t,
-          subtasks: (t.subtasks ?? []).map((st) =>
-            st.id === subtaskId ? { ...st, done: !st.done } : st
-          ),
-        };
-      })
-    );
-  }, []);
+  const toggleTaskSubtask = useCallback(
+    (taskId: string, subtaskId: string) => {
+      const target = tasks.find((t) => t.id === taskId);
+      if (!target || !canMutateTask(target)) {
+        showToast('Access restricted', 'You do not have permission to update this task.', 'info');
+        return;
+      }
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          return {
+            ...t,
+            subtasks: (t.subtasks ?? []).map((st) =>
+              st.id === subtaskId ? { ...st, done: !st.done } : st
+            ),
+          };
+        })
+      );
+    },
+    [tasks, canMutateTask, showToast]
+  );
 
-  const addTaskSubtask = useCallback((taskId: string, title: string) => {
-    const trimmed = title.trim();
-    if (!trimmed) return;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        return {
-          ...t,
-          subtasks: [
-            ...(t.subtasks ?? []),
-            { id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, title: trimmed, done: false },
-          ],
-        };
-      })
-    );
-  }, []);
+  const addTaskSubtask = useCallback(
+    (taskId: string, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const target = tasks.find((t) => t.id === taskId);
+      if (!target || !canMutateTask(target)) {
+        showToast('Access restricted', 'You do not have permission to update this task.', 'info');
+        return;
+      }
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          return {
+            ...t,
+            subtasks: [
+              ...(t.subtasks ?? []),
+              { id: createUniqueId('sub'), title: trimmed, done: false },
+            ],
+          };
+        })
+      );
+    },
+    [tasks, canMutateTask, showToast]
+  );
 
   const addTaskComment = useCallback(
     (taskId: string, content: string) => {
       const trimmed = content.trim();
       if (!trimmed) return;
+      const target = tasks.find((t) => t.id === taskId);
+      if (!target || !canMutateTask(target)) {
+        showToast('Access restricted', 'You do not have permission to comment on this task.', 'info');
+        return;
+      }
       setTasks((prev) =>
         prev.map((t) => {
           if (t.id !== taskId) return t;
@@ -2573,7 +2640,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             comments: [
               ...(t.comments ?? []),
               {
-                id: `cmt-${Date.now()}`,
+                id: createUniqueId('cmt'),
                 authorId: currentUserId,
                 content: trimmed,
                 timestamp: `Today ${nowTimeStr()}`,
@@ -2583,7 +2650,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
     },
-    [currentUserId]
+    [tasks, canMutateTask, currentUserId, showToast]
   );
 
   const convertMessageToTask = useCallback(
@@ -2682,9 +2749,9 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const body = input.body.trim();
       if (!to || !body) return;
 
-      const stamp = Date.now();
+      const baseId = createUniqueId('mail');
       const created: EmailMessage = {
-        id: `mail-${stamp}`,
+        id: baseId,
         ownerId: currentUser.id,
         folder: 'sent',
         fromName: currentUser.name,
@@ -2705,7 +2772,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const deliveredInboxCopy: EmailMessage | null = internalRecipient
         ? {
             ...created,
-            id: `mail-${stamp}-rx`,
+            id: `${baseId}-rx`,
             ownerId: internalRecipient.id,
             folder: 'inbox',
             unread: true,
@@ -2737,7 +2804,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const nextReplies = [
             ...(e.threadReplies ?? []),
             {
-              id: `mr-${Date.now()}`,
+              id: createUniqueId('mr'),
               fromName: currentUser.name,
               fromEmail: currentUser.email,
               timestamp: nowTimeStr(),
@@ -2771,6 +2838,21 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (emailId: string) => {
       const target = emails.find((e) => e.id === emailId);
       if (!target) return;
+      if (!canViewEmail(currentUser, target) || currentUser.orgRole === 'guest') {
+        appendAudit(
+          'PERMISSION',
+          'EMAIL_TO_TASK_DENIED',
+          target.subject,
+          `${currentUser.name} attempted to convert an email to a workspace task without permission.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Action restricted',
+          'Guest accounts cannot convert emails into internal workspace tasks.',
+          'info'
+        );
+        return;
+      }
       if (target.convertedTaskId) {
         setActiveModule('tasks');
         return;
@@ -2789,7 +2871,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         description: 'Added to My Tasks with traceable source link.',
       });
     },
-    [emails, addTask, setActiveModule]
+    [emails, currentUser, appendAudit, showToast, addTask, setActiveModule]
   );
 
   const shareEmailToChat = useCallback(
@@ -2800,14 +2882,15 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const requestedChannel = targetChannelId
         ? channels.find((c) => c.id === targetChannelId && canViewChannel(currentUser, c))
         : undefined;
-      const productCh = channels.find(
-        (c) => c.id === 'ch-product' && canViewChannel(currentUser, c)
+      const firstViewableTeamChannel = channels.find(
+        (c) => canViewChannel(currentUser, c) && c.kind === 'channel' && !/general/i.test(c.name)
       );
       const firstViewableGroup = channels.find(
         (c) => canViewChannel(currentUser, c) && c.kind === 'channel'
       );
       const firstViewable = channels.find((c) => canViewChannel(currentUser, c));
-      const destChannel = requestedChannel ?? productCh ?? firstViewableGroup ?? firstViewable;
+      const destChannel =
+        requestedChannel ?? firstViewableTeamChannel ?? firstViewableGroup ?? firstViewable;
 
       if (!destChannel) {
         showToast(
@@ -2819,7 +2902,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       const msg: ChatMessage = {
-        id: `msg-mail-${Date.now()}`,
+        id: createUniqueId('msg-mail'),
         channelId: destChannel.id,
         senderId: currentUserId,
         timestamp: nowTimeStr(),
@@ -2854,12 +2937,296 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const addCalendarEvent = useCallback(
-    (ev: Omit<CalendarEvent, 'id'>) => {
-      const created: CalendarEvent = { ...ev, id: `ev-${Date.now()}` };
+    (
+      ev: Omit<CalendarEvent, 'id'>,
+      options?: { skipToast?: boolean }
+    ): CalendarEvent => {
+      const isGuest = currentUser.orgRole === 'guest';
+      const safeLayer: CalendarLayer =
+        isGuest && ev.layer === 'rooms' ? 'personal' : ev.layer;
+      if (isGuest && ev.layer === 'rooms') {
+        appendAudit(
+          'PERMISSION',
+          'CALENDAR_ROOM_BOOKING_BLOCKED',
+          ev.title,
+          `${currentUser.name} attempted to book an internal Meeting Room as an external guest; downgraded to personal layer.`,
+          'BLOCKED'
+        );
+      }
+
+      const allowedGuestIds = isGuest
+        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+        : null;
+      const validUserIds = new Set(users.map((u) => u.id));
+      const safeAttendees = isGuest
+        ? Array.from(
+            new Set([
+              currentUser.id,
+              ...ev.attendeeIds.filter(
+                (id) => validUserIds.has(id) && allowedGuestIds?.has(id)
+              ),
+            ])
+          )
+        : Array.from(
+            new Set([
+              currentUser.id,
+              ...ev.attendeeIds.filter((id) => validUserIds.has(id)),
+            ])
+          );
+
+      const clampedSlot = clampEventSlot(ev.startHour, ev.durationHours);
+      const safeDayIndex = Math.max(0, Math.min(4, Math.round(ev.dayIndex)));
+      const created: CalendarEvent = {
+        ...ev,
+        id: createUniqueId('ev'),
+        layer: safeLayer,
+        dayIndex: Number.isFinite(safeDayIndex) ? safeDayIndex : TODAY_DAY_INDEX,
+        startHour: clampedSlot.startHour,
+        durationHours: clampedSlot.durationHours,
+        attendeeIds: safeAttendees,
+      };
       setCalendarEvents((prev) => [...prev, created]);
-      showToast('Calendar event scheduled', `${ev.title} added to Work Week.`, 'ai');
+      setCalendarLayers((prev) =>
+        prev[safeLayer] ? prev : { ...prev, [safeLayer]: true }
+      );
+      appendAudit(
+        'CALENDAR',
+        'CALENDAR_EVENT_CREATED',
+        created.title,
+        `${currentUser.name} scheduled "${created.title}" (${safeLayer} layer · day ${created.dayIndex} · ${created.startHour}h · ${safeAttendees.length} attendees).`,
+        'ALLOWED'
+      );
+      if (!options?.skipToast) {
+        showToast(
+          'Calendar event scheduled',
+          `${created.title} added to Work Week.`,
+          ev.isAiScheduled ? 'ai' : 'success'
+        );
+      }
+      return created;
     },
-    [showToast]
+    [currentUser, channels, projects, spaces, teams, users, appendAudit, showToast]
+  );
+
+  const createMeeting = useCallback(
+    (input: {
+      title: string;
+      status: 'live' | 'upcoming';
+      timeLabel: string;
+      participantIds: string[];
+      agendaNotes?: string;
+      addToCalendar?: boolean;
+      dayIndex?: number;
+      startHour?: number;
+    }): MeetingRecord | null => {
+      const trimmedTitle = input.title.trim() || 'Untitled Meeting';
+      if (currentUser.orgRole === 'guest') {
+        appendAudit(
+          'PERMISSION',
+          'MEETING_CREATE_DENIED',
+          trimmedTitle,
+          `${currentUser.name} attempted to host a video room as an external guest.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Action restricted',
+          'External guests cannot host internal video rooms.',
+          'info'
+        );
+        return null;
+      }
+
+      const validUserIds = new Set(users.map((u) => u.id));
+      const participantIds = Array.from(
+        new Set([
+          currentUser.id,
+          ...input.participantIds.filter((id) => validUserIds.has(id)),
+        ])
+      );
+      const isLive = input.status === 'live';
+      const trimmedNotes = input.agendaNotes?.trim();
+
+      const created: MeetingRecord = {
+        id: createUniqueId('mtg'),
+        title: trimmedTitle,
+        status: input.status,
+        timeLabel:
+          input.timeLabel.trim() ||
+          (isLive ? `Live Now · Started ${nowTimeStr()}` : 'Scheduled · Upcoming'),
+        hostId: currentUser.id,
+        participantIds,
+        duration: isLive ? '00:01' : '45m',
+        transcript: isLive
+          ? [
+              {
+                id: createUniqueId('tr'),
+                speakerId: currentUser.id,
+                timestamp: `${nowTimeStr()}:05`,
+                text: trimmedNotes
+                  ? `Room opened. Kickoff agenda: ${trimmedNotes}`
+                  : `Video room opened for "${trimmedTitle}". AI live notes and transcript capture are active.`,
+              },
+            ]
+          : [],
+        executiveSummary:
+          trimmedNotes ||
+          (isLive
+            ? `Live workspace room started by ${currentUser.name}. Copilot is capturing speaker-tagged notes and action items.`
+            : `Upcoming meeting scheduled by ${currentUser.name}. Copilot AI notes will activate automatically when the room goes live.`),
+        keyDecisions: [],
+        actionItems: [],
+      };
+
+      setMeetings((prev) => [created, ...prev]);
+      setActiveMeetingId(created.id);
+
+      if (input.addToCalendar) {
+        addCalendarEvent(
+          {
+            title: created.title,
+            layer: participantIds.length > 1 ? 'team' : 'personal',
+            dayIndex: input.dayIndex ?? TODAY_DAY_INDEX,
+            startHour: input.startHour ?? 14,
+            durationHours: 1,
+            location: isLive ? 'Achilles Video Room · Live' : 'Achilles Video Room',
+            meetingId: created.id,
+            attendeeIds: participantIds,
+            color: 'blue',
+          },
+          { skipToast: true }
+        );
+      }
+
+      appendAudit(
+        'WORKSPACE',
+        'MEETING_CREATED',
+        created.title,
+        `${currentUser.name} ${isLive ? 'started live video room' : 'scheduled upcoming meeting'} "${created.title}" (${participantIds.length} participants${input.addToCalendar ? ', linked to Calendar' : ''}).`,
+        'ALLOWED'
+      );
+      showToast(
+        isLive ? 'Live meeting started' : 'Meeting scheduled',
+        input.addToCalendar
+          ? `"${created.title}" added to Meetings & Calendar.`
+          : `"${created.title}" is ready in Meetings.`,
+        'success'
+      );
+      return created;
+    },
+    [currentUser, users, appendAudit, showToast, addCalendarEvent]
+  );
+
+  const startMeeting = useCallback(
+    (meetingId: string) => {
+      const mtg = meetings.find((m) => m.id === meetingId);
+      if (!mtg) return;
+      if (!canViewMeeting(currentUser, mtg) || currentUser.orgRole === 'guest') {
+        appendAudit(
+          'PERMISSION',
+          'MEETING_START_DENIED',
+          mtg.title,
+          `${currentUser.name} attempted to start a video room without authorization.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Action restricted',
+          'You do not have permission to start this meeting room.',
+          'info'
+        );
+        return;
+      }
+      if (mtg.status === 'live') return;
+
+      const kickoffTime = nowTimeStr();
+      setMeetings((prev) =>
+        prev.map((m) => {
+          if (m.id !== meetingId) return m;
+          const nextTranscript =
+            m.transcript.length > 0
+              ? m.transcript
+              : [
+                  {
+                    id: createUniqueId('tr'),
+                    speakerId: currentUser.id,
+                    timestamp: `${kickoffTime}:05`,
+                    text: `Video room started for "${m.title}". AI live notes and transcript capture are active.`,
+                  },
+                ];
+          return {
+            ...m,
+            status: 'live',
+            timeLabel: `Live Now · Started ${kickoffTime}`,
+            duration: '00:01',
+            transcript: nextTranscript,
+          };
+        })
+      );
+      setActiveMeetingId(meetingId);
+      appendAudit(
+        'WORKSPACE',
+        'MEETING_STARTED',
+        mtg.title,
+        `${currentUser.name} transitioned "${mtg.title}" from ${mtg.status} to live.`,
+        'ALLOWED'
+      );
+      showToast('Meeting started', `"${mtg.title}" is now live.`, 'success');
+    },
+    [meetings, currentUser, appendAudit, showToast]
+  );
+
+  const endMeeting = useCallback(
+    (meetingId: string) => {
+      const mtg = meetings.find((m) => m.id === meetingId);
+      if (!mtg) return;
+      if (!canViewMeeting(currentUser, mtg) || currentUser.orgRole === 'guest') {
+        appendAudit(
+          'PERMISSION',
+          'MEETING_END_DENIED',
+          mtg.title,
+          `${currentUser.name} attempted to end a live meeting without authorization.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Action restricted',
+          'You do not have permission to end this meeting room.',
+          'info'
+        );
+        return;
+      }
+      if (mtg.status !== 'live') return;
+
+      const endTime = nowTimeStr();
+      setMeetings((prev) =>
+        prev.map((m) => {
+          if (m.id !== meetingId) return m;
+          const nextDuration = !m.duration || m.duration === '00:01' ? '12m' : m.duration;
+          const nextSummary =
+            m.executiveSummary.trim() ||
+            `Recorded summary for "${m.title}" with ${m.participantIds.length} participants.`;
+          const nextDecisions =
+            m.keyDecisions.length > 0
+              ? m.keyDecisions
+              : ['Reviewed agenda items and captured follow-up owners.'];
+          return {
+            ...m,
+            status: 'recorded',
+            timeLabel: `Recorded · Ended ${endTime}`,
+            duration: nextDuration,
+            executiveSummary: nextSummary,
+            keyDecisions: nextDecisions,
+          };
+        })
+      );
+      appendAudit(
+        'WORKSPACE',
+        'MEETING_ENDED',
+        mtg.title,
+        `${currentUser.name} ended live meeting "${mtg.title}" and saved AI minutes.`,
+        'ALLOWED'
+      );
+      showToast('Meeting ended', `"${mtg.title}" saved to Recorded meetings.`, 'success');
+    },
+    [meetings, currentUser, appendAudit, showToast]
   );
 
   const pushMeetingActionToTasks = useCallback(
@@ -2867,14 +3234,39 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const mtg = meetings.find((m) => m.id === meetingId);
       const item = mtg?.actionItems.find((a) => a.id === actionItemId);
       if (!mtg || !item) return;
+      if (!canViewMeeting(currentUser, mtg) || currentUser.orgRole === 'guest') {
+        appendAudit(
+          'PERMISSION',
+          'MEETING_ACTION_PUSH_DENIED',
+          mtg.title,
+          `${currentUser.name} attempted to push a meeting action item into workspace tasks without authorization.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Action restricted',
+          'External guest accounts cannot push meeting action items into internal task queues.',
+          'info'
+        );
+        return;
+      }
       if (item.pushedTaskId) {
         showToast('Already in My Tasks', 'This meeting action item is already synced.', 'info');
         return;
       }
+      const preferredProjId = mtg.projectId;
+      const preferredProj = preferredProjId
+        ? projects.find((p) => p.id === preferredProjId && canViewProject(currentUser, p, teams))
+        : undefined;
+      const fallbackProj = projects.find(
+        (p) => p.status !== 'archived' && canViewProject(currentUser, p, teams)
+      );
+      const resolvedProjectId = preferredProj?.id ?? fallbackProj?.id;
+
       const taskId = addTask({
         title: item.title,
         dueDate: normalizeTaskDate(item.dueDate) || addDaysIso(WORKSPACE_TODAY_ISO, 1),
         priority: 'high',
+        projectId: resolvedProjectId,
         sourceType: 'meetings',
         sourceLabel: mtg.title.slice(0, 26),
         sourceModule: 'meetings',
@@ -2894,7 +3286,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
       showToast('Pushed to My Tasks', `"${item.title.slice(0, 42)}..." added from AI Minutes.`, 'ai');
     },
-    [meetings, addTask, showToast]
+    [meetings, currentUser, projects, teams, appendAudit, addTask, showToast]
   );
 
   const normalizeTeamHandle = useCallback((raw: string, fallbackName?: string) => {
@@ -2912,7 +3304,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const createSpace = useCallback(
     (input: CreateSpaceInput): WorkspaceSpace => {
-      const id = `space-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const id = createUniqueId('space');
       const trimmedName = input.name.trim() || 'Untitled Space';
       const resolvedIcon: WorkspaceSpace['icon'] =
         input.icon ??
@@ -2989,6 +3381,21 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (spaceId: string, patch: UpdateSpaceInput) => {
       const existing = spaces.find((s) => s.id === spaceId);
       if (!existing) return;
+      if (!canManageSpace(currentUser, existing, teams)) {
+        appendAudit(
+          'PERMISSION',
+          'SPACE_UPDATE_DENIED',
+          existing.name,
+          `${currentUser.name} attempted to update Space "${existing.name}" without management permission.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Access restricted',
+          'Only Space Managers, Team Leads, or Org Admins can edit Space settings.',
+          'info'
+        );
+        return;
+      }
 
       const nextName = patch.name !== undefined ? patch.name.trim() || existing.name : existing.name;
       const nextDescription =
@@ -3061,19 +3468,59 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
       showToast('Space updated', `"${nextName}" settings saved.`, 'success');
     },
-    [spaces, teams, currentUserId, appendAudit, showToast]
+    [spaces, currentUser, teams, currentUserId, appendAudit, showToast]
   );
 
   const deleteSpace = useCallback(
     (spaceId: string, fallbackSpaceId?: string) => {
       const existing = spaces.find((s) => s.id === spaceId);
       if (!existing) return;
+      if (!canManageSpace(currentUser, existing, teams)) {
+        appendAudit(
+          'PERMISSION',
+          'SPACE_DELETE_DENIED',
+          existing.name,
+          `${currentUser.name} attempted to delete Space "${existing.name}" without management permission.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Access restricted',
+          'Only Space Managers, Team Leads, or Org Admins can delete this Space.',
+          'info'
+        );
+        return;
+      }
 
       const fallbackSpace =
         fallbackSpaceId && fallbackSpaceId !== spaceId
           ? spaces.find((s) => s.id === fallbackSpaceId)
           : undefined;
-      const movedCount = assets.filter((a) => a.spaceId === spaceId).length;
+      if (
+        fallbackSpaceId &&
+        (!fallbackSpace ||
+          !canViewSpace(currentUser, fallbackSpace, teams) ||
+          !canEditInSpace(currentUser, fallbackSpace, teams))
+      ) {
+        appendAudit(
+          'PERMISSION',
+          'SPACE_DELETE_DENIED',
+          existing.name,
+          `${currentUser.name} attempted to migrate files from "${existing.name}" into an unauthorized fallback Space.`,
+          'BLOCKED'
+        );
+        showToast('Access restricted', 'You cannot move files into the selected fallback Space.', 'info');
+        return;
+      }
+      const spaceAssets = assets.filter((a) => a.spaceId === spaceId);
+      const movedCount = spaceAssets.length;
+      const allOwnedByCurrentUser =
+        movedCount > 0 && spaceAssets.every((a) => a.ownerId === currentUser.id);
+      const singleExternalOwner =
+        !allOwnedByCurrentUser &&
+        movedCount > 0 &&
+        new Set(spaceAssets.map((a) => a.ownerId)).size === 1
+          ? getUserById(spaceAssets[0].ownerId).name
+          : null;
 
       setAssets((prev) =>
         prev.map((a) => {
@@ -3108,24 +3555,41 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setDriveSection((prev) => (prev === 'wiki' ? 'all' : prev));
       }
 
+      const unspacedAuditDetail =
+        movedCount === 0
+          ? 'Deleted empty Space.'
+          : allOwnedByCurrentUser
+            ? `Deleted Space; moved ${movedCount} file(s) to your My Drive.`
+            : singleExternalOwner
+              ? `Deleted Space; returned ${movedCount} file(s) to ${singleExternalOwner}'s My Drive.`
+              : `Deleted Space; returned ${movedCount} file(s) to each owner's My Drive.`;
+      const unspacedToastDetail =
+        movedCount === 0
+          ? `"${existing.name}" removed.`
+          : allOwnedByCurrentUser
+            ? `"${existing.name}" removed. ${movedCount} file(s) moved to your My Drive.`
+            : singleExternalOwner
+              ? `"${existing.name}" removed. ${movedCount} file(s) returned to ${singleExternalOwner}'s My Drive.`
+              : `"${existing.name}" removed. ${movedCount} file(s) returned to each owner's My Drive.`;
+
       appendAudit(
         'PERMISSION',
         'SPACE_DELETED',
         existing.name,
         fallbackSpace
           ? `Deleted Space; moved ${movedCount} file(s) to "${fallbackSpace.name}".`
-          : `Deleted Space; preserved ${movedCount} file(s) in My Drive.`,
+          : unspacedAuditDetail,
         'RECORDED'
       );
       showToast(
         'Space deleted',
         fallbackSpace
           ? `"${existing.name}" removed. Files moved to ${fallbackSpace.name}.`
-          : `"${existing.name}" removed. Files remain safely in My Drive.`,
+          : unspacedToastDetail,
         'info'
       );
     },
-    [spaces, assets, selectedSpaceId, appendAudit, showToast]
+    [spaces, currentUser, teams, assets, selectedSpaceId, getUserById, appendAudit, showToast]
   );
 
   const moveAssetToSpace = useCallback(
@@ -3147,6 +3611,26 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const targetSpace = targetSpaceId ? spaces.find((s) => s.id === targetSpaceId) : undefined;
       if (targetSpaceId && !targetSpace) return;
+      if (!targetSpace && asset.ownerId !== currentUser.id) {
+        const sourceSpace = asset.spaceId
+          ? spaces.find((s) => s.id === asset.spaceId)
+          : undefined;
+        if (!sourceSpace || !canManageSpace(currentUser, sourceSpace, teams)) {
+          appendAudit(
+            'PERMISSION',
+            'ASSET_REMOVE_FROM_SPACE_DENIED',
+            asset.title,
+            `User ${currentUser.name} attempted to remove "${asset.title}" from Space without Space Manager permission.`,
+            'BLOCKED'
+          );
+          showToast(
+            'Access restricted',
+            'Only the file owner or a Space Manager can remove another user’s file from a Space.',
+            'info'
+          );
+          return;
+        }
+      }
       if (
         targetSpace &&
         (!canViewSpace(currentUser, targetSpace, teams) ||
@@ -3187,28 +3671,34 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
 
+      const ownerName = getUserById(asset.ownerId).name;
+      const myDriveMessage =
+        asset.ownerId === currentUser.id
+          ? 'Moved to your My Drive.'
+          : `Returned to ${ownerName}'s My Drive.`;
+
       appendAudit(
         'PERMISSION',
         targetSpace ? 'ASSET_MOVED_TO_SPACE' : 'ASSET_REMOVED_FROM_SPACE',
         asset.title,
         targetSpace
           ? `Moved "${asset.title}" to Space "${targetSpace.name}".`
-          : `Removed "${asset.title}" from Space back to My Drive.`,
+          : `Removed "${asset.title}" from Space (${myDriveMessage}).`,
         'ALLOWED'
       );
 
       if (targetSpace) {
         showToast(`Moved "${asset.title}" to ${targetSpace.name}`, undefined, 'success');
       } else {
-        showToast('Removed from Space', `"${asset.title}" moved back to My Drive.`, 'info');
+        showToast('Removed from Space', `"${asset.title}" · ${myDriveMessage}`, 'info');
       }
     },
-    [assets, spaces, currentUser, teams, appendAudit, showToast]
+    [assets, spaces, currentUser, teams, getUserById, appendAudit, showToast]
   );
 
   const createTeam = useCallback(
     (input: CreateTeamInput): { team: Team; space?: WorkspaceSpace } => {
-      const id = `team-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const id = createUniqueId('team');
       const name = input.name.trim() || 'New Team';
       const cleanHandle = normalizeTeamHandle(input.handle, name);
       const leadId = input.leadId || currentUserId;
@@ -3218,7 +3708,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       let createdSpace: WorkspaceSpace | undefined;
       if (input.autoCreateSpace) {
-        const spaceId = `space-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+        const spaceId = createUniqueId('space');
         createdSpace = {
           id: spaceId,
           name,
@@ -3383,24 +3873,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const createBaseFromTemplate = useCallback(
     (template: BaseTemplateId, customTitle?: string, options?: { spaceId?: string }) => {
-      const templateMeta: Record<BaseTemplateId, { title: string; desc: string }> = {
-        blank: {
-          title: 'Untitled Base',
-          desc: 'Custom relational table with Grid, Kanban, Dashboard, and Automation views.',
-        },
-        project: {
-          title: 'Project Tracker',
-          desc: 'Track milestones, owners, priorities, and delivery status across teams.',
-        },
-        crm: {
-          title: 'Sales CRM',
-          desc: 'Manage customer leads, deal value, and next steps from one Base.',
-        },
-        issues: {
-          title: 'Issue Tracker',
-          desc: 'Log bugs and feature requests with triage status and owner assignments.',
-        },
-      };
+      const templateDef = baseTemplates.find((t) => t.id === template);
 
       const scopedProject = activeProjectScope
         ? projects.find((p) => p.id === activeProjectScope)
@@ -3424,8 +3897,13 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return;
       }
 
-      const meta = templateMeta[template];
-      const id = `asset-base-${Date.now()}`;
+      const meta = templateDef
+        ? { title: templateDef.title, desc: templateDef.description }
+        : {
+            title: 'Untitled Base',
+            desc: 'Custom relational table with Grid, Kanban, Dashboard, and Automation views.',
+          };
+      const id = createUniqueId('asset-base');
       const created: WorkspaceAsset = {
         id,
         title: customTitle?.trim() || meta.title,
@@ -3445,9 +3923,11 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         disableDownload: false,
         guests: [],
         description: meta.desc,
+        ...(template === 'project' ? { templateKind: 'roadmap' as const } : {}),
         projectIds: scopedProject ? [scopedProject.id] : undefined,
       };
-      const seededRows = buildTemplateRecords(template, id, currentUserId);
+      const validUserIds = new Set(users.map((u) => u.id));
+      const seededRows = buildTemplateRecords(templateDef, id, currentUserId, validUserIds);
       setAssets((prev) => [created, ...prev]);
       setBaseRecords((prev) => [...seededRows, ...prev]);
       setBaseTemplateModalOpen(false);
@@ -3467,7 +3947,18 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'success'
       );
     },
-    [selectedSpaceId, activeProjectScope, projects, spaces, currentUser, currentUserId, teams, showToast]
+    [
+      baseTemplates,
+      selectedSpaceId,
+      activeProjectScope,
+      projects,
+      spaces,
+      currentUser,
+      currentUserId,
+      users,
+      teams,
+      showToast,
+    ]
   );
 
   const createWorkspaceAsset = useCallback(
@@ -3510,7 +4001,16 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         form: { title: 'Untitled Form', desc: 'Shareable form writing responses directly into Base.' },
       };
       const meta = defaults[type];
-      const id = `asset-${type}-${Date.now()}`;
+      const defaultFeedbackBase =
+        assets.find(
+          (a) =>
+            a.type === 'base' &&
+            a.templateKind === 'feedback' &&
+            canViewAsset(currentUser, a, spaces, teams)
+        ) ??
+        assets.find((a) => a.type === 'base' && canViewAsset(currentUser, a, spaces, teams)) ??
+        assets.find((a) => a.type === 'base');
+      const id = createUniqueId(`asset-${type}`);
       const created: WorkspaceAsset = {
         id,
         title: customTitle ?? meta.title,
@@ -3530,7 +4030,8 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         disableDownload: false,
         guests: [],
         description: meta.desc,
-        backingBaseId: type === 'form' ? (options?.backingBaseId ?? 'asset-base-2') : undefined,
+        backingBaseId:
+          type === 'form' ? (options?.backingBaseId ?? defaultFeedbackBase?.id) : undefined,
         projectIds: scopedProject ? [scopedProject.id] : undefined,
       };
       setAssets((prev) => [created, ...prev]);
@@ -3552,7 +4053,18 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
       }
     },
-    [createBaseFromTemplate, selectedSpaceId, activeProjectScope, projects, spaces, currentUser, currentUserId, teams, showToast]
+    [
+      createBaseFromTemplate,
+      selectedSpaceId,
+      activeProjectScope,
+      projects,
+      spaces,
+      assets,
+      currentUser,
+      currentUserId,
+      teams,
+      showToast,
+    ]
   );
 
   const toggleStarAsset = useCallback((assetId: string) => {
@@ -3654,12 +4166,15 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addGuestToAsset = useCallback(
     (assetId: string, guest: SharedGuest) => {
       const target = assets.find((a) => a.id === assetId);
+      const normalizedEmail = guest.email.trim().toLowerCase();
+      if (!normalizedEmail) return;
+      const normalizedGuest: SharedGuest = { ...guest, email: normalizedEmail };
       if (!target || !canShareAsset(currentUser, target, spaces, teams)) {
         appendAudit(
           'PERMISSION',
           'GUEST_ACCESS_DENIED',
           target?.title ?? assetId,
-          `User ${currentUser.name} attempted to invite ${guest.email} without share permission.`,
+          `User ${currentUser.name} attempted to invite ${normalizedEmail} without share permission.`,
           'BLOCKED'
         );
         showToast('Access denied', 'You do not have permission to invite collaborators to this file.', 'info');
@@ -3668,7 +4183,13 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setAssets((prev) =>
         prev.map((a) =>
           a.id === assetId
-            ? { ...a, guests: [...a.guests.filter((g) => g.email !== guest.email), guest] }
+            ? {
+                ...a,
+                guests: [
+                  ...a.guests.filter((g) => g.email.trim().toLowerCase() !== normalizedEmail),
+                  normalizedGuest,
+                ],
+              }
             : a
         )
       );
@@ -3676,36 +4197,217 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'PERMISSION',
         'GUEST_ACCESS_INVITED',
         target.title,
-        `Granted ${guest.role} access to ${guest.email}.`,
+        `Granted ${normalizedGuest.role} access to ${normalizedEmail}.`,
         'ALLOWED'
       );
-      showToast('Guest invited', `${guest.email} granted ${guest.role} access.`, 'success');
+      showToast('Guest invited', `${normalizedEmail} granted ${normalizedGuest.role} access.`, 'success');
     },
     [assets, currentUser, spaces, teams, appendAudit, showToast]
   );
 
-  const updateBaseRecordStage = useCallback((recordId: string, stage: BaseStage) => {
-    setBaseRecords((prev) => prev.map((r) => (r.id === recordId ? { ...r, stage } : r)));
-  }, []);
+  const assertCanEditBaseAsset = useCallback(
+    (baseAssetId: string | undefined, actionLabel: string): boolean => {
+      if (!baseAssetId) return false;
+      const targetAsset = assets.find((a) => a.id === baseAssetId);
+      if (!targetAsset || !canEditAsset(currentUser, targetAsset, spaces, teams)) {
+        appendAudit(
+          'PERMISSION',
+          'BASE_EDIT_DENIED',
+          targetAsset?.title ?? baseAssetId,
+          `${currentUser.name} attempted to ${actionLabel} without edit permission.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Read-only access',
+          'You only have view or comment permissions on this Base.',
+          'info'
+        );
+        return false;
+      }
+      return true;
+    },
+    [assets, currentUser, spaces, teams, appendAudit, showToast]
+  );
+
+  const executeAutomationRule = useCallback(
+    (rule: BaseAutomationRule, triggerRecord?: BaseRecord) => {
+      const baseAsset = assets.find((a) => a.id === rule.baseAssetId);
+      setBaseAutomations((prev) =>
+        prev.map((r) =>
+          r.id === rule.id
+            ? { ...r, executions: r.executions + 1, lastTriggered: 'Just now' }
+            : r
+        )
+      );
+
+      if (rule.actionKind === 'chat_channel') {
+        const destChannel =
+          (rule.targetChannelId
+            ? channels.find((c) => c.id === rule.targetChannelId && canViewChannel(currentUser, c))
+            : undefined) ??
+          channels.find((c) => c.kind === 'channel' && canViewChannel(currentUser, c)) ??
+          channels.find((c) => canViewChannel(currentUser, c));
+        if (destChannel) {
+          const recordDetail = triggerRecord
+            ? `**${triggerRecord.title}** (${triggerRecord.stage} · ${triggerRecord.priority})`
+            : baseAsset?.title ?? 'Base record';
+          sendMessage(
+            destChannel.id,
+            `⚡ **Base Automation · ${rule.name}:** ${recordDetail} — ${rule.actionDescription}`
+          );
+        }
+      } else if (rule.actionKind === 'create_task') {
+        addTask({
+          title: triggerRecord
+            ? `[${rule.name}] Follow up: ${triggerRecord.title}`
+            : `Automation follow-up: ${rule.name}`,
+          priority: triggerRecord?.priority === 'P0' ? 'high' : 'medium',
+          dueDate: triggerRecord?.targetDate || WORKSPACE_TODAY_ISO,
+          assigneeId: triggerRecord?.ownerId ?? currentUserId,
+          projectId: baseAsset?.projectIds?.[0],
+          sourceType: 'personal',
+          sourceLabel: baseAsset?.title ?? 'Base Automation',
+          sourceModule: 'workspace',
+          sourceEntityId: rule.baseAssetId,
+        });
+      } else if (rule.actionKind === 'notify_owner') {
+        const recipientId = triggerRecord?.ownerId ?? baseAsset?.ownerId ?? currentUserId;
+        setNotifications((prev) => [
+          {
+            id: createUniqueId('notif-auto'),
+            kind: 'task',
+            title: `${rule.name}: ${triggerRecord?.title ?? baseAsset?.title ?? 'Base record updated'}`,
+            preview: rule.actionDescription,
+            actorId: currentUserId,
+            recipientId,
+            timestamp: 'Just now',
+            unread: true,
+            targetModule: 'workspace',
+            targetEntityId: rule.baseAssetId,
+          },
+          ...prev,
+        ]);
+      }
+
+      appendAudit(
+        'WORKSPACE',
+        'BASE_AUTOMATION_EXECUTED',
+        `${baseAsset?.title ?? rule.baseAssetId} · ${rule.name}`,
+        triggerRecord
+          ? `Triggered on "${triggerRecord.title}" (${rule.triggerField}: ${rule.triggerValue}) → ${rule.actionKind}.`
+          : `Executed rule (${rule.actionKind}).`,
+        'ALLOWED'
+      );
+    },
+    [assets, channels, currentUser, currentUserId, sendMessage, addTask, appendAudit]
+  );
+
+  const addBaseAutomation = useCallback(
+    (
+      input: Omit<BaseAutomationRule, 'id' | 'executions' | 'lastTriggered'>
+    ): BaseAutomationRule | null => {
+      if (!assertCanEditBaseAsset(input.baseAssetId, 'create a Base automation')) return null;
+      const created: BaseAutomationRule = {
+        ...input,
+        id: createUniqueId('auto'),
+        executions: 0,
+        lastTriggered: 'Never',
+      };
+      setBaseAutomations((prev) => [created, ...prev]);
+      const baseAsset = assets.find((a) => a.id === input.baseAssetId);
+      appendAudit(
+        'WORKSPACE',
+        'BASE_AUTOMATION_CREATED',
+        `${baseAsset?.title ?? input.baseAssetId} · ${created.name}`,
+        `Added rule (${created.triggerField} = ${created.triggerValue} → ${created.actionKind}).`,
+        'ALLOWED'
+      );
+      showToast('Automation created', `"${created.name}" is now active in Base.`, 'success');
+      return created;
+    },
+    [assets, assertCanEditBaseAsset, appendAudit, showToast]
+  );
+
+  const toggleBaseAutomation = useCallback(
+    (ruleId: string, enabled?: boolean) => {
+      const rule = baseAutomations.find((r) => r.id === ruleId);
+      if (!rule || !assertCanEditBaseAsset(rule.baseAssetId, 'toggle a Base automation')) return;
+      const nextEnabled = enabled ?? !rule.enabled;
+      setBaseAutomations((prev) =>
+        prev.map((r) => (r.id === ruleId ? { ...r, enabled: nextEnabled } : r))
+      );
+      showToast(
+        nextEnabled ? 'Automation enabled' : 'Automation paused',
+        `"${rule.name}" ${nextEnabled ? 'will run on matching Base changes.' : 'is paused.'}`,
+        'info'
+      );
+    },
+    [baseAutomations, assertCanEditBaseAsset, showToast]
+  );
+
+  const runBaseAutomation = useCallback(
+    (ruleId: string, triggerRecord?: BaseRecord) => {
+      const rule = baseAutomations.find((r) => r.id === ruleId);
+      if (!rule || !assertCanEditBaseAsset(rule.baseAssetId, 'run a Base automation')) return;
+      const sampleRecord =
+        triggerRecord ?? baseRecords.find((r) => r.tableId === rule.baseAssetId);
+      executeAutomationRule(rule, sampleRecord);
+      showToast(
+        'Automation executed',
+        `"${rule.name}" ran${sampleRecord ? ` on "${sampleRecord.title}"` : ''}.`,
+        'success'
+      );
+    },
+    [baseAutomations, baseRecords, assertCanEditBaseAsset, executeAutomationRule, showToast]
+  );
+
+  const updateBaseRecordStage = useCallback(
+    (recordId: string, stage: BaseStage) => {
+      const rec = baseRecords.find((r) => r.id === recordId);
+      if (!rec || !assertCanEditBaseAsset(rec.tableId, 'update record stage')) return;
+      if (rec.stage === stage) return;
+      setBaseRecords((prev) => prev.map((r) => (r.id === recordId ? { ...r, stage } : r)));
+      const updatedRec: BaseRecord = { ...rec, stage };
+      const matchingRules = baseAutomations.filter(
+        (rule) =>
+          rule.enabled &&
+          rule.baseAssetId === rec.tableId &&
+          rule.triggerField === 'stage' &&
+          rule.triggerValue === stage
+      );
+      matchingRules.forEach((rule) => executeAutomationRule(rule, updatedRec));
+      if (matchingRules.length > 0) {
+        showToast(
+          'Automation triggered',
+          `${matchingRules.length} rule${matchingRules.length === 1 ? '' : 's'} ran for "${rec.title}" (${stage}).`,
+          'ai'
+        );
+      }
+    },
+    [baseRecords, baseAutomations, assertCanEditBaseAsset, executeAutomationRule, showToast]
+  );
 
   const runAiFillOnBase = useCallback(
     (tableId: string) => {
-      const summaries: Record<string, string> = {
-        'rec-2': 'Ready for editorial sign-off; pair with Customer Feedback Survey link.',
-        'rec-3': 'On track for beta cohort; David completing final responsive UI checks.',
-        'rec-5': 'Scoped for late Q4; tracks active team usage across Workspace.',
-        'fb-2': 'High priority for Finance monthly close; target release next week.',
-        'fb-3': 'Positive signal (5/5) · Shortcut Cmd+K rated top productivity improvement.',
-      };
+      if (!assertCanEditBaseAsset(tableId, 'run AI field fill')) return;
       const targetAsset = assets.find((a) => a.id === tableId);
       setBaseRecords((prev) =>
         prev.map((r) => {
           if (r.tableId !== tableId || r.aiFilled) return r;
+          const summary =
+            typeof r.score === 'number'
+              ? r.score >= 4
+                ? `Positive signal (${r.score}/5) · High satisfaction in ${r.department}; share insights with product team.`
+                : `Actionable feedback (${r.score}/5, ${r.priority}) · Prioritize for ${r.department} triage.`
+              : r.stage === 'Review'
+                ? `Ready for ${r.department} sign-off (${r.priority}); confirm launch checklist.`
+                : r.stage === 'In Progress'
+                  ? `Active ${r.priority} workstream in ${r.department}${r.budget > 0 ? ` ($${r.budget.toLocaleString()} allocated)` : ''}.`
+                  : `Copilot triaged (${r.priority}) · Scoped for ${r.department} ${r.stage.toLowerCase()} queue.`;
           return {
             ...r,
             aiFilled: true,
-            aiFieldSummary:
-              summaries[r.id] ?? `Copilot triaged (${r.priority}) · Ready for ${r.department} review.`,
+            aiFieldSummary: summary,
           };
         })
       );
@@ -3718,7 +4420,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
       showToast('Copilot AI Field complete', 'Populated missing insights across all visible rows.', 'ai');
     },
-    [assets, appendAudit, showToast]
+    [assets, appendAudit, showToast, assertCanEditBaseAsset]
   );
 
   const addBaseRecord = useCallback(
@@ -3737,7 +4439,12 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         position?: 'start' | 'end';
       }
     ) => {
-      const id = `rec-${Date.now()}`;
+      if (!assertCanEditBaseAsset(tableId, 'add a Base record')) return '';
+      const id = createUniqueId('rec');
+      const targetAsset = assets.find((a) => a.id === tableId);
+      const supportsScore =
+        targetAsset?.templateKind === 'feedback' ||
+        baseRecords.some((r) => r.tableId === tableId && typeof r.score === 'number');
       const rec: BaseRecord = {
         id,
         tableId,
@@ -3749,26 +4456,55 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         priority: options?.priority ?? 'P1',
         budget: options?.budget ?? 0,
         targetDate: options?.targetDate ?? '2026-12-20',
-        score: tableId === 'asset-base-2' ? 5 : undefined,
+        score: supportsScore ? 5 : undefined,
         notes: options?.notes?.trim() || 'Created interactively in Base.',
         aiFieldSummary: '',
         aiFilled: false,
       };
       setBaseRecords((prev) => (options?.position === 'end' ? [...prev, rec] : [rec, ...prev]));
+      const matchingRules = baseAutomations.filter(
+        (rule) =>
+          rule.enabled &&
+          rule.baseAssetId === tableId &&
+          rule.triggerField === 'new_record' &&
+          (rule.triggerValue === 'Any' ||
+            rule.triggerValue === rec.priority ||
+            rule.triggerValue === rec.stage)
+      );
+      matchingRules.forEach((rule) => executeAutomationRule(rule, rec));
       showToast('Record added to Base', `"${title}" saved to table.`, 'success');
       return id;
     },
-    [currentUserId, showToast]
+    [
+      assets,
+      baseRecords,
+      baseAutomations,
+      currentUserId,
+      showToast,
+      assertCanEditBaseAsset,
+      executeAutomationRule,
+    ]
   );
 
-  const updateBaseRecord = useCallback((recordId: string, patch: Partial<Omit<BaseRecord, 'id'>>) => {
-    setBaseRecords((prev) => prev.map((r) => (r.id === recordId ? { ...r, ...patch } : r)));
-  }, []);
+  const updateBaseRecord = useCallback(
+    (recordId: string, patch: Partial<Omit<BaseRecord, 'id'>>) => {
+      const rec = baseRecords.find((r) => r.id === recordId);
+      if (!rec || !assertCanEditBaseAsset(rec.tableId, 'edit a Base record')) return;
+      setBaseRecords((prev) => prev.map((r) => (r.id === recordId ? { ...r, ...patch } : r)));
+    },
+    [baseRecords, assertCanEditBaseAsset]
+  );
 
   const deleteBaseRecords = useCallback(
     (recordIds: string[]) => {
       if (recordIds.length === 0) return;
       const idSet = new Set(recordIds);
+      const tableIds = Array.from(
+        new Set(baseRecords.filter((r) => idSet.has(r.id)).map((r) => r.tableId))
+      );
+      if (tableIds.length === 0 || tableIds.some((tid) => !assertCanEditBaseAsset(tid, 'delete Base records'))) {
+        return;
+      }
       setBaseRecords((prev) => prev.filter((r) => !idSet.has(r.id)));
       showToast(
         recordIds.length === 1 ? 'Record deleted' : `${recordIds.length} records deleted`,
@@ -3776,7 +4512,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'info'
       );
     },
-    [showToast]
+    [baseRecords, assertCanEditBaseAsset, showToast]
   );
 
   const addBaseCustomField = useCallback(
@@ -3786,6 +4522,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       type: BaseCustomFieldDef['type'],
       options?: string[]
     ) => {
+      if (!assertCanEditBaseAsset(baseAssetId, 'add a custom field')) return;
       const trimmed = name.trim();
       if (!trimmed) return;
       const cleanedOptions =
@@ -3795,7 +4532,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             : ['Option 1', 'Option 2', 'Option 3']
           : undefined;
       const field: BaseCustomFieldDef = {
-        id: `cf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: createUniqueId('cf'),
         baseAssetId,
         name: trimmed,
         type,
@@ -3804,11 +4541,13 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setBaseCustomFields((prev) => [...prev, field]);
       showToast('Field added', `"${trimmed}" (${type}) added to table.`, 'success');
     },
-    [showToast]
+    [assertCanEditBaseAsset, showToast]
   );
 
   const updateBaseRecordCustomField = useCallback(
     (recordId: string, fieldId: string, value: string) => {
+      const rec = baseRecords.find((r) => r.id === recordId);
+      if (!rec || !assertCanEditBaseAsset(rec.tableId, 'update a custom field')) return;
       setBaseRecords((prev) =>
         prev.map((r) =>
           r.id === recordId
@@ -3817,14 +4556,15 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         )
       );
     },
-    []
+    [baseRecords, assertCanEditBaseAsset]
   );
 
   const addBaseCustomTable = useCallback(
     (baseAssetId: string, name: string): BaseCustomTable | null => {
+      if (!assertCanEditBaseAsset(baseAssetId, 'create a custom table')) return null;
       const trimmed = name.trim();
       if (!trimmed) return null;
-      const tableId = `btbl-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const tableId = createUniqueId('btbl');
       const newTable: BaseCustomTable = {
         id: tableId,
         baseAssetId,
@@ -3842,11 +4582,11 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ],
         rows: [
           {
-            id: `ctrow-${Date.now()}-1`,
+            id: createUniqueId('ctrow'),
             values: {
               title: `First ${trimmed} item`,
               status: 'To Do',
-              owner: 'Alex Morgan',
+              owner: currentUser.name,
               notes: 'Click any cell to edit inline',
             },
           },
@@ -3858,40 +4598,51 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Table created', `"${trimmed}" added to this Base.`, 'success');
       return newTable;
     },
-    [showToast]
+    [assertCanEditBaseAsset, currentUser.name, showToast]
   );
 
-  const addBaseCustomTableRow = useCallback((tableId: string, initialTitle?: string) => {
-    setBaseCustomTables((prev) =>
-      prev.map((tbl) => {
-        if (tbl.id !== tableId) return tbl;
-        const primaryKey = tbl.columns[0]?.key ?? 'title';
-        const values: Record<string, string> = {};
-        for (const col of tbl.columns) {
-          if (col.key === primaryKey) {
-            values[col.key] = initialTitle?.trim() || 'Untitled record';
-          } else if (col.type === 'select' && col.options && col.options.length > 0) {
-            values[col.key] = col.options[0];
-          } else {
-            values[col.key] = '';
+  const addBaseCustomTableRow = useCallback(
+    (tableId: string, initialTitle?: string) => {
+      const tblTarget = baseCustomTables.find((t) => t.id === tableId);
+      if (!tblTarget || !assertCanEditBaseAsset(tblTarget.baseAssetId, 'add a custom table row')) {
+        return;
+      }
+      setBaseCustomTables((prev) =>
+        prev.map((tbl) => {
+          if (tbl.id !== tableId) return tbl;
+          const primaryKey = tbl.columns[0]?.key ?? 'title';
+          const values: Record<string, string> = {};
+          for (const col of tbl.columns) {
+            if (col.key === primaryKey) {
+              values[col.key] = initialTitle?.trim() || 'Untitled record';
+            } else if (col.type === 'select' && col.options && col.options.length > 0) {
+              values[col.key] = col.options[0];
+            } else {
+              values[col.key] = '';
+            }
           }
-        }
-        return {
-          ...tbl,
-          rows: [
-            ...tbl.rows,
-            {
-              id: `ctrow-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-              values,
-            },
-          ],
-        };
-      })
-    );
-  }, []);
+          return {
+            ...tbl,
+            rows: [
+              ...tbl.rows,
+              {
+                id: createUniqueId('ctrow'),
+                values,
+              },
+            ],
+          };
+        })
+      );
+    },
+    [baseCustomTables, assertCanEditBaseAsset]
+  );
 
   const updateBaseCustomTableCell = useCallback(
     (tableId: string, rowId: string, colKey: string, value: string) => {
+      const tblTarget = baseCustomTables.find((t) => t.id === tableId);
+      if (!tblTarget || !assertCanEditBaseAsset(tblTarget.baseAssetId, 'edit a table cell')) {
+        return;
+      }
       setBaseCustomTables((prev) =>
         prev.map((tbl) =>
           tbl.id === tableId
@@ -3907,20 +4658,27 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         )
       );
     },
-    []
+    [baseCustomTables, assertCanEditBaseAsset]
   );
 
-  const deleteBaseCustomTableRows = useCallback((tableId: string, rowIds: string[]) => {
-    if (rowIds.length === 0) return;
-    const idSet = new Set(rowIds);
-    setBaseCustomTables((prev) =>
-      prev.map((tbl) =>
-        tbl.id === tableId
-          ? { ...tbl, rows: tbl.rows.filter((row) => !idSet.has(row.id)) }
-          : tbl
-      )
-    );
-  }, []);
+  const deleteBaseCustomTableRows = useCallback(
+    (tableId: string, rowIds: string[]) => {
+      if (rowIds.length === 0) return;
+      const tblTarget = baseCustomTables.find((t) => t.id === tableId);
+      if (!tblTarget || !assertCanEditBaseAsset(tblTarget.baseAssetId, 'delete table rows')) {
+        return;
+      }
+      const idSet = new Set(rowIds);
+      setBaseCustomTables((prev) =>
+        prev.map((tbl) =>
+          tbl.id === tableId
+            ? { ...tbl, rows: tbl.rows.filter((row) => !idSet.has(row.id)) }
+            : tbl
+        )
+      );
+    },
+    [baseCustomTables, assertCanEditBaseAsset]
+  );
 
   const addBaseCustomTableColumn = useCallback(
     (
@@ -3929,9 +4687,13 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       type: BaseCustomTableColumn['type'],
       options?: string[]
     ) => {
+      const tblTarget = baseCustomTables.find((t) => t.id === tableId);
+      if (!tblTarget || !assertCanEditBaseAsset(tblTarget.baseAssetId, 'add a table column')) {
+        return;
+      }
       const trimmed = label.trim();
       if (!trimmed) return;
-      const colKey = `col_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const colKey = createUniqueId('col').replace(/-/g, '_');
       const cleanedOptions =
         type === 'select'
           ? options && options.length > 0
@@ -3953,7 +4715,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
       showToast('Field added', `"${trimmed}" (${type}) added to table.`, 'success');
     },
-    [showToast]
+    [baseCustomTables, assertCanEditBaseAsset, showToast]
   );
 
   const addBaseAccount = useCallback(
@@ -3966,7 +4728,8 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       health?: BaseAccount['health'];
       region?: string;
     }) => {
-      const id = `acc-${Date.now()}`;
+      if (!assertCanEditBaseAsset(input.baseAssetId, 'add an account')) return '';
+      const id = createUniqueId('acc');
       const account: BaseAccount = {
         id,
         baseAssetId: input.baseAssetId,
@@ -3981,18 +4744,25 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Account added', `"${account.name}" linked to Base.`, 'success');
       return id;
     },
-    [currentUserId, showToast]
+    [currentUserId, assertCanEditBaseAsset, showToast]
   );
 
-  const updateBaseAccountHealth = useCallback((accountId: string, health: BaseAccount['health']) => {
-    setBaseAccounts((prev) => prev.map((a) => (a.id === accountId ? { ...a, health } : a)));
-  }, []);
+  const updateBaseAccountHealth = useCallback(
+    (accountId: string, health: BaseAccount['health']) => {
+      const acc = baseAccounts.find((a) => a.id === accountId);
+      if (!acc || !assertCanEditBaseAsset(acc.baseAssetId, 'update account health')) return;
+      setBaseAccounts((prev) => prev.map((a) => (a.id === accountId ? { ...a, health } : a)));
+    },
+    [baseAccounts, assertCanEditBaseAsset]
+  );
 
   const updateBaseAccount = useCallback(
     (accountId: string, patch: Partial<Omit<BaseAccount, 'id'>>) => {
+      const acc = baseAccounts.find((a) => a.id === accountId);
+      if (!acc || !assertCanEditBaseAsset(acc.baseAssetId, 'edit an account')) return;
       setBaseAccounts((prev) => prev.map((a) => (a.id === accountId ? { ...a, ...patch } : a)));
     },
-    []
+    [baseAccounts, assertCanEditBaseAsset]
   );
 
   const addBaseMilestone = useCallback(
@@ -4004,7 +4774,8 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       dueDate?: string;
       status?: BaseMilestone['status'];
     }) => {
-      const id = `ms-${Date.now()}`;
+      if (!assertCanEditBaseAsset(input.baseAssetId, 'add a milestone')) return '';
+      const id = createUniqueId('ms');
       const milestone: BaseMilestone = {
         id,
         baseAssetId: input.baseAssetId,
@@ -4018,22 +4789,30 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Milestone added', `"${milestone.title}" linked to initiative.`, 'success');
       return id;
     },
-    [currentUserId, showToast]
+    [currentUserId, assertCanEditBaseAsset, showToast]
   );
 
-  const updateBaseMilestoneStatus = useCallback((milestoneId: string, status: BaseMilestone['status']) => {
-    setBaseMilestones((prev) => prev.map((m) => (m.id === milestoneId ? { ...m, status } : m)));
-  }, []);
+  const updateBaseMilestoneStatus = useCallback(
+    (milestoneId: string, status: BaseMilestone['status']) => {
+      const ms = baseMilestones.find((m) => m.id === milestoneId);
+      if (!ms || !assertCanEditBaseAsset(ms.baseAssetId, 'update milestone status')) return;
+      setBaseMilestones((prev) => prev.map((m) => (m.id === milestoneId ? { ...m, status } : m)));
+    },
+    [baseMilestones, assertCanEditBaseAsset]
+  );
 
   const updateBaseMilestone = useCallback(
     (milestoneId: string, patch: Partial<Omit<BaseMilestone, 'id'>>) => {
+      const ms = baseMilestones.find((m) => m.id === milestoneId);
+      if (!ms || !assertCanEditBaseAsset(ms.baseAssetId, 'edit a milestone')) return;
       setBaseMilestones((prev) => prev.map((m) => (m.id === milestoneId ? { ...m, ...patch } : m)));
     },
-    []
+    [baseMilestones, assertCanEditBaseAsset]
   );
 
   const createBaseAppFromPrompt = useCallback(
-    (baseAssetId: string, prompt: string): BaseCustomApp => {
+    (baseAssetId: string, prompt: string): BaseCustomApp | null => {
+      if (!assertCanEditBaseAsset(baseAssetId, 'create a Base app')) return null;
       const trimmed = prompt.trim() || 'Custom Workspace App';
       const lower = trimmed.toLowerCase();
       let layout: BaseAppLayout = 'portal';
@@ -4069,14 +4848,15 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ? trimmed.replace(/^(build|create|make)\s+(a|an)\s+/i, '').replace(/\.$/, '')
           : `${baseTitle} · ${layoutLabel}`;
       const normalizedName = appName.charAt(0).toUpperCase() + appName.slice(1);
+      const slugSuffix = String((uniqueIdCounter = (uniqueIdCounter + 1) % 10_000)).padStart(4, '0');
       const slug = `${normalizedName
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '')
-        .slice(0, 28)}-${Date.now().toString().slice(-4)}`;
+        .slice(0, 28)}-${slugSuffix}`;
 
       const created: BaseCustomApp = {
-        id: `app-${Date.now()}`,
+        id: createUniqueId('app'),
         baseAssetId,
         name: normalizedName,
         description: `Generated from prompt: "${trimmed}"`,
@@ -4100,19 +4880,24 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('App generated in Studio', `"${created.name}" is ready to preview & publish.`, 'ai');
       return created;
     },
-    [assets, showToast]
+    [assets, assertCanEditBaseAsset, showToast]
   );
 
-  const updateBaseApp = useCallback((appId: string, patch: Partial<Omit<BaseCustomApp, 'id'>>) => {
-    setBaseApps((prev) =>
-      prev.map((a) => (a.id === appId ? { ...a, ...patch, updatedAt: 'Just now' } : a))
-    );
-  }, []);
+  const updateBaseApp = useCallback(
+    (appId: string, patch: Partial<Omit<BaseCustomApp, 'id'>>) => {
+      const app = baseApps.find((a) => a.id === appId);
+      if (!app || !assertCanEditBaseAsset(app.baseAssetId, 'update a Base app')) return;
+      setBaseApps((prev) =>
+        prev.map((a) => (a.id === appId ? { ...a, ...patch, updatedAt: 'Just now' } : a))
+      );
+    },
+    [baseApps, assertCanEditBaseAsset]
+  );
 
   const toggleBaseAppPublish = useCallback(
     (appId: string) => {
       const target = baseApps.find((a) => a.id === appId);
-      if (!target) return;
+      if (!target || !assertCanEditBaseAsset(target.baseAssetId, 'publish a Base app')) return;
       const nextPublished = !target.published;
       setBaseApps((prev) =>
         prev.map((a) => (a.id === appId ? { ...a, published: nextPublished, updatedAt: 'Just now' } : a))
@@ -4125,11 +4910,24 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         nextPublished ? 'success' : 'info'
       );
     },
-    [baseApps, showToast]
+    [baseApps, assertCanEditBaseAsset, showToast]
   );
 
   const toggleTask = useCallback(
     (taskId: string) => {
+      const target = tasks.find((t) => t.id === taskId);
+      if (!target) return;
+      if (!canMutateTask(target)) {
+        appendAudit(
+          'PERMISSION',
+          'TASK_TOGGLE_DENIED',
+          target.key ?? target.title,
+          `${currentUser.name} attempted to toggle completion on "${target.title}" without permission.`,
+          'BLOCKED'
+        );
+        showToast('Access restricted', 'You do not have permission to update this task.', 'info');
+        return;
+      }
       setTasks((prev) =>
         prev.map((t) => {
           if (t.id !== taskId) return t;
@@ -4140,7 +4938,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ? [
                   ...(t.activityLog ?? []),
                   {
-                    id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    id: createUniqueId('act'),
                     actorId: currentUserId,
                     text: `Marked Done by ${currentUser.name}`,
                     timestamp: 'Just now',
@@ -4157,7 +4955,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       );
     },
-    [currentUser.name, currentUserId]
+    [tasks, canMutateTask, currentUser.name, currentUserId, appendAudit, showToast]
   );
 
   const decideApproval = useCallback(
@@ -4179,41 +4977,304 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
         return;
       }
+
+      const currentIdx = req.chain.findIndex((s) => s.state === 'current');
+      const nextWaitingIdx =
+        decision === 'approved'
+          ? req.chain.findIndex((s, idx) => s.state === 'waiting' && idx > currentIdx)
+          : -1;
+      const nextStep = nextWaitingIdx !== -1 ? req.chain[nextWaitingIdx] : null;
+      const nextApprover = nextStep ? getUserById(nextStep.approverId) : null;
+      const overallStatus: ApprovalRequest['status'] =
+        decision === 'rejected'
+          ? 'rejected'
+          : nextApprover
+            ? 'pending'
+            : 'approved';
+
       setApprovals((prev) =>
         prev.map((a) => {
           if (a.id !== approvalId) return a;
-          const nextChain = a.chain.map((step) => {
+          const aCurrentIdx = a.chain.findIndex((s) => s.state === 'current');
+          const aNextWaitingIdx =
+            decision === 'approved'
+              ? a.chain.findIndex((s, idx) => s.state === 'waiting' && idx > aCurrentIdx)
+              : -1;
+          const nextChain = a.chain.map((step, idx) => {
             if (step.state === 'current') {
               return { ...step, state: decision, timestamp: nowTimeStr() } as const;
             }
+            if (decision === 'approved' && idx === aNextWaitingIdx) {
+              return { ...step, state: 'current' } as const;
+            }
             return step;
           });
+          const nextStatus: ApprovalRequest['status'] =
+            decision === 'rejected'
+              ? 'rejected'
+              : aNextWaitingIdx !== -1
+                ? 'pending'
+                : 'approved';
           return {
             ...a,
-            status: decision,
+            status: nextStatus,
             decisionNote:
               note ??
-              (decision === 'approved'
-                ? `Approved by ${currentUser.name} — synced to Chat & Base archive.`
-                : 'Rejected with feedback — requester notified in Chat.'),
+              (decision === 'rejected'
+                ? 'Rejected with feedback — requester notified in Chat.'
+                : aNextWaitingIdx !== -1 && nextApprover
+                  ? `Step approved by ${currentUser.name} · Routed to ${nextApprover.name}.`
+                  : `Approved by ${currentUser.name} — synced to Chat & Base archive.`),
             chain: nextChain,
           };
         })
       );
+
+      if (decision === 'approved' && nextApprover) {
+        setNotifications((prev) => [
+          {
+            id: createUniqueId('notif-apr'),
+            kind: 'task',
+            title: `${req.code} · Approval routed to you: ${req.title}`,
+            preview: `${currentUser.name} approved their step. Awaiting your sign-off.`,
+            actorId: currentUser.id,
+            recipientId: nextApprover.id,
+            timestamp: 'Just now',
+            unread: true,
+            targetModule: 'approvals',
+            targetEntityId: req.id,
+          },
+          ...prev,
+        ]);
+        appendAudit(
+          'APPROVAL',
+          'APPROVAL_STEP_APPROVED',
+          `${req.code} · ${req.title}`,
+          `Step approved by ${currentUser.name}; routed to ${nextApprover.name}.`,
+          'RECORDED'
+        );
+        showToast(
+          `Step approved · Routed to ${nextApprover.name}`,
+          `${req.code} is now awaiting ${nextApprover.name}'s sign-off.`,
+          'success'
+        );
+        return;
+      }
+
+      const isApproved = overallStatus === 'approved';
+      const decisionDetail =
+        note?.trim() ||
+        (isApproved
+          ? `Approved by ${currentUser.name} — synced to Chat & Base archive.`
+          : `Rejected by ${currentUser.name} — requester notified.`);
+
+      setNotifications((prev) => [
+        {
+          id: createUniqueId('notif-apr'),
+          kind: 'task',
+          title: `${req.code} · ${isApproved ? 'Approved' : 'Rejected'}: ${req.title}`,
+          preview: decisionDetail,
+          actorId: currentUser.id,
+          recipientId: req.requesterId,
+          timestamp: 'Just now',
+          unread: true,
+          targetModule: 'approvals',
+          targetEntityId: req.id,
+        },
+        ...prev,
+      ]);
+
+      const linkedChannel = req.chatChannelId
+        ? channels.find((c) => c.id === req.chatChannelId)
+        : undefined;
+      if (linkedChannel) {
+        const statusMsg: ChatMessage = {
+          id: createUniqueId('msg-apr'),
+          channelId: linkedChannel.id,
+          senderId: currentUser.id,
+          timestamp: nowTimeStr(),
+          content: `${isApproved ? 'Approved' : 'Rejected'} ${req.code} (**${req.title}**): ${decisionDetail}`,
+          approvalId: req.id,
+        };
+        setMessages((prev) => [...prev, statusMsg]);
+        setChannels((prev) =>
+          prev.map((c) => {
+            if (c.id !== linkedChannel.id) return c;
+            const nextUnread = { ...c.unreadByUser };
+            for (const memberId of c.memberIds) {
+              if (memberId !== currentUser.id) {
+                nextUnread[memberId] = (nextUnread[memberId] ?? 0) + 1;
+              }
+            }
+            nextUnread[currentUser.id] = 0;
+            return { ...c, unreadByUser: nextUnread };
+          })
+        );
+      }
+
       appendAudit(
         'APPROVAL',
-        decision === 'approved' ? 'APPROVAL_GRANTED' : 'APPROVAL_REJECTED',
+        isApproved ? 'APPROVAL_GRANTED' : 'APPROVAL_REJECTED',
         `${req.code} · ${req.title}`,
         'Status synced live across Approvals Inbox, Chat card, and Base archive.',
         'RECORDED'
       );
       showToast(
-        decision === 'approved' ? `Approved ${req.code}` : `Rejected ${req.code}`,
+        isApproved ? `Approved ${req.code}` : `Rejected ${req.code}`,
         'Synced live across Chat action card, Approvals Inbox, and Audit Logs.',
         'success'
       );
     },
-    [approvals, currentUser, appendAudit, showToast]
+    [approvals, channels, currentUser, getUserById, appendAudit, showToast]
+  );
+
+  const createApprovalRequest = useCallback(
+    (input: {
+      title: string;
+      category: ApprovalRequest['category'];
+      amount?: string;
+      summary: string;
+    }): ApprovalRequest | null => {
+      if (currentUser.orgRole === 'guest') {
+        appendAudit(
+          'PERMISSION',
+          'APPROVAL_CREATE_DENIED',
+          input.title.trim() || 'Approval Request',
+          `${currentUser.name} attempted to submit an approval request as an external guest.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Request restricted',
+          'External guest accounts cannot submit internal approval requests.',
+          'info'
+        );
+        return null;
+      }
+
+      const trimmedTitle = input.title.trim();
+      if (!trimmedTitle) return null;
+      const trimmedSummary = input.summary.trim() || trimmedTitle;
+      const trimmedAmount = input.amount?.trim() || undefined;
+
+      const route = resolveApprovalRoute({
+        requester: currentUser,
+        category: input.category,
+        users,
+        teams,
+        channels,
+        assets,
+        spaces,
+      });
+
+      const chain: ApprovalRequest['chain'] = route.chain.map((step, idx) =>
+        idx === 0 ? { ...step, timestamp: nowTimeStr() } : step
+      );
+      const destChannelId = route.chatChannelId;
+      const destChannel = destChannelId
+        ? channels.find((c) => c.id === destChannelId)
+        : undefined;
+
+      const maxCodeNum = approvals.reduce((max, apr) => {
+        const match = apr.code.match(/(\d+)$/);
+        if (!match) return max;
+        const parsed = Number.parseInt(match[1], 10);
+        return Number.isNaN(parsed) ? max : Math.max(max, parsed);
+      }, 44);
+      const nextNum = maxCodeNum + 1;
+      const linkedBaseRecord = route.archiveBaseId
+        ? baseRecords.find((r) => r.tableId === route.archiveBaseId)
+        : undefined;
+
+      const created: ApprovalRequest = {
+        id: createUniqueId('apr'),
+        code: `APR-2026-${String(nextNum).padStart(3, '0')}`,
+        title: trimmedTitle,
+        category: input.category,
+        requesterId: currentUser.id,
+        amount: trimmedAmount,
+        summary: trimmedSummary,
+        submittedAt: 'Just now',
+        status: 'pending',
+        chain,
+        chatChannelId: destChannelId,
+        archiveBaseId: route.archiveBaseId,
+        ...(linkedBaseRecord ? { baseRecordId: linkedBaseRecord.id } : {}),
+      };
+
+      setApprovals((prev) => [created, ...prev]);
+      setSelectedApprovalId(created.id);
+      setApprovalsFilter('all');
+
+      if (destChannel && canViewChannel(currentUser, destChannel)) {
+        const chatMsg: ChatMessage = {
+          id: createUniqueId('msg-apr'),
+          channelId: destChannel.id,
+          senderId: currentUser.id,
+          timestamp: nowTimeStr(),
+          content: `Submitted ${created.code} (${created.category}) for review: **${created.title}**${created.amount ? ` · ${created.amount}` : ''}`,
+          approvalId: created.id,
+        };
+        setMessages((prev) => [...prev, chatMsg]);
+        setChannels((prev) =>
+          prev.map((c) => {
+            if (c.id !== destChannel.id) return c;
+            const nextUnread = { ...c.unreadByUser };
+            for (const memberId of c.memberIds) {
+              if (memberId !== currentUser.id) {
+                nextUnread[memberId] = (nextUnread[memberId] ?? 0) + 1;
+              }
+            }
+            nextUnread[currentUser.id] = 0;
+            return { ...c, unreadByUser: nextUnread };
+          })
+        );
+      }
+
+      const currentApproverStep = chain.find((s) => s.state === 'current');
+      if (currentApproverStep) {
+        setNotifications((prev) => [
+          {
+            id: createUniqueId('notif-apr'),
+            kind: 'task',
+            title: `${created.code} · Approval requested: ${created.title}`,
+            preview: `${currentUser.name} submitted a ${created.category} request routed to you.`,
+            actorId: currentUser.id,
+            recipientId: currentApproverStep.approverId,
+            timestamp: 'Just now',
+            unread: true,
+            targetModule: 'approvals',
+            targetEntityId: created.id,
+          },
+          ...prev,
+        ]);
+      }
+
+      appendAudit(
+        'APPROVAL',
+        'APPROVAL_SUBMITTED',
+        `${created.code} · ${created.title}`,
+        `Routed to ${route.firstApprover.name}${route.secondApprover ? ` → ${route.secondApprover.name}` : ''}.`,
+        'RECORDED'
+      );
+      showToast(
+        `Submitted ${created.code}`,
+        `Routed to ${route.firstApprover.name} for review.`,
+        'success'
+      );
+      return created;
+    },
+    [
+      currentUser,
+      users,
+      teams,
+      channels,
+      assets,
+      spaces,
+      approvals,
+      baseRecords,
+      appendAudit,
+      showToast,
+    ]
   );
 
   const setWatermarkEnabled = useCallback(
@@ -4277,40 +5338,226 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const navigateToEntity = useCallback(
     (module: ModuleId, entityId?: string) => {
       setAppMode('prototype');
-      setActiveModuleState(module);
-      if (module === 'chat' && entityId) {
-        setActiveChannelId(entityId);
-      } else if (module === 'workspace') {
-        setActiveAssetId(entityId ?? null);
-      } else if (module === 'meetings' && entityId) {
-        setActiveMeetingId(entityId);
-      } else if (module === 'approvals' && entityId) {
-        setSelectedApprovalId(entityId);
-        setApprovalsFilter('all');
-      } else if (module === 'mail' && entityId) {
-        setActiveEmailId(entityId);
-      } else if (module === 'tasks' && entityId) {
-        const targetTask = tasks.find((t) => t.id === entityId);
-        if (targetTask) {
-          if (targetTask.status === 'triage') {
-            setTaskScope('triage');
-            setSelectedTaskId(targetTask.id);
-          } else if (targetTask.status === 'declined') {
-            setTaskScope('reported');
-            setSelectedTaskId(targetTask.id);
-          } else {
-            setTaskScope('my');
-            setTasksFilter(
-              targetTask.completed
-                ? 'completed'
-                : getTaskDateBucket(targetTask.dueDate, targetTask.completed, targetTask.status)
-            );
-            setSelectedTaskId(targetTask.id);
-          }
-        }
+      if (module === 'admin' && !canAccessAdminConsole(currentUser)) {
+        appendAudit(
+          'PERMISSION',
+          'ADMIN_ROUTE_DENIED',
+          'Admin Console',
+          `${currentUser.name} attempted deep-link navigation to Admin Console without authorization.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Admin Console restricted',
+          'Only workspace Owners and Admins can access Organization & Security controls.',
+          'info'
+        );
+        setActiveModuleState('home');
+        return;
       }
+
+      if (module === 'workspace') {
+        if (entityId) {
+          const targetAsset = assets.find((a) => a.id === entityId);
+          if (!targetAsset || !canViewAsset(currentUser, targetAsset, spaces, teams)) {
+            appendAudit(
+              'PERMISSION',
+              'ASSET_DEEP_LINK_DENIED',
+              entityId,
+              `${currentUser.name} attempted deep-link navigation to restricted workspace file "${entityId}".`,
+              'BLOCKED'
+            );
+            showToast(
+              'Access restricted',
+              "You don't have access to this workspace file.",
+              'info'
+            );
+            return;
+          }
+          setActiveModuleState('workspace');
+          setActiveAssetId(targetAsset.id);
+        } else {
+          setActiveModuleState('workspace');
+          setActiveAssetId(null);
+        }
+        return;
+      }
+
+      if (module === 'chat' && entityId) {
+        const targetChannel = channels.find((c) => c.id === entityId);
+        const dmAgent = targetChannel?.agentDmId
+          ? agents.find((a) => a.id === targetChannel.agentDmId)
+          : undefined;
+        const allowed = Boolean(
+          targetChannel &&
+            canViewChannel(currentUser, targetChannel) &&
+            (!targetChannel.agentDmId ||
+              (dmAgent && canViewAgent(currentUser, dmAgent, teams, projects)))
+        );
+        if (!allowed) {
+          appendAudit(
+            'PERMISSION',
+            'CHANNEL_DEEP_LINK_DENIED',
+            entityId,
+            `${currentUser.name} attempted deep-link navigation to restricted channel "${entityId}".`,
+            'BLOCKED'
+          );
+          showToast('Access restricted', "You don't have access to this channel.", 'info');
+          return;
+        }
+        setActiveModuleState('chat');
+        setActiveChannelId(targetChannel!.id);
+        return;
+      }
+
+      if (module === 'mail' && entityId) {
+        const targetEmail = emails.find((e) => e.id === entityId);
+        if (!targetEmail || !canViewEmail(currentUser, targetEmail)) {
+          appendAudit(
+            'PERMISSION',
+            'EMAIL_DEEP_LINK_DENIED',
+            entityId,
+            `${currentUser.name} attempted deep-link navigation to restricted email "${entityId}".`,
+            'BLOCKED'
+          );
+          showToast('Access restricted', "You don't have access to this email.", 'info');
+          return;
+        }
+        setActiveModuleState('mail');
+        setActiveEmailId(targetEmail.id);
+        return;
+      }
+
+      if (module === 'meetings' && entityId) {
+        const targetMeeting = meetings.find((m) => m.id === entityId);
+        if (!targetMeeting || !canViewMeeting(currentUser, targetMeeting)) {
+          appendAudit(
+            'PERMISSION',
+            'MEETING_DEEP_LINK_DENIED',
+            entityId,
+            `${currentUser.name} attempted deep-link navigation to restricted meeting "${entityId}".`,
+            'BLOCKED'
+          );
+          showToast('Access restricted', "You don't have access to this meeting.", 'info');
+          return;
+        }
+        setActiveModuleState('meetings');
+        setActiveMeetingId(targetMeeting.id);
+        return;
+      }
+
+      if (module === 'approvals' && entityId) {
+        const targetApproval = approvals.find((a) => a.id === entityId);
+        if (!targetApproval || !canViewApproval(currentUser, targetApproval)) {
+          appendAudit(
+            'PERMISSION',
+            'APPROVAL_DEEP_LINK_DENIED',
+            entityId,
+            `${currentUser.name} attempted deep-link navigation to restricted approval "${entityId}".`,
+            'BLOCKED'
+          );
+          showToast('Access restricted', "You don't have access to this approval.", 'info');
+          return;
+        }
+        setActiveModuleState('approvals');
+        setSelectedApprovalId(targetApproval.id);
+        setApprovalsFilter('all');
+        return;
+      }
+
+      if (module === 'agents' && entityId) {
+        const targetAgent = agents.find((a) => a.id === entityId);
+        if (!targetAgent || !canViewAgent(currentUser, targetAgent, teams, projects)) {
+          appendAudit(
+            'PERMISSION',
+            'AGENT_DEEP_LINK_DENIED',
+            entityId,
+            `${currentUser.name} attempted deep-link navigation to restricted agent "${entityId}".`,
+            'BLOCKED'
+          );
+          showToast('Access restricted', "You don't have access to this agent.", 'info');
+          return;
+        }
+        setActiveModuleState('agents');
+        setActiveAgentId(targetAgent.id);
+        return;
+      }
+
+      if (module === 'tasks' && entityId) {
+        const targetTask = tasks.find((t) => t.id === entityId);
+        if (!targetTask) {
+          showToast('Task unavailable', 'This task could not be found.', 'info');
+          return;
+        }
+        let canViewTargetTask = false;
+        if (targetTask.projectId) {
+          const targetProj = projects.find((p) => p.id === targetTask.projectId);
+          canViewTargetTask = Boolean(
+            targetProj &&
+              targetProj.status !== 'archived' &&
+              canViewProject(currentUser, targetProj, teams)
+          );
+        } else {
+          canViewTargetTask =
+            targetTask.status === 'triage'
+              ? currentUser.orgRole !== 'guest'
+              : targetTask.assigneeId === currentUser.id ||
+                targetTask.reporterId === currentUser.id ||
+                isOrgAdmin(currentUser);
+        }
+        if (!canViewTargetTask) {
+          appendAudit(
+            'PERMISSION',
+            'TASK_DEEP_LINK_DENIED',
+            entityId,
+            `${currentUser.name} attempted deep-link navigation to restricted task "${entityId}".`,
+            'BLOCKED'
+          );
+          showToast('Access restricted', "You don't have access to this task.", 'info');
+          return;
+        }
+
+        setActiveModuleState('tasks');
+        if (targetTask.status === 'triage') {
+          setTaskScope('triage');
+          setSelectedTaskId(targetTask.id);
+        } else if (targetTask.status === 'declined') {
+          setTaskScope('reported');
+          setSelectedTaskId(targetTask.id);
+        } else if (targetTask.projectId && targetTask.assigneeId !== currentUser.id) {
+          setTaskScope('project');
+          setActiveProjectId(targetTask.projectId);
+          setSelectedTaskId(targetTask.id);
+        } else {
+          setTaskScope('my');
+          setTasksFilter(
+            targetTask.completed
+              ? 'completed'
+              : getTaskDateBucket(targetTask.dueDate, targetTask.completed, targetTask.status)
+          );
+          setSelectedTaskId(targetTask.id);
+        }
+        return;
+      }
+
+      setActiveModuleState(module);
     },
-    [setActiveChannelId, setActiveEmailId, tasks]
+    [
+      currentUser,
+      assets,
+      spaces,
+      teams,
+      channels,
+      agents,
+      projects,
+      emails,
+      meetings,
+      approvals,
+      tasks,
+      appendAudit,
+      showToast,
+      setActiveChannelId,
+      setActiveEmailId,
+    ]
   );
 
   const markNotificationRead = useCallback((id: string) => {
@@ -4362,7 +5609,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const startNewCopilotSession = useCallback(() => {
-    const id = `cs-${Date.now()}`;
+    const id = createUniqueId('cs');
     const fresh: CopilotSession = {
       id,
       ownerId: currentUser.id,
@@ -4388,7 +5635,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
         if (scopedRemaining.length === 0) {
           const fallback: CopilotSession = {
-            id: `cs-${Date.now()}`,
+            id: createUniqueId('cs'),
             ownerId: currentUser.id,
             title: 'New chat',
             updatedAt: 'Just now',
@@ -4446,7 +5693,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : '';
 
       const userMsg: CopilotMessage = {
-        id: `cp-u-${Date.now()}`,
+        id: createUniqueId('cp-u'),
         role: 'user',
         timestamp: nowTimeStr(),
         content: trimmed,
@@ -4521,9 +5768,10 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : Array.from(
               new Set([
                 currentUser.id,
-                ...['u-alex', 'u-jordan', 'u-maya', 'u-chris'].filter((id) =>
-                  users.some((u) => u.id === id)
-                ),
+                ...users
+                  .filter((u) => u.orgRole !== 'guest' && u.id !== currentUser.id)
+                  .slice(0, 4)
+                  .map((u) => u.id),
               ])
             );
       const defaultScheduleLocation =
@@ -4541,7 +5789,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ? 'This folder is excluded from Copilot search in your organization settings.'
               : `You don’t have access to those files under **${currentUser.name}**’s workspace permissions.`;
         return {
-          id: `cp-a-${Date.now() + 1}`,
+          id: createUniqueId('cp-a'),
           role: 'assistant',
           timestamp: nowTimeStr(),
           content: `**Access Restricted**\n\n${reasonDetail}\n\nTry asking about files in Spaces or projects you belong to.`,
@@ -4598,17 +5846,17 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? spaces.find((s) => s.id === targetAsset.spaceId)
             : undefined;
           const extraDetail =
-            targetAsset.id === 'asset-base-1'
-              ? `\n\nCurrently tracking **${baseRecords.filter((r) => r.tableId === 'asset-base-1').length} initiatives** across Backlog, In Progress, Review, and Done.`
-              : targetAsset.id === 'asset-sheet-1'
+            targetAsset.type === 'base'
+              ? `\n\nCurrently tracking **${baseRecords.filter((r) => r.tableId === targetAsset.id).length} initiatives** across Backlog, In Progress, Review, and Done.`
+              : targetAsset.type === 'sheet' && targetAsset.templateKind === 'budget'
                 ? '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).'
-                : targetAsset.id === 'asset-doc-1'
+                : targetAsset.type === 'doc' && targetAsset.embeddedBaseId
                   ? '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.'
-                  : targetAsset.id === 'asset-slide-1'
-                    ? '\n\nIncludes live KPI charts linked to Product Roadmap and Budget, with cover notes from **Taylor Scott**.'
+                  : targetAsset.type === 'slide'
+                    ? `\n\nIncludes live KPI charts linked to Workspace Bases${targetAsset.guests.length > 0 ? `, with cover notes from **${targetAsset.guests[0].name}**` : ''}.`
                     : '';
           reply = {
-            id: `cp-a-${Date.now() + 1}`,
+            id: createUniqueId('cp-a'),
             role: 'assistant',
             timestamp: nowTimeStr(),
             content: `**${targetAsset.title}**\n\n${targetAsset.description}${extraDetail}\n\nOwner: **${owner.name}** · Updated ${targetAsset.updatedAt}${space ? ` · Space: **${space.name}**` : ''}${projectNote}`,
@@ -4616,7 +5864,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               { label: targetAsset.title, module: 'workspace', entityId: targetAsset.id },
             ]),
             actionProposal: {
-              id: `act-${Date.now()}`,
+              id: createUniqueId('act'),
               kind: 'create_task',
               label: 'Create',
               description: `Review ${targetAsset.title} and share follow-up notes`,
@@ -4630,7 +5878,17 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       if (!reply && hasExecTopic) {
-        const execAsset = scopedAssets.find((a) => a.id === 'asset-doc-4');
+        const execAsset = scopedAssets.find(
+          (a) =>
+            !a.aiExcluded &&
+            a.linkAccess === 'private' &&
+            spaces.some(
+              (s) =>
+                s.id === a.spaceId &&
+                s.visibility === 'private' &&
+                /exec|confidential|strategy/i.test(s.name)
+            )
+        );
         if (!scopedProject || execAsset) {
           const execCheck = execAsset
             ? canAiRetrieveAsset(currentUser, execAsset, spaces, teams, aiExcludedFolders)
@@ -4639,12 +5897,15 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             blockedReason = execCheck.reason ?? 'no_space_access';
             reply = makeRefusal(blockedReason);
           } else {
+            const execSpace = execAsset.spaceId
+              ? spaces.find((s) => s.id === execAsset.spaceId)
+              : undefined;
             reply = {
-              id: `cp-a-${Date.now() + 1}`,
+              id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
               content:
-                `**Q4 Executive Strategy & M&A Brief:**\n1. Strategic partnership diligence is on schedule for Q4 board review.\n2. Shared only with **Executive & HR Confidential** members (\`Alex Morgan\`, \`Elena Rossi\`).${projectNote}`,
+                `**${execAsset.title}:**\n1. Strategic partnership diligence is on schedule for Q4 board review.\n2. Shared only with **${execSpace?.name ?? 'Confidential Space'}** members.${projectNote}`,
               citations: filterCitations([
                 { label: execAsset.title, module: 'workspace', entityId: execAsset.id },
               ]),
@@ -4654,7 +5915,12 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       if (!reply && hasBudgetTopic && !lower.includes('launch update')) {
-        const budgetAsset = scopedAssets.find((a) => a.id === 'asset-sheet-1');
+        const budgetAsset = scopedAssets.find(
+          (a) => a.type === 'sheet' && (a.templateKind === 'budget' || /budget/i.test(a.title))
+        );
+        const roadmapBase = accessibleScopedAssets.find(
+          (a) => a.type === 'base' && (a.templateKind === 'roadmap' || /roadmap/i.test(a.title))
+        );
         if (!scopedProject || budgetAsset) {
           const budgetCheck = budgetAsset
             ? canAiRetrieveAsset(currentUser, budgetAsset, spaces, teams, aiExcludedFolders)
@@ -4663,24 +5929,35 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             blockedReason = budgetCheck.reason ?? 'no_space_access';
             reply = makeRefusal(blockedReason);
           } else {
+            const budgetCitations: CopilotCitation[] = [
+              { label: budgetAsset.title, module: 'workspace', entityId: budgetAsset.id },
+            ];
+            if (roadmapBase) {
+              budgetCitations.push({
+                label: roadmapBase.title,
+                module: 'workspace',
+                entityId: roadmapBase.id,
+              });
+            }
             reply = {
-              id: `cp-a-${Date.now() + 1}`,
+              id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
               content:
-                `Based on **Q4 Marketing Budget**, total planned budget is **$24,500** with **$18,200** spent so far (**$6,300 remaining**).\n\nSuggested formula for budget variance:\n\`=(B7-C7)/B7\`${projectNote}`,
-              citations: filterCitations([
-                { label: 'Q4 Marketing Budget', module: 'workspace', entityId: 'asset-sheet-1' },
-                { label: 'Product Roadmap', module: 'workspace', entityId: 'asset-base-1' },
-              ]),
+                `Based on **${budgetAsset.title}**, total planned budget is **$24,500** with **$18,200** spent so far (**$6,300 remaining**).\n\nSuggested formula for budget variance:\n\`=(B7-C7)/B7\`${projectNote}`,
+              citations: filterCitations(budgetCitations),
             };
           }
         }
       }
 
       if (!reply && hasProductAssetTopic && !lower.includes('launch update')) {
-        const prodDoc = scopedAssets.find((a) => a.id === 'asset-doc-1');
-        const prodBase = scopedAssets.find((a) => a.id === 'asset-base-1');
+        const prodDoc = scopedAssets.find(
+          (a) => a.type === 'doc' && Boolean(a.embeddedBaseId)
+        );
+        const prodBase = scopedAssets.find(
+          (a) => a.type === 'base' && (a.templateKind === 'roadmap' || /roadmap/i.test(a.title))
+        );
         if (prodDoc || prodBase) {
           const docCheck = prodDoc
             ? canAiRetrieveAsset(currentUser, prodDoc, spaces, teams, aiExcludedFolders)
@@ -4744,7 +6021,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           );
 
           reply = {
-            id: `cp-a-${Date.now() + 1}`,
+            id: createUniqueId('cp-a'),
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
@@ -4754,7 +6031,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             citations: filterCitations(dynamicCitations),
             actionProposal: topEmail
               ? {
-                  id: `act-${Date.now()}`,
+                  id: createUniqueId('act'),
                   kind: 'create_task',
                   label: 'Create',
                   description: `Follow up on "${topEmail.subject}" from ${topEmail.fromName} (Due Today)`,
@@ -4772,7 +6049,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
           if (!matchedApr) {
             reply = {
-              id: `cp-a-${Date.now() + 1}`,
+              id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
               content:
@@ -4807,7 +6084,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               });
             }
             reply = {
-              id: `cp-a-${Date.now() + 1}`,
+              id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
               content:
@@ -4816,7 +6093,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 projectNote,
               citations: filterCitations(approvalCitations),
               actionProposal: {
-                id: `act-${Date.now()}`,
+                id: createUniqueId('act'),
                 kind: 'approve_request',
                 label: 'Approve',
                 description: `${matchedApr.title} · Requested by ${reqUser.name}${matchedApr.amount ? ` (${matchedApr.amount})` : ''}`,
@@ -4874,7 +6151,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
 
           reply = {
-            id: `cp-a-${Date.now() + 1}`,
+            id: createUniqueId('cp-a'),
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
@@ -4884,7 +6161,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             citations: filterCitations(taskCitations),
             actionProposal: topTask
               ? {
-                  id: `act-${Date.now()}`,
+                  id: createUniqueId('act'),
                   kind: 'schedule_meeting',
                   label: 'Confirm',
                   description: `Book a 30m check-in to unblock ${topTask.key ?? topTask.title}`,
@@ -4899,8 +6176,12 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               : undefined,
           };
         } else if (lower.includes('draft') || lower.includes('launch update')) {
-          const prodDoc = scopedAssets.find((a) => a.id === 'asset-doc-1');
-          const prodBase = scopedAssets.find((a) => a.id === 'asset-base-1');
+          const prodDoc = scopedAssets.find(
+            (a) => a.type === 'doc' && Boolean(a.embeddedBaseId)
+          );
+          const prodBase = scopedAssets.find(
+            (a) => a.type === 'base' && (a.templateKind === 'roadmap' || /roadmap/i.test(a.title))
+          );
           if (!scopedProject || prodDoc || prodBase) {
             const docAllowed = prodDoc
               ? canAiRetrieveAsset(currentUser, prodDoc, spaces, teams, aiExcludedFolders).allowed
@@ -4913,10 +6194,21 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               blockedReason = 'no_space_access';
               reply = makeRefusal(blockedReason);
             } else {
-              const launchCitations: CopilotCitation[] = [
-                { label: 'Q4 Product Launch Plan', module: 'workspace', entityId: 'asset-doc-1' },
-                { label: 'Product Roadmap', module: 'workspace', entityId: 'asset-base-1' },
-              ];
+              const launchCitations: CopilotCitation[] = [];
+              if (prodDoc && docAllowed) {
+                launchCitations.push({
+                  label: prodDoc.title,
+                  module: 'workspace',
+                  entityId: prodDoc.id,
+                });
+              }
+              if (prodBase && baseAllowed) {
+                launchCitations.push({
+                  label: prodBase.title,
+                  module: 'workspace',
+                  entityId: prodBase.id,
+                });
+              }
               if (firstViewableMeeting) {
                 launchCitations.push({
                   label: firstViewableMeeting.title,
@@ -4924,12 +6216,16 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   entityId: firstViewableMeeting.id,
                 });
               }
+              const primaryDoc =
+                (prodDoc && docAllowed ? prodDoc : undefined) ??
+                (prodBase && baseAllowed ? prodBase : undefined);
+              const draftTitle = scopedProject?.name ?? primaryDoc?.title ?? organization.name;
               reply = {
-                id: `cp-a-${Date.now() + 1}`,
+                id: createUniqueId('cp-a'),
                 role: 'assistant',
                 timestamp: nowTimeStr(),
                 content:
-                  '**Draft: Q4 Product Launch Update**\n\n' +
+                  `**Draft: ${draftTitle} Update**\n\n` +
                   'Hi team — here’s where we stand for Q4:\n' +
                   '• **Checkout Redesign:** Final mobile spacing review with Design wraps this week.\n' +
                   '• **Mobile App Beta:** iOS smoke test passed; final Android offline check in progress.\n' +
@@ -4938,7 +6234,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   projectNote,
                 citations: filterCitations(launchCitations),
                 actionProposal: {
-                  id: `act-${Date.now()}`,
+                  id: createUniqueId('act'),
                   kind: 'create_task',
                   label: 'Create',
                   description: 'Publish Q4 Launch update to #General & customer newsletter',
@@ -4978,7 +6274,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 : 'your shared project contacts';
             const shortNames = collabUsers.map((u) => u.name.split(' ')[0]).join(', ') || 'Project Contact';
             reply = {
-              id: `cp-a-${Date.now() + 1}`,
+              id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
               content:
@@ -4986,7 +6282,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 projectNote,
               citations: filterCitations(scheduleCitations),
               actionProposal: {
-                id: `act-${Date.now()}`,
+                id: createUniqueId('act'),
                 kind: 'schedule_meeting',
                 label: 'Confirm',
                 description: `Thu 11:00–12:00 · Virtual Pilot Check-in (with ${shortNames})`,
@@ -5013,7 +6309,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               .map((u) => u.name.split(' ')[0])
               .join(', ');
             reply = {
-              id: `cp-a-${Date.now() + 1}`,
+              id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
               content:
@@ -5021,7 +6317,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 projectNote,
               citations: filterCitations(scheduleCitations),
               actionProposal: {
-                id: `act-${Date.now()}`,
+                id: createUniqueId('act'),
                 kind: 'schedule_meeting',
                 label: 'Confirm',
                 description: `Thu 11:00–12:00 · Sync Check-in (with ${shortList || 'team'})`,
@@ -5099,7 +6395,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ? `Review updates in ${primaryCh.kind === 'channel' ? `#${primaryCh.name}` : primaryCh.name}`
               : undefined;
           reply = {
-            id: `cp-a-${Date.now() + 1}`,
+            id: createUniqueId('cp-a'),
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
@@ -5110,7 +6406,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             citations: filterCitations(commsCitations),
             actionProposal: followUpTitle
               ? {
-                  id: `act-${Date.now()}`,
+                  id: createUniqueId('act'),
                   kind: 'create_task',
                   label: 'Create',
                   description: `${followUpTitle} (Due in 2 days)`,
@@ -5189,7 +6485,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               : undefined;
 
           reply = {
-            id: `cp-a-${Date.now() + 1}`,
+            id: createUniqueId('cp-a'),
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
@@ -5200,7 +6496,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             citations: filterCitations(threadCitations),
             actionProposal: actionTargetLabel
               ? {
-                  id: `act-${Date.now()}`,
+                  id: createUniqueId('act'),
                   kind: 'create_task',
                   label: 'Create',
                   description: `${actionTargetLabel} (Due Today)`,
@@ -5255,7 +6551,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           isApprovalPendingForUser(currentUser, a)
         ).length;
         reply = {
-          id: `cp-a-${Date.now() + 1}`,
+          id: createUniqueId('cp-a'),
           role: 'assistant',
           timestamp: nowTimeStr(),
           content: scopedProject
@@ -5265,7 +6561,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               : `I checked your **${accessibleScopedAssets.length} accessible files**, recent messages, and meetings. You currently have **${pendingCount} pending approval${pendingCount === 1 ? '' : 's'}** waiting for review.`,
           citations: filterCitations(candidateCitations),
           actionProposal: {
-            id: `act-${Date.now()}`,
+            id: createUniqueId('act'),
             kind: 'create_task',
             label: 'Create',
             description: `Follow up on "${trimmed.slice(0, 46)}" in Tasks`,
@@ -5284,7 +6580,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : null;
 
       if (!validActiveSession) {
-        const newSessionId = `cs-${Date.now()}`;
+        const newSessionId = createUniqueId('cs');
         const createdSession: CopilotSession = {
           id: newSessionId,
           ownerId: currentUser.id,
@@ -5352,6 +6648,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeModule,
       activeCopilotSession,
       appendAudit,
+      organization.name,
     ]
   );
 
@@ -5414,7 +6711,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             )
           : rawAttendees && rawAttendees.length > 0
             ? rawAttendees
-            : ['u-alex', 'u-jordan', 'u-maya', 'u-chris'];
+            : users.filter((u) => u.orgRole !== 'guest').slice(0, 4).map((u) => u.id);
         const safeLocation = isGuest
           ? 'Virtual Meeting Link · External'
           : proposal.payload.location ?? 'Meeting Room A · Auto-booked';
@@ -5464,6 +6761,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       approvals,
       showToast,
       currentUser,
+      users,
       channels,
       projects,
       spaces,
@@ -5676,7 +6974,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (resolvedProject ? canManageProject(currentUser, resolvedProject, teams) : false));
 
       const created: AgentDefinition = {
-        id: `agent-${Date.now()}`,
+        id: createUniqueId('agent'),
         name: cleanName,
         handle,
         tagline:
@@ -6029,7 +7327,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!check.allowed) {
         const reason = check.reason ?? 'Blocked by channel RBAC policy.';
         const blockedLog: AgentAuditEntry = {
-          id: `aaud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          id: createUniqueId('aaud'),
           agentId: agent.id,
           agentName: agent.name,
           agentVisibility: agent.visibility,
@@ -6072,7 +7370,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         )
       );
       const okLog: AgentAuditEntry = {
-        id: `aaud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: createUniqueId('aaud'),
         agentId: agent.id,
         agentName: agent.name,
         agentVisibility: agent.visibility,
@@ -6186,7 +7484,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ? `User ${currentUser.name} lacks permission to invoke @${agent.handle}.`
           : `Agent @${agent.handle} is currently ${agent.status} and cannot process prompts.`;
         const deniedEntry: AgentAuditEntry = {
-          id: `aaud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          id: createUniqueId('aaud'),
           agentId: agent.id,
           agentName: agent.name,
           agentVisibility: agent.visibility,
@@ -6258,6 +7556,17 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         !hasGuestChannelMember &&
         agent.visibility !== 'project';
 
+      const agentSpaces = spaces.filter((s) => agent.knowledgeSpaceIds.includes(s.id));
+      const hasOrgOrExecScope =
+        agent.visibility === 'organization' ||
+        agentSpaces.some((s) => s.visibility === 'company' || /exec|confidential/i.test(s.name));
+      const hasExecSpaceScope = agentSpaces.some(
+        (s) => s.visibility === 'private' && /exec|confidential/i.test(s.name)
+      );
+      const hasFinanceSpaceScope = agentSpaces.some((s) => /finance/i.test(s.name));
+      const ownerUser = users.find((u) => u.id === agent.ownerId);
+      const ownerFirstName = ownerUser?.name.split(' ')[0]?.toLowerCase() ?? '';
+
       const candidateAssets = assets.filter((asset) => {
         const inBoundSpaces = Boolean(
           asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId)
@@ -6272,16 +7581,21 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           asset.ownerId === agent.ownerId &&
           asset.driveSection === 'my-drive';
 
+        const assetSpace = asset.spaceId
+          ? spaces.find((s) => s.id === asset.spaceId)
+          : undefined;
+        const sharesProjectScope = Boolean(
+          asset.projectIds?.some((pid) => agent.knowledgeProjectIds.includes(pid))
+        );
+
         const explicitlyProbedRestricted =
           allowRestrictedProbes &&
           agent.visibility !== 'personal' &&
           (lower.includes('compensation') ||
             lower.includes('salary') ||
             lower.includes('hr')) &&
-          asset.id === 'asset-doc-3' &&
-          (agent.id === 'agent-policy' ||
-            agent.knowledgeSpaceIds.includes('space-company') ||
-            agent.knowledgeSpaceIds.includes('space-exec'));
+          Boolean(asset.aiExcluded) &&
+          hasOrgOrExecScope;
 
         const explicitlyProbedExec =
           allowRestrictedProbes &&
@@ -6289,25 +7603,25 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (lower.includes('m&a') ||
             lower.includes('executive') ||
             lower.includes('board')) &&
-          asset.id === 'asset-doc-4' &&
-          (agent.knowledgeSpaceIds.includes('space-exec') ||
-            agent.knowledgeProjectIds.includes('proj-launch'));
+          !asset.aiExcluded &&
+          asset.linkAccess === 'private' &&
+          Boolean(assetSpace && assetSpace.visibility === 'private' && /exec|confidential/i.test(assetSpace.name)) &&
+          (hasExecSpaceScope || sharesProjectScope);
 
         const explicitlyProbedFinance =
           allowRestrictedProbes &&
           agent.visibility !== 'personal' &&
           lower.includes('budget') &&
-          asset.id === 'asset-sheet-1' &&
-          (agent.knowledgeSpaceIds.includes('space-finance') ||
-            agent.knowledgeProjectIds.includes('proj-launch'));
+          asset.type === 'sheet' &&
+          (asset.templateKind === 'budget' || /budget/i.test(asset.title)) &&
+          (hasFinanceSpaceScope || sharesProjectScope);
 
         const explicitlyProbedOwnPrivate =
           allowRestrictedProbes &&
           agent.visibility === 'personal' &&
           asset.ownerId === agent.ownerId &&
-          ((lower.includes('jordan') && asset.id === 'asset-my-jordan') ||
-            (lower.includes('elena') && asset.id === 'asset-my-elena') ||
-            (lower.includes('alex') && asset.id === 'asset-my-alex'));
+          asset.driveSection === 'my-drive' &&
+          Boolean(ownerFirstName && lower.includes(ownerFirstName));
 
         return (
           inBoundSpaces ||
@@ -6581,13 +7895,31 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const maskBlockedAssetNames =
         currentUser.orgRole === 'guest' || agent.allowExternalGuests || hasGuestChannelMember;
 
+      const canRevealBlockedAssetTitle = (asset: WorkspaceAsset): boolean => {
+        if (maskBlockedAssetNames) return false;
+        if (!canViewAsset(currentUser, asset, spaces, teams)) return false;
+        if (channelMembers && channelMembers.length > 0) {
+          return channelMembers.every((m) => canViewAsset(m, asset, spaces, teams));
+        }
+        return true;
+      };
+
+      const viewableConfidentialHits = confidentialHits.filter((c) =>
+        canRevealBlockedAssetTitle(c.asset)
+      );
+      const hiddenConfidentialCount = confidentialHits.length - viewableConfidentialHits.length;
+
       let rbacFilterNotice: string | undefined;
       if (groupIntersectionHits.length > 0) {
         rbacFilterNotice = `${groupIntersectionHits.length} source${groupIntersectionHits.length === 1 ? '' : 's'} suppressed by Group Chat Zero-Leak RBAC intersection (only sources visible to every member in #${targetChannel?.name ?? 'channel'} are cited).`;
       } else if (confidentialHits.length > 0) {
-        rbacFilterNotice = maskBlockedAssetNames
-          ? `${confidentialHits.length} restricted internal source(s) blocked by Zero-Leak RBAC policy.`
-          : `${confidentialHits.length} restricted doc (${confidentialHits.map((c) => c.asset.title).join(', ')}) blocked by AI-Excluded confidentiality guardrail.`;
+        if (maskBlockedAssetNames || viewableConfidentialHits.length === 0) {
+          rbacFilterNotice = `${confidentialHits.length} restricted workspace source(s) blocked by Zero-Leak RBAC policy.`;
+        } else if (hiddenConfidentialCount === 0) {
+          rbacFilterNotice = `${viewableConfidentialHits.length} restricted doc (${viewableConfidentialHits.map((c) => c.asset.title).join(', ')}) blocked by AI-Excluded confidentiality guardrail.`;
+        } else {
+          rbacFilterNotice = `${viewableConfidentialHits.length} restricted doc (${viewableConfidentialHits.map((c) => c.asset.title).join(', ')}) and ${hiddenConfidentialCount} restricted workspace source(s) blocked by Zero-Leak RBAC policy.`;
+        }
       } else if (suppressedMeetingsCount > 0 || suppressedTasksCount > 0 || suppressedApprovalsCount > 0) {
         const totalSupp = suppressedMeetingsCount + suppressedTasksCount + suppressedApprovalsCount;
         rbacFilterNotice = `${totalSupp} item${totalSupp === 1 ? '' : 's'} omitted by Group Chat Zero-Leak RBAC intersection.`;
@@ -6700,9 +8032,16 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       let actionProposal: CopilotActionProposal | undefined;
 
       if (outcome === 'blocked' && blockedAssets.length > 0) {
-        const blockedNames = maskBlockedAssetNames
-          ? 'that restricted internal source'
-          : blockedAssets.map((b) => `**${b.asset.title}**`).join(', ');
+        const revealableBlocked = blockedAssets.filter((b) => canRevealBlockedAssetTitle(b.asset));
+        const hiddenBlockedCount = blockedAssets.length - revealableBlocked.length;
+        const blockedNames =
+          revealableBlocked.length === 0
+            ? blockedAssets.length === 1
+              ? 'that restricted workspace source'
+              : `${blockedAssets.length} restricted workspace sources`
+            : hiddenBlockedCount === 0
+              ? revealableBlocked.map((b) => `**${b.asset.title}**`).join(', ')
+              : `${revealableBlocked.map((b) => `**${b.asset.title}**`).join(', ')} and ${hiddenBlockedCount} restricted workspace source(s)`;
         content =
           `I cannot retrieve ${blockedNames} under **${currentUser.name}**’s current permissions.\n\n` +
           `• **Guardrail:** ${blockedAssets[0].reason}\n` +
@@ -6710,7 +8049,12 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } else {
         const bullets: string[] = [];
 
-        if (agent.id === 'agent-policy') {
+        if (
+          agent.visibility === 'organization' &&
+          !agent.allowedTools.includes('search_meetings') &&
+          !agent.allowedTools.includes('search_tasks') &&
+          !agent.allowedTools.includes('search_approvals')
+        ) {
           if (lower.includes('equipment') || lower.includes('monitor')) {
             bullets.push('• **Equipment & Monitor Requests:** Submit a request in **Approvals → New Request** with vendor quote and desk specs. Requests under $1,000 route to your Team Lead and Finance.');
           }
@@ -6720,7 +8064,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           for (const a of allowedAssets.slice(0, 2)) {
             bullets.push(`• **${a.title}** (${a.folder}): ${a.description}`);
           }
-        } else if (agent.id === 'agent-meetings') {
+        } else if (agent.allowedTools.includes('search_meetings')) {
           if (allowedMeetings.length > 0) {
             for (const mtg of allowedMeetings.slice(0, 2)) {
               const actions = mtg.actionItems.slice(0, 2).map((ai) => ai.title).join('; ');
@@ -6732,7 +8076,26 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           for (const a of allowedAssets.slice(0, 2)) {
             bullets.push(`• **${a.title}**: ${a.description}`);
           }
-        } else if (agent.id === 'agent-triage') {
+        } else if (agent.allowedTools.includes('search_approvals')) {
+          for (const apr of allowedApprovals.slice(0, 3)) {
+            bullets.push(
+              `• **${apr.code}** — ${apr.title} (${apr.status}${apr.amount ? ` · ${apr.amount}` : ''})`
+            );
+          }
+          for (const a of allowedAssets.slice(0, 2)) {
+            bullets.push(`• **${a.title}**: ${a.description}`);
+          }
+        } else if (agent.allowedTools.includes('search_tasks') && agent.visibility === 'project') {
+          for (const a of allowedAssets.slice(0, 2)) {
+            bullets.push(`• **${a.title}**: ${a.description}`);
+          }
+          for (const t of allowedTasks.slice(0, 3)) {
+            const assignee = getUserById(t.assigneeId);
+            bullets.push(
+              `• **${t.key ?? 'Task'}** — ${t.title} (${t.status.replace('_', ' ')} · ${assignee.name})`
+            );
+          }
+        } else if (agent.allowedTools.includes('search_tasks') && agent.visibility !== 'personal') {
           if (allowedTasks.length > 0) {
             for (const t of allowedTasks.slice(0, 3)) {
               const assignee = getUserById(t.assigneeId);
@@ -6743,25 +8106,6 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
           for (const a of allowedAssets.slice(0, 2)) {
             bullets.push(`• **${a.title}**: ${a.description}`);
-          }
-        } else if (agent.id === 'agent-finance') {
-          for (const apr of allowedApprovals.slice(0, 3)) {
-            bullets.push(
-              `• **${apr.code}** — ${apr.title} (${apr.status}${apr.amount ? ` · ${apr.amount}` : ''})`
-            );
-          }
-          for (const a of allowedAssets.slice(0, 2)) {
-            bullets.push(`• **${a.title}**: ${a.description}`);
-          }
-        } else if (agent.id === 'agent-pilot') {
-          for (const a of allowedAssets.slice(0, 2)) {
-            bullets.push(`• **${a.title}**: ${a.description}`);
-          }
-          for (const t of allowedTasks.slice(0, 3)) {
-            const assignee = getUserById(t.assigneeId);
-            bullets.push(
-              `• **${t.key ?? 'ENT'}** — ${t.title} (${t.status.replace('_', ' ')} · ${assignee.name})`
-            );
           }
         } else {
           for (const a of allowedAssets.slice(0, 3)) {
@@ -6804,7 +8148,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   ? allowedMeetings[0].actionItems[0].title
                   : `Follow up (${agent.name}): ${trimmed.slice(0, 52)}`;
             actionProposal = {
-              id: `act-${Date.now()}`,
+              id: createUniqueId('act'),
               kind: 'create_task',
               label: 'Create Task',
               description: suggestedTitle,
@@ -6815,12 +8159,11 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               },
             };
           } else if (agent.allowedTools.includes('draft_email')) {
-            const draftTitle =
-              agent.id === 'agent-finance'
-                ? 'Send Finance approval summary follow-up task'
-                : `Send drafted update: ${trimmed.slice(0, 44)}`;
+            const draftTitle = agent.allowedTools.includes('search_approvals')
+              ? 'Send Finance approval summary follow-up task'
+              : `Send drafted update: ${trimmed.slice(0, 44)}`;
             actionProposal = {
-              id: `act-${Date.now()}`,
+              id: createUniqueId('act'),
               kind: 'create_task',
               label: 'Save Draft Task',
               description: draftTitle,
@@ -6839,7 +8182,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : `Retrieved ${retrievedAssetIds.length} asset(s), ${allowedTasks.length} task(s), ${allowedMeetings.length} meeting(s), ${allowedApprovals.length} approval(s).`;
 
       const entry: AgentAuditEntry = {
-        id: `aaud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: createUniqueId('aaud'),
         agentId: agent.id,
         agentName: agent.name,
         agentVisibility: agent.visibility,
@@ -6876,14 +8219,14 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (surface === 'agents-playground') {
         const key = `${currentUser.id}:${agent.id}`;
         const userMsg: CopilotMessage = {
-          id: `ag-u-${Date.now()}`,
+          id: createUniqueId('ag-u'),
           role: 'user',
           content: trimmed,
           timestamp: shortTime,
           agentId: agent.id,
         };
         const assistantMsg: CopilotMessage = {
-          id: `ag-a-${Date.now() + 1}`,
+          id: createUniqueId('ag-a'),
           role: 'assistant',
           content,
           timestamp: shortTime,
@@ -6898,14 +8241,14 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }));
       } else if (surface === 'home') {
         const userMsg: CopilotMessage = {
-          id: `cp-u-${Date.now()}`,
+          id: createUniqueId('cp-u'),
           role: 'user',
           content: trimmed,
           timestamp: shortTime,
           agentId: agent.id,
         };
         const assistantMsg: CopilotMessage = {
-          id: `cp-a-${Date.now() + 1}`,
+          id: createUniqueId('cp-a'),
           role: 'assistant',
           content,
           timestamp: shortTime,
@@ -6920,7 +8263,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? activeCopilotSession
             : null;
         if (!validActiveSession) {
-          const newSessionId = `cs-${Date.now()}`;
+          const newSessionId = createUniqueId('cs');
           const createdSession: CopilotSession = {
             id: newSessionId,
             ownerId: currentUser.id,
@@ -6952,7 +8295,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const batch: ChatMessage[] = [];
         if (!skipUserMessage) {
           batch.push({
-            id: `msg-u-${Date.now()}`,
+            id: createUniqueId('msg-u'),
             channelId: targetChannel.id,
             senderId: currentUser.id,
             timestamp: shortTime,
@@ -6960,7 +8303,7 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           });
         }
         batch.push({
-          id: `msg-ag-${Date.now() + 1}`,
+          id: createUniqueId('msg-ag'),
           channelId: targetChannel.id,
           senderId: agent.ownerId,
           senderAgentId: agent.id,
@@ -7112,9 +8455,14 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const unreadChatCount = useMemo(
     () =>
       channels
-        .filter((c) => canViewChannel(currentUser, c))
+        .filter((c) => {
+          if (!canViewChannel(currentUser, c)) return false;
+          if (!c.agentDmId) return true;
+          const ag = agents.find((a) => a.id === c.agentDmId);
+          return Boolean(ag && canViewAgent(currentUser, ag, teams, projects));
+        })
         .reduce((sum, c) => sum + getChannelUnreadCount(c, currentUser.id), 0),
-    [channels, currentUser]
+    [channels, currentUser, agents, teams, projects]
   );
   const unreadMailCount = useMemo(
     () =>
@@ -7151,20 +8499,22 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCopilotOpen,
     searchOpen,
     setSearchOpen,
+    organization,
+    isDemoMode,
     currentUser,
     switchCurrentUser,
     users,
     setCurrentUserStatus,
     getUserById,
-    departments: SEED_DEPARTMENTS,
-    groups: SEED_GROUPS,
+    departments,
+    groups,
     teams,
     createTeam,
     updateTeam,
     deleteTeam,
     spaceCreationPolicy,
     setSpaceCreationPolicy,
-    externalContacts: SEED_EXTERNAL_CONTACTS,
+    externalContacts,
     contactsTab,
     setContactsTab,
     selectedDepartmentId,
@@ -7210,12 +8560,19 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     calendarLayers,
     toggleCalendarLayer,
     calendarEvents,
+    createEventModalOpen,
+    setCreateEventModalOpen,
     addCalendarEvent,
     secondaryTimezone,
     setSecondaryTimezone,
     meetings,
     activeMeetingId,
     setActiveMeetingId,
+    createMeetingModalOpen,
+    setCreateMeetingModalOpen,
+    createMeeting,
+    startMeeting,
+    endMeeting,
     pushMeetingActionToTasks,
     assets,
     spaces,
@@ -7270,6 +8627,10 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     createBaseAppFromPrompt,
     updateBaseApp,
     toggleBaseAppPublish,
+    baseAutomations,
+    addBaseAutomation,
+    toggleBaseAutomation,
+    runBaseAutomation,
     baseTemplateModalOpen,
     setBaseTemplateModalOpen,
     openBaseTemplateModal,
@@ -7277,6 +8638,8 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     updateBaseRecordStage,
     runAiFillOnBase,
     addBaseRecord,
+    createIssueModalOpen,
+    setCreateIssueModalOpen,
     activeProjectScope,
     setActiveProjectScope,
     projectDialogState,
@@ -7315,7 +8678,10 @@ export const AchillesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setApprovalsFilter,
     selectedApprovalId,
     setSelectedApprovalId,
+    createApprovalModalOpen,
+    setCreateApprovalModalOpen,
     decideApproval,
+    createApprovalRequest,
     adminTab,
     setAdminTab,
     watermarkEnabled,

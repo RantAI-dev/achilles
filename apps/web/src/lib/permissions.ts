@@ -143,7 +143,11 @@ export function canViewAsset(
     return asset.ownerId === user.id || isExplicitGuest;
   }
 
-  return asset.ownerId === user.id || asset.driveSection !== 'my-drive';
+  if (asset.driveSection === 'shared-with-me') {
+    return asset.ownerId === user.id || isExplicitGuest || asset.linkAccess === 'org';
+  }
+
+  return asset.ownerId === user.id || asset.driveSection === 'shared-drives';
 }
 
 function isExplicitGuestEditor(user: UserProfile, asset: WorkspaceAsset): boolean {
@@ -176,7 +180,7 @@ export function canEditAsset(
   // Unspaced shared-drives asset
   return (
     asset.ownerId === user.id ||
-    (user.orgRole !== 'guest' && isOrgAdmin(user)) ||
+    isOrgAdmin(user) ||
     isExplicitGuestEditor(user, asset)
   );
 }
@@ -269,6 +273,13 @@ export function getCollaboratorIdsForGuest(
   return ids;
 }
 
+function matchesSegment(haystack: string, needle: string): boolean {
+  if (!haystack || !needle) return false;
+  if (haystack === needle) return true;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(haystack);
+}
+
 export function canAiRetrieveAsset(
   user: UserProfile,
   asset: WorkspaceAsset,
@@ -297,12 +308,14 @@ export function canAiRetrieveAsset(
     if (!f.excluded) return false;
     const fname = f.name.trim().toLowerCase();
     const fdept = f.department.trim().toLowerCase();
-    return (
-      fname === folderLower ||
-      fdept === folderLower ||
-      (wikiLower && fname === wikiLower) ||
-      (spaceLower && (fname === spaceLower || spaceLower.includes(fdept)))
-    );
+    if (fname && folderLower === fname) return true;
+    if (fdept && folderLower === fdept) return true;
+    if (wikiLower && fname && fname === wikiLower) return true;
+    if (spaceLower) {
+      if (fname && fname === spaceLower) return true;
+      if (fdept && matchesSegment(spaceLower, fdept)) return true;
+    }
+    return false;
   });
 
   if (excludedFolderMatch) {
@@ -639,7 +652,10 @@ export function checkAgentChannelCompatibility(
     };
   }
 
-  if (agent.visibility === 'team' && agent.knowledgeSpaceIds.length > 0) {
+  if (
+    (agent.visibility === 'team' || agent.visibility === 'organization') &&
+    agent.knowledgeSpaceIds.length > 0
+  ) {
     const boundSpaces = agent.knowledgeSpaceIds
       .map((sid) => spaces.find((s) => s.id === sid))
       .filter((s): s is WorkspaceSpace => Boolean(s));
@@ -657,19 +673,21 @@ export function checkAgentChannelCompatibility(
       };
     }
 
-    const otherMembers = channelMembers.filter(
-      (m) => m.id !== invokerId && m.id !== agent.ownerId
-    );
-    if (otherMembers.length > 0 && boundSpaces.length > 0) {
-      const anyOtherMemberHasSpaceAccess = otherMembers.some((member) =>
-        boundSpaces.some((sp) => canViewSpace(member, sp, teams))
+    if (agent.visibility === 'team') {
+      const otherMembers = channelMembers.filter(
+        (m) => m.id !== invokerId && m.id !== agent.ownerId
       );
-      if (!anyOtherMemberHasSpaceAccess) {
-        return {
-          allowed: false,
-          reason: 'Channel members lack access to this agent’s team knowledge space.',
-          hasExternalGuest,
-        };
+      if (otherMembers.length > 0 && boundSpaces.length > 0) {
+        const anyOtherMemberHasSpaceAccess = otherMembers.some((member) =>
+          boundSpaces.some((sp) => canViewSpace(member, sp, teams))
+        );
+        if (!anyOtherMemberHasSpaceAccess) {
+          return {
+            allowed: false,
+            reason: 'Channel members lack access to this agent’s team knowledge space.',
+            hasExternalGuest,
+          };
+        }
       }
     }
   }

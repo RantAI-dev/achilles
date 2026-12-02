@@ -137,6 +137,15 @@ export interface SharedGuest {
   external: boolean;
 }
 
+export interface WorkspaceOrganization {
+  id: string;
+  name: string;
+  domain: string;
+  appBaseUrl: string;
+  webBaseUrl: string;
+  monogram: string;
+}
+
 export interface WorkspaceAsset {
   id: string;
   title: string;
@@ -156,7 +165,10 @@ export interface WorkspaceAsset {
   description: string;
   badge?: string;
   backingBaseId?: string;
+  embeddedBaseId?: string;
+  templateKind?: 'budget' | 'roadmap' | 'feedback';
   projectIds?: string[];
+  sheetCells?: Record<string, string>;
 }
 
 export interface ChatLinkPreview {
@@ -241,6 +253,8 @@ export interface MeetingRecord {
   hostId: string;
   participantIds: string[];
   duration: string;
+  linkedAssetId?: string;
+  projectId?: string;
   transcript: TranscriptEntry[];
   executiveSummary: string;
   keyDecisions: string[];
@@ -375,7 +389,16 @@ export interface ApprovalRequest {
   id: string;
   code: string;
   title: string;
-  category: 'Purchase Request' | 'System Access' | 'Expense Claim' | 'Leave Request';
+  category:
+    | 'Purchase Request'
+    | 'System Access'
+    | 'Expense Claim'
+    | 'Leave Request'
+    | 'Expense'
+    | 'Equipment'
+    | 'Travel'
+    | 'Vendor'
+    | 'Leave';
   requesterId: string;
   amount?: string;
   summary: string;
@@ -383,7 +406,8 @@ export interface ApprovalRequest {
   status: ApprovalStatus;
   chain: ApprovalChainStep[];
   chatChannelId: string;
-  baseRecordId: string;
+  baseRecordId?: string;
+  archiveBaseId?: string;
   decisionNote?: string;
 }
 
@@ -485,6 +509,41 @@ export interface BaseCustomApp {
   updatedAt: string;
 }
 
+export interface BaseAutomationRule {
+  id: string;
+  baseAssetId: string;
+  name: string;
+  triggerField: 'stage' | 'priority' | 'new_record';
+  triggerValue: string;
+  actionKind: 'chat_channel' | 'create_task' | 'notify_owner';
+  targetChannelId?: string;
+  actionDescription: string;
+  enabled: boolean;
+  executions: number;
+  lastTriggered: string;
+}
+
+export interface BaseTemplateRecordSeed {
+  title: string;
+  ownerId?: string;
+  department: string;
+  stage: BaseStage;
+  priority: BaseRecord['priority'];
+  budget: number;
+  targetDate: string;
+  notes: string;
+  aiFieldSummary: string;
+  aiFilled: boolean;
+  score?: number;
+}
+
+export interface BaseTemplateDefinition {
+  id: BaseTemplateId;
+  title: string;
+  description: string;
+  records: BaseTemplateRecordSeed[];
+}
+
 export type AiProviderMode = 'managed_cloud' | 'byok' | 'private_llm';
 
 export interface AiExcludedFolder {
@@ -499,7 +558,7 @@ export interface AuditLogEntry {
   id: string;
   timestamp: string;
   actorId: string;
-  category: 'AUTH' | 'DLP' | 'PERMISSION' | 'APPROVAL' | 'AI_RAG';
+  category: 'AUTH' | 'DLP' | 'PERMISSION' | 'APPROVAL' | 'AI_RAG' | 'WORKSPACE' | 'CALENDAR';
   action: string;
   target: string;
   status: 'ALLOWED' | 'BLOCKED' | 'RECORDED';
