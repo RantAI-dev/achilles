@@ -59,7 +59,7 @@ AchillesContext (store) ◄── permissions.ts · schedule.ts · taskDates.ts
 | [`apps/web/src/lib`](apps/web/src/lib) | Pure RBAC/ReBAC guards (`permissions.ts`), ISO date & timezone schedule engine (`schedule.ts`), and task date buckets (`taskDates.ts`). |
 | [`apps/web/src/modules`](apps/web/src/modules) | All 11 workspace modules plus the in-app Markdown & Mermaid `docs-viewer`. |
 | [`apps/web/src/components`](apps/web/src/components) | Shell layout (`AppRail`, `ContextSidebar`, `TopBar`), global overlays, and shared UI primitives (`DatePicker`, `Calendar`, `Select`, `Dialog`, `SegmentedControl`). |
-| [`docs`](docs) | Product requirements (`REQUIREMENTS.md`, v1.5) and system architecture (`ARCHITECTURE.md`). |
+| [`docs`](docs) | Product requirements (`REQUIREMENTS.md`, v1.6) and system architecture (`ARCHITECTURE.md`, v1.6). |
 
 **Stack:** Bun · Vite 6 · React 19 · TypeScript 5.8 · Tailwind CSS v4 · Base UI · react-day-picker · cmdk · Motion · Sonner · Vaul · NumberFlow · Mermaid
 
