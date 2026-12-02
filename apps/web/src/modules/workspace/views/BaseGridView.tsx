@@ -529,20 +529,18 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
     setSavedViewsOpen(false);
   };
 
+  const viewsRef = useRef({ activeViewByKey, customViewsByAsset, applySavedViewState });
+  useEffect(() => { viewsRef.current = { activeViewByKey, customViewsByAsset, applySavedViewState }; });
   useEffect(() => {
     setSelectedIds([]);
     setSearchQuery('');
     setSearchExpanded(false);
     setInlineDraft('');
     setSavingNewView(false);
-    const targetId = activeViewByKey[`${asset.id}:${activeTable}`];
-    const allViews = [
-      ...PRESET_VIEWS[activeTable],
-      ...(customViewsByAsset[asset.id] ?? []).filter((v) => v.table === activeTable),
-    ];
-    const matched = allViews.find((v) => v.id === targetId) ?? PRESET_VIEWS[activeTable][0];
-    applySavedViewState(matched);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const targetId = viewsRef.current.activeViewByKey[`${asset.id}:${activeTable}`];
+    const tableViews = viewsRef.current.customViewsByAsset[asset.id]?.filter((v) => v.table === activeTable) ?? [];
+    const matched = [...PRESET_VIEWS[activeTable], ...tableViews].find((v) => v.id === targetId) ?? PRESET_VIEWS[activeTable][0];
+    viewsRef.current.applySavedViewState(matched);
   }, [activeTable, asset.id]);
 
   // Clean up selectedIds if rows are deleted externally
