@@ -38,6 +38,36 @@ jobs:
           if [ "$SCOPED" = true ]; then parts="$(scripts/check.sh --plan --changed)"; else parts="$(scripts/check.sh --plan)"; fi
           echo "parts: $parts"
           echo "parts=$parts" >> "$GITHUB_OUTPUT"
+      - name: Guard branch, commits, and pull request body
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          fail=0
+          if ! [[ "$HEAD_REF" =~ ^(feat|fix|refactor|perf|test|docs|build|ci|chore|revert)/[a-z0-9._-]+$ ]]; then
+            echo "branch-name: '$HEAD_REF' must match ^(feat|fix|refactor|perf|test|docs|build|ci|chore|revert)/[a-z0-9._-]+$ (type/short-topic in docs/conventions.md); rename the branch and reopen the PR."
+            fail=1
+          fi
+          commits="$(git rev-list "$BASE_SHA..$HEAD_SHA")"
+          msg_file="$(mktemp)"
+          trap 'rm -f "$msg_file"' EXIT
+          while IFS= read -r sha; do
+            [ -n "$sha" ] || continue
+            git log -1 --format=%B "$sha" > "$msg_file"
+            if ! bash .githooks/commit-msg "$msg_file" >/dev/null 2>&1; then
+              echo "commit-msg: commit $sha failed .githooks/commit-msg; rewrite its message as 'type(scope): summary' without attribution trailers."
+              fail=1
+            fi
+          done <<<"$commits"
+          if printf '%s\n' "$PR_BODY" | grep -Eiq '^([[:space:]]*(co-authored-by:|generated with[[:space:]])|.*🤖)'; then
+            echo "pr-body: pull request body contains a disallowed attribution line or robot emoji; remove it from the pull request description."
+            fail=1
+          fi
+          exit "$fail"
       - name: Merge lane
         if: github.event_name == 'pull_request'
         # Nobody reads the diff, so a script decides who must say yes. The auto lane merges on green.
