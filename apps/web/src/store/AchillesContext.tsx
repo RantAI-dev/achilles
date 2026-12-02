@@ -6,7 +6,18 @@ import {
   type WorkspaceDataSource,
   type WorkspaceSnapshot,
 } from '../data/dataSource';
-import { TODAY_DAY_INDEX, clampEventSlot } from '../lib/schedule';
+import {
+  addDays,
+  clampEventSlot,
+  formatHour,
+  formatShortDate,
+  formatWorkingDaysLabel,
+  getCompatDayIndex,
+  getRoomConflicts,
+  getTodayIso,
+  getWeekDates,
+  getWeekday,
+} from '../lib/schedule';
 import {
   WORKSPACE_TODAY_ISO,
   addDaysIso,
@@ -76,6 +87,7 @@ import type {
   BaseViewMode,
   CalendarEvent,
   CalendarLayer,
+  CalendarViewMode,
   ChatChannel,
   ChatLinkPreview,
   ChatMessage,
@@ -95,7 +107,9 @@ import type {
   InboxNotification,
   MailFolder,
   MeetingRecord,
+  MeetingRoom,
   ModuleId,
+  OrganizationCalendarSettings,
   PresenceStatus,
   SharedGuest,
   SpaceCreationPolicy,
@@ -187,6 +201,7 @@ interface AchillesContextValue {
 
   // Current User & Contacts & Organization Teams
   organization: WorkspaceOrganization;
+  updateOrganizationCalendarSettings: (patch: Partial<OrganizationCalendarSettings>) => boolean;
   isDemoMode: boolean;
   currentUser: UserProfile;
   switchCurrentUser: (userId: string) => void;
@@ -264,12 +279,25 @@ interface AchillesContextValue {
   calendarLayers: Record<CalendarLayer, boolean>;
   toggleCalendarLayer: (layer: CalendarLayer) => void;
   calendarEvents: CalendarEvent[];
+  meetingRooms: MeetingRoom[];
+  calendarSelectedDate: string;
+  setCalendarSelectedDate: (iso: string) => void;
+  calendarViewMode: CalendarViewMode;
+  setCalendarViewMode: (mode: CalendarViewMode) => void;
+  calendarShowNonWorkingDays: boolean;
+  setCalendarShowNonWorkingDays: (v: boolean) => void;
+  createEventPrefill: { date?: string; startHour?: number; roomId?: string } | null;
+  openCreateEventModal: (prefill?: { date?: string; startHour?: number; roomId?: string }) => void;
   createEventModalOpen: boolean;
   setCreateEventModalOpen: (open: boolean) => void;
   addCalendarEvent: (
-    ev: Omit<CalendarEvent, 'id'>,
+    ev: Omit<CalendarEvent, 'id' | 'date' | 'dayIndex'> & {
+      date?: string;
+      dayIndex?: number;
+      roomId?: string;
+    },
     options?: { skipToast?: boolean }
-  ) => CalendarEvent;
+  ) => boolean;
   secondaryTimezone: 'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)';
   setSecondaryTimezone: (tz: 'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)') => void;
 
@@ -286,6 +314,7 @@ interface AchillesContextValue {
     participantIds: string[];
     agendaNotes?: string;
     addToCalendar?: boolean;
+    date?: string;
     dayIndex?: number;
     startHour?: number;
   }) => MeetingRecord | null;
@@ -709,7 +738,7 @@ export const AchillesProvider: React.FC<{
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
-  const [organization] = useState<WorkspaceOrganization>(initialSnapshot.organization);
+  const [organization, setOrganization] = useState<WorkspaceOrganization>(initialSnapshot.organization);
   const [users, setUsers] = useState<UserProfile[]>(initialSnapshot.users);
   const [currentUserId, setCurrentUserId] = useState<string>(initialUserId);
   const [departments] = useState<DepartmentNode[]>(initialSnapshot.departments);
@@ -763,7 +792,29 @@ export const AchillesProvider: React.FC<{
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>(
     initialSnapshot.calendarEvents
   );
-  const [createEventModalOpen, setCreateEventModalOpen] = useState<boolean>(false);
+  const [meetingRooms] = useState<MeetingRoom[]>(initialSnapshot.meetingRooms);
+  const [calendarSelectedDate, setCalendarSelectedDate] = useState<string>(() => getTodayIso());
+  const [calendarViewMode, setCalendarViewMode] = useState<CalendarViewMode>('week');
+  const [calendarShowNonWorkingDays, setCalendarShowNonWorkingDays] = useState<boolean>(false);
+  const [createEventPrefill, setCreateEventPrefill] = useState<{
+    date?: string;
+    startHour?: number;
+    roomId?: string;
+  } | null>(null);
+  const [createEventModalOpen, setCreateEventModalOpenState] = useState<boolean>(false);
+  const setCreateEventModalOpen = useCallback((open: boolean) => {
+    setCreateEventModalOpenState(open);
+    if (!open) {
+      setCreateEventPrefill(null);
+    }
+  }, []);
+  const openCreateEventModal = useCallback(
+    (prefill?: { date?: string; startHour?: number; roomId?: string }) => {
+      setCreateEventPrefill(prefill ?? null);
+      setCreateEventModalOpenState(true);
+    },
+    []
+  );
   const [secondaryTimezone, setSecondaryTimezone] = useState<
     'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)'
   >('UTC (UTC+0)');
@@ -1534,10 +1585,15 @@ export const AchillesProvider: React.FC<{
         setContactsTab('org');
       }
 
+      if (nextUser.orgRole === 'guest' && calendarViewMode === 'rooms') {
+        setCalendarViewMode('week');
+      }
+
       setSelectedTaskId(null);
       setShareModalAssetIdState(null);
       setCreateMeetingModalOpen(false);
       setCreateEventModalOpen(false);
+      setCreateEventPrefill(null);
       setCreateApprovalModalOpen(false);
       setCreateIssueModalOpen(false);
 
@@ -1583,6 +1639,8 @@ export const AchillesProvider: React.FC<{
       selectedApprovalId,
       activeModule,
       contactsTab,
+      calendarViewMode,
+      setCreateEventModalOpen,
       appendAudit,
       showToast,
     ]
@@ -2936,11 +2994,108 @@ export const AchillesProvider: React.FC<{
     setCalendarLayers((prev) => ({ ...prev, [layer]: !prev[layer] }));
   }, []);
 
+  const updateOrganizationCalendarSettings = useCallback(
+    (patch: Partial<OrganizationCalendarSettings>): boolean => {
+      if (!isOrgAdmin(currentUser)) {
+        appendAudit(
+          'PERMISSION',
+          'ORG_CALENDAR_SETTINGS_DENIED',
+          organization.name,
+          `${currentUser.name} attempted to update organization calendar settings without admin privileges.`,
+          'BLOCKED'
+        );
+        showToast(
+          'Permission required',
+          'Only Organization Owners and Admins can configure calendar working hours and holidays.',
+          'info'
+        );
+        return false;
+      }
+
+      const prev = organization.calendarSettings;
+      const rawDays = Array.isArray(patch.workingDays)
+        ? Array.from(
+            new Set(
+              patch.workingDays.filter(
+                (d) => Number.isInteger(d) && d >= 0 && d <= 6
+              )
+            )
+          ).sort((a, b) => a - b)
+        : prev.workingDays;
+      const workingDays = rawDays.length > 0 ? rawDays : prev.workingDays;
+
+      const rawStart =
+        typeof patch.workStartHour === 'number' && Number.isFinite(patch.workStartHour)
+          ? Math.round(patch.workStartHour)
+          : prev.workStartHour;
+      const workStartHour = Math.max(6, Math.min(12, rawStart));
+
+      const rawEnd =
+        typeof patch.workEndHour === 'number' && Number.isFinite(patch.workEndHour)
+          ? Math.round(patch.workEndHour)
+          : prev.workEndHour;
+      const workEndHour = Math.max(workStartHour + 3, Math.min(22, rawEnd));
+
+      const weekStartsOn: 0 | 1 =
+        patch.weekStartsOn === 0 || patch.weekStartsOn === 1
+          ? patch.weekStartsOn
+          : prev.weekStartsOn;
+
+      const holidays = Array.isArray(patch.holidays)
+        ? patch.holidays
+            .filter(
+              (h) =>
+                Boolean(h) &&
+                /^\d{4}-\d{2}-\d{2}$/.test(h.date) &&
+                Boolean(h.name?.trim())
+            )
+            .map((h) => ({
+              id: h.id?.trim() || createUniqueId('hol'),
+              date: h.date.trim(),
+              name: h.name.trim(),
+              kind: h.kind === 'public' ? ('public' as const) : ('company' as const),
+            }))
+        : prev.holidays;
+
+      const nextSettings: OrganizationCalendarSettings = {
+        workingDays,
+        workStartHour,
+        workEndHour,
+        weekStartsOn,
+        holidays,
+      };
+
+      setOrganization((org) => ({
+        ...org,
+        calendarSettings: nextSettings,
+      }));
+
+      appendAudit(
+        'CALENDAR',
+        'ORG_CALENDAR_SETTINGS_UPDATED',
+        organization.name,
+        `${currentUser.name} updated organization calendar settings (${formatWorkingDaysLabel(workingDays)} · ${formatHour(workStartHour)}–${formatHour(workEndHour)} · ${holidays.length} holidays).`,
+        'ALLOWED'
+      );
+      showToast(
+        'Calendar settings updated',
+        `${formatWorkingDaysLabel(workingDays)} · ${formatHour(workStartHour)}–${formatHour(workEndHour)} (${holidays.length} holidays).`,
+        'success'
+      );
+      return true;
+    },
+    [currentUser, organization.name, organization.calendarSettings, appendAudit, showToast]
+  );
+
   const addCalendarEvent = useCallback(
     (
-      ev: Omit<CalendarEvent, 'id'>,
+      ev: Omit<CalendarEvent, 'id' | 'date' | 'dayIndex'> & {
+        date?: string;
+        dayIndex?: number;
+        roomId?: string;
+      },
       options?: { skipToast?: boolean }
-    ): CalendarEvent => {
+    ): boolean => {
       const isGuest = currentUser.orgRole === 'guest';
       const safeLayer: CalendarLayer =
         isGuest && ev.layer === 'rooms' ? 'personal' : ev.layer;
@@ -2952,6 +3107,80 @@ export const AchillesProvider: React.FC<{
           `${currentUser.name} attempted to book an internal Meeting Room as an external guest; downgraded to personal layer.`,
           'BLOCKED'
         );
+      }
+
+      const resolvedDate =
+        ev.date && /^\d{4}-\d{2}-\d{2}$/.test(ev.date.trim())
+          ? ev.date.trim()
+          : typeof ev.dayIndex === 'number' && Number.isFinite(ev.dayIndex)
+            ? getWeekDates(getTodayIso(), 1)[
+                Math.max(0, Math.min(6, Math.round(ev.dayIndex)))
+              ] ?? getTodayIso()
+            : calendarSelectedDate || getTodayIso();
+
+      const { workStartHour, workEndHour } = organization.calendarSettings;
+      const clampedSlot = clampEventSlot(
+        ev.startHour,
+        ev.durationHours,
+        workStartHour,
+        workEndHour
+      );
+
+      let resolvedRoomId = ev.roomId?.trim() || undefined;
+      let resolvedLocation = ev.location?.trim() || undefined;
+
+      if (resolvedRoomId) {
+        if (isGuest) {
+          appendAudit(
+            'PERMISSION',
+            'CALENDAR_ROOM_BOOKING_BLOCKED',
+            ev.title,
+            `${currentUser.name} attempted to book meeting room (${resolvedRoomId}) as an external guest.`,
+            'BLOCKED'
+          );
+          showToast(
+            'Room booking restricted',
+            'External guests cannot book internal meeting rooms.',
+            'info'
+          );
+          return false;
+        }
+
+        const room = meetingRooms.find((r) => r.id === resolvedRoomId);
+        if (!room) {
+          showToast('Room unavailable', 'Selected meeting room was not found.', 'info');
+          return false;
+        }
+
+        const conflicts = getRoomConflicts(
+          calendarEvents,
+          resolvedRoomId,
+          resolvedDate,
+          clampedSlot.startHour,
+          clampedSlot.durationHours
+        );
+        if (conflicts.length > 0) {
+          const timeRange = `${formatHour(clampedSlot.startHour)}–${formatHour(
+            clampedSlot.startHour + clampedSlot.durationHours
+          )}`;
+          showToast(
+            'Room conflict',
+            `${room.name} is already booked during ${timeRange}.`,
+            'info'
+          );
+          appendAudit(
+            'CALENDAR',
+            'ROOM_BOOKING_CONFLICT',
+            ev.title,
+            `${currentUser.name} attempted to book ${room.name} on ${resolvedDate} (${timeRange}), conflicting with "${conflicts[0].title}".`,
+            'BLOCKED'
+          );
+          return false;
+        }
+
+        if (!resolvedLocation) {
+          resolvedLocation = `${room.name} (${room.floor})`;
+        }
       }
 
       const allowedGuestIds = isGuest
@@ -2974,15 +3203,21 @@ export const AchillesProvider: React.FC<{
             ])
           );
 
-      const clampedSlot = clampEventSlot(ev.startHour, ev.durationHours);
-      const safeDayIndex = Math.max(0, Math.min(4, Math.round(ev.dayIndex)));
+      const compatDayIndex =
+        typeof ev.dayIndex === 'number' && Number.isFinite(ev.dayIndex)
+          ? Math.max(0, Math.min(6, Math.round(ev.dayIndex)))
+          : getCompatDayIndex(resolvedDate);
+
       const created: CalendarEvent = {
         ...ev,
         id: createUniqueId('ev'),
         layer: safeLayer,
-        dayIndex: Number.isFinite(safeDayIndex) ? safeDayIndex : TODAY_DAY_INDEX,
+        date: resolvedDate,
+        dayIndex: compatDayIndex,
         startHour: clampedSlot.startHour,
         durationHours: clampedSlot.durationHours,
+        location: resolvedLocation,
+        roomId: resolvedRoomId,
         attendeeIds: safeAttendees,
       };
       setCalendarEvents((prev) => [...prev, created]);
@@ -2993,19 +3228,32 @@ export const AchillesProvider: React.FC<{
         'CALENDAR',
         'CALENDAR_EVENT_CREATED',
         created.title,
-        `${currentUser.name} scheduled "${created.title}" (${safeLayer} layer · day ${created.dayIndex} · ${created.startHour}h · ${safeAttendees.length} attendees).`,
+        `${currentUser.name} scheduled "${created.title}" (${safeLayer} layer · ${resolvedDate} · ${formatHour(created.startHour)} · ${safeAttendees.length} attendees${resolvedRoomId ? ` · room=${resolvedRoomId}` : ''}).`,
         'ALLOWED'
       );
       if (!options?.skipToast) {
         showToast(
           'Calendar event scheduled',
-          `${created.title} added to Work Week.`,
+          `${created.title} added on ${formatShortDate(resolvedDate)}.`,
           ev.isAiScheduled ? 'ai' : 'success'
         );
       }
-      return created;
+      return true;
     },
-    [currentUser, channels, projects, spaces, teams, users, appendAudit, showToast]
+    [
+      currentUser,
+      calendarSelectedDate,
+      organization.calendarSettings,
+      meetingRooms,
+      calendarEvents,
+      channels,
+      projects,
+      spaces,
+      teams,
+      users,
+      appendAudit,
+      showToast,
+    ]
   );
 
   const createMeeting = useCallback(
@@ -3016,6 +3264,7 @@ export const AchillesProvider: React.FC<{
       participantIds: string[];
       agendaNotes?: string;
       addToCalendar?: boolean;
+      date?: string;
       dayIndex?: number;
       startHour?: number;
     }): MeetingRecord | null => {
@@ -3081,11 +3330,21 @@ export const AchillesProvider: React.FC<{
       setActiveMeetingId(created.id);
 
       if (input.addToCalendar) {
+        const resolvedDate =
+          input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date.trim())
+            ? input.date.trim()
+            : typeof input.dayIndex === 'number' && Number.isFinite(input.dayIndex)
+              ? getWeekDates(getTodayIso(), 1)[
+                  Math.max(0, Math.min(6, Math.round(input.dayIndex)))
+                ] ?? getTodayIso()
+              : calendarSelectedDate || getTodayIso();
+
         addCalendarEvent(
           {
             title: created.title,
             layer: participantIds.length > 1 ? 'team' : 'personal',
-            dayIndex: input.dayIndex ?? TODAY_DAY_INDEX,
+            date: resolvedDate,
+            dayIndex: input.dayIndex,
             startHour: input.startHour ?? 14,
             durationHours: 1,
             location: isLive ? 'Achilles Video Room · Live' : 'Achilles Video Room',
@@ -3113,7 +3372,7 @@ export const AchillesProvider: React.FC<{
       );
       return created;
     },
-    [currentUser, users, appendAudit, showToast, addCalendarEvent]
+    [currentUser, users, calendarSelectedDate, appendAudit, showToast, addCalendarEvent]
   );
 
   const startMeeting = useCallback(
@@ -5774,10 +6033,45 @@ export const AchillesProvider: React.FC<{
                   .map((u) => u.id),
               ])
             );
+      const todayIso = getTodayIso();
+      const weekDates = getWeekDates(todayIso, organization.calendarSettings.weekStartsOn);
+      const workingDaysSet = new Set(organization.calendarSettings.workingDays);
+      const holidayDatesSet = new Set(
+        organization.calendarSettings.holidays.map((h) => h.date)
+      );
+      const smartSlotDateIso =
+        weekDates.find(
+          (d) => d > todayIso && workingDaysSet.has(getWeekday(d)) && !holidayDatesSet.has(d)
+        ) ??
+        weekDates.find(
+          (d) => workingDaysSet.has(getWeekday(d)) && !holidayDatesSet.has(d)
+        ) ??
+        addDays(todayIso, 1);
+      const smartSlotHour = Math.max(
+        organization.calendarSettings.workStartHour,
+        Math.min(11, organization.calendarSettings.workEndHour - 1)
+      );
+      const smartRoom =
+        currentUser.orgRole === 'guest'
+          ? undefined
+          : meetingRooms.find(
+              (r) =>
+                getRoomConflicts(
+                  calendarEvents,
+                  r.id,
+                  smartSlotDateIso,
+                  smartSlotHour,
+                  1
+                ).length === 0
+            ) ?? meetingRooms[0];
+      const smartDateShort = formatShortDate(smartSlotDateIso);
+      const smartTimeRange = `${formatHour(smartSlotHour)}–${formatHour(smartSlotHour + 1)}`;
       const defaultScheduleLocation =
         currentUser.orgRole === 'guest'
           ? 'Virtual Meeting Link · External'
-          : 'Meeting Room A · Auto-booked';
+          : smartRoom
+            ? `${smartRoom.name} (${smartRoom.floor})`
+            : 'Video Meeting · Auto-booked';
 
       const makeRefusal = (
         reason: 'no_space_access' | 'confidential_excluded' | 'folder_excluded'
@@ -6167,8 +6461,10 @@ export const AchillesProvider: React.FC<{
                   description: `Book a 30m check-in to unblock ${topTask.key ?? topTask.title}`,
                   payload: {
                     title: `Unblock: ${topTask.title}`,
-                    dayIndex: 3,
-                    startHour: 11,
+                    date: smartSlotDateIso,
+                    dayIndex: getCompatDayIndex(smartSlotDateIso),
+                    startHour: smartSlotHour,
+                    roomId: smartRoom?.id,
                     location: defaultScheduleLocation,
                     attendeeIds: defaultScheduleAttendees,
                   },
@@ -6278,18 +6574,19 @@ export const AchillesProvider: React.FC<{
               role: 'assistant',
               timestamp: nowTimeStr(),
               content:
-                `Internal conference room booking (**Meeting Room A**) is restricted for external guests. I checked shared availability with ${collabLabel} — the best conflict-free 45-minute window is **Thursday at 11:00** via **Virtual Meeting Link**.` +
+                `Internal conference room booking (**${meetingRooms[0]?.name ?? 'Meeting Room'}**) is restricted for external guests. I checked shared availability with ${collabLabel} — the best conflict-free window is **${smartDateShort} at ${formatHour(smartSlotHour)}** via **Virtual Meeting Link**.` +
                 projectNote,
               citations: filterCitations(scheduleCitations),
               actionProposal: {
                 id: createUniqueId('act'),
                 kind: 'schedule_meeting',
                 label: 'Confirm',
-                description: `Thu 11:00–12:00 · Virtual Pilot Check-in (with ${shortNames})`,
+                description: `${smartDateShort} · ${smartTimeRange} · Virtual Pilot Check-in (with ${shortNames})`,
                 payload: {
                   title: 'Copilot Sync: External Pilot Check-in',
-                  dayIndex: 3,
-                  startHour: 11,
+                  date: smartSlotDateIso,
+                  dayIndex: getCompatDayIndex(smartSlotDateIso),
+                  startHour: smartSlotHour,
                   location: 'Virtual Meeting Link · External',
                   attendeeIds: [currentUser.id, ...collabUsers.map((u) => u.id)],
                 },
@@ -6308,26 +6605,29 @@ export const AchillesProvider: React.FC<{
               .slice(0, 3)
               .map((u) => u.name.split(' ')[0])
               .join(', ');
+            const roomLabel = smartRoom ? `${smartRoom.name} (${smartRoom.floor})` : 'Video Meeting';
             reply = {
               id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
               content:
-                `I checked calendar availability across ${participantNames || 'your teammates'}. The best conflict-free 45-minute window is **Thursday at 11:00** in **Meeting Room A**.` +
+                `I checked calendar availability across ${participantNames || 'your teammates'}. The best conflict-free window is **${smartDateShort} at ${formatHour(smartSlotHour)}** in **${smartRoom?.name ?? 'Video Meeting'}**.` +
                 projectNote,
               citations: filterCitations(scheduleCitations),
               actionProposal: {
                 id: createUniqueId('act'),
                 kind: 'schedule_meeting',
                 label: 'Confirm',
-                description: `Thu 11:00–12:00 · Sync Check-in (with ${shortList || 'team'})`,
+                description: `${smartDateShort} · ${smartTimeRange} · Sync Check-in (with ${shortList || 'team'})`,
                 payload: {
                   title: scopedProject
                     ? `Copilot Sync: ${scopedProject.name}`
-                    : 'Copilot Sync: Q4 Launch Check-in',
-                  dayIndex: 3,
-                  startHour: 11,
-                  location: 'Meeting Room A · Auto-booked',
+                    : `Copilot Sync: ${currentUser.departmentName} Check-in`,
+                  date: smartSlotDateIso,
+                  dayIndex: getCompatDayIndex(smartSlotDateIso),
+                  startHour: smartSlotHour,
+                  roomId: smartRoom?.id,
+                  location: roomLabel,
                   attendeeIds,
                 },
               },
@@ -6649,6 +6949,9 @@ export const AchillesProvider: React.FC<{
       activeCopilotSession,
       appendAudit,
       organization.name,
+      organization.calendarSettings,
+      meetingRooms,
+      calendarEvents,
     ]
   );
 
@@ -6714,19 +7017,21 @@ export const AchillesProvider: React.FC<{
             : users.filter((u) => u.orgRole !== 'guest').slice(0, 4).map((u) => u.id);
         const safeLocation = isGuest
           ? 'Virtual Meeting Link · External'
-          : proposal.payload.location ?? 'Meeting Room A · Auto-booked';
-        addCalendarEvent({
+          : proposal.payload.location ??
+            (meetingRooms[0] ? `${meetingRooms[0].name} (${meetingRooms[0].floor})` : 'Video Meeting');
+        return addCalendarEvent({
           title: proposal.payload.title,
           layer: isGuest ? 'personal' : 'team',
-          dayIndex: proposal.payload.dayIndex ?? 3,
+          date: proposal.payload.date,
+          dayIndex: proposal.payload.dayIndex,
           startHour: proposal.payload.startHour ?? 11,
           durationHours: 1,
+          roomId: isGuest ? undefined : proposal.payload.roomId,
           location: safeLocation,
           attendeeIds: safeAttendees,
           color: 'sky',
           isAiScheduled: true,
         });
-        return true;
       } else if (proposal.kind === 'approve_request') {
         const req = proposal.payload.approvalId
           ? approvals.find((a) => a.id === proposal.payload.approvalId)
@@ -6766,6 +7071,7 @@ export const AchillesProvider: React.FC<{
       projects,
       spaces,
       teams,
+      meetingRooms,
       addCalendarEvent,
       decideApproval,
     ]
@@ -8500,6 +8806,7 @@ export const AchillesProvider: React.FC<{
     searchOpen,
     setSearchOpen,
     organization,
+    updateOrganizationCalendarSettings,
     isDemoMode,
     currentUser,
     switchCurrentUser,
@@ -8560,6 +8867,15 @@ export const AchillesProvider: React.FC<{
     calendarLayers,
     toggleCalendarLayer,
     calendarEvents,
+    meetingRooms,
+    calendarSelectedDate,
+    setCalendarSelectedDate,
+    calendarViewMode,
+    setCalendarViewMode,
+    calendarShowNonWorkingDays,
+    setCalendarShowNonWorkingDays,
+    createEventPrefill,
+    openCreateEventModal,
     createEventModalOpen,
     setCreateEventModalOpen,
     addCalendarEvent,

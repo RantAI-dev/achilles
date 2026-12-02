@@ -22,6 +22,7 @@ import type {
   ExternalContact,
   InboxNotification,
   MeetingRecord,
+  MeetingRoom,
   TaskItem,
   TaskProject,
   TaskSprint,
@@ -56,6 +57,7 @@ import {
   SEED_EXTERNAL_CONTACTS,
   SEED_GROUPS,
   SEED_MEETINGS,
+  SEED_MEETING_ROOMS,
   SEED_MESSAGES,
   SEED_NOTIFICATIONS,
   SEED_ORGANIZATION,
@@ -86,6 +88,7 @@ export interface WorkspaceSnapshot {
   messages: ChatMessage[];
   emails: EmailMessage[];
   calendarEvents: CalendarEvent[];
+  meetingRooms: MeetingRoom[];
   meetings: MeetingRecord[];
   tasks: TaskItem[];
   approvals: ApprovalRequest[];
@@ -109,7 +112,14 @@ export const seedWorkspaceDataSource: WorkspaceDataSource = {
   id: 'seed-demo',
   mode: 'demo',
   loadInitialSnapshot: (): WorkspaceSnapshot => ({
-    organization: { ...SEED_ORGANIZATION },
+    organization: {
+      ...SEED_ORGANIZATION,
+      calendarSettings: {
+        ...SEED_ORGANIZATION.calendarSettings,
+        workingDays: [...SEED_ORGANIZATION.calendarSettings.workingDays],
+        holidays: SEED_ORGANIZATION.calendarSettings.holidays.map((h) => ({ ...h })),
+      },
+    },
     users: SEED_USERS.map((u) => ({ ...u })),
     teams: INITIAL_TEAMS.map((t) => ({ ...t, memberIds: [...t.memberIds] })),
     spaces: INITIAL_SPACES.map((s) => ({
@@ -157,6 +167,10 @@ export const seedWorkspaceDataSource: WorkspaceDataSource = {
     calendarEvents: SEED_CALENDAR_EVENTS.map((ev) => ({
       ...ev,
       attendeeIds: [...ev.attendeeIds],
+    })),
+    meetingRooms: SEED_MEETING_ROOMS.map((r) => ({
+      ...r,
+      equipment: [...r.equipment],
     })),
     meetings: SEED_MEETINGS.map((m) => ({
       ...m,

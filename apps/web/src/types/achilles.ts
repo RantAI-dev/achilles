@@ -137,6 +137,21 @@ export interface SharedGuest {
   external: boolean;
 }
 
+export interface CompanyHoliday {
+  id: string;
+  date: string; // YYYY-MM-DD
+  name: string;
+  kind: 'public' | 'company';
+}
+
+export interface OrganizationCalendarSettings {
+  workingDays: number[]; // JS weekday 0=Sun..6=Sat (e.g., [1,2,3,4,5])
+  workStartHour: number; // e.g., 9
+  workEndHour: number; // e.g., 18
+  weekStartsOn: 0 | 1; // 1 = Monday, 0 = Sunday
+  holidays: CompanyHoliday[];
+}
+
 export interface WorkspaceOrganization {
   id: string;
   name: string;
@@ -144,6 +159,7 @@ export interface WorkspaceOrganization {
   appBaseUrl: string;
   webBaseUrl: string;
   monogram: string;
+  calendarSettings: OrganizationCalendarSettings;
 }
 
 export interface WorkspaceAsset {
@@ -215,14 +231,30 @@ export interface ChatChannel {
 
 export type CalendarLayer = 'personal' | 'team' | 'rooms';
 
+export type CalendarViewMode = 'day' | 'week' | 'month' | 'rooms';
+
+export interface MeetingRoom {
+  id: string;
+  name: string;
+  floor: string;
+  capacity: number;
+  equipment: string[];
+  color: 'blue' | 'emerald' | 'amber' | 'sky';
+  approvalRequired?: boolean;
+  notes?: string;
+}
+
 export interface CalendarEvent {
   id: string;
   title: string;
   layer: CalendarLayer;
-  dayIndex: number; // 0=Mon .. 4=Fri
+  date: string; // ISO YYYY-MM-DD
+  /** @deprecated Temporary compatibility field for Wave 2 UI files; prefer date. */
+  dayIndex: number; // 0=Mon .. 6=Sun
   startHour: number; // e.g. 9.5 = 09:30
   durationHours: number;
   location?: string;
+  roomId?: string;
   meetingId?: string;
   agendaDocId?: string;
   attendeeIds: string[];
@@ -581,8 +613,10 @@ export interface CopilotActionProposal {
   payload: {
     title: string;
     dueDate?: string;
+    date?: string;
     dayIndex?: number;
     startHour?: number;
+    roomId?: string;
     approvalId?: string;
     projectId?: string;
     location?: string;

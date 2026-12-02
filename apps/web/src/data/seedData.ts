@@ -1,3 +1,11 @@
+import {
+  addDays,
+  getCompatDayIndex,
+  getMonthGridDates,
+  getTodayIso,
+  getWeekDates,
+  parseIsoDate,
+} from '../lib/schedule';
 import type {
   AgentAuditEntry,
   AgentDefinition,
@@ -20,6 +28,7 @@ import type {
   ExternalContact,
   InboxNotification,
   MeetingRecord,
+  MeetingRoom,
   TaskItem,
   TaskProject,
   TaskSprint,
@@ -31,6 +40,56 @@ import type {
   WorkspaceSpace,
 } from '../types/achilles';
 
+const TODAY_ISO = getTodayIso();
+const CURRENT_WEEK_DATES = getWeekDates(TODAY_ISO, 1);
+
+const TODAY_DATE_OBJ = parseIsoDate(TODAY_ISO);
+const CURRENT_MONTH_WEEKDAYS = getMonthGridDates(
+  TODAY_DATE_OBJ.getFullYear(),
+  TODAY_DATE_OBJ.getMonth(),
+  1
+).filter(
+  (cell) =>
+    cell.inCurrentMonth &&
+    cell.weekday >= 1 &&
+    cell.weekday <= 5 &&
+    cell.iso !== TODAY_ISO
+);
+
+const COMPANY_HOLIDAY_CELL =
+  CURRENT_MONTH_WEEKDAYS.find(
+    (c) => c.dayNumber >= 15 && c.dayNumber <= 22 && !CURRENT_WEEK_DATES.includes(c.iso)
+  ) ??
+  CURRENT_MONTH_WEEKDAYS.find((c) => !CURRENT_WEEK_DATES.includes(c.iso)) ??
+  CURRENT_MONTH_WEEKDAYS[0];
+
+const PUBLIC_HOLIDAY_CELL =
+  CURRENT_MONTH_WEEKDAYS.find(
+    (c) =>
+      c.iso !== COMPANY_HOLIDAY_CELL?.iso &&
+      c.dayNumber >= 23 &&
+      !CURRENT_WEEK_DATES.includes(c.iso)
+  ) ??
+  CURRENT_MONTH_WEEKDAYS.find(
+    (c) => c.iso !== COMPANY_HOLIDAY_CELL?.iso && !CURRENT_WEEK_DATES.includes(c.iso)
+  ) ??
+  CURRENT_MONTH_WEEKDAYS.find((c) => c.iso !== COMPANY_HOLIDAY_CELL?.iso) ??
+  CURRENT_MONTH_WEEKDAYS[1];
+
+const SEED_HOLIDAY_DATES = new Set([
+  COMPANY_HOLIDAY_CELL?.iso ?? addDays(TODAY_ISO, 12),
+  PUBLIC_HOLIDAY_CELL?.iso ?? addDays(TODAY_ISO, 20),
+]);
+
+function safeNonHolidayIso(preferredIso: string): string {
+  let candidate = preferredIso;
+  for (let i = 0; i < 5; i++) {
+    if (!SEED_HOLIDAY_DATES.has(candidate)) return candidate;
+    candidate = addDays(candidate, 1);
+  }
+  return preferredIso;
+}
+
 export const SEED_ORGANIZATION: WorkspaceOrganization = {
   id: 'org-rantai',
   name: 'RantAI',
@@ -38,6 +97,26 @@ export const SEED_ORGANIZATION: WorkspaceOrganization = {
   appBaseUrl: 'https://apps.rantai.test',
   webBaseUrl: 'https://rantai.test',
   monogram: 'R',
+  calendarSettings: {
+    workingDays: [1, 2, 3, 4, 5],
+    workStartHour: 9,
+    workEndHour: 18,
+    weekStartsOn: 1,
+    holidays: [
+      {
+        id: 'hol-company-recharge',
+        date: COMPANY_HOLIDAY_CELL?.iso ?? addDays(TODAY_ISO, 12),
+        name: 'Company Recharge Day',
+        kind: 'company',
+      },
+      {
+        id: 'hol-national',
+        date: PUBLIC_HOLIDAY_CELL?.iso ?? addDays(TODAY_ISO, 20),
+        name: 'National Holiday',
+        kind: 'public',
+      },
+    ],
+  },
 };
 
 export const CURRENT_USER_ID = 'u-alex';
@@ -1324,15 +1403,52 @@ export const SEED_APPROVALS: ApprovalRequest[] = [
   },
 ];
 
+export const SEED_MEETING_ROOMS: MeetingRoom[] = [
+  {
+    id: 'room-boardroom',
+    name: 'Room A · Boardroom',
+    floor: 'Floor 3',
+    capacity: 12,
+    equipment: ['4K Display', 'Video Bar', 'Whiteboard', 'Conference Mic'],
+    color: 'amber',
+  },
+  {
+    id: 'room-studio',
+    name: 'Room B · Product Studio',
+    floor: 'Floor 2',
+    capacity: 6,
+    equipment: ['Video Bar', 'Whiteboard', 'Smart TV'],
+    color: 'blue',
+  },
+  {
+    id: 'room-focus',
+    name: 'Room C · Focus Pod',
+    floor: 'Floor 2',
+    capacity: 4,
+    equipment: ['Acoustic Booth', 'Display'],
+    color: 'emerald',
+  },
+  {
+    id: 'room-lounge',
+    name: 'Room D · Hybrid Lounge',
+    floor: 'Floor 4',
+    capacity: 8,
+    equipment: ['4K Display', 'Video Bar', 'Dual Camera'],
+    color: 'sky',
+  },
+];
+
 export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
   {
     id: 'ev-1',
     title: 'Weekly Product Sync',
     layer: 'team',
+    date: CURRENT_WEEK_DATES[0],
     dayIndex: 0,
     startHour: 10,
     durationHours: 1,
-    location: 'Meeting Room A',
+    location: 'Room A · Boardroom (Floor 3)',
+    roomId: 'room-boardroom',
     meetingId: 'mtg-1',
     agendaDocId: 'asset-doc-1',
     attendeeIds: ['u-alex', 'u-jordan', 'u-maya', 'u-chris'],
@@ -1342,6 +1458,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-2',
     title: 'Focus Block: Launch Checklist',
     layer: 'personal',
+    date: CURRENT_WEEK_DATES[1],
     dayIndex: 1,
     startHour: 9,
     durationHours: 1.5,
@@ -1353,10 +1470,12 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-3',
     title: 'Q4 Team Kickoff Walkthrough',
     layer: 'rooms',
+    date: CURRENT_WEEK_DATES[1],
     dayIndex: 1,
     startHour: 14,
     durationHours: 1.5,
-    location: 'Main Conference Room',
+    location: 'Room A · Boardroom (Floor 3)',
+    roomId: 'room-boardroom',
     meetingId: 'mtg-1',
     agendaDocId: 'asset-slide-1',
     attendeeIds: ['u-alex', 'u-jordan', 'u-maya', 'u-elena', 'u-hannah'],
@@ -1366,6 +1485,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-4',
     title: 'Design Review: Checkout Flow',
     layer: 'team',
+    date: CURRENT_WEEK_DATES[2],
     dayIndex: 2,
     startHour: 11,
     durationHours: 1,
@@ -1378,6 +1498,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-5',
     title: 'Q4 Marketing Budget Check-in',
     layer: 'personal',
+    date: CURRENT_WEEK_DATES[3],
     dayIndex: 3,
     startHour: 15,
     durationHours: 1,
@@ -1391,10 +1512,12 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-6',
     title: 'Customer Feedback Triage',
     layer: 'rooms',
+    date: CURRENT_WEEK_DATES[4],
     dayIndex: 4,
     startHour: 10,
     durationHours: 1,
-    location: 'Room B',
+    location: 'Room B · Product Studio (Floor 2)',
+    roomId: 'room-studio',
     attendeeIds: ['u-chris', 'u-alex', 'u-jordan'],
     color: 'amber',
   },
@@ -1402,6 +1525,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-7',
     title: 'Frontend Sprint 12 & Mobile Checkout QA',
     layer: 'team',
+    date: CURRENT_WEEK_DATES[0],
     dayIndex: 0,
     startHour: 14,
     durationHours: 1,
@@ -1415,6 +1539,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-8',
     title: '1:1 Jordan / David',
     layer: 'personal',
+    date: CURRENT_WEEK_DATES[3],
     dayIndex: 3,
     startHour: 11,
     durationHours: 1,
@@ -1426,10 +1551,12 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-9',
     title: 'Enterprise Pilot Security Review',
     layer: 'team',
+    date: CURRENT_WEEK_DATES[2],
     dayIndex: 2,
     startHour: 15,
     durationHours: 1,
-    location: 'Room B',
+    location: 'Room B · Product Studio (Floor 2)',
+    roomId: 'room-studio',
     attendeeIds: ['u-jordan', 'u-alex'],
     color: 'sky',
   },
@@ -1437,6 +1564,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-10',
     title: 'Monthly Close & Budget Variance',
     layer: 'personal',
+    date: CURRENT_WEEK_DATES[0],
     dayIndex: 0,
     startHour: 13.5,
     durationHours: 1.5,
@@ -1449,6 +1577,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-11',
     title: 'Vendor Audit Call w/ Brightline Legal',
     layer: 'team',
+    date: CURRENT_WEEK_DATES[1],
     dayIndex: 1,
     startHour: 11,
     durationHours: 1,
@@ -1461,6 +1590,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-12',
     title: 'Focus Block: Checkout Responsive QA',
     layer: 'personal',
+    date: CURRENT_WEEK_DATES[1],
     dayIndex: 1,
     startHour: 10,
     durationHours: 2,
@@ -1472,6 +1602,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-13',
     title: 'Frontend Guild Demo',
     layer: 'team',
+    date: CURRENT_WEEK_DATES[4],
     dayIndex: 4,
     startHour: 14,
     durationHours: 1,
@@ -1483,6 +1614,7 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     id: 'ev-14',
     title: 'Northstar Enterprise Pilot Kickoff',
     layer: 'team',
+    date: CURRENT_WEEK_DATES[1],
     dayIndex: 1,
     startHour: 15,
     durationHours: 1,
@@ -1492,6 +1624,129 @@ export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
     attendeeIds: ['u-alex', 'u-jordan', 'u-guest'],
     color: 'blue',
   },
+  {
+    id: 'ev-15',
+    title: 'Mobile Beta Architecture Review',
+    layer: 'rooms',
+    date: CURRENT_WEEK_DATES[2],
+    dayIndex: 2,
+    startHour: 9.5,
+    durationHours: 1,
+    location: 'Room C · Focus Pod (Floor 2)',
+    roomId: 'room-focus',
+    attendeeIds: ['u-david', 'u-maya'],
+    color: 'emerald',
+  },
+  {
+    id: 'ev-16',
+    title: 'Ops & Finance Procurement Sync',
+    layer: 'rooms',
+    date: CURRENT_WEEK_DATES[2],
+    dayIndex: 2,
+    startHour: 13.5,
+    durationHours: 1,
+    location: 'Room D · Hybrid Lounge (Floor 4)',
+    roomId: 'room-lounge',
+    attendeeIds: ['u-chris', 'u-elena'],
+    color: 'sky',
+  },
+  {
+    id: 'ev-17',
+    title: 'Q4 Launch Readiness War Room',
+    layer: 'rooms',
+    date: CURRENT_WEEK_DATES[2],
+    dayIndex: 2,
+    startHour: 16,
+    durationHours: 1,
+    location: 'Room A · Boardroom (Floor 3)',
+    roomId: 'room-boardroom',
+    agendaDocId: 'asset-doc-1',
+    attendeeIds: ['u-alex', 'u-chris', 'u-elena'],
+    color: 'amber',
+  },
+  // Next week & month-view richness events
+  (() => {
+    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[0], 7));
+    return {
+      id: 'ev-18',
+      title: 'Product Roadmap & Sprint 13 Planning',
+      layer: 'rooms' as const,
+      date: d,
+      dayIndex: getCompatDayIndex(d),
+      startHour: 10,
+      durationHours: 1.5,
+      location: 'Room D · Hybrid Lounge (Floor 4)',
+      roomId: 'room-lounge',
+      agendaDocId: 'asset-doc-1',
+      attendeeIds: ['u-alex', 'u-jordan', 'u-maya', 'u-david'],
+      color: 'sky' as const,
+    };
+  })(),
+  (() => {
+    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[2], 7));
+    return {
+      id: 'ev-19',
+      title: 'Northstar SAML Cutover Dry Run',
+      layer: 'rooms' as const,
+      date: d,
+      dayIndex: getCompatDayIndex(d),
+      startHour: 13,
+      durationHours: 1,
+      location: 'Room C · Focus Pod (Floor 2)',
+      roomId: 'room-focus',
+      agendaDocId: 'asset-doc-pilot',
+      attendeeIds: ['u-alex', 'u-jordan'],
+      color: 'emerald' as const,
+    };
+  })(),
+  (() => {
+    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[3], 7));
+    return {
+      id: 'ev-20',
+      title: 'Monthly Leadership & Finance Review',
+      layer: 'team' as const,
+      date: d,
+      dayIndex: getCompatDayIndex(d),
+      startHour: 15,
+      durationHours: 1.5,
+      location: 'Room A · Boardroom (Floor 3)',
+      roomId: 'room-boardroom',
+      agendaDocId: 'asset-sheet-1',
+      attendeeIds: ['u-chris', 'u-alex', 'u-elena', 'u-jordan'],
+      color: 'amber' as const,
+    };
+  })(),
+  (() => {
+    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[0], -3));
+    return {
+      id: 'ev-21',
+      title: 'Design System Token Critique',
+      layer: 'team' as const,
+      date: d,
+      dayIndex: getCompatDayIndex(d),
+      startHour: 11,
+      durationHours: 1,
+      location: 'Video Call',
+      attendeeIds: ['u-maya', 'u-david', 'u-alex'],
+      color: 'blue' as const,
+    };
+  })(),
+  (() => {
+    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[4], 14));
+    return {
+      id: 'ev-22',
+      title: 'Q4 Post-Launch Retrospective',
+      layer: 'rooms' as const,
+      date: d,
+      dayIndex: getCompatDayIndex(d),
+      startHour: 14,
+      durationHours: 1,
+      location: 'Room B · Product Studio (Floor 2)',
+      roomId: 'room-studio',
+      attendeeIds: ['u-alex', 'u-jordan', 'u-maya', 'u-chris'],
+      color: 'blue' as const,
+    };
+  })(),
 ];
 
 export const SEED_MEETINGS: MeetingRecord[] = [
