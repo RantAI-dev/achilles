@@ -37,6 +37,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
+import { DatePicker } from '../../components/ui/date-picker';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SearchInput } from '../../components/ui/SearchInput';
@@ -324,6 +325,7 @@ const DueDatePresetPills: React.FC<{
 
 export const TasksModule: React.FC = () => {
   const {
+    organization,
     currentUser,
     createIssueModalOpen,
     setCreateIssueModalOpen,
@@ -363,6 +365,11 @@ export const TasksModule: React.FC = () => {
     getUserById,
     showToast,
   } = useAchilles();
+
+  const holidayByDate = useMemo(
+    () => new Map(organization.calendarSettings.holidays.map((h) => [h.date, h] as const)),
+    [organization.calendarSettings.holidays]
+  );
 
   const [projectView, setProjectView] = useState<ProjectViewTab>('board');
   const [myView, setMyView] = useState<MyViewTab>('list');
@@ -2155,18 +2162,22 @@ export const TasksModule: React.FC = () => {
                               />
                             </div>
 
-                            <label className="space-y-1.5 block">
+                            <div className="space-y-1.5 block">
                               <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
                                 <Calendar className="h-3.5 w-3.5" /> Due Date
                               </span>
-                              <input
-                                type="date"
-                                disabled={!canTriage}
+                              <DatePicker
+                                className="w-full"
                                 value={triageDraftDueDate}
-                                onChange={(e) => setTriageDraftDueDate(e.target.value)}
-                                className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                                onValueChange={setTriageDraftDueDate}
+                                disabled={!canTriage}
+                                clearable
+                                weekStartsOn={organization.calendarSettings.weekStartsOn}
+                                workingDays={organization.calendarSettings.workingDays}
+                                holidayByDate={holidayByDate}
+                                aria-label="Triage due date"
                               />
-                            </label>
+                            </div>
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3380,19 +3391,23 @@ export const TasksModule: React.FC = () => {
                 </>
               )}
 
-              <label className="space-y-1.5 block">
+              <div className="space-y-1.5 block">
                 <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5" /> Start Date
                 </span>
-                <input
-                  type="date"
+                <DatePicker
+                  className="w-full"
                   value={selectedTask.startDate ?? ''}
-                  onChange={(e) => updateTask(selectedTask.id, { startDate: e.target.value })}
-                  className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                  onValueChange={(next) => updateTask(selectedTask.id, { startDate: next })}
+                  clearable
+                  weekStartsOn={organization.calendarSettings.weekStartsOn}
+                  workingDays={organization.calendarSettings.workingDays}
+                  holidayByDate={holidayByDate}
+                  aria-label="Start date"
                 />
-              </label>
+              </div>
 
-              <label className="space-y-1.5 block">
+              <div className="space-y-1.5 block">
                 <span className="text-xs font-medium text-muted-foreground flex items-center justify-between gap-1">
                   <span className="inline-flex items-center gap-1">
                     <Calendar className="h-3.5 w-3.5" /> Due Date
@@ -3406,13 +3421,17 @@ export const TasksModule: React.FC = () => {
                     />
                   )}
                 </span>
-                <input
-                  type="date"
+                <DatePicker
+                  className="w-full"
                   value={selectedTask.dueDate}
-                  onChange={(e) => updateTask(selectedTask.id, { dueDate: e.target.value })}
-                  className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                  onValueChange={(next) => updateTask(selectedTask.id, { dueDate: next })}
+                  clearable
+                  weekStartsOn={organization.calendarSettings.weekStartsOn}
+                  workingDays={organization.calendarSettings.workingDays}
+                  holidayByDate={holidayByDate}
+                  aria-label="Due date"
                 />
-              </label>
+              </div>
 
               <div className="col-span-2 space-y-1.5">
                 <DueDatePresetPills
@@ -3689,18 +3708,22 @@ export const TasksModule: React.FC = () => {
                   />
                 </label>
 
-                <label className="space-y-1.5 block">
+                <div className="space-y-1.5 block">
                   <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
                     <Calendar className="h-3.5 w-3.5" /> Target Due Date{' '}
                     <span className="opacity-70">(optional)</span>
                   </span>
-                  <input
-                    type="date"
+                  <DatePicker
+                    className="w-full"
                     value={reportDueDate}
-                    onChange={(e) => setReportDueDate(e.target.value)}
-                    className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                    onValueChange={setReportDueDate}
+                    clearable
+                    weekStartsOn={organization.calendarSettings.weekStartsOn}
+                    workingDays={organization.calendarSettings.workingDays}
+                    holidayByDate={holidayByDate}
+                    aria-label="Target due date"
                   />
-                </label>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3923,29 +3946,37 @@ export const TasksModule: React.FC = () => {
 
               <div className="space-y-2">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="space-y-1.5 block">
+                  <div className="space-y-1.5 block">
                     <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
                       <Calendar className="h-3.5 w-3.5" /> Start Date
                     </span>
-                    <input
-                      type="date"
+                    <DatePicker
+                      className="w-full"
                       value={draftStartDate}
-                      onChange={(e) => setDraftStartDate(e.target.value)}
-                      className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                      onValueChange={setDraftStartDate}
+                      clearable
+                      weekStartsOn={organization.calendarSettings.weekStartsOn}
+                      workingDays={organization.calendarSettings.workingDays}
+                      holidayByDate={holidayByDate}
+                      aria-label="Start date"
                     />
-                  </label>
+                  </div>
 
-                  <label className="space-y-1.5 block">
+                  <div className="space-y-1.5 block">
                     <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
                       <Calendar className="h-3.5 w-3.5" /> Due Date
                     </span>
-                    <input
-                      type="date"
+                    <DatePicker
+                      className="w-full"
                       value={draftDueDate}
-                      onChange={(e) => setDraftDueDate(e.target.value)}
-                      className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                      onValueChange={setDraftDueDate}
+                      clearable
+                      weekStartsOn={organization.calendarSettings.weekStartsOn}
+                      workingDays={organization.calendarSettings.workingDays}
+                      holidayByDate={holidayByDate}
+                      aria-label="Due date"
                     />
-                  </label>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">

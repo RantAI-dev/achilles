@@ -29,7 +29,7 @@ import {
   getDmPartnerId,
   isOrgAdmin,
 } from '../../lib/permissions';
-import { formatHour, WORK_DAYS } from '../../lib/schedule';
+import { formatHour, formatShortDate } from '../../lib/schedule';
 import type { TaskProject } from '../../types/achilles';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { AssetIcon } from '../ui/AssetBadge';
@@ -64,6 +64,7 @@ export const CommandPalette: React.FC = () => {
     tasks,
     approvals,
     calendarEvents,
+    setCalendarSelectedDate,
     meetings,
     users,
     emails,
@@ -696,7 +697,12 @@ export const CommandPalette: React.FC = () => {
                   <Command.Item
                     key={ev.id}
                     value={`calendar event ${ev.title} ${ev.location ?? ''}`}
-                    onSelect={() => closeAnd(() => setActiveModule('calendar'))}
+                    onSelect={() =>
+                      closeAnd(() => {
+                        setCalendarSelectedDate(ev.date);
+                        setActiveModule('calendar');
+                      })
+                    }
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -709,7 +715,7 @@ export const CommandPalette: React.FC = () => {
                       </div>
                     </div>
                     <span className="shrink-0 text-xs font-mono text-muted-foreground tabular-nums">
-                      {WORK_DAYS[ev.dayIndex]?.shortLabel ?? ''} · {formatHour(ev.startHour)}
+                      {formatShortDate(ev.date)} · {formatHour(ev.startHour)}
                     </span>
                   </Command.Item>
                 ))}

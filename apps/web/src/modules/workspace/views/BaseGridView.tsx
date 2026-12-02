@@ -31,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
+import { DatePicker } from '../../../components/ui/date-picker';
 import type {
   BaseAccount,
   BaseCustomFieldDef,
@@ -373,6 +374,7 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
   onOpenRecordDrawer,
 }) => {
   const {
+    organization,
     users,
     getUserById,
     updateBaseRecord,
@@ -387,6 +389,11 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
     addBaseCustomField,
     updateBaseRecordCustomField,
   } = useAchilles();
+
+  const holidayByDate = useMemo(
+    () => new Map(organization.calendarSettings.holidays.map((h) => [h.date, h] as const)),
+    [organization.calendarSettings.holidays]
+  );
 
   // View controls
   const [searchQuery, setSearchQuery] = useState('');
@@ -1313,13 +1320,17 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
         {/* Target Date */}
         {isFieldVisible('targetDate') && (
           <td className="w-[152px] min-w-[152px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
-            <SpreadsheetInput
-              type="date"
-              readOnly={!canEdit}
+            <DatePicker
+              variant="cell"
+              clearable
               value={rec.targetDate}
               onValueChange={(next) => updateBaseRecord(rec.id, { targetDate: next })}
+              disabled={!canEdit}
+              placeholder="—"
+              weekStartsOn={organization.calendarSettings.weekStartsOn}
+              workingDays={organization.calendarSettings.workingDays}
+              holidayByDate={holidayByDate}
               aria-label={`Target date for ${rec.title}`}
-              className="w-full h-full bg-transparent px-2.5 text-sm font-mono tabular-nums text-foreground focus:outline-none"
             />
           </td>
         )}
@@ -1689,13 +1700,17 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
         {/* Due Date */}
         {isFieldVisible('dueDate') && (
           <td className="w-[152px] min-w-[152px] border-r border-b border-border/80 p-0 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset focus-within:bg-primary/[0.03]">
-            <SpreadsheetInput
-              type="date"
-              readOnly={!canEdit}
+            <DatePicker
+              variant="cell"
+              clearable
               value={ms.dueDate}
               onValueChange={(next) => updateBaseMilestone(ms.id, { dueDate: next })}
+              disabled={!canEdit}
+              placeholder="—"
+              weekStartsOn={organization.calendarSettings.weekStartsOn}
+              workingDays={organization.calendarSettings.workingDays}
+              holidayByDate={holidayByDate}
               aria-label={`Due date for ${ms.title}`}
-              className="w-full h-full bg-transparent px-2.5 text-sm font-mono tabular-nums text-foreground focus:outline-none"
             />
           </td>
         )}

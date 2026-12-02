@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import NumberFlow from '@number-flow/react';
 import {
@@ -6,7 +6,6 @@ import {
   Archive,
   Bot,
   Building2,
-  Calendar as CalendarIcon,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -34,15 +33,17 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAchilles, type ChatFilter } from '../../store/AchillesContext';
-import type { CalendarLayer, DriveSection, MailFolder } from '../../types/achilles';
+import type { CalendarLayer, CompanyHoliday, DriveSection, MailFolder } from '../../types/achilles';
 import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button, buttonVariants } from '../ui/button';
+import { Calendar } from '../ui/calendar';
 import { GroupAvatar } from '../ui/GroupAvatar';
 import { SearchInput } from '../ui/SearchInput';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Select, type SelectOption } from '../ui/select';
 import { SpaceIcon } from '../ui/SpaceIcon';
+import { Switch } from '../ui/switch';
 import { Tooltip } from '../ui/tooltip';
 import { UserAvatar } from '../ui/UserAvatar';
 import {
@@ -58,21 +59,31 @@ import {
   canViewProject,
   canViewSpace,
   getAllowedAgentVisibilities,
+  getCalendarEventVisibility,
   getChannelUnreadCount,
   getDmPartnerId,
   isApprovalPendingForUser,
+  isOrgAdmin,
   isTeamMember,
 } from '../../lib/permissions';
 import { getTaskDateBucket } from '../../lib/taskDates';
 import {
-  TODAY_DAY_INDEX,
-  WORK_DAYS,
-  WORK_WEEK_MONTH_LABEL,
-  WORK_WEEK_RANGE_LABEL,
+  formatHour,
+  formatMonthYear,
+  formatShortDate,
+  formatWorkingDaysLabel,
+  getWeekDates,
+  parseIsoDate,
+  toIsoDate,
 } from '../../lib/schedule';
 
-const TODAY_DAY_NUMBER = WORK_DAYS[TODAY_DAY_INDEX]?.dayNumber;
-const WORK_WEEK_DAY_NUMBERS = WORK_DAYS.map((d) => d.dayNumber);
+type SecondaryTimezone = 'SGT (UTC+8)' | 'UTC (UTC+0)' | 'PST (UTC-8)';
+
+const SECONDARY_TIMEZONE_OPTIONS: SelectOption<SecondaryTimezone>[] = [
+  { value: 'SGT (UTC+8)', label: 'SGT (UTC+8)' },
+  { value: 'UTC (UTC+0)', label: 'UTC (UTC+0)' },
+  { value: 'PST (UTC-8)', label: 'PST (UTC-8)' },
+];
 
 const SidebarSectionAddButton: React.FC<{
   tooltip: string;
@@ -115,6 +126,13 @@ export const ContextSidebar: React.FC = () => {
     toggleCalendarLayer,
     secondaryTimezone,
     setSecondaryTimezone,
+    calendarEvents,
+    calendarSelectedDate,
+    setCalendarSelectedDate,
+    calendarViewMode,
+    calendarShowNonWorkingDays,
+    setCalendarShowNonWorkingDays,
+    setActiveModule,
     // Meetings
     meetings,
     activeMeetingId,
@@ -187,6 +205,50 @@ export const ContextSidebar: React.FC = () => {
   const [baseTableSearch, setBaseTableSearch] = useState('');
   const [addingBaseTable, setAddingBaseTable] = useState(false);
   const [newBaseTableName, setNewBaseTableName] = useState('');
+
+  // Calendar mini-month: browse months independently, re-sync when the selected month changes.
+  const [miniMonthDate, setMiniMonthDate] = useState<Date>(() => parseIsoDate(calendarSelectedDate));
+  const selectedYearMonth = calendarSelectedDate.slice(0, 7);
+  useEffect(() => {
+    setMiniMonthDate((prev) =>
+      toIsoDate(prev).slice(0, 7) === selectedYearMonth ? prev : parseIsoDate(calendarSelectedDate)
+    );
+  }, [selectedYearMonth, calendarSelectedDate]);
+
+  const calSettings = organization.calendarSettings;
+  const weekStartsOn = calSettings.weekStartsOn;
+  const workingDays = calSettings.workingDays;
+  const miniMonthIso = toIsoDate(miniMonthDate).slice(0, 7);
+
+  const activeWeekDates = useMemo(
+    () => getWeekDates(calendarSelectedDate, weekStartsOn),
+    [calendarSelectedDate, weekStartsOn]
+  );
+
+  const holidayByDate = useMemo(() => {
+    const map = new Map<string, CompanyHoliday>();
+    calSettings.holidays.forEach((h) => map.set(h.date, h));
+    return map;
+  }, [calSettings.holidays]);
+
+  const monthHolidays = useMemo(
+    () =>
+      calSettings.holidays
+        .filter((h) => h.date.startsWith(miniMonthIso))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [calSettings.holidays, miniMonthIso]
+  );
+
+  const eventDates = useMemo(() => {
+    const dates = new Set<string>();
+    calendarEvents.forEach((ev) => {
+      const visibility = getCalendarEventVisibility(currentUser, ev, teams);
+      if (visibility === 'hidden') return;
+      const visible = visibility === 'busy' ? calendarLayers.team : calendarLayers[ev.layer];
+      if (visible) dates.add(ev.date);
+    });
+    return dates;
+  }, [calendarEvents, currentUser, teams, calendarLayers]);
 
   const visibleSpaces = useMemo(
     () => spaces.filter((s) => canViewSpace(currentUser, s, teams)),
@@ -586,101 +648,149 @@ export const ContextSidebar: React.FC = () => {
         <div className="flex flex-col h-full overflow-hidden">
           <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
             <h2 className="text-base font-semibold text-foreground">Calendar</h2>
-            <span className="text-xs text-muted-foreground tabular-nums">{WORK_WEEK_RANGE_LABEL}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {formatShortDate(calendarSelectedDate)}
+            </span>
           </div>
 
-          <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <div className="mb-5 rounded-lg border border-border bg-background/70 p-3">
-              <div className="flex items-center justify-between text-sm font-semibold text-foreground mb-2.5">
-                <span>{WORK_WEEK_MONTH_LABEL}</span>
-                <CalendarIcon className="h-4 w-4 text-muted-foreground" />
-              </div>
-              <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground mb-1">
-                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, idx) => (
-                  <span key={idx}>{d}</span>
-                ))}
-              </div>
-              <div className="grid grid-cols-7 gap-1 text-center text-xs tabular-nums">
-                {[30, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((day) => (
-                  <span
-                    key={day}
-                    className={`py-1 rounded ${
-                      day === TODAY_DAY_NUMBER
-                        ? 'bg-primary text-primary-foreground font-semibold'
-                        : WORK_WEEK_DAY_NUMBERS.includes(day)
-                          ? 'bg-primary/10 text-primary font-medium'
-                          : 'text-muted-foreground'
-                    }`}
+          <div className="flex-1 min-h-0 p-3 pb-16 overflow-y-auto space-y-4">
+            <div className="rounded-lg border border-border bg-card p-2.5 shadow-2xs">
+              <Calendar
+                mode="single"
+                compact
+                selected={parseIsoDate(calendarSelectedDate)}
+                month={miniMonthDate}
+                onMonthChange={setMiniMonthDate}
+                weekStartsOn={weekStartsOn}
+                holidayByDate={holidayByDate}
+                eventDates={eventDates}
+                workingDays={workingDays}
+                dimNonWorkingDays={!calendarShowNonWorkingDays}
+                activeWeekDates={calendarViewMode === 'week' ? activeWeekDates : undefined}
+                onSelect={(next) => {
+                  if (next) setCalendarSelectedDate(toIsoDate(next));
+                }}
+              />
+            </div>
+
+            <section className="space-y-1.5">
+              <p className="px-3 text-xs font-medium text-muted-foreground">Calendar Layers</p>
+              <div className="space-y-0.5">
+                {(() => {
+                  const firstName = currentUser.name.split(' ')[0];
+                  const isGuest = currentUser.orgRole === 'guest';
+                  const primaryTeam = teams.find((t) => isTeamMember(currentUser.id, t));
+                  const layerItems: { id: CalendarLayer; label: string; dot: string }[] = [
+                    { id: 'personal', label: `Personal (${firstName})`, dot: 'bg-emerald-500' },
+                    {
+                      id: 'team',
+                      label: isGuest
+                        ? 'Shared Syncs'
+                        : primaryTeam
+                          ? `Team (${primaryTeam.name})`
+                          : 'Team Syncs',
+                      dot: 'bg-blue-500',
+                    },
+                  ];
+                  if (!isGuest) {
+                    layerItems.push({ id: 'rooms', label: 'Meeting Rooms', dot: 'bg-amber-500' });
+                  }
+                  return layerItems;
+                })().map((layer) => (
+                  <label
+                    key={layer.id}
+                    className="h-8 flex items-center gap-2.5 rounded-md px-3 text-sm text-foreground hover:bg-sidebar-accent cursor-pointer"
                   >
-                    {day}
-                  </span>
+                    <input
+                      type="checkbox"
+                      checked={calendarLayers[layer.id]}
+                      onChange={() => toggleCalendarLayer(layer.id)}
+                      className="h-4 w-4 rounded border-input accent-primary cursor-pointer"
+                    />
+                    <span className={`h-2 w-2 rounded-full shrink-0 ${layer.dot}`} />
+                    <span className="truncate">{layer.label}</span>
+                  </label>
                 ))}
-              </div>
-            </div>
-
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              Calendar Layers
-            </p>
-            <div className="space-y-0.5 mb-5">
-              {(() => {
-                const firstName = currentUser.name.split(' ')[0];
-                const isGuest = currentUser.orgRole === 'guest';
-                const primaryTeam = teams.find((t) => isTeamMember(currentUser.id, t));
-                const layerItems: { id: CalendarLayer; label: string; dot: string }[] = [
-                  { id: 'personal', label: `Personal (${firstName})`, dot: 'bg-emerald-500' },
-                  {
-                    id: 'team',
-                    label: isGuest
-                      ? 'Shared Syncs'
-                      : primaryTeam
-                        ? `Team (${primaryTeam.name})`
-                        : 'Team Syncs',
-                    dot: 'bg-blue-500',
-                  },
-                ];
-                if (!isGuest) {
-                  layerItems.push({ id: 'rooms', label: 'Meeting Rooms', dot: 'bg-amber-500' });
-                }
-                return layerItems;
-              })().map((layer) => (
-                <label
-                  key={layer.id}
-                  className="h-9 flex items-center gap-2.5 rounded-md px-3 text-sm text-foreground hover:bg-sidebar-accent cursor-pointer"
-                >
-                  <input
-                    type="checkbox"
-                    checked={calendarLayers[layer.id]}
-                    onChange={() => toggleCalendarLayer(layer.id)}
-                    className="h-4 w-4 rounded border-input accent-primary cursor-pointer"
+                <div className="h-8 flex items-center justify-between gap-2.5 rounded-md px-3 text-sm text-foreground">
+                  <span className="truncate">Show non-working days</span>
+                  <Switch
+                    checked={calendarShowNonWorkingDays}
+                    onCheckedChange={setCalendarShowNonWorkingDays}
+                    aria-label="Show non-working days"
                   />
-                  <span className={`h-2 w-2 rounded-full shrink-0 ${layer.dot}`} />
-                  <span className="truncate">{layer.label}</span>
-                </label>
-              ))}
-            </div>
+                </div>
+              </div>
+            </section>
 
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              Secondary Timezone
-            </p>
-            <div className="space-y-0.5">
-              {(['SGT (UTC+8)', 'UTC (UTC+0)', 'PST (UTC-8)'] as const).map((tz) => (
-                <button
-                  key={tz}
-                  type="button"
-                  onClick={() => setSecondaryTimezone(tz)}
-                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                    secondaryTimezone === tz
-                      ? 'bg-primary/10 text-primary font-medium'
-                      : 'text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Clock className="h-4 w-4 opacity-70" />
-                    {tz}
-                  </span>
-                  {secondaryTimezone === tz && <span className="h-2 w-2 rounded-full bg-primary" />}
-                </button>
-              ))}
+            <section className="space-y-1.5">
+              <p className="px-3 text-xs font-medium text-muted-foreground">Secondary Timezone</p>
+              <Select
+                value={secondaryTimezone}
+                onValueChange={setSecondaryTimezone}
+                options={SECONDARY_TIMEZONE_OPTIONS}
+                size="sm"
+                className="w-full"
+                aria-label="Secondary timezone"
+              />
+            </section>
+
+            <div className="rounded-lg border border-border bg-card p-2.5 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <p className="text-xs font-medium text-muted-foreground">Company Schedule</p>
+                {isOrgAdmin(currentUser) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminTab('teams');
+                      setActiveModule('admin');
+                    }}
+                    className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                  >
+                    Configure in Admin →
+                  </button>
+                )}
+              </div>
+              <p className="text-sm font-semibold text-foreground truncate">{organization.name}</p>
+              <dl className="mt-2 space-y-1.5 text-xs">
+                <div className="flex items-baseline justify-between gap-3">
+                  <dt className="text-muted-foreground">Working days</dt>
+                  <dd className="text-right font-medium text-foreground">
+                    {formatWorkingDaysLabel(workingDays)}
+                  </dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-3">
+                  <dt className="text-muted-foreground">Work hours</dt>
+                  <dd className="text-right font-medium text-foreground tabular-nums">
+                    {formatHour(calSettings.workStartHour)}–{formatHour(calSettings.workEndHour)}
+                  </dd>
+                </div>
+              </dl>
+              <div className="mt-2.5 border-t border-border pt-2">
+                <p className="text-xs font-medium text-muted-foreground mb-1.5">
+                  Holidays in {formatMonthYear(toIsoDate(miniMonthDate))}
+                </p>
+                {monthHolidays.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No holidays this month</p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {monthHolidays.map((h) => (
+                      <li key={h.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                              h.kind === 'public' ? 'bg-rose-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          <span className="truncate text-foreground">{h.name}</span>
+                        </span>
+                        <span className="shrink-0 tabular-nums text-muted-foreground">
+                          {formatShortDate(h.date)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </div>
         </div>

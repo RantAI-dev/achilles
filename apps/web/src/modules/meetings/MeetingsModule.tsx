@@ -19,30 +19,30 @@ import {
 import { useAchilles } from '../../store/AchillesContext';
 import { canViewAsset, canViewMeeting } from '../../lib/permissions';
 import {
-  START_TIME_OPTIONS,
-  TODAY_DAY_INDEX,
-  WORK_DAYS,
   formatHour,
+  formatShortDate,
+  getCompatDayIndex,
+  getStartTimeOptions,
+  getTodayIso,
 } from '../../lib/schedule';
 import { Button } from '../../components/ui/button';
+import { DatePicker } from '../../components/ui/date-picker';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
-import { Select, type SelectOption } from '../../components/ui/select';
+import { Select } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
-
-const DAY_OPTIONS: SelectOption<string>[] = WORK_DAYS.map((d) => ({
-  value: String(d.index),
-  label: `${d.label}, ${d.date}`,
-}));
+import type { CompanyHoliday } from '../../types/achilles';
 
 export const MeetingsModule: React.FC = () => {
   const {
+    organization,
     currentUser,
     users,
     meetings,
     calendarEvents,
+    calendarSelectedDate,
     assets,
     spaces,
     teams,
@@ -64,7 +64,7 @@ export const MeetingsModule: React.FC = () => {
   // + New Meeting dialog state
   const [title, setTitle] = useState('');
   const [roomStatus, setRoomStatus] = useState<'live' | 'upcoming'>('live');
-  const [dayIndex, setDayIndex] = useState<string>(String(TODAY_DAY_INDEX));
+  const [meetingDate, setMeetingDate] = useState<string>(getTodayIso());
   const [startHour, setStartHour] = useState<string>('15');
   const [addToCalendar, setAddToCalendar] = useState(false);
   const [participantIds, setParticipantIds] = useState<string[]>([]);
@@ -72,17 +72,33 @@ export const MeetingsModule: React.FC = () => {
 
   const isGuest = currentUser.orgRole === 'guest';
 
+  const { workStartHour, workEndHour } = organization.calendarSettings;
+  const startTimeOptions = useMemo(
+    () => getStartTimeOptions(workStartHour, workEndHour),
+    [workStartHour, workEndHour]
+  );
+  // Keep the start time inside the org's work hours even if the stored default is outside them.
+  const resolvedStartHour = startTimeOptions.some((o) => o.value === startHour)
+    ? startHour
+    : (startTimeOptions[0]?.value ?? String(workStartHour));
+
+  const holidayByDate = useMemo(() => {
+    const map = new Map<string, CompanyHoliday>();
+    organization.calendarSettings.holidays.forEach((h) => map.set(h.date, h));
+    return map;
+  }, [organization.calendarSettings.holidays]);
+
   useEffect(() => {
     if (createMeetingModalOpen) {
       setTitle('');
       setRoomStatus('live');
-      setDayIndex(String(TODAY_DAY_INDEX));
+      setMeetingDate(calendarSelectedDate || getTodayIso());
       setStartHour('15');
       setAddToCalendar(false);
       setParticipantIds([]);
       setAgendaNotes('');
     }
-  }, [createMeetingModalOpen]);
+  }, [createMeetingModalOpen, calendarSelectedDate]);
 
   const otherUsers = useMemo(
     () => users.filter((u) => u.id !== currentUser.id),
@@ -98,20 +114,22 @@ export const MeetingsModule: React.FC = () => {
   const handleRoomStatusChange = (nextStatus: 'live' | 'upcoming') => {
     setRoomStatus(nextStatus);
     if (nextStatus === 'live') {
-      setDayIndex(String(TODAY_DAY_INDEX));
+      setMeetingDate(getTodayIso());
     }
     setAddToCalendar(nextStatus === 'upcoming');
   };
 
+  // Live rooms always start today. Scheduled meetings use the picked ISO date.
+  const displayDate = roomStatus === 'live' ? getTodayIso() : meetingDate || getTodayIso();
+
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || isGuest) return;
-    const resolvedDayIndex = roomStatus === 'live' ? TODAY_DAY_INDEX : Number(dayIndex);
-    const startHourNum = Number(startHour);
+    const startHourNum = Number(resolvedStartHour);
     const timeLabel =
       roomStatus === 'live'
         ? 'Live Now · Started Just now'
-        : `${WORK_DAYS[resolvedDayIndex]?.shortLabel ?? 'Upcoming'} · ${formatHour(startHourNum)}`;
+        : `${formatShortDate(displayDate)} · ${formatHour(startHourNum)}`;
 
     const created = createMeeting({
       title: title.trim(),
@@ -120,7 +138,8 @@ export const MeetingsModule: React.FC = () => {
       participantIds: [currentUser.id, ...participantIds],
       agendaNotes: agendaNotes.trim() || undefined,
       addToCalendar,
-      dayIndex: resolvedDayIndex,
+      date: displayDate,
+      dayIndex: getCompatDayIndex(displayDate),
       startHour: startHourNum,
     });
     if (created) {
@@ -155,7 +174,7 @@ export const MeetingsModule: React.FC = () => {
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Q4 Launch Architecture Sync"
+                placeholder="Add meeting title"
                 className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
               />
             </div>
@@ -186,22 +205,25 @@ export const MeetingsModule: React.FC = () => {
             {(roomStatus === 'upcoming' || addToCalendar) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-foreground block">Day</span>
-                  <Select
-                    value={roomStatus === 'live' ? String(TODAY_DAY_INDEX) : dayIndex}
-                    onValueChange={setDayIndex}
-                    options={DAY_OPTIONS}
+                  <span className="text-xs font-medium text-foreground block">Date</span>
+                  <DatePicker
+                    value={displayDate}
+                    onValueChange={setMeetingDate}
+                    minDate={getTodayIso()}
                     disabled={roomStatus === 'live'}
-                    aria-label="Meeting day"
+                    weekStartsOn={organization.calendarSettings.weekStartsOn}
+                    workingDays={organization.calendarSettings.workingDays}
+                    holidayByDate={holidayByDate}
+                    aria-label="Meeting date"
                     className="w-full"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <span className="text-xs font-medium text-foreground block">Start Time</span>
                   <Select
-                    value={startHour}
+                    value={resolvedStartHour}
                     onValueChange={setStartHour}
-                    options={START_TIME_OPTIONS}
+                    options={startTimeOptions}
                     aria-label="Meeting start time"
                     className="w-full"
                   />
