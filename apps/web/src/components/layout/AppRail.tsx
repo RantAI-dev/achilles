@@ -21,6 +21,7 @@ import {
   PanelLeftOpen,
   PlusCircle,
   Presentation,
+  RotateCcw,
   Search,
   Shield,
   Sun,
@@ -92,6 +93,7 @@ export const AppRail: React.FC = () => {
     users,
     teams,
     isDemoMode,
+    resetDemoData,
     setCurrentUserStatus,
     setSearchOpen,
     createWorkspaceAsset,
@@ -234,6 +236,20 @@ export const AppRail: React.FC = () => {
                     );
                   })}
                 </div>
+
+                <div className="my-1.5 border-t border-border" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetDemoData();
+                    setStatusMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span>Reset Demo Data</span>
+                </button>
               </>
             )}
           </Popover.Popup>
