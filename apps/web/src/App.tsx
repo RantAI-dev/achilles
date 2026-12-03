@@ -1,19 +1,23 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { demoRuntime } from './api/demoRuntime';
-import { AchillesShell } from './components/layout/AchillesShell';
+import { createAppRuntime } from './api/runtime';
+import { apiConfig } from './api/runtimeConfig';
+import { AuthRoutes } from './auth/AuthRoutes';
+import { queryClient } from './auth/queryClient';
+import { createUnauthorizedHandler } from './auth/unauthorized';
 import { TooltipProvider } from './components/ui/tooltip';
-import { AchillesProvider } from './store/AchillesContext';
 
-// S3 replaces this with the session gate; until then an api-only build has no workspace to show.
+const appRuntime = createAppRuntime(apiConfig, demoRuntime, {
+  onUnauthorized: createUnauthorizedHandler(),
+});
+
 export function App() {
-  if (!demoRuntime) {
-    return <p className="p-6 text-sm text-muted-foreground">Sign-in is not wired yet.</p>;
-  }
   return (
-    <AchillesProvider dataSource={demoRuntime.seedDataSource}>
+    <QueryClientProvider client={queryClient}>
       <TooltipProvider delay={350} closeDelay={80}>
-        <AchillesShell />
+        <AuthRoutes runtime={appRuntime} />
       </TooltipProvider>
-    </AchillesProvider>
+    </QueryClientProvider>
   );
 }
 
