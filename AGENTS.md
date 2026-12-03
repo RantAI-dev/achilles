@@ -28,7 +28,10 @@ Use **Bun** (`bun`, `bun test`, `bun run`) for all JS/TS work — never npm, pnp
 - `apps/web/src/types/` — shared TypeScript domain types.
 - `apps/web/src/lib/` — RBAC/permission engine (`permissions.ts`), helpers, and unit tests (`__tests__/`).
 - `apps/web/src/content/` — generated docs copies from `docs/` via `bun run sync-docs`. Never hand-edit.
-- `docs/` — product & architecture specs (`REQUIREMENTS.md`, `ARCHITECTURE.md`, `conventions.md`).
+- `docs/` — product & architecture specs (`REQUIREMENTS.md`, `ARCHITECTURE.md`, `conventions.md`,
+  `cutover.md`). Read `docs/cutover.md` before touching `apps/web/src/api/`, `apps/web/src/demo/`
+  or a server command: it defines the two doors, the transport router, `seed-dev`, `bootstrap`
+  and the env variables that pick the mode.
 - `crates/` — planned Wave 1+ Rust Modular Monolith workspace (not yet initialized).
 - `.agents/skills/` — repo workflow skills (`orchestrate`, `desk`, `sweep`, `adopt-guidelines`, `port-code`).
 
