@@ -127,12 +127,17 @@ sudo /opt/achilles-staging/bin/rollback.sh <commit> # a specific commit
 ```
 
 With no argument, `rollback.sh` goes back to `current-sha` when a deploy failed at or after
-`migrate`, and to `previous-sha` otherwise. It never runs `migrate`. It writes `state/pinned`, which
-stops the timer from deploying anything new. When `main` is fixed:
+`migrate`, and to `previous-sha` otherwise. It never runs `migrate`. It writes the release it leaves
+to `state/failed-sha`, so that release is not deployed again on its own, and it writes
+`state/pinned`, which stops the timer from deploying anything new. If the target does not start,
+it brings the release that was running back up and changes no state. When `main` is fixed:
 
 ```bash
 sudo /opt/achilles-staging/bin/deploy.sh --unpin
 ```
+
+A newer commit on `main` then deploys as usual. To deploy the rolled-back release again, run
+`deploy.sh --retry` first.
 
 Migrations only go forward, so the older server runs against the newer schema. That works while
 migrations only add. If the new migration broke the older server, restore the dump taken before it

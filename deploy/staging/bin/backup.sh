@@ -29,10 +29,16 @@ assert_same_query() {
 
 check_nonempty_if_live() {
   local tbl="$1" exists live_cnt test_cnt
-  exists="$(live_psql -c "SELECT CASE WHEN to_regclass('public.${tbl}') IS NOT NULL THEN 1 ELSE 0 END;" </dev/null)"
+  # Callers use `|| return 1`, which turns off set -e in here, so every query checks its own result.
+  exists="$(live_psql -c "SELECT CASE WHEN to_regclass('public.${tbl}') IS NOT NULL THEN 1 ELSE 0 END;" </dev/null)" \
+    || { stg_log "live query failed ($tbl exists)"; return 1; }
   [ "$exists" = "1" ] || return 0
-  live_cnt="$(live_psql -c "SELECT count(*) FROM public.\"${tbl}\";" </dev/null)"
-  test_cnt="$(test_psql -c "SELECT count(*) FROM public.\"${tbl}\";" </dev/null)"
+  live_cnt="$(live_psql -c "SELECT count(*) FROM public.\"${tbl}\";" </dev/null)" \
+    || { stg_log "live query failed ($tbl count)"; return 1; }
+  test_cnt="$(test_psql -c "SELECT count(*) FROM public.\"${tbl}\";" </dev/null)" \
+    || { stg_log "restore-test query failed ($tbl count)"; return 1; }
+  [[ "$live_cnt" =~ ^[0-9]+$ && "$test_cnt" =~ ^[0-9]+$ ]] \
+    || { stg_log "restore verification failed: non-numeric count for $tbl"; return 1; }
   if [ "$live_cnt" -gt 0 ] && [ "$test_cnt" -le 0 ]; then
     stg_log "restore verification failed: $tbl has $live_cnt rows live but $test_cnt in restore"
     return 1
@@ -73,7 +79,8 @@ run_restore_test() {
   assert_same_query "public tables" \
     "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;" || return 1
 
-  has_migrations="$(live_psql -c "SELECT CASE WHEN to_regclass('public._sqlx_migrations') IS NOT NULL THEN 1 ELSE 0 END;" </dev/null)"
+  has_migrations="$(live_psql -c "SELECT CASE WHEN to_regclass('public._sqlx_migrations') IS NOT NULL THEN 1 ELSE 0 END;" </dev/null)" \
+    || { stg_log "live query failed (_sqlx_migrations exists)"; return 1; }
   if [ "$has_migrations" = "1" ]; then
     assert_same_query "_sqlx_migrations versions" \
       "SELECT version FROM _sqlx_migrations ORDER BY version;" || return 1
