@@ -1,51 +1,97 @@
-import { defineConfig } from 'vite';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { readApiMode, readHybridFlag } from './src/api/config';
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  build: {
-    chunkSizeWarningLimit: 600,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return;
-          if (
-            id.includes('/node_modules/react/') ||
-            id.includes('/node_modules/react-dom/') ||
-            id.includes('/node_modules/scheduler/')
-          ) {
-            return 'react-vendor';
+const root = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Keeps the demo door out of an api-only build (docs/cutover.md): every import of
+ * src/api/demoRuntime.ts resolves to src/api/noDemoRuntime.ts, and the build fails if any module
+ * under src/demo/ or src/data/seedData.ts still ends up in a chunk.
+ */
+function demoBoundary(includeDemo: boolean): Plugin {
+  const demoRuntime = path.join(root, 'src/api/demoRuntime.ts');
+  const noDemoRuntime = path.join(root, 'src/api/noDemoRuntime.ts');
+  const demoDir = path.join(root, 'src/demo') + path.sep;
+  const seedData = path.join(root, 'src/data/seedData.ts');
+  return {
+      name: 'achilles-demo-boundary',
+      enforce: 'pre',
+      async resolveId(source, importer, options) {
+        if (includeDemo || !importer) return null;
+        const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+        return resolved?.id === demoRuntime ? noDemoRuntime : null;
+      },
+      generateBundle(_options, bundle) {
+        if (includeDemo) return;
+        for (const output of Object.values(bundle)) {
+          if (output.type !== 'chunk') continue;
+          for (const id of Object.keys(output.modules)) {
+            const file = id.split('?')[0];
+            if (file.startsWith(demoDir) || file === seedData) {
+              this.error(`${path.relative(root, file)} is demo code and must not reach an api-only build.`);
+            }
           }
-          if (id.includes('/node_modules/@base-ui/react/')) {
-            return 'base-ui';
-          }
-          if (
-            id.includes('/node_modules/motion/') ||
-            id.includes('/node_modules/framer-motion/')
-          ) {
-            return 'motion';
-          }
-          if (
-            id.includes('/node_modules/react-day-picker/') ||
-            id.includes('/node_modules/date-fns/')
-          ) {
-            return 'day-picker';
-          }
-          if (id.includes('/node_modules/mermaid/')) {
-            return 'mermaid';
-          }
-          if (
-            id.includes('/node_modules/react-markdown/') ||
-            id.includes('/node_modules/remark-gfm/')
-          ) {
-            return 'markdown';
-          }
-          if (id.includes('/node_modules/lucide-react/')) {
-            return 'icons';
-          }
+        }
+      },
+    };
+  }
+
+  export default defineConfig(({ mode }) => {
+    // Values already in process.env win over .env files, as everywhere in Vite.
+    const env = loadEnv(mode, root, 'VITE_');
+    // Read both first, so a bad value fails every build, demo builds included.
+  const apiMode = readApiMode(env.VITE_API_MODE);
+  const hybridFlag = readHybridFlag(env.VITE_HYBRID_DEMO);
+  const includeDemo = apiMode === 'demo' || hybridFlag;
+    return {
+    plugins: [demoBoundary(includeDemo), react(), tailwindcss()],
+    build: {
+      chunkSizeWarningLimit: 600,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (
+              id.includes('/node_modules/react/') ||
+              id.includes('/node_modules/react-dom/') ||
+              id.includes('/node_modules/scheduler/')
+            ) {
+              return 'react-vendor';
+            }
+            if (id.includes('/node_modules/@base-ui/react/')) {
+              return 'base-ui';
+            }
+            if (
+              id.includes('/node_modules/motion/') ||
+              id.includes('/node_modules/framer-motion/')
+            ) {
+              return 'motion';
+            }
+            if (
+              id.includes('/node_modules/react-day-picker/') ||
+              id.includes('/node_modules/date-fns/')
+            ) {
+              return 'day-picker';
+            }
+            if (id.includes('/node_modules/mermaid/')) {
+              return 'mermaid';
+            }
+            if (
+              id.includes('/node_modules/react-markdown/') ||
+              id.includes('/node_modules/remark-gfm/')
+            ) {
+              return 'markdown';
+            }
+            if (id.includes('/node_modules/lucide-react/')) {
+              return 'icons';
+            }
+          },
         },
       },
     },
-  },
+  };
 });

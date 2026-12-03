@@ -3,7 +3,8 @@ import orgFixture from '../../demo/fixtures/org.json';
 import teamsFixture from '../../demo/fixtures/teams.json';
 import usersFixture from '../../demo/fixtures/users.json';
 import type { ModuleId } from '../../types/achilles';
-import { seedWorkspaceDataSource, type WorkspaceSnapshot } from '../dataSource';
+import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
+import type { WorkspaceSnapshot } from '../dataSource';
 import { PERSISTENCE_SCHEMA_VERSION } from '../persistence';
 import { CURRENT_USER_ID, INITIAL_TEAMS, SEED_ORGANIZATION, SEED_USERS } from '../seedData';
 
