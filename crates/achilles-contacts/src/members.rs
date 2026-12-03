@@ -81,13 +81,15 @@ where
     Ok(row.and_then(from_row))
 }
 
-/// The same lookup with the `org_members` row locked `FOR UPDATE` until the transaction ends.
+/// The same lookup with the `org_members` row locked until the transaction ends. `NO KEY UPDATE`,
+/// not `UPDATE`: inserting a row that references this membership takes a key-share lock on it, and
+/// a full `FOR UPDATE` would block that insert and deadlock two crossing contact requests.
 pub async fn find_for_update(
     conn: &mut sqlx::PgConnection,
     org_id: Uuid,
     user_id: Uuid,
 ) -> Result<Option<Membership>, ContactsError> {
-    let row = sqlx::query_as::<_, Row>(concat!(select_membership!(), " FOR UPDATE OF om"))
+    let row = sqlx::query_as::<_, Row>(concat!(select_membership!(), " FOR NO KEY UPDATE OF om"))
         .bind(org_id)
         .bind(user_id)
         .fetch_optional(&mut *conn)
