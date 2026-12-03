@@ -3,7 +3,7 @@
 //!
 //! Mail types live in [`achilles_core::mail`]; `LogOnly` below is this crate's transport.
 
-mod email;
+pub mod email;
 mod error;
 mod log_only;
 mod model;
