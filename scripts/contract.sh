@@ -16,7 +16,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 # A crate joins this list when it gains a `pg-tests` feature and a `tests/postgres.rs` target.
-PG_TEST_CRATES=(achilles-audit achilles-auth achilles-perm achilles-server)
+PG_TEST_CRATES=(achilles-audit achilles-auth achilles-blobs achilles-perm achilles-server)
 
 required=(TEST_DATABASE_URL TEST_S3_ENDPOINT TEST_S3_BUCKET TEST_S3_ACCESS_KEY_ID TEST_S3_SECRET_ACCESS_KEY)
 missing=()
@@ -73,12 +73,16 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 # tests/contract/fixtures.ts names these origins. Trusting loopback as a proxy lets each test send
-# its own X-Forwarded-For, so rate-limit buckets never collide between tests.
+# its own X-Forwarded-For, so rate-limit buckets never collide between tests. The S3 variables point the
+# blob routes at the test bucket; presigned URLs name the same endpoint the tests reach (W1-5).
 env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
   DATABASE_URL="$TEST_DATABASE_URL" ACHILLES_HOST=127.0.0.1 PORT="$port" \
   ACHILLES_WEB_ORIGIN=http://web.allowed.test \
   ACHILLES_CORS_ALLOWED_ORIGINS=http://cors.allowed.test \
   ACHILLES_TRUSTED_PROXIES=127.0.0.1/32,::1/128 \
+  ACHILLES_S3_ENDPOINT="$TEST_S3_ENDPOINT" ACHILLES_S3_PUBLIC_ENDPOINT="$TEST_S3_ENDPOINT" \
+  ACHILLES_S3_BUCKET="$TEST_S3_BUCKET" ACHILLES_S3_ACCESS_KEY_ID="$TEST_S3_ACCESS_KEY_ID" \
+  ACHILLES_S3_SECRET_ACCESS_KEY="$TEST_S3_SECRET_ACCESS_KEY" \
   "$bin" >"$log" 2>&1 &
 pid=$!
 
