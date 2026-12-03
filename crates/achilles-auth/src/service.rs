@@ -205,20 +205,55 @@ impl AuthService {
         Ok(me)
     }
 
-    /// Revokes the session behind `token`. Unknown or malformed tokens still succeed, so signing
-    /// out is idempotent.
-    pub async fn logout(&self, token: &str) -> Result<(), AuthError> {
+    /// Revokes the session behind `token` and returns its id, so the caller can close that
+    /// session's sockets. Unknown, malformed or already revoked tokens still succeed with `None`,
+    /// so signing out is idempotent.
+    pub async fn logout(&self, token: &str) -> Result<Option<Uuid>, AuthError> {
         if token::decode(token).is_none() {
-            return Ok(());
+            return Ok(None);
         }
-        sqlx::query(
+        let revoked = sqlx::query_scalar::<_, Uuid>(
             "UPDATE sessions SET revoked_at = now(), updated_at = now() \
-             WHERE token_hash = $1 AND revoked_at IS NULL",
+             WHERE token_hash = $1 AND revoked_at IS NULL \
+             RETURNING id",
         )
         .bind(token::stored_hash(token).to_vec())
-        .execute(&self.pool)
+        .fetch_optional(&self.pool)
         .await?;
-        Ok(())
+        Ok(revoked)
+    }
+
+    /// Resolves a session by id with the same predicates as [`Self::authenticate`], without
+    /// refreshing its idle clock: a long-lived socket re-checks its session with this, and socket
+    /// traffic must never keep a session alive.
+    pub async fn session_by_id(&self, session_id: Uuid) -> Result<SessionContext, AuthError> {
+        let row = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String)>(
+            "SELECT s.id, s.user_id, s.org_id, om.role \
+             FROM sessions s \
+             JOIN users u ON u.id = s.user_id AND u.status = 'active' \
+             JOIN org_members om ON om.user_id = s.user_id AND om.org_id = s.org_id \
+               AND om.deactivated_at IS NULL \
+             WHERE s.id = $1 \
+               AND s.revoked_at IS NULL \
+               AND s.expires_at > now() \
+               AND s.last_seen_at > now() - ($2 * interval '1 second')",
+        )
+        .bind(session_id)
+        .bind(self.settings.session_idle_timeout.as_secs() as i64)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((session_id, user_id, org_id, role)) = row else {
+            return Err(AuthError::Unauthenticated);
+        };
+        let Ok(org_role) = role.parse::<OrgRole>() else {
+            return Err(AuthError::Unauthenticated);
+        };
+        Ok(SessionContext {
+            session_id,
+            user_id,
+            org_id,
+            org_role,
+        })
     }
 
     /// Invites a person to `org_id`: creates the invited user, their primary email, the membership
@@ -498,13 +533,14 @@ impl AuthService {
     }
 
     /// Confirms a password reset: consumes the token, sets the new hash and revokes every session
-    /// the user still holds, in one transaction.
+    /// the user still holds, in one transaction. Returns the user's id, so the caller can close
+    /// that user's sockets.
     pub async fn confirm_password_reset(
         &self,
         reset_token: &str,
         password: &str,
         client: &ClientInfo,
-    ) -> Result<(), AuthError> {
+    ) -> Result<Uuid, AuthError> {
         let now = Instant::now();
         let attempt = self.attempt_token_use(client, now)?;
         let policy_errors = password::policy_errors(password);
@@ -570,7 +606,7 @@ impl AuthService {
         tx.commit().await?;
         // The confirmation succeeded, so its one IP attempt is given back.
         self.limiter.token_use_succeeded(client.ip, attempt);
-        Ok(())
+        Ok(user_id)
     }
 
     /// One counted token-use attempt for the caller's IP: checked and counted under the limiter's

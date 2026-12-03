@@ -19,3 +19,10 @@ pub use crate::model::{
     OrgRole, PreparedInvite, PreparedPasswordReset, SessionContext,
 };
 pub use crate::service::AuthService;
+
+/// A fresh opaque token: 32 bytes from the OS random source, as 43 base64url characters. Other
+/// crates use it for their own one-time secrets (W1-6 socket tickets) so there is one generator.
+#[must_use]
+pub fn new_token() -> String {
+    token::generate()
+}
