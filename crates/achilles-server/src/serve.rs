@@ -2,21 +2,25 @@ use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use achilles_auth::{AuthService, AuthSettings, LogOnly};
 use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
+use crate::auth::AuthState;
 use crate::ready::AppState;
-use crate::router::build_router;
+use crate::router::build_app;
 
-/// Errors returned while starting or running the HTTP server.
+/// Errors returned while starting or running the HTTP server. Each variant carries exactly one
+/// message prefix and `main` prints `{err}` without adding its own, so a start failure names its
+/// cause once (plan: "Error prefix fix").
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
     // The parse happens here, not in achilles-core, so the libpq URL grammar has one parser (sqlx's).
     #[error("configuration error: DATABASE_URL is not a valid PostgreSQL connection URL")]
     InvalidDatabaseUrl,
-    #[error(transparent)]
+    #[error("database error: {0}")]
     Db(#[from] DbError),
     #[error("failed to bind listener: {0}")]
     Bind(std::io::Error),
@@ -26,14 +30,27 @@ pub enum ServerError {
     Logging(#[from] tracing::subscriber::SetGlobalDefaultError),
 }
 
-/// Creates the lazy database pool, binds `config.host:config.port`, and serves until SIGINT or SIGTERM.
+/// Creates the lazy database pool, the auth service, binds `config.host:config.port`, and serves
+/// until SIGINT or SIGTERM. Never applies migrations: that is the `migrate` subcommand's deploy
+/// step (docs/cutover.md).
 pub async fn run(config: Config) -> Result<(), ServerError> {
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
         DbError::InvalidUrl => ServerError::InvalidDatabaseUrl,
         other => ServerError::Db(other),
     })?;
-    let state = AppState::new(Arc::new(db), config.ready_timeout);
-    let router = build_router(state);
+    let state = AppState::new(Arc::new(db.clone()), config.ready_timeout);
+    let auth_service = Arc::new(AuthService::new(
+        db.pool().clone(),
+        Arc::new(LogOnly),
+        AuthSettings::from_config(&config.auth, &config.web),
+    ));
+    let auth = AuthState::new(
+        auth_service,
+        config.web.clone(),
+        config.auth.cookie_secure,
+        config.auth.session_ttl,
+    );
+    let router = build_app(state, auth);
 
     let addr = SocketAddr::from((config.host, config.port));
     let listener = TcpListener::bind(addr).await.map_err(ServerError::Bind)?;
@@ -47,11 +64,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let mut server = std::pin::pin!(
-        axum::serve(listener, router)
-            .with_graceful_shutdown(async move {
-                let _ = shutdown_rx.await;
-            })
-            .into_future()
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>()
+        )
+        .with_graceful_shutdown(async move {
+            let _ = shutdown_rx.await;
+        })
+        .into_future()
     );
 
     tokio::select! {

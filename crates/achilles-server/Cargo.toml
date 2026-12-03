@@ -12,6 +12,7 @@ name = "achilles-server"
 path = "src/main.rs"
 
 [dependencies]
+achilles-auth.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-db.workspace = true
 axum.workspace = true
@@ -19,7 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tower-http.workspace = true
+tower-http = { workspace = true, features = ["cors"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true

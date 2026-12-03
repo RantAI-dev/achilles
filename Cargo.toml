@@ -13,6 +13,7 @@ publish = false
 achilles-audit = { path = "crates/achilles-audit" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-db = { path = "crates/achilles-db" }
+achilles-auth = { path = "crates/achilles-auth" }
 achilles-perm = { path = "crates/achilles-perm" }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
@@ -33,6 +34,16 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 unicode-normalization = "0.1.26"
 utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
 uuid = { version = "1.29.3", default-features = false, features = ["v7", "std"] }
+
+# The contract suite (scripts/contract.sh) builds the server in the dev profile, and each login
+# attempt burns one argon2id verify. Unoptimized argon2 is ~3x slower, which pushes the suite past
+# bun's 5 s default test timeout. Optimizing only these two crates costs a few extra compile
+# seconds and leaves every other dev build untouched.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

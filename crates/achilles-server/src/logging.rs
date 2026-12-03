@@ -83,6 +83,12 @@ pub fn init(level: LevelFilter) -> Result<(), tracing::subscriber::SetGlobalDefa
     tracing::subscriber::set_global_default(subscriber(level, std::io::stdout))
 }
 
+/// Installs the same subscriber writing to stderr, for the subcommands: their output must stay out
+/// of stdout so it composes in pipelines.
+pub fn init_stderr(level: LevelFilter) -> Result<(), tracing::subscriber::SetGlobalDefaultError> {
+    tracing::subscriber::set_global_default(subscriber(level, std::io::stderr))
+}
+
 struct JsonLogLayer<W> {
     writer: W,
 }
