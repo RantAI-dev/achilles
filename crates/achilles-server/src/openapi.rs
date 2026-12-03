@@ -1,12 +1,24 @@
 use utoipa::OpenApi;
 
+use crate::auth::handlers::{
+    AcceptInviteRequest, ConfirmPasswordResetRequest, LoginRequest, MeOrganization, MeResponse,
+    MeUser, OrgRole,
+};
 use crate::middleware::{ErrorBody, ErrorEnvelope};
 use crate::ready::{HealthBody, ReadyBody, ReadyChecks};
 
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Achilles API", version = env!("CARGO_PKG_VERSION")),
-    paths(crate::ready::health, crate::ready::ready),
+    paths(
+        crate::ready::health,
+        crate::ready::ready,
+        crate::auth::handlers::login,
+        crate::auth::handlers::logout,
+        crate::auth::handlers::me,
+        crate::auth::handlers::accept_invite,
+        crate::auth::handlers::confirm_password_reset,
+    ),
     components(schemas(
         HealthBody,
         ReadyBody,
@@ -14,6 +26,13 @@ use crate::ready::{HealthBody, ReadyBody, ReadyChecks};
         ErrorEnvelope,
         ErrorBody,
         achilles_core::error::FieldError,
+        LoginRequest,
+        AcceptInviteRequest,
+        ConfirmPasswordResetRequest,
+        MeResponse,
+        MeUser,
+        MeOrganization,
+        OrgRole,
     ))
 )]
 struct ApiDoc;
