@@ -114,6 +114,7 @@ export const SEED_USERS: UserProfile[] = usersFixture as UserProfile[];
 
 export const CURRENT_USER_ID = SEED_USERS[0].id;
 
+// External guests (Taylor Scott) are excluded from the org chart, so their departmentId intentionally has no row here.
 export const SEED_DEPARTMENTS: DepartmentNode[] = [
   { id: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', name: 'RantAI', headId: 'cfee272a-fb45-51e4-ae97-94771712ebae', memberCount: 36 },
   { id: 'd1db066f-da69-589d-a6f0-39ab7c42ec51', name: 'Product', headId: '94bcde57-5863-5a56-8dac-48bc39c90cef', parentId: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', memberCount: 7 },
