@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { FeatureKey } from './access';
 import { demoRuntime } from './demoRuntime';
 import { ApiError } from './errors';
@@ -7,6 +7,17 @@ import type { AppRuntime } from './runtime';
 
 /** What views need from the runtime: the per-feature transports and the demo persona hooks. */
 export type RuntimeHandle = Pick<AppRuntime, 'router' | 'setActingUser' | 'resetDemo'>;
+
+export interface RuntimeActions {
+  setActingUser(userId: string): void;
+  resetDemo(): void;
+}
+
+interface RuntimeContextValue {
+  runtime: RuntimeHandle;
+  sessionEpoch: number;
+  actions: RuntimeActions;
+}
 
 const notFound: Transport = {
   request() {
@@ -31,14 +42,50 @@ function fallbackRuntime(): RuntimeHandle {
   return fallback;
 }
 
-const RuntimeContext = createContext<RuntimeHandle | null>(null);
+const fallbackActions: RuntimeActions = {
+  setActingUser: (userId) => fallbackRuntime().setActingUser(userId),
+  resetDemo: () => fallbackRuntime().resetDemo(),
+};
+
+const RuntimeContext = createContext<RuntimeContextValue | null>(null);
 
 export function RuntimeProvider({ runtime, children }: { runtime: RuntimeHandle; children: ReactNode }) {
-  return <RuntimeContext.Provider value={runtime}>{children}</RuntimeContext.Provider>;
+  const [sessionEpoch, setSessionEpoch] = useState(0);
+
+  const actions = useMemo<RuntimeActions>(
+    () => ({
+      setActingUser(userId: string) {
+        runtime.setActingUser(userId);
+        setSessionEpoch((e) => e + 1);
+      },
+      resetDemo() {
+        runtime.resetDemo();
+        setSessionEpoch((e) => e + 1);
+      },
+    }),
+    [runtime]
+  );
+
+  const value = useMemo<RuntimeContextValue>(
+    () => ({ runtime, sessionEpoch, actions }),
+    [runtime, sessionEpoch, actions]
+  );
+
+  return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;
 }
 
 export function useRuntime(): RuntimeHandle {
-  return useContext(RuntimeContext) ?? fallbackRuntime();
+  return useContext(RuntimeContext)?.runtime ?? fallbackRuntime();
+}
+
+/** Monotonic epoch bumped on persona switch or demo reset, isolating cached directory queries. */
+export function useSessionEpoch(): number {
+  return useContext(RuntimeContext)?.sessionEpoch ?? 0;
+}
+
+/** Wrappers around runtime persona/reset hooks that bump `sessionEpoch` afterwards. */
+export function useRuntimeActions(): RuntimeActions {
+  return useContext(RuntimeContext)?.actions ?? fallbackActions;
 }
 
 /** The transport one feature's calls use; the router picks server, demo or 404 on every call. */
