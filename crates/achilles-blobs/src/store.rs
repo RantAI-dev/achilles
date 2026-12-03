@@ -143,7 +143,13 @@ impl S3ObjectStore {
             .parse()
             .map_err(|err| StoreError::Upstream(format!("invalid request uri: {err}")))?;
 
+        // A bodiless PUT (CopyObject) needs an explicit length: AWS S3 answers 411 without one, and
+        // hyper sends no Content-Length for an empty body.
+        let bodiless_put = method == Method::PUT;
         let mut builder = Request::builder().method(method).uri(full_uri);
+        if bodiless_put {
+            builder = builder.header(http::header::CONTENT_LENGTH, HeaderValue::from_static("0"));
+        }
         for &(name, value) in extra_headers {
             let hdr_name = HeaderName::from_bytes(name.as_bytes())
                 .map_err(|err| StoreError::Upstream(format!("invalid header name: {err}")))?;
