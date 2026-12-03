@@ -61,6 +61,12 @@ Subcommands log to stderr.
 | `VITE_WS_BASE_URL` | web | Base URL of the WebSocket. Empty means derived from the API base. |
 | `ACHILLES_ENV` | server | The environment name. `seed-dev` runs only when it is `development`. |
 | `DATABASE_URL` | server | PostgreSQL connection string. This variable alone lets the server boot. |
+| `ACHILLES_AUTH_SIGNUP_MODE` | server | `invite_only` (the default) or `open`. `open` is refused at boot until email verification exists. |
+| `ACHILLES_AUTH_EMAIL_VERIFICATION` | server | `off` (the default) or `required`. `required` is refused at boot until email delivery exists. |
+| `ACHILLES_SESSION_TTL_SECONDS` | server | Seconds a session may live in total. Default 604800 (7 days). Range 300 to 7776000. |
+| `ACHILLES_SESSION_IDLE_TIMEOUT_SECONDS` | server | Seconds a session may stay unused. Default 259200 (3 days). Range 300 to 7776000, never greater than the TTL. |
+| `ACHILLES_WEB_ORIGIN` | server | Origin the web app lives on. Default `http://localhost:5173`. Invite and reset links point here. |
+| `ACHILLES_TRUSTED_PROXIES` | server | Comma-separated proxy IPs or CIDRs whose `X-Forwarded-For` may be trusted. Default empty: never trust the header. |
 | `ACHILLES_CORS_ALLOWED_ORIGINS` | server | Origins allowed to call `/v1` with credentials. |
 | `ACHILLES_WS_ALLOWED_ORIGINS` | server | Origins allowed to open the WebSocket at `/v1/ws`. |
 | `ACHILLES_COOKIE_SECURE` | server | Sets the `Secure` flag on the session cookie. Defaults to true. |
