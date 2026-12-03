@@ -9,3 +9,4 @@ pub mod ip_cidr;
 pub mod mail;
 pub mod request_id;
 pub mod s3_config;
+pub mod time;
