@@ -20,3 +20,7 @@
 ^crates/achilles-core/tests/config\.rs$
 ^crates/achilles-db/tests/pool\.rs$
 ^crates/achilles-server/tests/(http_contract|binary|boundaries|framework_rejections)\.rs$
+
+# W1-0c acceptance tests and contract harness, written by the lead before the build.
+^crates/achilles-server/tests/openapi_export\.rs$
+^scripts/(contract|gen-api)\.sh$
