@@ -3,12 +3,15 @@
 //! Per process by design: a shared limiter needs W1-3's durable state. Every method takes
 //! `now: Instant` so tests control the clock.
 
-use std::collections::HashMap;
+mod buckets;
+
 use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
+
+use buckets::Buckets;
 
 /// Window length for every key.
 pub const WINDOW: Duration = Duration::from_secs(15 * 60);
@@ -19,8 +22,8 @@ pub const IP_LIMIT: u32 = 30;
 /// Failed logins allowed per normalized email, per window.
 pub const EMAIL_LIMIT: u32 = 10;
 
-/// Keys a limiter keeps at most. When an insert would exceed this, expired entries go first, then
-/// the entry with the oldest window start.
+/// Keys a limiter keeps at most. A new key at the cap evicts the entry with the oldest window
+/// start, which is also the first to expire.
 pub const MAX_KEYS: usize = 100_000;
 
 /// `sha256` digest length, the fixed size of an email key.
@@ -28,7 +31,7 @@ const EMAIL_KEY_BYTES: usize = 32;
 
 /// The rate-limit key of one normalized email: `sha256(email)`, so a request body cannot choose a
 /// key's size and every key costs the same bounded memory.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EmailKey([u8; EMAIL_KEY_BYTES]);
 
 impl EmailKey {
@@ -40,22 +43,16 @@ impl EmailKey {
 }
 
 /// One limiter bucket: a client IP or an email digest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     Ip(IpAddr),
     Email(EmailKey),
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Entry {
-    window_start: Instant,
-    failures: u32,
-}
-
 /// Tracks failures per IP and per email digest in fixed 15 minute windows.
 #[derive(Debug)]
 pub struct LoginLimiter {
-    entries: Mutex<HashMap<Key, Entry>>,
+    entries: Mutex<Buckets<Key>>,
     max_keys: usize,
 }
 
@@ -86,7 +83,7 @@ impl LoginLimiter {
     #[must_use]
     pub fn with_max_keys(max_keys: usize) -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
+            entries: Mutex::new(Buckets::new()),
             max_keys,
         }
     }
@@ -145,7 +142,7 @@ impl LoginLimiter {
         give_back(&mut entries, Key::Ip(ip), attempt);
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<Key, Entry>> {
+    fn lock(&self) -> MutexGuard<'_, Buckets<Key>> {
         // A panic while holding the lock must not switch rate limiting off, so poisoned locks are
         // recovered rather than dropped.
         match self.entries.lock() {
@@ -165,7 +162,7 @@ impl LoginLimiter {
 
 /// `Some(seconds)` when `key` has used up its failures within its current window.
 fn blocked(
-    entries: &HashMap<Key, Entry>,
+    entries: &Buckets<Key>,
     key: &Key,
     limit: u32,
     now: Instant,
@@ -178,31 +175,16 @@ fn blocked(
     }
 }
 
-/// Counts one failure for `key`, making room for a brand-new key first if needed, and returns the
-/// start of the window the failure was counted in.
-fn count(entries: &mut HashMap<Key, Entry>, key: Key, now: Instant, max_keys: usize) -> Instant {
+/// Counts one failure for `key`, in its current window or a fresh one, and returns the start of
+/// the window the failure was counted in.
+fn count(entries: &mut Buckets<Key>, key: Key, now: Instant, max_keys: usize) -> Instant {
     match entries.get(&key) {
         Some(entry) if now < entry.window_start + WINDOW => {
-            let mut entry = *entry;
-            entry.failures += 1;
-            entries.insert(key, entry);
+            entries.set_failures(&key, entry.failures + 1);
             entry.window_start
         }
         _ => {
-            // A brand-new key may need room first.
-            if !entries.contains_key(&key) && entries.len() >= max_keys {
-                entries.retain(|_, entry| now < entry.window_start + WINDOW);
-            }
-            if entries.len() >= max_keys {
-                evict_oldest(entries);
-            }
-            entries.insert(
-                key,
-                Entry {
-                    window_start: now,
-                    failures: 1,
-                },
-            );
+            entries.start_window(key, now, max_keys);
             now
         }
     }
@@ -210,7 +192,7 @@ fn count(entries: &mut HashMap<Key, Entry>, key: Key, now: Instant, max_keys: us
 
 /// Gives back one attempt for `key`: decrements, never below zero, and a key left at zero is
 /// dropped so a refunded limiter holds no residue.
-fn give_back(entries: &mut HashMap<Key, Entry>, key: Key, attempt: Attempt) {
+fn give_back(entries: &mut Buckets<Key>, key: Key, attempt: Attempt) {
     let Some(entry) = entries.get(&key) else {
         return;
     };
@@ -220,15 +202,8 @@ fn give_back(entries: &mut HashMap<Key, Entry>, key: Key, attempt: Attempt) {
     let remaining = entry.failures.saturating_sub(1);
     if remaining == 0 {
         entries.remove(&key);
-    } else if let Some(entry) = entries.get_mut(&key) {
-        entry.failures = remaining;
-    }
-}
-
-fn evict_oldest(entries: &mut HashMap<Key, Entry>) {
-    let oldest = entries.values().map(|entry| entry.window_start).min();
-    if let Some(oldest) = oldest {
-        entries.retain(|_, entry| entry.window_start > oldest);
+    } else {
+        entries.set_failures(&key, remaining);
     }
 }
 
@@ -519,6 +494,55 @@ mod tests {
         assert_eq!(limiter.failure_count(Key::Ip(expired_ip), later), 0);
         assert_eq!(limiter.failure_count(Key::Ip(fresh_ip), later), 1);
         assert_eq!(limiter.failure_count(Key::Ip(newest), later), 1);
+    }
+
+    #[test]
+    fn renewing_an_expired_key_at_the_cap_removes_no_other_bucket() {
+        let limiter = LoginLimiter::with_max_keys(2);
+        let start = Instant::now();
+        let (renewed, other) = (addr("10.0.0.1"), addr("10.0.0.2"));
+        limiter.attempt_token_use(renewed, start).expect("counted");
+        limiter.attempt_token_use(other, start).expect("counted");
+        // The renewed key already has a slot, so it needs no room and evicts nothing.
+        limiter
+            .attempt_token_use(renewed, start + WINDOW)
+            .expect("counted");
+        assert!(limiter.lock().get(&Key::Ip(other)).is_some());
+    }
+
+    #[test]
+    fn a_new_key_at_the_cap_costs_no_full_scan() {
+        // Before the window-start index, each new key at the cap scanned every bucket three times,
+        // so this loop took seconds; with the index it takes milliseconds.
+        const KEYS: u32 = 20_000;
+        let limiter = LoginLimiter::with_max_keys(KEYS as usize);
+        let start = Instant::now();
+        let ip = |i: u32| IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + i));
+        // Distinct window starts, all inside one window, so every new key evicts exactly one.
+        let at = |i: u32| start + Duration::from_millis(u64::from(i));
+        for i in 0..KEYS {
+            limiter.attempt_token_use(ip(i), at(i)).expect("counted");
+        }
+        let timer = Instant::now();
+        for i in KEYS..2 * KEYS {
+            limiter.attempt_token_use(ip(i), at(i)).expect("counted");
+        }
+        assert!(
+            timer.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            timer.elapsed()
+        );
+        let end = at(2 * KEYS);
+        assert_eq!(
+            limiter.failure_count(Key::Ip(ip(KEYS - 1)), end),
+            0,
+            "oldest evicted"
+        );
+        assert_eq!(
+            limiter.failure_count(Key::Ip(ip(KEYS)), end),
+            1,
+            "newer kept"
+        );
     }
 
     #[test]
