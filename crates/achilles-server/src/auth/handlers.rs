@@ -207,10 +207,10 @@ pub(crate) async fn logout(
 ) -> Response {
     let outcome = match token.as_deref() {
         Some(token) => auth.service.logout(token).await,
-        None => Ok(()),
+        None => Ok(None),
     };
     match outcome {
-        Ok(()) => {
+        Ok(_revoked_session) => {
             let mut response = StatusCode::NO_CONTENT.into_response();
             cookie::clear_session(response.headers_mut(), auth.cookie_secure);
             response
@@ -279,7 +279,7 @@ pub(crate) async fn confirm_password_reset(
         .confirm_password_reset(&request.token, &request.password, &client)
         .await
     {
-        Ok(()) => {
+        Ok(_user_id) => {
             let mut response = StatusCode::NO_CONTENT.into_response();
             cookie::clear_session(response.headers_mut(), auth.cookie_secure);
             response
