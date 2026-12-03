@@ -8,7 +8,7 @@ use achilles_auth::ClientInfo;
 use achilles_core::config::{IpCidr, WebConfig};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
-use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::extract::{ConnectInfo, FromRef, FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, header};
 use axum::middleware::Next;
@@ -25,7 +25,7 @@ const CORS_MAX_AGE: Duration = Duration::from_secs(600);
 
 /// The `Origin` header value of one request, as the guard sees it.
 #[derive(Debug, PartialEq, Eq)]
-enum OriginHeader {
+pub(crate) enum OriginHeader {
     /// No `Origin` header.
     Absent,
     /// More than one `Origin` header. The plan counts this as disallowed, whichever side of the
@@ -101,7 +101,7 @@ pub(crate) async fn origin_guard(
 }
 
 /// Reads the request's `Origin` into the guard's three cases.
-fn origin_header(headers: &HeaderMap) -> OriginHeader {
+pub(crate) fn origin_header(headers: &HeaderMap) -> OriginHeader {
     let mut values = headers.get_all(header::ORIGIN).iter();
     let Some(first) = values.next() else {
         return OriginHeader::Absent;
@@ -139,25 +139,69 @@ fn allows(
 /// the user agent for the session record.
 pub struct Client(pub ClientInfo);
 
-impl FromRequestParts<AuthState> for Client {
+impl<S> FromRequestParts<S> for Client
+where
+    AuthState: FromRef<S>,
+    S: Send + Sync,
+{
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AuthState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let auth = AuthState::from_ref(state);
         let peer = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .map(|info| info.0);
         let forwarded = forwarded_for(&parts.headers);
-        let ip = client_ip(peer, &state.web.trusted_proxies, forwarded.as_deref());
+        let ip = client_ip(peer, &auth.web.trusted_proxies, forwarded.as_deref());
         let user_agent = parts
             .headers
             .get(header::USER_AGENT)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         Ok(Self(ClientInfo { ip, user_agent }))
+    }
+}
+
+/// Decodes a `application/x-www-form-urlencoded` query component lossily (`+` -> space, `%XX` -> byte).
+pub(crate) fn percent_decode_lossy(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes.get(i).copied() {
+            Some(b'+') => {
+                out.push(b' ');
+                i += 1;
+            }
+            Some(b'%') => {
+                if let (Some(h1), Some(h2)) = (
+                    bytes.get(i + 1).and_then(|b| hex_val(*b)),
+                    bytes.get(i + 2).and_then(|b| hex_val(*b)),
+                ) {
+                    out.push((h1 << 4) | h2);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            Some(b) => {
+                out.push(b);
+                i += 1;
+            }
+            None => break,
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 

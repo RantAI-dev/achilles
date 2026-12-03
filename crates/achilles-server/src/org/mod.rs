@@ -16,6 +16,7 @@ use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
 use achilles_core::request_id::RequestId;
 use achilles_perm::PermissionService;
+use achilles_realtime::gateway::Gateway;
 use axum::Router;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
@@ -30,12 +31,25 @@ pub struct OrgState {
     pub(crate) auth: AuthState,
     pool: PgPool,
     perm: Arc<dyn PermissionService>,
+    gateway: Option<Arc<Gateway>>,
 }
 
 impl OrgState {
     #[must_use]
     pub fn new(auth: AuthState, pool: PgPool, perm: Arc<dyn PermissionService>) -> Self {
-        Self { auth, pool, perm }
+        Self {
+            auth,
+            pool,
+            perm,
+            gateway: None,
+        }
+    }
+
+    /// Attaches the realtime gateway so deactivation disconnects the user's sockets in this org.
+    #[must_use]
+    pub fn with_gateway(mut self, gateway: Arc<Gateway>) -> Self {
+        self.gateway = Some(gateway);
+        self
     }
 
     #[must_use]
@@ -51,6 +65,10 @@ impl OrgState {
     #[must_use]
     pub fn perm(&self) -> &Arc<dyn PermissionService> {
         &self.perm
+    }
+
+    pub(crate) fn gateway(&self) -> Option<&Arc<Gateway>> {
+        self.gateway.as_ref().or(self.auth.gateway.as_ref())
     }
 }
 

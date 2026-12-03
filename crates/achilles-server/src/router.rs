@@ -13,6 +13,7 @@ use crate::middleware;
 use crate::org::{self, OrgState};
 use crate::ready::{self, AppState};
 use crate::web_guard;
+use crate::ws::{self, WsState};
 
 /// Builds the HTTP router with `/health` and `/ready` only.
 pub fn build_router(state: AppState) -> Router {
@@ -58,6 +59,21 @@ pub fn build_app_with_org(
 ) -> Router {
     let auth = org.auth.clone();
     layered(state, auth, blobs, org::router().with_state(org))
+}
+
+/// The full application: [`build_app_with_org`] plus the W1-6 realtime WebSocket routes, under the
+/// same layers.
+pub fn build_app_with_realtime(
+    state: AppState,
+    org: OrgState,
+    blobs: Option<Arc<BlobService>>,
+    ws: WsState,
+) -> Router {
+    let auth = org.auth.clone();
+    let extra = Router::new()
+        .merge(org::router().with_state(org))
+        .merge(ws::router().with_state(ws));
+    layered(state, auth, blobs, extra)
 }
 
 fn layered(

@@ -10,6 +10,7 @@ use crate::blobs::handlers::{
 };
 use crate::middleware::{ErrorBody, ErrorEnvelope};
 use crate::ready::{HealthBody, ReadyBody, ReadyChecks};
+use crate::ws::handlers::WsTicketResponse;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -26,6 +27,7 @@ use crate::ready::{HealthBody, ReadyBody, ReadyChecks};
         crate::blobs::handlers::get_blob,
         crate::blobs::handlers::complete_blob,
         crate::blobs::handlers::download_blob,
+        crate::ws::handlers::issue_ticket,
     ),
     components(schemas(
         HealthBody,
@@ -50,6 +52,7 @@ use crate::ready::{HealthBody, ReadyBody, ReadyChecks};
         DownloadTarget,
         BlobResource,
         BlobStatus,
+        WsTicketResponse,
     ))
 )]
 struct ApiDoc;
@@ -94,5 +97,23 @@ mod tests {
             assert!(schemas[name].is_object(), "missing schema {name}");
         }
         assert_eq!(schemas["CreateBlobRequest"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn openapi_documents_ws_ticket_and_omits_ws_upgrade() {
+        let doc: serde_json::Value = serde_json::from_str(&spec_json().unwrap()).unwrap();
+        let paths = &doc["paths"];
+        let ticket = &paths["/v1/ws-ticket"]["post"]["responses"];
+        assert!(ticket["201"].is_object());
+        assert!(ticket["401"].is_object());
+        assert!(ticket["403"].is_object());
+        assert!(ticket["503"].is_object());
+        assert!(paths["/v1/ws"].is_null());
+
+        let schema = &doc["components"]["schemas"]["WsTicketResponse"];
+        assert!(schema.is_object());
+        let props = &schema["properties"];
+        assert!(props["ticket"].is_object());
+        assert!(props["expiresAt"].is_object());
     }
 }

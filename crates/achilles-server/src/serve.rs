@@ -7,13 +7,19 @@ use achilles_blobs::{BlobError, BlobService, S3ObjectStore};
 use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
 use achilles_perm::PgPermissionService;
+use achilles_realtime::bus::BroadcastBus;
+use achilles_realtime::clock::SystemClock;
+use achilles_realtime::gateway::{Gateway, GatewaySettings};
+use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::auth::AuthState;
 use crate::org::OrgState;
 use crate::ready::AppState;
-use crate::router::build_app_with_org;
+use crate::router::build_app_with_realtime;
+use crate::ws::WsState;
+use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
 
 /// Errors returned while starting or running the HTTP server. Each variant carries exactly one
 /// message prefix and `main` prints `{err}` without adding its own, so a start failure names its
@@ -49,12 +55,27 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         Arc::new(LogOnly),
         AuthSettings::from_config(&config.auth, &config.web),
     ));
+    let tickets = Arc::new(TicketStore::new(
+        Arc::new(SystemClock),
+        TicketSettings::default(),
+    ));
+    let bus = Arc::new(BroadcastBus::new(256));
+    let sessions = Arc::new(AuthSessionCheck::new(Arc::clone(&auth_service)));
+    let visibility = Arc::new(PgPresenceVisibility::new(db.pool().clone()));
+    let gateway = Gateway::new(
+        GatewaySettings::default(),
+        Arc::clone(&tickets),
+        sessions,
+        visibility,
+        bus,
+    );
     let auth = AuthState::new(
         auth_service,
         config.web.clone(),
         config.auth.cookie_secure,
         config.auth.session_ttl,
-    );
+    )
+    .with_gateway(Arc::clone(&gateway));
     let blobs = match config.s3 {
         Some(s3_config) => {
             let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
@@ -69,8 +90,15 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         None => None,
     };
     let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
-    let org = OrgState::new(auth, db.pool().clone(), perm);
-    let router = build_app_with_org(state, org, blobs);
+    let org =
+        OrgState::new(auth.clone(), db.pool().clone(), perm).with_gateway(Arc::clone(&gateway));
+    let ws = WsState::new(
+        auth,
+        Arc::clone(&gateway),
+        tickets,
+        config.ws.allowed_origins.clone(),
+    );
+    let router = build_app_with_realtime(state, org, blobs, ws);
 
     let addr = SocketAddr::from((config.host, config.port));
     let listener = TcpListener::bind(addr).await.map_err(ServerError::Bind)?;
@@ -100,7 +128,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         }
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(());
-            match tokio::time::timeout(config.shutdown_timeout, &mut server).await {
+            let shutdown = async {
+                let (server_res, ()) = tokio::join!(
+                    &mut server,
+                    gateway.shutdown(config.shutdown_timeout),
+                );
+                server_res
+            };
+            match tokio::time::timeout(config.shutdown_timeout, shutdown).await {
                 Ok(result) => result.map_err(ServerError::Serve)?,
                 Err(_) => {
                     tracing::warn!(

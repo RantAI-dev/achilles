@@ -12,12 +12,15 @@ mod router;
 pub mod seed_dev;
 mod serve;
 mod web_guard;
+pub mod ws;
 
 pub use auth::{AuthState, CAPABILITIES};
 pub use middleware::render_error;
 pub use org::OrgState;
 pub use ready::{AppState, ProbeError, ReadinessProbe};
 pub use router::{
-    build_app, build_app_with_blobs, build_app_with_org, build_router, build_router_with,
+    build_app, build_app_with_blobs, build_app_with_org, build_app_with_realtime, build_router,
+    build_router_with,
 };
 pub use serve::{ServerError, run};
+pub use ws::WsState;
