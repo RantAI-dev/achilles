@@ -178,13 +178,8 @@ fn parse_u64_range(
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "tests"
-)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 mod tests {
     use super::*;
 

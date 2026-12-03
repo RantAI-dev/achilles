@@ -12,7 +12,7 @@ name = "achilles-server"
 path = "src/main.rs"
 
 [dependencies]
-achilles-core.workspace = true
+achilles-core = { workspace = true, features = ["axum"] }
 achilles-db.workspace = true
 axum.workspace = true
 serde.workspace = true

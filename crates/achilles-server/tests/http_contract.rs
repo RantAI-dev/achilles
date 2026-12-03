@@ -1,10 +1,5 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "tests"
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Acceptance tests for the W1-1 HTTP contract (plan behaviours 1 to 12).
 //! Written before the build; do not edit to make them pass.
 
@@ -62,10 +57,7 @@ fn state(mode: Mode) -> (AppState, Arc<FakeProbe>) {
         mode,
         calls: AtomicUsize::new(0),
     });
-    let state = AppState {
-        probe: probe.clone(),
-        ready_timeout: READY_TIMEOUT,
-    };
+    let state = AppState::new(probe.clone(), READY_TIMEOUT);
     (state, probe)
 }
 

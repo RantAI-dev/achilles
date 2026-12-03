@@ -13,6 +13,9 @@ use crate::router::build_router;
 /// Errors returned while starting or running the HTTP server.
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
+    // The parse happens here, not in achilles-core, so the libpq URL grammar has one parser (sqlx's).
+    #[error("configuration error: DATABASE_URL is not a valid PostgreSQL connection URL")]
+    InvalidDatabaseUrl,
     #[error(transparent)]
     Db(#[from] DbError),
     #[error("failed to bind listener: {0}")]
@@ -25,11 +28,11 @@ pub enum ServerError {
 
 /// Creates the lazy database pool, binds `config.host:config.port`, and serves until SIGINT or SIGTERM.
 pub async fn run(config: Config) -> Result<(), ServerError> {
-    let db = Db::connect_lazy(&config.db)?;
-    let state = AppState {
-        probe: Arc::new(db),
-        ready_timeout: config.ready_timeout,
-    };
+    let db = Db::connect_lazy(&config.db).map_err(|err| match err {
+        DbError::InvalidUrl => ServerError::InvalidDatabaseUrl,
+        other => ServerError::Db(other),
+    })?;
+    let state = AppState::new(Arc::new(db), config.ready_timeout);
     let router = build_router(state);
 
     let addr = SocketAddr::from((config.host, config.port));

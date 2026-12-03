@@ -1,10 +1,5 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "tests"
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Crate boundaries every later wave builds on. Written before the build; do not edit to make it
 //! pass. Change a rule only with the owner's approval, in its own pull request.
 
@@ -100,6 +95,24 @@ fn forbidden_dependencies_are_absent() {
                     "achilles-core must not depend on {dep}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn core_takes_http_types_only_behind_its_axum_feature() {
+    let packages = workspace_packages();
+    let core = packages
+        .iter()
+        .find(|p| p["name"] == "achilles-core")
+        .expect("achilles-core");
+    for dep in core["dependencies"].as_array().unwrap() {
+        if ["axum-core", "http"].contains(&dep["name"].as_str().unwrap()) {
+            assert_eq!(
+                dep["optional"], true,
+                "{} must be optional in achilles-core",
+                dep["name"]
+            );
         }
     }
 }
