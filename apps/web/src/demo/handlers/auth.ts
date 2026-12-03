@@ -153,7 +153,7 @@ function passwordPolicyErrors(password: string): FieldError[] {
 
 function invalidTokenResponse(requestId: string): Response {
   return errorResponse('invalid_request', requestId, {
-    errors: [fieldError('/token', 'invalid_token', 'This link is not valid or has expired.')],
+    errors: [fieldError('/token', 'invalid', 'This link is not valid or has expired.')],
   });
 }
 

@@ -38,7 +38,7 @@ import {
   handleRemoveTeamMember,
   handleUpdateTeam,
 } from './handlers/teams';
-import { errorResponse, resolveRequestId } from './http';
+import { errorResponse, rejectBody, resolveRequestId } from './http';
 import { type ContractFixturesApi, DemoStore } from './store';
 
 export type { DemoFetch, DemoFetchOptions };
@@ -165,6 +165,9 @@ function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOptions = 
         allow: Object.keys(matched.entry.methods),
       });
     }
+
+    const rejected = rejectBody(init, requestId);
+    if (rejected) return rejected;
 
     return handler({
       store,
