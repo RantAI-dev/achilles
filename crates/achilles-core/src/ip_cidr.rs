@@ -4,8 +4,10 @@ use std::net::IpAddr;
 
 /// A trusted proxy entry: a single address or a CIDR network.
 ///
-/// `contains` is family-strict: an IPv4 network never contains an IPv6 address, including the
-/// IPv4-mapped form, so a spoofed `::ffff:10.0.0.1` peer never matches `10.0.0.0/8`.
+/// `contains` compares the canonical form of the address, so an IPv4-mapped IPv6 address
+/// (`::ffff:10.0.0.1`) matches its IPv4 network: it is the same address, and an IPv4 client on a
+/// dual-stack socket must not lose its trusted-proxy entry or its rate-limit bucket because of the
+/// notation the socket uses. A genuinely IPv6 address still never matches an IPv4 network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IpCidr {
     pub addr: IpAddr,
@@ -26,7 +28,7 @@ impl IpCidr {
     /// Whether `ip` falls inside the network.
     #[must_use]
     pub fn contains(self, ip: IpAddr) -> bool {
-        match (self.addr, ip) {
+        match (self.addr, ip.to_canonical()) {
             (IpAddr::V4(net), IpAddr::V4(ip)) => {
                 let prefix = u32::from(self.prefix_len.min(32));
                 v4_mask(prefix) & u32::from(net) == v4_mask(prefix) & u32::from(ip)
@@ -103,9 +105,21 @@ mod tests {
     #[test]
     fn families_are_strict() {
         let net = cidr("10.0.0.0/8");
-        assert!(!net.contains("::ffff:10.0.0.1".parse().unwrap()));
+        assert!(!net.contains("11.0.0.1".parse().unwrap()));
         let v6 = cidr("::/0");
         assert!(!v6.contains("10.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_mapped_address_matches_its_ipv4_network() {
+        // An IPv4 client on a dual-stack socket arrives as ::ffff:127.0.0.1; the same address
+        // must match its IPv4 network in either notation.
+        let net = cidr("10.0.0.0/8");
+        assert!(net.contains("::ffff:10.0.0.1".parse().unwrap()));
+        let host = cidr("127.0.0.1/32");
+        assert!(host.contains("::ffff:127.0.0.1".parse().unwrap()));
+        // A genuinely IPv6 address still never matches an IPv4 network.
+        assert!(!net.contains("2001:db8::1".parse().unwrap()));
     }
 
     #[test]
