@@ -49,6 +49,10 @@ impl AuthState {
     }
 }
 
+/// The largest `/v1/auth/*` request body. These endpoints carry small JSON documents; the limit
+/// keeps a huge body from being read, parsed or hashed at all.
+pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
+
 /// The auth routes, still carrying `AuthState`; `router.rs` supplies the state and the layers.
 pub(crate) fn router() -> Router<AuthState> {
     Router::new()
@@ -60,4 +64,5 @@ pub(crate) fn router() -> Router<AuthState> {
             "/v1/auth/password-resets/confirm",
             post(handlers::confirm_password_reset),
         )
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
