@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { useAccess } from '../api/AccessProvider';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import {
   clearPersistedWorkspace,
@@ -75,7 +76,6 @@ import type {
   AgentStatus,
   AiExcludedFolder,
   AiProviderMode,
-  AppMode,
   ApprovalRequest,
   AuditLogEntry,
   BaseAccount,
@@ -160,6 +160,8 @@ import type {
   TaskScope,
   TasksFilter,
 } from './types';
+import { resetAllStores } from './resetRegistry';
+import { initUiStore, useUiStore } from './uiStore';
 
 export * from './types';
 
@@ -169,13 +171,16 @@ export const AchillesProvider: React.FC<{
   children: React.ReactNode;
   dataSource: WorkspaceDataSource;
 }> = ({ children, dataSource }) => {
+  const { canAccess } = useAccess();
   const isDemoMode = dataSource.mode === 'demo';
   const snapshotRef = useRef<{
     sourceId: string;
     snapshot: WorkspaceSnapshot;
     persisted: PersistedWorkspaceState | null;
   } | null>(null);
+  let didInitSnapshot = false;
   if (!snapshotRef.current || snapshotRef.current.sourceId !== dataSource.id) {
+    didInitSnapshot = true;
     const persisted = isDemoMode ? loadPersistedWorkspace() : null;
     snapshotRef.current = {
       sourceId: dataSource.id,
@@ -194,26 +199,15 @@ export const AchillesProvider: React.FC<{
   const initialUser =
     initialSnapshot.users.find((u) => u.id === initialUserId) ?? initialSnapshot.users[0];
 
-  const initialRoute = parseAppRoute(
-    typeof window !== 'undefined' ? window.location.pathname : '/'
-  );
-  const initialModule: ModuleId =
-    initialRoute.activeModule === 'admin' &&
-    (!initialUser || !canAccessAdminConsole(initialUser))
-      ? 'home'
-      : initialRoute.activeModule;
+  // Initialise synchronously before subscribing to the store so an earlier mount cannot leak state.
+  if (didInitSnapshot) initUiStore({ darkMode: initialPrefs?.darkMode ?? false, canAccessAdmin: Boolean(initialUser && canAccessAdminConsole(initialUser)) });
 
-  const [darkMode, setDarkMode] = useState(initialPrefs?.darkMode ?? false);
-  const [appMode, setAppMode] = useState<AppMode>(initialRoute.appMode);
-  const [docsTab, setDocsTab] = useState<DocsTab>(initialRoute.docsTab);
-  const [docsScrollQuery, setDocsScrollQuery] = useState<string | null>(null);
-
-  const [activeModule, setActiveModuleState] = useState<ModuleId>(initialModule);
+  const {
+    darkMode, setDarkMode, appMode, setAppMode, docsTab, setDocsTab, docsScrollQuery, setDocsScrollQuery,
+    activeModule, setActiveModule: setActiveModuleState, navExpanded, setNavExpanded, sidebarOpen, setSidebarOpen,
+    copilotOpen, setCopilotOpen, searchOpen, setSearchOpen,
+  } = useUiStore();
   const [homeInConversation, setHomeInConversation] = useState(false);
-  const [navExpanded, setNavExpanded] = useState(true);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [copilotOpen, setCopilotOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
 
   const [organization, setOrganization] = useState<WorkspaceOrganization>(initialSnapshot.organization);
   const [users, setUsers] = useState<UserProfile[]>(initialSnapshot.users);
@@ -926,9 +920,11 @@ export const AchillesProvider: React.FC<{
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!canAccess('search')) return;
         e.preventDefault();
         setSearchOpen((prev) => !prev);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        if (!canAccess('copilot')) return;
         e.preventDefault();
         if (appMode === 'prototype' && activeModule === 'home') {
           setCopilotOpen(false);
@@ -961,13 +957,14 @@ export const AchillesProvider: React.FC<{
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [appMode, activeModule, goBack, goForward]);
+  }, [appMode, activeModule, canAccess, goBack, goForward]);
 
   const switchCurrentUser = useCallback(
     (userId: string) => {
       const nextUser = users.find((u) => u.id === userId);
       if (!nextUser) return;
 
+      resetAllStores();
       setCurrentUserId(nextUser.id);
 
       if (selectedSpaceId) {
@@ -1118,7 +1115,7 @@ export const AchillesProvider: React.FC<{
         }
       }
 
-      if (activeModule === 'admin' && !canAccessAdminConsole(nextUser)) {
+      if (useUiStore.getState().activeModule === 'admin' && !canAccessAdminConsole(nextUser)) {
         setActiveModuleState('home');
       }
 
@@ -8412,6 +8409,7 @@ export const AchillesProvider: React.FC<{
   ]);
 
   const resetDemoData = useCallback(() => {
+    resetAllStores();
     clearPersistedWorkspace();
     const fresh = dataSource.loadInitialSnapshot();
     snapshotRef.current = {
@@ -8553,12 +8551,12 @@ export const AchillesProvider: React.FC<{
     setHomeSelectedAgentId(null);
     setAgentDialogOpen(false);
 
-    if (activeModule === 'admin' && (!nextUser || !canAccessAdminConsole(nextUser))) {
+    if (useUiStore.getState().activeModule === 'admin' && (!nextUser || !canAccessAdminConsole(nextUser))) {
       setActiveModuleState('home');
     }
 
     showToast('Demo data reset', 'Workspace restored to the default seed dataset.', 'info');
-  }, [dataSource, activeModule, showToast]);
+  }, [dataSource, showToast]);
 
   const value: AchillesContextValue = {
     darkMode,
