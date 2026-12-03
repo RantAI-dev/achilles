@@ -1,3 +1,4 @@
+import type { components } from '../api/schema.gen';
 import type { SecondaryTimezoneId, TimezoneId } from '../lib/schedule';
 import type {
   AgentAuditEntry,
@@ -143,6 +144,11 @@ export interface AchillesContextValue {
   departments: DepartmentNode[];
   groups: UserGroup[];
   teams: Team[];
+  applyDirectory: (
+    entries: components['schemas']['DirectoryEntryResponse'][],
+    teams?: components['schemas']['TeamResponse'][]
+  ) => void;
+  setTeamDefaultSpace: (teamId: string, spaceId: string | null) => void;
   createTeam: (input: CreateTeamInput) => { team: Team; space?: WorkspaceSpace };
   updateTeam: (teamId: string, patch: UpdateTeamInput) => void;
   deleteTeam: (teamId: string) => void;

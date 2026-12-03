@@ -1,4 +1,29 @@
-import type { BaseRecord, BaseTemplateDefinition } from '../types/achilles';
+import {
+  canAiRetrieveAsset,
+  canTriageProject,
+  canViewApproval,
+  canViewChannel,
+  canViewEmail,
+  canViewMeeting,
+  canViewProject,
+} from '../lib/permissions';
+import type {
+  AiExcludedFolder,
+  ApprovalRequest,
+  BaseRecord,
+  BaseTemplateDefinition,
+  ChatChannel,
+  CopilotCitation,
+  CopilotMessage,
+  EmailMessage,
+  MeetingRecord,
+  TaskItem,
+  TaskProject,
+  Team,
+  UserProfile,
+  WorkspaceAsset,
+  WorkspaceSpace,
+} from '../types/achilles';
 import type { NavSnapshot } from './types';
 
 let uniqueIdCounter = 0;
@@ -78,4 +103,140 @@ export function snapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
     a.activeAgentsView === b.activeAgentsView &&
     a.activeAgentDetailTab === b.activeAgentDetailTab
   );
+}
+
+export function normalizeTeamHandle(raw: string, fallbackName?: string): string {
+  const clean = (val: string) =>
+    val
+      .trim()
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 24);
+  return clean(raw) || (fallbackName ? clean(fallbackName) : '') || 'team';
+}
+
+export function buildUniqueAgentHandle(
+  rawHandle: string | undefined,
+  cleanName: string,
+  existingHandles: Set<string>
+): string {
+  const rawSlug =
+    (rawHandle || cleanName)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 28) || 'custom-agent';
+  let handle = rawSlug;
+  let suffix = 2;
+  while (existingHandles.has(handle)) {
+    handle = `${rawSlug}-${suffix}`;
+    suffix += 1;
+  }
+  return handle;
+}
+
+export function buildCopilotRefusalMessage(
+  reason: 'no_space_access' | 'confidential_excluded' | 'folder_excluded',
+  userName: string
+): CopilotMessage {
+  const reasonDetail =
+    reason === 'confidential_excluded'
+      ? 'This file is marked confidential and isn’t available to Copilot.'
+      : reason === 'folder_excluded'
+        ? 'This folder is excluded from Copilot search in your organization settings.'
+        : `You don’t have access to those files under **${userName}**’s workspace permissions.`;
+  return {
+    id: createUniqueId('cp-a'),
+    role: 'assistant',
+    timestamp: nowTimeStr(),
+    content: `**Access Restricted**\n\n${reasonDetail}\n\nTry asking about files in Spaces or projects you belong to.`,
+    citations: [],
+  };
+}
+
+export interface CopilotCitationContext {
+  currentUser: UserProfile;
+  scopedProject: TaskProject | undefined;
+  assets: WorkspaceAsset[];
+  spaces: WorkspaceSpace[];
+  teams: Team[];
+  aiExcludedFolders: AiExcludedFolder[];
+  tasks: TaskItem[];
+  projects: TaskProject[];
+  channels: ChatChannel[];
+  emails: EmailMessage[];
+  approvals: ApprovalRequest[];
+  meetings: MeetingRecord[];
+}
+
+export function filterCopilotCitations(
+  candidates: CopilotCitation[],
+  ctx: CopilotCitationContext
+): CopilotCitation[] {
+  const {
+    currentUser,
+    scopedProject,
+    assets,
+    spaces,
+    teams,
+    aiExcludedFolders,
+    tasks,
+    projects,
+    channels,
+    emails,
+    approvals,
+    meetings,
+  } = ctx;
+  return candidates.filter((c) => {
+    if (c.module === 'workspace') {
+      if (!c.entityId) return false;
+      const asset = assets.find((a) => a.id === c.entityId);
+      if (!asset) return false;
+      if (scopedProject && !asset.projectIds?.includes(scopedProject.id)) return false;
+      return canAiRetrieveAsset(currentUser, asset, spaces, teams, aiExcludedFolders).allowed;
+    }
+    if (c.module === 'tasks') {
+      if (!c.entityId) return true;
+      const task = tasks.find((t) => t.id === c.entityId);
+      if (!task) return false;
+      if (scopedProject && task.projectId !== scopedProject.id) return false;
+      if (task.projectId) {
+        const proj = projects.find((p) => p.id === task.projectId);
+        return Boolean(
+          proj && proj.status !== 'archived' && canViewProject(currentUser, proj, teams)
+        );
+      }
+      return (
+        task.assigneeId === currentUser.id ||
+        task.reporterId === currentUser.id ||
+        canTriageProject(currentUser, undefined, teams)
+      );
+    }
+    if (c.module === 'chat') {
+      if (!c.entityId) return false;
+      const channel = channels.find((ch) => ch.id === c.entityId);
+      return Boolean(channel && canViewChannel(currentUser, channel));
+    }
+    if (c.module === 'mail') {
+      if (!c.entityId) return false;
+      const email = emails.find((e) => e.id === c.entityId);
+      return Boolean(email && canViewEmail(currentUser, email));
+    }
+    if (c.module === 'approvals') {
+      if (!c.entityId) {
+        return approvals.some((a) => canViewApproval(currentUser, a));
+      }
+      const approval = approvals.find((a) => a.id === c.entityId);
+      return Boolean(approval && canViewApproval(currentUser, approval));
+    }
+    if (c.module === 'meetings') {
+      if (!c.entityId) return false;
+      const meeting = meetings.find((m) => m.id === c.entityId);
+      return Boolean(meeting && canViewMeeting(currentUser, meeting));
+    }
+    return true;
+  });
 }

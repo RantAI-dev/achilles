@@ -2,11 +2,13 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AccessProvider } from '../api/AccessProvider';
 import { isApiError } from '../api/errors';
+import { RuntimeProvider } from '../api/RuntimeProvider';
 import type { AppRuntime } from '../api/runtime';
 import { AchillesShell } from '../components/layout/AchillesShell';
 import { Button } from '../components/ui/button';
 import type { WorkspaceDataSource } from '../data/dataSource';
 import { AchillesProvider } from '../store/AchillesContext';
+import { DirectorySyncBridge } from '../store/DirectorySyncBridge';
 import { fetchMe } from './authApi';
 import { loginPathFor } from './paths';
 import { ME_QUERY_KEY } from './queryClient';
@@ -116,9 +118,14 @@ export function SessionGate({
 
   return (
     <SessionProvider me={me} runtime={runtime} navigate={navigate}>
-      <AccessProvider config={runtime.config} capabilities={me.capabilities}>
-        <AchillesProvider dataSource={dataSourceRef.current.source}>{children}</AchillesProvider>
-      </AccessProvider>
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider config={runtime.config} capabilities={me.capabilities}>
+          <AchillesProvider dataSource={dataSourceRef.current.source}>
+            <DirectorySyncBridge />
+            {children}
+          </AchillesProvider>
+        </AccessProvider>
+      </RuntimeProvider>
     </SessionProvider>
   );
 }
