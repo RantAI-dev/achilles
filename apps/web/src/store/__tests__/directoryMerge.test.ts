@@ -132,6 +132,12 @@ describe('mergeDirectoryTeams', () => {
     expect(merged.map((t) => t.defaultSpaceId)).toEqual(['s-1', 's-api', undefined]);
   });
 
+  it('keeps a cleared default space on a known team, even when a space links to it', () => {
+    const cleared: Team = { ...PREV, defaultSpaceId: undefined };
+    const [t] = mergeDirectoryTeams([cleared], [team({ id: 't-1' })], [], [{ id: 's-linked', teamId: 't-1' }]);
+    expect(t.defaultSpaceId).toBeUndefined();
+  });
+
   it('falls back to the first context space linked to a team the context does not know yet', () => {
     const spaces = [{ id: 's-other', teamId: 't-9' }, { id: 's-new', teamId: 't-3' }, { id: 's-new-2', teamId: 't-3' }];
     const merged = mergeDirectoryTeams([PREV], [team({ id: 't-1' }), team({ id: 't-3' }), team({ id: 't-4' })], [], spaces);
