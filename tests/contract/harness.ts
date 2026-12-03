@@ -79,7 +79,11 @@ export async function expectErrorEnvelope(res: Response, code: ErrorCode): Promi
   for (const key of Object.keys(body.error)) expect(allowed).toContain(key);
   expect(body.error.code).toBe(code);
   expect(body.error.message.length).toBeGreaterThan(0);
-  expect(body.error.requestId).toBe(res.headers.get("x-request-id") ?? "missing header");
+  // conventions.md: a request id is 1 to 128 characters, and the header and the body agree.
+  const header = res.headers.get("x-request-id") ?? "";
+  expect(header.length).toBeGreaterThan(0);
+  expect(header.length).toBeLessThanOrEqual(128);
+  expect(body.error.requestId).toBe(header);
   expectCamelCaseKeys(body);
   return body;
 }
