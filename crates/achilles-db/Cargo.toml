@@ -11,8 +11,6 @@ publish.workspace = true
 achilles-core.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
 tokio.workspace = true
 
 [lints]
