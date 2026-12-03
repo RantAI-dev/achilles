@@ -1,0 +1,39 @@
+# Single-node local stack: PostgreSQL (pgvector) and the Achilles server built from ./Dockerfile.
+# Run with a project name so it does not touch other stacks:  docker compose -p achilles up -d --build --wait
+#
+# The password below is a local-only default. Change it before you use this file anywhere else.
+# PostgreSQL's port is not published to the host. Only the server's port is.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: achilles
+      POSTGRES_DB: achilles
+      POSTGRES_PASSWORD: achilles # local-only default, see the note at the top
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U achilles -d achilles"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  server:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://achilles:achilles@postgres:5432/achilles # local-only default
+    ports:
+      - "${ACHILLES_PUBLISH_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  postgres-data:
