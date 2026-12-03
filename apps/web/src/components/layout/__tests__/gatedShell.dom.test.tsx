@@ -114,7 +114,8 @@ describe('gated shell, api mode with tasks and the Admin Teams tab backed', () =
   it('shows an owner only Tasks and Admin, and Admin opens on Teams with no other tab', async () => {
     mount({ path: '/admin', config: API_ONLY, features: FEATURES });
     expect(railModules()).toEqual(['Tasks', 'Admin']);
-    expect(await screen.findByRole('heading', { name: 'Teams & Spaces' })).toBeTruthy();
+    // AdminModule is lazy; a loaded full suite can take over a second to resolve it.
+    expect(await screen.findByRole('heading', { name: 'Teams & Spaces' }, { timeout: 4000 })).toBeTruthy();
     for (const hidden of ['Security & DLP', 'SSO & Directory Sync', 'AI Governance', 'Audit Logs']) {
       expect(screen.queryByText(hidden)).toBeNull();
     }
