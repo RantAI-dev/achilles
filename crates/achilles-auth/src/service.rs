@@ -15,7 +15,7 @@ use crate::email;
 use crate::error::AuthError;
 use crate::model::{
     AuthSettings, ClientInfo, InviteIssued, Me, MeOrganization, MeUser, NewInvite, NewSession,
-    OrgRole, SessionContext,
+    OrgRole, PreparedInvite, PreparedPasswordReset, SessionContext,
 };
 use crate::password;
 use crate::rate_limit::{Attempt, EmailKey, LoginLimiter};
@@ -161,6 +161,7 @@ impl AuthService {
              FROM sessions s \
              JOIN users u ON u.id = s.user_id AND u.status = 'active' \
              JOIN org_members om ON om.user_id = s.user_id AND om.org_id = s.org_id \
+               AND om.deactivated_at IS NULL \
              WHERE s.token_hash = $1 \
                AND s.revoked_at IS NULL \
                AND s.expires_at > now() \
@@ -223,24 +224,30 @@ impl AuthService {
     /// Invites a person to `org_id`: creates the invited user, their primary email, the membership
     /// and the invite token in one transaction, then hands the link to the mail transport.
     pub async fn issue_invite(&self, invite: NewInvite) -> Result<InviteIssued, AuthError> {
-        let display_name = validated_name(&invite.display_name)?;
-        let given_email = invite.email.trim();
-        let normalized = email::normalize(given_email);
-        if !email::is_valid(&normalized) {
-            return Err(AuthError::InvalidInput(vec![field_error(
-                "/email",
-                "invalid",
-                "Use a valid email address.",
-            )]));
-        }
+        validate_invite(&invite)?;
+        let mut tx = self.pool.begin().await?;
+        let prepared = self.prepare_invite(&mut tx, invite).await?;
+        let user_id = prepared.user_id;
+        tx.commit().await?;
+        self.deliver_invite(prepared).await?;
+        Ok(InviteIssued { user_id })
+    }
+
+    /// Writes the invited user, primary email, org membership and invite token inside `tx` without
+    /// delivering mail. Call [`AuthService::deliver_invite`] only after `tx` commits.
+    pub async fn prepare_invite(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        invite: NewInvite,
+    ) -> Result<PreparedInvite, AuthError> {
+        let (display_name, given_email, normalized) = validate_invite(&invite)?;
 
         let user_id = Uuid::now_v7();
         let invite_token = token::generate();
-        let mut tx = self.pool.begin().await?;
 
         let taken = sqlx::query("SELECT 1 FROM user_emails WHERE email_normalized = $1")
             .bind(&normalized)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?
             .is_some();
         if taken {
@@ -250,7 +257,7 @@ impl AuthService {
         sqlx::query("INSERT INTO users (id, display_name, password_hash, status) VALUES ($1, $2, NULL, 'invited')")
             .bind(user_id)
             .bind(display_name)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         sqlx::query(
             "INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) \
@@ -260,7 +267,7 @@ impl AuthService {
         .bind(user_id)
         .bind(given_email)
         .bind(&normalized)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(email_taken_if_unique_violation)?;
         sqlx::query("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, $4)")
@@ -268,7 +275,7 @@ impl AuthService {
             .bind(invite.org_id)
             .bind(user_id)
             .bind(invite.role.as_str())
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         sqlx::query(
             "INSERT INTO auth_tokens (id, user_id, kind, token_hash, expires_at, created_by) \
@@ -279,13 +286,22 @@ impl AuthService {
         .bind(token::stored_hash(&invite_token).to_vec())
         .bind(INVITE_TTL_SECONDS)
         .bind(invite.invited_by)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        tx.commit().await?;
 
         let link = format!("{}/invite/{}", self.settings.web_origin, invite_token);
-        self.send_mail(MailKind::Invite, given_email, link).await?;
-        Ok(InviteIssued { user_id })
+        Ok(PreparedInvite {
+            user_id,
+            email: given_email.to_owned(),
+            link,
+        })
+    }
+
+    /// Hands a prepared invite to the configured mail transport. Call only after the transaction
+    /// that created it has committed.
+    pub async fn deliver_invite(&self, prepared: PreparedInvite) -> Result<(), AuthError> {
+        self.send_mail(MailKind::Invite, &prepared.email, prepared.link)
+            .await
     }
 
     /// Accepts an invite: checks the IP limiter, then the password policy, then consumes the token,
@@ -380,26 +396,41 @@ impl AuthService {
         user_id: Uuid,
         issued_by: Option<Uuid>,
     ) -> Result<(), AuthError> {
+        let mut tx = self.pool.begin().await?;
+        let prepared = self
+            .prepare_password_reset(&mut tx, user_id, issued_by)
+            .await?;
+        tx.commit().await?;
+        self.deliver_password_reset(prepared).await
+    }
+
+    /// Cancels earlier reset tokens and inserts a fresh one inside `tx` without delivering mail.
+    /// Call [`AuthService::deliver_password_reset`] only after `tx` commits.
+    pub async fn prepare_password_reset(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        user_id: Uuid,
+        issued_by: Option<Uuid>,
+    ) -> Result<PreparedPasswordReset, AuthError> {
         let recipient = sqlx::query_as::<_, (String,)>(
             "SELECT e.email FROM users u \
              JOIN user_emails e ON e.user_id = u.id AND e.is_primary \
              WHERE u.id = $1 AND u.status = 'active'",
         )
         .bind(user_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut **tx)
         .await?;
         let Some((recipient,)) = recipient else {
             return Err(AuthError::NotFound);
         };
 
         let reset_token = token::generate();
-        let mut tx = self.pool.begin().await?;
         sqlx::query(
             "UPDATE auth_tokens SET consumed_at = now(), updated_at = now() \
              WHERE user_id = $1 AND kind = 'password_reset' AND consumed_at IS NULL",
         )
         .bind(user_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         sqlx::query(
             "INSERT INTO auth_tokens (id, user_id, kind, token_hash, expires_at, created_by) \
@@ -410,17 +441,47 @@ impl AuthService {
         .bind(token::stored_hash(&reset_token).to_vec())
         .bind(RESET_TTL_SECONDS)
         .bind(issued_by)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        tx.commit().await?;
 
         let link = format!(
             "{}/reset-password/{}",
             self.settings.web_origin, reset_token
         );
-        self.send_mail(MailKind::PasswordReset, &recipient, link)
-            .await?;
-        Ok(())
+        Ok(PreparedPasswordReset {
+            user_id,
+            email: recipient,
+            link,
+        })
+    }
+
+    /// Hands a prepared password reset to the configured mail transport. Call only after the
+    /// transaction that created it has committed.
+    pub async fn deliver_password_reset(
+        &self,
+        prepared: PreparedPasswordReset,
+    ) -> Result<(), AuthError> {
+        self.send_mail(MailKind::PasswordReset, &prepared.email, prepared.link)
+            .await
+    }
+
+    /// Revokes every live session `user_id` holds in `org_id` inside `tx`, returning the count
+    /// revoked.
+    pub async fn revoke_org_sessions(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        user_id: Uuid,
+        org_id: Uuid,
+    ) -> Result<u64, AuthError> {
+        let result = sqlx::query(
+            "UPDATE sessions SET revoked_at = now(), updated_at = now() \
+             WHERE user_id = $1 AND org_id = $2 AND revoked_at IS NULL",
+        )
+        .bind(user_id)
+        .bind(org_id)
+        .execute(&mut **tx)
+        .await?;
+        Ok(result.rows_affected())
     }
 
     /// Confirms a password reset: consumes the token, sets the new hash and revokes every session
@@ -459,6 +520,9 @@ impl AuthService {
         let Some((user_id,)) = row else {
             return Err(self.invalid_token());
         };
+        if self.oldest_membership(user_id, &mut *tx).await?.is_none() {
+            return Err(self.invalid_token());
+        }
 
         let updated = sqlx::query(
             "UPDATE users SET password_hash = $1, updated_at = now() \
@@ -550,7 +614,7 @@ impl AuthService {
     {
         let row = sqlx::query_as::<_, (Uuid, String)>(
             "SELECT om.org_id, om.role FROM org_members om \
-             WHERE om.user_id = $1 \
+             WHERE om.user_id = $1 AND om.deactivated_at IS NULL \
              ORDER BY om.created_at ASC, om.org_id ASC \
              LIMIT 1",
         )
@@ -601,7 +665,7 @@ impl AuthService {
              JOIN users u ON u.id = om.user_id \
              JOIN organizations o ON o.id = om.org_id \
              JOIN user_emails e ON e.user_id = u.id AND e.is_primary \
-             WHERE om.user_id = $1 AND om.org_id = $2",
+             WHERE om.user_id = $1 AND om.org_id = $2 AND om.deactivated_at IS NULL",
         )
         .bind(user_id)
         .bind(org_id)
@@ -664,6 +728,31 @@ fn email_taken_if_unique_violation(err: sqlx::Error) -> AuthError {
         }
         _ => AuthError::Database(err),
     }
+}
+
+fn validate_invite(invite: &NewInvite) -> Result<(&str, &str, String), AuthError> {
+    let mut errors = Vec::new();
+    let display_name = match validated_name(&invite.display_name) {
+        Ok(name) => Some(name),
+        Err(AuthError::InvalidInput(mut errs)) => {
+            errors.append(&mut errs);
+            None
+        }
+        Err(err) => return Err(err),
+    };
+    let given_email = invite.email.trim();
+    let normalized = email::normalize(given_email);
+    if !email::is_valid(&normalized) {
+        errors.push(field_error(
+            "/email",
+            "invalid",
+            "Use a valid email address.",
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(AuthError::InvalidInput(errors));
+    }
+    Ok((display_name.unwrap_or_default(), given_email, normalized))
 }
 
 fn validated_name(display_name: &str) -> Result<&str, AuthError> {
@@ -755,6 +844,13 @@ mod tests {
             let fields = invalid_fields(service.issue_invite(invite("a@x.test", name)).await);
             assert_eq!(fields, vec!["/displayName".to_owned()], "{name:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_invite_with_both_bad_name_and_bad_email_reports_both_fields() {
+        let service = service();
+        let fields = invalid_fields(service.issue_invite(invite("not-an-email", "   ")).await);
+        assert_eq!(fields, vec!["/displayName".to_owned(), "/email".to_owned()]);
     }
 
     #[tokio::test]
