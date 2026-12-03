@@ -1,0 +1,450 @@
+import type { components } from '../../api/schema.gen';
+import {
+  collectUnknownFields,
+  errorResponse,
+  fieldError,
+  jsonResponse,
+  noContentResponse,
+  paginate,
+  parsePageQuery,
+  parseRawQuery,
+  parseUuid,
+  readJsonObject,
+} from '../http';
+import { computeMembershipStatus, type DemoStore, type TeamMemberRecord, type TeamRecord } from '../store';
+import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import {
+  isEligibleTeamMember,
+  validateCreateTeamDomain,
+  validateCreateTeamShape,
+  validatePatchTeamFields,
+  validatePatchTeamUnknowns,
+} from './teamsValidate';
+
+type TeamResponse = components['schemas']['TeamResponse'];
+type TeamMemberResponse = components['schemas']['TeamMemberResponse'];
+
+const ADD_MEMBER_KEYS = new Set(['userId']);
+
+function requireNotGuest(caller: CallerContext, requestId: string): Response | null {
+  return caller.role === 'guest' ? errorResponse('permission_denied', requestId) : null;
+}
+
+function isOrgAdmin(caller: CallerContext): boolean {
+  return caller.role === 'owner' || caller.role === 'admin';
+}
+
+function activeTeamMembers(store: DemoStore, orgId: string, teamId: string): TeamMemberRecord[] {
+  return store.teamMembers.filter((tm) => {
+    if (tm.orgId !== orgId || tm.teamId !== teamId) return false;
+    const membership = store.findMembership(orgId, tm.userId);
+    const user = store.users.get(tm.userId);
+    return membership !== undefined && user !== undefined && computeMembershipStatus(user, membership) !== 'deactivated';
+  });
+}
+
+function toTeamResponse(store: DemoStore, team: TeamRecord): TeamResponse {
+  return {
+    id: team.id,
+    handle: team.handle,
+    name: team.name,
+    description: team.description,
+    leadId: team.leadId,
+    autoSpace: team.autoSpace,
+    defaultSpaceId: team.defaultSpaceId,
+    memberCount: activeTeamMembers(store, team.orgId, team.id).length,
+    createdAt: team.createdAt,
+    updatedAt: team.updatedAt,
+  };
+}
+
+function toTeamMemberResponse(store: DemoStore, team: TeamRecord, tm: TeamMemberRecord): TeamMemberResponse | null {
+  const user = store.users.get(tm.userId);
+  if (!user) return null;
+  return {
+    userId: user.id,
+    displayName: user.displayName,
+    email: user.email,
+    isLead: user.id === team.leadId,
+    addedAt: tm.addedAt,
+  };
+}
+
+function findOrgTeam(store: DemoStore, orgId: string, teamId: string): TeamRecord | undefined {
+  const team = store.teams.get(teamId);
+  return team && team.orgId === orgId ? team : undefined;
+}
+
+export function handleListTeams(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
+
+  const parsed = parsePageQuery(parseRawQuery(ctx.rawQuery));
+  if (!parsed.ok) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
+  }
+
+  const orgTeams = [...ctx.store.teams.values()]
+    .filter((t) => t.orgId === auth.caller.orgId)
+    .map((t) => toTeamResponse(ctx.store, t));
+
+  return jsonResponse(paginate(orgTeams, (t) => t.id, parsed.page), 200, ctx.requestId);
+}
+
+export function handleGetTeam(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
+
+  const teamId = parseUuid(ctx.params.teamId ?? '');
+  if (!teamId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
+    });
+  }
+
+  const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
+  if (!team) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  return jsonResponse(toTeamResponse(ctx.store, team), 200, ctx.requestId);
+}
+
+export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) {
+    return errorResponse('invalid_request', ctx.requestId);
+  }
+
+  const shapeErrors = validateCreateTeamShape(obj);
+  if (shapeErrors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: shapeErrors });
+  }
+
+  if (auth.caller.role === 'guest' || !isOrgAdmin(auth.caller)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const domain = validateCreateTeamDomain(ctx.store, auth.caller.orgId, obj);
+  if (!domain.ok) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: domain.errors });
+  }
+
+  const handleTaken = [...ctx.store.teams.values()].some(
+    (t) => t.orgId === auth.caller.orgId && t.handle === domain.handle
+  );
+  if (handleTaken) {
+    return errorResponse('conflict', ctx.requestId, {
+      message: 'This handle is already taken in this organization.',
+    });
+  }
+
+  const teamId = crypto.randomUUID();
+  const now = ctx.store.nowIso();
+  const team: TeamRecord = {
+    id: teamId,
+    orgId: auth.caller.orgId,
+    handle: domain.handle,
+    name: domain.name,
+    description: domain.description,
+    leadId: domain.leadId,
+    autoSpace: domain.autoSpace,
+    defaultSpaceId: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  ctx.store.teams.set(teamId, team);
+
+  const seen = new Set<string>([domain.leadId]);
+  const roster = [
+    domain.leadId,
+    ...domain.memberIds.filter((id) => (seen.has(id) ? false : (seen.add(id), true))),
+  ];
+  for (const userId of roster) {
+    ctx.store.teamMembers.push({
+      id: crypto.randomUUID(),
+      orgId: auth.caller.orgId,
+      teamId,
+      userId,
+      addedAt: now,
+    });
+  }
+
+  ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', teamId);
+  ctx.store.audit(auth.caller.orgId, 'team.created', 'team', teamId);
+
+  return jsonResponse(toTeamResponse(ctx.store, team), 201, ctx.requestId);
+}
+
+export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+
+  const teamId = parseUuid(ctx.params.teamId ?? '');
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) {
+    return errorResponse('invalid_request', ctx.requestId);
+  }
+  if (!teamId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
+    });
+  }
+
+  const unknownErrors = validatePatchTeamUnknowns(obj);
+  if (unknownErrors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: unknownErrors });
+  }
+
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
+
+  const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
+  if (!team) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (!isOrgAdmin(auth.caller)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const fields = validatePatchTeamFields(ctx.store, auth.caller.orgId, obj);
+  if (!fields.ok) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: fields.errors });
+  }
+
+  const finalHandle = fields.handle ?? team.handle;
+  const finalName = fields.name ?? team.name;
+  const finalDescription = fields.description ?? team.description;
+  const finalLeadId = fields.leadId ?? team.leadId;
+  const finalAutoSpace = fields.autoSpace ?? team.autoSpace;
+
+  const changed =
+    finalHandle !== team.handle ||
+    finalName !== team.name ||
+    finalDescription !== team.description ||
+    finalLeadId !== team.leadId ||
+    finalAutoSpace !== team.autoSpace;
+
+  if (!changed) {
+    return jsonResponse(toTeamResponse(ctx.store, team), 200, ctx.requestId);
+  }
+
+  if (finalHandle !== team.handle) {
+    const taken = [...ctx.store.teams.values()].some(
+      (t) => t.orgId === auth.caller.orgId && t.id !== team.id && t.handle === finalHandle
+    );
+    if (taken) {
+      return errorResponse('conflict', ctx.requestId, {
+        message: 'This handle is already taken in this organization.',
+      });
+    }
+  }
+
+  const oldLeadId = team.leadId;
+  const now = ctx.store.nowIso();
+  team.handle = finalHandle;
+  team.name = finalName;
+  team.description = finalDescription;
+  team.leadId = finalLeadId;
+  team.autoSpace = finalAutoSpace;
+  team.updatedAt = now;
+
+  if (finalLeadId !== oldLeadId) {
+    const alreadyMember = ctx.store.teamMembers.some(
+      (tm) => tm.orgId === auth.caller.orgId && tm.teamId === team.id && tm.userId === finalLeadId
+    );
+    if (!alreadyMember) {
+      ctx.store.teamMembers.push({
+        id: crypto.randomUUID(),
+        orgId: auth.caller.orgId,
+        teamId: team.id,
+        userId: finalLeadId,
+        addedAt: now,
+      });
+    }
+    ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', team.id);
+    ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', team.id);
+  }
+  ctx.store.audit(auth.caller.orgId, 'team.updated', 'team', team.id);
+
+  return jsonResponse(toTeamResponse(ctx.store, team), 200, ctx.requestId);
+}
+
+export function handleDeleteTeam(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
+
+  const teamId = parseUuid(ctx.params.teamId ?? '');
+  if (!teamId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
+    });
+  }
+
+  const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
+  if (!team) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (!isOrgAdmin(auth.caller)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  ctx.store.teams.delete(teamId);
+  ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
+  ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
+  ctx.store.audit(auth.caller.orgId, 'team.deleted', 'team', teamId);
+
+  return noContentResponse(ctx.requestId);
+}
+
+export function handleListTeamMembers(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
+
+  const teamId = parseUuid(ctx.params.teamId ?? '');
+  if (!teamId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
+    });
+  }
+
+  const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
+  if (!team) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+
+  const parsed = parsePageQuery(parseRawQuery(ctx.rawQuery));
+  if (!parsed.ok) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
+  }
+
+  const members = activeTeamMembers(ctx.store, auth.caller.orgId, teamId)
+    .map((tm) => toTeamMemberResponse(ctx.store, team, tm))
+    .filter((m): m is TeamMemberResponse => m !== null);
+
+  return jsonResponse(paginate(members, (m) => m.userId, parsed.page), 200, ctx.requestId);
+}
+
+export async function handleAddTeamMember(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+
+  const teamId = parseUuid(ctx.params.teamId ?? '');
+  const obj = await readJsonObject(ctx.init.body);
+  if (!obj) {
+    return errorResponse('invalid_request', ctx.requestId);
+  }
+  if (!teamId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
+    });
+  }
+
+  const shapeErrors = collectUnknownFields(obj, ADD_MEMBER_KEYS);
+  if (!('userId' in obj)) {
+    shapeErrors.push(fieldError('/userId', 'required', 'userId is required.'));
+  } else if (typeof obj.userId !== 'string') {
+    shapeErrors.push(fieldError('/userId', 'invalid_type', 'userId must be a string.'));
+  }
+  if (shapeErrors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: shapeErrors });
+  }
+
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
+
+  const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
+  if (!team) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (!isOrgAdmin(auth.caller) && team.leadId !== auth.caller.userId) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const userId = parseUuid(obj.userId as string);
+  if (!userId || !isEligibleTeamMember(ctx.store, auth.caller.orgId, userId)) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [
+        fieldError('/userId', 'invalid', 'User must be an active or invited non-guest member of this organization.'),
+      ],
+    });
+  }
+
+  const duplicate = ctx.store.teamMembers.some(
+    (tm) => tm.orgId === auth.caller.orgId && tm.teamId === teamId && tm.userId === userId
+  );
+  if (duplicate) {
+    return errorResponse('conflict', ctx.requestId, {
+      message: 'This person is already a member of the team.',
+    });
+  }
+
+  const tm: TeamMemberRecord = {
+    id: crypto.randomUUID(),
+    orgId: auth.caller.orgId,
+    teamId,
+    userId,
+    addedAt: ctx.store.nowIso(),
+  };
+  ctx.store.teamMembers.push(tm);
+  ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', teamId);
+  ctx.store.audit(auth.caller.orgId, 'team.member_added', 'team', teamId);
+
+  return jsonResponse(toTeamMemberResponse(ctx.store, team, tm), 201, ctx.requestId);
+}
+
+export function handleRemoveTeamMember(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
+
+  const teamId = parseUuid(ctx.params.teamId ?? '');
+  if (!teamId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
+    });
+  }
+  const userId = parseUuid(ctx.params.userId ?? '');
+  if (!userId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('userId', 'invalid', 'Use a valid UUID.')],
+    });
+  }
+
+  const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
+  if (!team) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (!isOrgAdmin(auth.caller) && team.leadId !== auth.caller.userId) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+  if (userId === team.leadId) {
+    return errorResponse('conflict', ctx.requestId, {
+      message: 'Change the team lead before removing the current lead.',
+    });
+  }
+
+  const index = ctx.store.teamMembers.findIndex(
+    (tm) => tm.orgId === auth.caller.orgId && tm.teamId === teamId && tm.userId === userId
+  );
+  if (index === -1) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+
+  ctx.store.teamMembers.splice(index, 1);
+  ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
+  ctx.store.audit(auth.caller.orgId, 'team.member_removed', 'team', teamId);
+
+  return noContentResponse(ctx.requestId);
+}
