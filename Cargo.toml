@@ -10,15 +10,17 @@ license = "UNLICENSED"
 publish = false
 
 [workspace.dependencies]
+achilles-audit = { path = "crates/achilles-audit" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-db = { path = "crates/achilles-db" }
+achilles-perm = { path = "crates/achilles-perm" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 axum-core = "0.5.6"
 http = "1.6.0"
 http-body-util = "0.1.5"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring", "uuid", "json"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
