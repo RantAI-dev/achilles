@@ -46,3 +46,7 @@
 ^apps/web/src/store/__tests__/(resetRegistry\.test\.ts|shortcuts\.dom\.test\.tsx|personaReset\.dom\.test\.tsx)$
 ^apps/web/src/components/layout/__tests__/gatedShell\.dom\.test\.tsx$
 ^apps/web/src/auth/__tests__/((SessionGate|authPages|appDemo)\.dom\.test\.tsx|fakeServer\.ts)$
+
+# W1-4a acceptance tests and the fixture they read, written by the lead before the build.
+^crates/achilles-server/tests/seed_dev_binary\.rs$
+^apps/web/src/demo/fixtures/external\.json$
