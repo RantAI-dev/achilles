@@ -90,16 +90,20 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
     [assets, currentUser, spaces, teams]
   );
 
+  // Home shows Copilot inline only when Home itself is reachable; otherwise the drawer stands in.
+  const homeIsVisible = activeModule === 'home' && canAccess('home');
+  const isHomeInline = appMode === 'prototype' && homeIsVisible;
+
   useEffect(() => {
-    if (copilotOpen && !(appMode === 'prototype' && activeModule === 'home')) {
+    if (copilotOpen && !isHomeInline) {
       requestAnimationFrame(() => {
         expandedInputRef.current?.focus();
       });
     }
-  }, [copilotOpen, copilotDockPosition, activeCopilotSessionId, appMode, activeModule]);
+  }, [copilotOpen, copilotDockPosition, activeCopilotSessionId, appMode, activeModule, isHomeInline]);
 
   useEffect(() => {
-    if (copilotOpen && !(appMode === 'prototype' && activeModule === 'home')) {
+    if (copilotOpen && !isHomeInline) {
       const reducedMotion =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -108,13 +112,13 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
         block: 'end',
       });
     }
-  }, [copilotMessages.length, copilotOpen, appMode, activeModule]);
+  }, [copilotMessages.length, copilotOpen, appMode, activeModule, isHomeInline]);
 
   if (!canAccess('copilot')) {
     return null;
   }
 
-  if (appMode === 'prototype' && activeModule === 'home' && canAccess('home')) {
+  if (isHomeInline) {
     return null;
   }
 
@@ -386,7 +390,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
 
   // TRUE VIEWPORT-CENTERED FLOATING DOCK MODE
   if (!copilotOpen) {
-    if (activeModule === 'home' || activeModule === 'chat') {
+    if (homeIsVisible || activeModule === 'chat') {
       return null;
     }
 
