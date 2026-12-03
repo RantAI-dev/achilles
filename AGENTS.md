@@ -14,6 +14,8 @@ Meetings, Office, Admin/RBAC, AI Agents). Currently an in-memory SPA prototype i
 | One test | `(cd apps/web && bun test src/lib/__tests__/permissions.test.ts -t "name")` |
 | Run it locally | `(cd apps/web && bun run dev)` |
 | Sync `docs/` snapshots into the web docs viewer | `(cd apps/web && bun run sync-docs)` |
+| Regenerate `openapi.json` and `schema.gen.ts` after an endpoint change | `scripts/gen-api.sh` |
+| Run the contract suite against a real server | `scripts/check.sh --part contract` (needs `TEST_DATABASE_URL` and `TEST_S3_*`) |
 
 Use **Bun** (`bun`, `bun test`, `bun run`) for all JS/TS work — never npm, pnpm, or yarn.
 
