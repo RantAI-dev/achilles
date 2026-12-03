@@ -12,7 +12,8 @@ pins their exact JSON. The demo transport in `apps/web/src/demo/` answers the sa
 2. Open `GET /v1/ws` from the same origin. The URL carries no ticket and no token: a `ticket` or
    `token` query parameter is refused with `400`. The `Origin` must be in
    `ACHILLES_WS_ALLOWED_ORIGINS` (default: `ACHILLES_WEB_ORIGIN` plus the CORS origins), or the
-   upgrade is refused with `403`.
+   upgrade is refused with `403`. The ticket request in step 1 still passes the usual Origin guard,
+   so an origin in that list must also be `ACHILLES_WEB_ORIGIN` or a CORS origin to get a ticket.
 3. Send `{"type": "auth", "ticket": "..."}` as the first frame, within 5 seconds.
 4. The server answers `{"type": "ready", "userId": "...", "orgId": "..."}`.
 
