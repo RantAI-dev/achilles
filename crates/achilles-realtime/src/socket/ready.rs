@@ -119,6 +119,32 @@ pub(crate) async fn run_ready<T: Transport>(
                     break reason;
                 }
             }
+            // Timers come before inbound frames and the queue: with `biased`, a queue that is never
+            // empty would otherwise starve the ping and the idle close (behaviour 21).
+            _ = ping_interval.tick() => {
+                let res = send_frame(
+                    &mut transport,
+                    Outbound::Ping,
+                    settings.write_timeout,
+                    settings.close_budget,
+                    shutdown_rx,
+                    disconnect_rx,
+                ).await;
+                if let Err(stop) = res {
+                    break finish_write_stop(&mut transport, &queue, ctx, stop).await;
+                }
+            }
+            () = &mut idle_sleep => {
+                queue.clear_and_close();
+                close_with_error(
+                    &mut transport,
+                    ErrorCode::Timeout,
+                    CLOSE_TIMEOUT,
+                    &ctx.request_id,
+                    Instant::now() + settings.write_timeout,
+                ).await;
+                break SocketEndReason { code: "timeout", close_code: Some(CLOSE_TIMEOUT) };
+            }
             inbound_opt = transport.recv() => {
                 let Some(inbound) = inbound_opt else {
                     break SocketEndReason { code: "peer_closed", close_code: None };
@@ -223,30 +249,6 @@ pub(crate) async fn run_ready<T: Transport>(
                         break finish_write_stop(&mut transport, &queue, ctx, stop).await;
                     }
                 }
-            }
-            _ = ping_interval.tick() => {
-                let res = send_frame(
-                    &mut transport,
-                    Outbound::Ping,
-                    settings.write_timeout,
-                    settings.close_budget,
-                    shutdown_rx,
-                    disconnect_rx,
-                ).await;
-                if let Err(stop) = res {
-                    break finish_write_stop(&mut transport, &queue, ctx, stop).await;
-                }
-            }
-            () = &mut idle_sleep => {
-                queue.clear_and_close();
-                close_with_error(
-                    &mut transport,
-                    ErrorCode::Timeout,
-                    CLOSE_TIMEOUT,
-                    &ctx.request_id,
-                    Instant::now() + settings.write_timeout,
-                ).await;
-                break SocketEndReason { code: "timeout", close_code: Some(CLOSE_TIMEOUT) };
             }
         }
     };
