@@ -1,10 +1,12 @@
 // Contract for W1-4 minimal admin and the internal directory: invites, deactivation, reactivation,
 // admin-issued password resets, reporting lines, and what each role may see. Written by the lead
 // before the build; do not edit to make them pass. Behaviour numbers refer to the W1-4 plan.
+// W1-8b: setup that has no endpoint goes through target().fixtures, so the suite also runs against the
+// demo transport (harness.ts); no assertion changed.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
-import { createOrg, createUser, exec, PASSWORD, uniqueEmail } from "./fixtures.ts";
+import { PASSWORD, uniqueEmail } from "./fixtures.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import { allPages, api, auditActions, invitedPerson, json, orgWithRoles, person, signIn } from "./org-fixtures.ts";
 
@@ -58,7 +60,7 @@ describeContract("admin", (target) => {
 
   test("1: GET /v1/admin/users lists every membership of the caller's org and nothing else", async () => {
     const org = await orgWithRoles(target());
-    const invited = await invitedPerson(org.orgId);
+    const invited = await invitedPerson(target(), org.orgId);
     const other = await orgWithRoles(target());
     const rows = await allPages<AdminUser>(target(), org.admin.cookie, "/v1/admin/users");
     const ids = rows.map((r) => r.id).sort();
@@ -123,7 +125,7 @@ describeContract("admin", (target) => {
     expect(user.status).toBe("invited");
     expect(user.role).toBe("member");
     expect(user.managerId).toBeNull();
-    expect(await auditActions(org.orgId)).toContain("member.invited");
+    expect(await auditActions(target(), org.orgId)).toContain("member.invited");
   });
 
   test("3: an admin may invite admin, member and guest but not owner; an owner may invite an owner", async () => {
@@ -142,7 +144,7 @@ describeContract("admin", (target) => {
 
   test("4: an address any user already has is 409; bad input is 400 on the field", async () => {
     const org = await orgWithRoles(target());
-    const elsewhere = await createUser();
+    const elsewhere = await target().fixtures.createUser();
     await expectErrorEnvelope(
       await api(target(), "POST", "/v1/admin/users/invites", {
         cookie: org.owner.cookie,
@@ -184,12 +186,12 @@ describeContract("admin", (target) => {
       await api(target(), "POST", "/v1/auth/login", { body: { email: org.member.email, password: PASSWORD } }),
       "unauthenticated",
     );
-    const actions = await auditActions(org.orgId);
+    const actions = await auditActions(target(), org.orgId);
     expect(actions).toContain("member.deactivated");
 
     const back = await api(target(), "POST", `/v1/admin/users/${org.member.userId}/reactivate`, { cookie: org.admin.cookie });
     expect((await json<AdminUser>(back, 200)).status).toBe("active");
-    expect(await auditActions(org.orgId)).toContain("member.reactivated");
+    expect(await auditActions(target(), org.orgId)).toContain("member.reactivated");
     const cookie = await signIn(target(), org.member.email);
     expect((await api(target(), "GET", "/v1/auth/me", { cookie })).status).toBe(200);
   });
@@ -203,8 +205,7 @@ describeContract("admin", (target) => {
     );
     // The link only reaches the server log, so the test replaces the token with one it knows.
     const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
-    const digest = Buffer.from(new Bun.CryptoHasher("sha256").update(token).digest());
-    await exec("UPDATE auth_tokens SET token_hash = $1 WHERE user_id = $2 AND kind = 'invite'", digest, invited.id);
+    await target().fixtures.setAuthToken(invited.id, "invite", token);
     await json(await api(target(), "POST", `/v1/admin/users/${invited.id}/deactivate`, { cookie: org.owner.cookie }), 200);
     const res = await api(target(), "POST", "/v1/auth/invites/accept", { body: { token, password: PASSWORD } });
     await expectErrorEnvelope(res, "invalid_request");
@@ -213,13 +214,7 @@ describeContract("admin", (target) => {
   test("9: a reset link issued before deactivation stops working", async () => {
     const org = await orgWithRoles(target());
     const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
-    const digest = Buffer.from(new Bun.CryptoHasher("sha256").update(token).digest());
-    await exec(
-      "INSERT INTO auth_tokens (id, user_id, kind, token_hash, expires_at) VALUES ($1, $2, 'password_reset', $3, now() + interval '1 hour')",
-      Bun.randomUUIDv7(),
-      org.member.userId,
-      digest,
-    );
+    await target().fixtures.setAuthToken(org.member.userId, "password_reset", token);
     await json(await api(target(), "POST", `/v1/admin/users/${org.member.userId}/deactivate`, { cookie: org.owner.cookie }), 200);
     const res = await api(target(), "POST", "/v1/auth/password-resets/confirm", { body: { token, password: "another long password" } });
     await expectErrorEnvelope(res, "invalid_request");
@@ -237,10 +232,10 @@ describeContract("admin", (target) => {
   });
 
   test("6: a sole active owner can deactivate an invited owner and another owner, but never themselves", async () => {
-    const orgId = await createOrg();
+    const orgId = await target().fixtures.createOrg();
     const a = await person(target(), "owner", orgId);
     const b = await person(target(), "owner", orgId);
-    const pending = await invitedPerson(orgId, "owner");
+    const pending = await invitedPerson(target(), orgId, "owner");
     expect((await api(target(), "POST", `/v1/admin/users/${pending.userId}/deactivate`, { cookie: a.cookie })).status).toBe(200);
     expect((await api(target(), "POST", `/v1/admin/users/${b.userId}/deactivate`, { cookie: a.cookie })).status).toBe(200);
     await expectErrorEnvelope(await api(target(), "POST", `/v1/admin/users/${a.userId}/deactivate`, { cookie: a.cookie }), "conflict");
@@ -249,7 +244,7 @@ describeContract("admin", (target) => {
   });
 
   test("6: two owners deactivating each other at once leave one active owner", async () => {
-    const orgId = await createOrg();
+    const orgId = await target().fixtures.createOrg();
     const a = await person(target(), "owner", orgId);
     const b = await person(target(), "owner", orgId);
     const [ra, rb] = await Promise.all([
@@ -265,7 +260,7 @@ describeContract("admin", (target) => {
   test("6, 11: deactivating an owner while their manager changes never fails with a server error", async () => {
     // Owners are made in this order so the owner lock walks a and c before b. Setting b's manager
     // to a or c checks the foreign key on that owner's row while the deactivation holds the lock.
-    const orgId = await createOrg();
+    const orgId = await target().fixtures.createOrg();
     const a = await person(target(), "owner", orgId);
     const c = await person(target(), "owner", orgId);
     const b = await person(target(), "owner", orgId);
@@ -302,22 +297,22 @@ describeContract("admin", (target) => {
     const org = await orgWithRoles(target());
     const res = await api(target(), "POST", `/v1/admin/users/${org.member.userId}/password-reset`, { cookie: org.admin.cookie });
     expect(res.status).toBe(204);
-    expect(await auditActions(org.orgId)).toContain("member.password_reset_issued");
+    expect(await auditActions(target(), org.orgId)).toContain("member.password_reset_issued");
   });
 
   test("10: reset rules: self 409, admin on owner 403, invited 404, deactivated 404, another org's member 403", async () => {
     const org = await orgWithRoles(target());
     await expectErrorEnvelope(await api(target(), "POST", `/v1/admin/users/${org.admin.userId}/password-reset`, { cookie: org.admin.cookie }), "conflict");
     await expectErrorEnvelope(await api(target(), "POST", `/v1/admin/users/${org.owner.userId}/password-reset`, { cookie: org.admin.cookie }), "permission_denied");
-    const invited = await invitedPerson(org.orgId);
+    const invited = await invitedPerson(target(), org.orgId);
     await expectErrorEnvelope(await api(target(), "POST", `/v1/admin/users/${invited.userId}/password-reset`, { cookie: org.owner.cookie }), "not_found");
     await json(await api(target(), "POST", `/v1/admin/users/${org.guest.userId}/deactivate`, { cookie: org.owner.cookie }), 200);
     await expectErrorEnvelope(await api(target(), "POST", `/v1/admin/users/${org.guest.userId}/password-reset`, { cookie: org.owner.cookie }), "not_found");
 
     // A person who also belongs to another org: an admin of one org never sets a password that opens the other.
-    const twoOrgs = await createUser({ orgId: org.orgId, role: "member" });
-    const elsewhere = await createOrg();
-    await exec("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, 'member')", Bun.randomUUIDv7(), elsewhere, twoOrgs.userId);
+    const twoOrgs = await target().fixtures.createUser({ orgId: org.orgId, role: "member" });
+    const elsewhere = await target().fixtures.createOrg();
+    await target().fixtures.addMembership(elsewhere, twoOrgs.userId, "member");
     await expectErrorEnvelope(await api(target(), "POST", `/v1/admin/users/${twoOrgs.userId}/password-reset`, { cookie: org.owner.cookie }), "permission_denied");
   });
 
@@ -327,7 +322,7 @@ describeContract("admin", (target) => {
     expect((await json<AdminUser>(res, 200)).managerId).toBe(org.owner.userId);
     const entry = await json<DirectoryEntry>(await api(target(), "GET", `/v1/contacts/directory/${org.member.userId}`, { cookie: org.member.cookie }), 200);
     expect(entry.managerId).toBe(org.owner.userId);
-    expect(await auditActions(org.orgId)).toContain("member.manager_changed");
+    expect(await auditActions(target(), org.orgId)).toContain("member.manager_changed");
     const cleared = await api(target(), "PATCH", `/v1/admin/users/${org.member.userId}`, { cookie: org.admin.cookie, body: { managerId: null } });
     expect((await json<AdminUser>(cleared, 200)).managerId).toBeNull();
   });
@@ -366,7 +361,7 @@ describeContract("admin", (target) => {
 
   test("21: the directory lists active members of the caller's org only", async () => {
     const org = await orgWithRoles(target());
-    const invited = await invitedPerson(org.orgId);
+    const invited = await invitedPerson(target(), org.orgId);
     const gone = await person(target(), "member", org.orgId);
     await json(await api(target(), "POST", `/v1/admin/users/${gone.userId}/deactivate`, { cookie: org.owner.cookie }), 200);
     const other = await orgWithRoles(target());
@@ -386,8 +381,8 @@ describeContract("admin", (target) => {
   test("22, 23: a guest sees only themselves in the directory", async () => {
     const org = await orgWithRoles(target());
     // A second guest on the same mail domain is not shown either: no domain grouping.
-    const sameDomain = await createUser({ orgId: org.orgId, role: "guest" });
-    await exec("UPDATE org_members SET manager_id = $1 WHERE org_id = $2 AND user_id = $3", org.owner.userId, org.orgId, org.guest.userId);
+    const sameDomain = await target().fixtures.createUser({ orgId: org.orgId, role: "guest" });
+    await target().fixtures.setMembership(org.orgId, org.guest.userId, { managerId: org.owner.userId });
     const rows = await allPages<DirectoryEntry>(target(), org.guest.cookie, "/v1/contacts/directory");
     expect(rows.map((r) => r.id)).toEqual([org.guest.userId]);
     expect(rows[0].managerId).toBeNull();

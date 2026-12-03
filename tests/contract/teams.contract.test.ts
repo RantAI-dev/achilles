@@ -1,6 +1,8 @@
 // Contract for W1-4 teams: org admins manage teams, a team lead manages only their own team's
 // roster, guests see no team at all, and one org never reaches another org's teams. Written by the
 // lead before the build; do not edit to make them pass. Behaviour numbers refer to the W1-4 plan.
+// W1-8b: setup that has no endpoint goes through target().fixtures, so the suite also runs against the
+// demo transport (harness.ts); no assertion changed.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
@@ -62,7 +64,7 @@ describeContract("teams", (target) => {
     expect(team.memberCount).toBe(2);
     expect(team.createdAt).toMatch(ISO);
     expectCamelCaseKeys(team);
-    const actions = await auditActions(org.orgId);
+    const actions = await auditActions(target(), org.orgId);
     expect(actions).toContain("team.created");
     expect(actions).toContain("permission.granted");
 
@@ -121,8 +123,8 @@ describeContract("teams", (target) => {
     const org = await orgWithRoles(target());
     const other = await orgWithRoles(target());
     const gone = await person(target(), "member", org.orgId);
-    await deactivateInDb(org.orgId, gone.userId);
-    const invited = await invitedPerson(org.orgId);
+    await deactivateInDb(target(), org.orgId, gone.userId);
+    const invited = await invitedPerson(target(), org.orgId);
     const create = (body: Record<string, unknown>) => api(target(), "POST", "/v1/teams", { cookie: org.admin.cookie, body: { handle: handle(), name: "X", ...body } });
     const fields = async (res: Response) => (await expectErrorEnvelope(res, "invalid_request")).error.errors?.map((e) => e.field) ?? [];
 
@@ -149,7 +151,7 @@ describeContract("teams", (target) => {
     const members = await allPages<TeamMember>(target(), org.member.cookie, `/v1/teams/${team.id}/members`);
     expect(members.find((m) => m.userId === org.admin.userId)?.isLead).toBe(true);
     expect(members.find((m) => m.userId === org.member.userId)?.isLead).toBe(false);
-    expect(await auditActions(org.orgId)).toContain("team.updated");
+    expect(await auditActions(target(), org.orgId)).toContain("team.updated");
     // The old lead lost the lead powers: adding a member is now refused.
     const extra = await person(target(), "member", org.orgId);
     await expectErrorEnvelope(
@@ -183,7 +185,7 @@ describeContract("teams", (target) => {
     expect((await api(target(), "DELETE", `/v1/teams/${team.id}`, { cookie: org.admin.cookie })).status).toBe(204);
     await expectErrorEnvelope(await api(target(), "GET", `/v1/teams/${team.id}`, { cookie: org.admin.cookie }), "not_found");
     await expectErrorEnvelope(await api(target(), "DELETE", `/v1/teams/${team.id}`, { cookie: org.admin.cookie }), "not_found");
-    const actions = await auditActions(org.orgId);
+    const actions = await auditActions(target(), org.orgId);
     expect(actions).toContain("team.deleted");
     expect(actions).toContain("permission.revoked");
   });
@@ -216,7 +218,7 @@ describeContract("teams", (target) => {
     await expectErrorEnvelope(await api(target(), "DELETE", `/v1/teams/${team.id}/members/${newcomer.userId}`, { cookie: org.member.cookie }), "not_found");
     // The lead cannot be removed until the lead changes.
     await expectErrorEnvelope(await api(target(), "DELETE", `/v1/teams/${team.id}/members/${org.member.userId}`, { cookie: org.admin.cookie }), "conflict");
-    const actions = await auditActions(org.orgId);
+    const actions = await auditActions(target(), org.orgId);
     expect(actions).toContain("team.member_added");
     expect(actions).toContain("team.member_removed");
   });
@@ -225,7 +227,7 @@ describeContract("teams", (target) => {
     const org = await orgWithRoles(target());
     const other = await orgWithRoles(target());
     const team = await createTeam(target(), org.admin, { leadId: org.member.userId, memberIds: [org.admin.userId] });
-    await deactivateInDb(org.orgId, org.admin.userId);
+    await deactivateInDb(target(), org.orgId, org.admin.userId);
     for (const userId of [org.guest.userId, other.member.userId, org.admin.userId]) {
       const body = await expectErrorEnvelope(
         await api(target(), "POST", `/v1/teams/${team.id}/members`, { cookie: org.owner.cookie, body: { userId } }),
@@ -239,7 +241,7 @@ describeContract("teams", (target) => {
     const org = await orgWithRoles(target());
     const team = await createTeam(target(), org.admin, { leadId: org.member.userId, memberIds: [org.admin.userId] });
     expect(team.memberCount).toBe(2);
-    await deactivateInDb(org.orgId, org.admin.userId);
+    await deactivateInDb(target(), org.orgId, org.admin.userId);
     const members = await allPages<TeamMember>(target(), org.member.cookie, `/v1/teams/${team.id}/members`);
     expect(members.map((m) => m.userId)).toEqual([org.member.userId]);
     const again = await json<TeamBody>(await api(target(), "GET", `/v1/teams/${team.id}`, { cookie: org.member.cookie }), 200);
