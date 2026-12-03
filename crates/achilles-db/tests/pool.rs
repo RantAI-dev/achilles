@@ -45,8 +45,7 @@ async fn connect_lazy_rejects_an_unparseable_url() {
     let err = Db::connect_lazy(&config(
         "postgres://u:s3cret-pw@127.0.0.1:notaport/db".to_owned(),
     ))
-    .err()
-    .expect("an unparseable URL is rejected");
+    .expect_err("an unparseable URL is rejected");
     assert!(matches!(err, DbError::InvalidUrl), "{err:?}");
     let shown = format!("{err} {err:?}");
     assert!(!shown.contains("s3cret-pw"), "{shown}");
@@ -60,7 +59,7 @@ async fn ping_fails_fast_when_nothing_listens() {
     )))
     .unwrap();
     let started = Instant::now();
-    let err = db.ping().await.err().expect("ping must fail");
+    let err = db.ping().await.expect_err("ping must fail");
     assert!(
         started.elapsed() < ACQUIRE + Duration::from_secs(1),
         "took {:?}",
