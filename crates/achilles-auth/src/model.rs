@@ -137,6 +137,44 @@ pub struct InviteIssued {
     pub user_id: Uuid,
 }
 
+/// An invite written inside the caller's transaction, ready to hand to the mail transport after
+/// commit. `Debug` redacts `email` and `link` (which carries the one-time token).
+#[derive(Clone)]
+pub struct PreparedInvite {
+    pub user_id: Uuid,
+    pub email: String,
+    pub link: String,
+}
+
+impl fmt::Debug for PreparedInvite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedInvite")
+            .field("user_id", &self.user_id)
+            .field("email", &"<redacted>")
+            .field("link", &"<redacted>")
+            .finish()
+    }
+}
+
+/// A password reset token written inside the caller's transaction, ready to deliver after commit.
+/// `Debug` redacts `email` and `link` (which carries the one-time token).
+#[derive(Clone)]
+pub struct PreparedPasswordReset {
+    pub user_id: Uuid,
+    pub email: String,
+    pub link: String,
+}
+
+impl fmt::Debug for PreparedPasswordReset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedPasswordReset")
+            .field("user_id", &self.user_id)
+            .field("email", &"<redacted>")
+            .field("link", &"<redacted>")
+            .finish()
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
@@ -204,5 +242,34 @@ mod tests {
         assert!(!shown.contains("the-real-43-character-token"), "{shown}");
         assert!(shown.contains("<redacted>"), "{shown}");
         assert!(shown.contains("ada@example.test"), "{shown}");
+    }
+
+    #[test]
+    fn prepared_tokens_redact_email_and_link_in_debug() {
+        let user_id = Uuid::now_v7();
+        let invite = PreparedInvite {
+            user_id,
+            email: "ada@example.test".to_owned(),
+            link: "http://web.test/invite/secret-token".to_owned(),
+        };
+        let invite_debug = format!("{invite:?}");
+        assert!(!invite_debug.contains("ada@example.test"), "{invite_debug}");
+        assert!(!invite_debug.contains("secret-token"), "{invite_debug}");
+        assert!(invite_debug.contains("<redacted>"), "{invite_debug}");
+        assert!(
+            invite_debug.contains(&user_id.to_string()),
+            "{invite_debug}"
+        );
+
+        let reset = PreparedPasswordReset {
+            user_id,
+            email: "ada@example.test".to_owned(),
+            link: "http://web.test/reset-password/secret-token".to_owned(),
+        };
+        let reset_debug = format!("{reset:?}");
+        assert!(!reset_debug.contains("ada@example.test"), "{reset_debug}");
+        assert!(!reset_debug.contains("secret-token"), "{reset_debug}");
+        assert!(reset_debug.contains("<redacted>"), "{reset_debug}");
+        assert!(reset_debug.contains(&user_id.to_string()), "{reset_debug}");
     }
 }
