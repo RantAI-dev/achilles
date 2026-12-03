@@ -262,6 +262,26 @@ describeContract("admin", (target) => {
     expect([401, 409]).toContain(statuses[1]);
   });
 
+  test("6, 11: deactivating an owner while their manager changes never fails with a server error", async () => {
+    // Owners are made in this order so the owner lock walks a and c before b. Setting b's manager
+    // to a or c checks the foreign key on that owner's row while the deactivation holds the lock.
+    const orgId = await createOrg();
+    const a = await person(target(), "owner", orgId);
+    const c = await person(target(), "owner", orgId);
+    const b = await person(target(), "owner", orgId);
+    for (let round = 0; round < 12; round += 1) {
+      const managerId = round % 2 === 0 ? a.userId : c.userId;
+      const [off, patched] = await Promise.all([
+        api(target(), "POST", `/v1/admin/users/${b.userId}/deactivate`, { cookie: c.cookie }),
+        api(target(), "PATCH", `/v1/admin/users/${b.userId}`, { cookie: c.cookie, body: { managerId } }),
+      ]);
+      expect(off.status).toBe(200);
+      // The change lands before the deactivation (200) or finds the member deactivated (409).
+      expect([200, 409]).toContain(patched.status);
+      expect((await api(target(), "POST", `/v1/admin/users/${b.userId}/reactivate`, { cookie: c.cookie })).status).toBe(200);
+    }
+  });
+
   test("7, 8: repeat deactivation and reactivation of an active member are 409; other-org and unknown ids are 404", async () => {
     const org = await orgWithRoles(target());
     const other = await orgWithRoles(target());
