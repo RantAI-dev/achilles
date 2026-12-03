@@ -18,7 +18,7 @@ use crate::model::{
     OrgRole, SessionContext,
 };
 use crate::password;
-use crate::rate_limit::{EmailKey, LoginLimiter};
+use crate::rate_limit::{Attempt, EmailKey, LoginLimiter};
 use crate::token;
 
 /// Invite links stay valid for seven days.
@@ -91,7 +91,8 @@ impl AuthService {
         // One atomic step: a blocked key refuses the attempt before any work, an allowed attempt is
         // counted for both keys at once, so concurrent sign-ins cannot slip past the limit between
         // a check and its count.
-        self.limiter
+        let attempt = self
+            .limiter
             .attempt_login(client.ip, &email_key, now)
             .map_err(|retry_after_seconds| AuthError::RateLimited {
                 retry_after_seconds,
@@ -142,7 +143,7 @@ impl AuthService {
         let me = self.load_me(user_id, org_id).await?;
         // A successful login clears the email's failures and gives back its one IP attempt; the
         // IP keeps the failures of other attempts.
-        self.limiter.login_succeeded(client.ip, &email_key);
+        self.limiter.login_succeeded(client.ip, &email_key, attempt);
         Ok(NewSession { token, me })
     }
 
@@ -303,7 +304,7 @@ impl AuthService {
         client: &ClientInfo,
     ) -> Result<NewSession, AuthError> {
         let now = Instant::now();
-        self.attempt_token_use(client, now)?;
+        let attempt = self.attempt_token_use(client, now)?;
         let policy_errors = password::policy_errors(password);
         if !policy_errors.is_empty() {
             return Err(AuthError::InvalidInput(policy_errors));
@@ -369,7 +370,7 @@ impl AuthService {
 
         let me = self.load_me(user_id, org_id).await?;
         // The acceptance succeeded, so its one IP attempt is given back.
-        self.limiter.token_use_succeeded(client.ip);
+        self.limiter.token_use_succeeded(client.ip, attempt);
         Ok(NewSession {
             token: session_token,
             me,
@@ -436,7 +437,7 @@ impl AuthService {
         client: &ClientInfo,
     ) -> Result<(), AuthError> {
         let now = Instant::now();
-        self.attempt_token_use(client, now)?;
+        let attempt = self.attempt_token_use(client, now)?;
         let policy_errors = password::policy_errors(password);
         if !policy_errors.is_empty() {
             return Err(AuthError::InvalidInput(policy_errors));
@@ -496,13 +497,13 @@ impl AuthService {
         .await?;
         tx.commit().await?;
         // The confirmation succeeded, so its one IP attempt is given back.
-        self.limiter.token_use_succeeded(client.ip);
+        self.limiter.token_use_succeeded(client.ip, attempt);
         Ok(())
     }
 
     /// One counted token-use attempt for the caller's IP: checked and counted under the limiter's
     /// one lock, before the password policy or any token work.
-    fn attempt_token_use(&self, client: &ClientInfo, now: Instant) -> Result<(), AuthError> {
+    fn attempt_token_use(&self, client: &ClientInfo, now: Instant) -> Result<Attempt, AuthError> {
         self.limiter
             .attempt_token_use(client.ip, now)
             .map_err(|retry_after_seconds| AuthError::RateLimited {
