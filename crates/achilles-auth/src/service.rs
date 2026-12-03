@@ -240,9 +240,22 @@ impl AuthService {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         invite: NewInvite,
     ) -> Result<PreparedInvite, AuthError> {
+        self.prepare_invite_with_id(tx, Uuid::now_v7(), invite)
+            .await
+    }
+
+    /// Writes the invited user with a caller-supplied `user_id`, primary email, org membership and
+    /// invite token inside `tx` without delivering mail.
+    ///
+    /// seed-dev only; HTTP handlers never call this.
+    pub async fn prepare_invite_with_id(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        user_id: Uuid,
+        invite: NewInvite,
+    ) -> Result<PreparedInvite, AuthError> {
         let (display_name, given_email, normalized) = validate_invite(&invite)?;
 
-        let user_id = Uuid::now_v7();
         let invite_token = token::generate();
 
         let taken = sqlx::query("SELECT 1 FROM user_emails WHERE email_normalized = $1")

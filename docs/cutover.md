@@ -95,6 +95,13 @@ ACHILLES_ENV=development achilles-server seed-dev apps/web/src/demo/fixtures
 
 Vite proxies `/v1` to `localhost:8080`.
 
+Every seeded fixture user signs in with the development password `achilles-dev-password`:
+
+- **Owner** (RantAI): `alex@rantai.test` (and `sam@brightline.test` for Brightline Legal)
+- **Admin**: `chris@rantai.test`
+- **Member**: `jordan@rantai.test`
+- **Guest**: `taylor@northstar.test`
+
 ## Staging and production
 
 Staging (W1-10) serves the door 2 web build and `/v1` from the same origin, behind one reverse proxy,

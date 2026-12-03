@@ -1,0 +1,353 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+
+use std::path::PathBuf;
+
+use super::*;
+
+fn base_org() -> RawOrg {
+    RawOrg {
+        id: "11111111-1111-4111-8111-111111111111".to_owned(),
+        name: "Acme".to_owned(),
+    }
+}
+
+fn base_users() -> Vec<RawUser> {
+    vec![
+        RawUser {
+            id: "22222222-2222-4222-8222-222222222221".to_owned(),
+            name: "Owner One".to_owned(),
+            email: "owner@acme.test".to_owned(),
+            org_role: "owner".to_owned(),
+            manager_id: None,
+        },
+        RawUser {
+            id: "22222222-2222-4222-8222-222222222222".to_owned(),
+            name: "Member Two".to_owned(),
+            email: "member@acme.test".to_owned(),
+            org_role: "member".to_owned(),
+            manager_id: Some("22222222-2222-4222-8222-222222222221".to_owned()),
+        },
+        RawUser {
+            id: "22222222-2222-4222-8222-222222222223".to_owned(),
+            name: "Guest Three".to_owned(),
+            email: "guest@acme.test".to_owned(),
+            org_role: "guest".to_owned(),
+            manager_id: None,
+        },
+    ]
+}
+
+fn base_teams() -> Vec<RawTeam> {
+    vec![RawTeam {
+        id: "33333333-3333-4333-8333-333333333331".to_owned(),
+        name: "Core".to_owned(),
+        handle: "core".to_owned(),
+        description: "Core team".to_owned(),
+        lead_id: "22222222-2222-4222-8222-222222222221".to_owned(),
+        member_ids: vec![
+            "22222222-2222-4222-8222-222222222221".to_owned(),
+            "22222222-2222-4222-8222-222222222222".to_owned(),
+        ],
+    }]
+}
+
+fn base_external() -> RawExternal {
+    RawExternal {
+        organizations: vec![RawExternalOrg {
+            id: "44444444-4444-4444-8444-444444444441".to_owned(),
+            name: "Partner".to_owned(),
+        }],
+        users: vec![RawExternalUser {
+            id: "55555555-5555-4555-8555-555555555551".to_owned(),
+            org_id: "44444444-4444-4444-8444-444444444441".to_owned(),
+            name: "Partner Owner".to_owned(),
+            email: "sam@partner.test".to_owned(),
+            org_role: "owner".to_owned(),
+            manager_id: None,
+        }],
+        contacts: vec![RawContact {
+            requester_user_id: "22222222-2222-4222-8222-222222222221".to_owned(),
+            recipient_user_id: "55555555-5555-4555-8555-555555555551".to_owned(),
+            requester_row_id: "66666666-6666-4666-8666-666666666661".to_owned(),
+            recipient_row_id: "66666666-6666-4666-8666-666666666662".to_owned(),
+            status: "accepted".to_owned(),
+        }],
+    }
+}
+
+fn assert_err_contains(res: Result<ValidatedFixtures, FixtureError>, file: &str, pointer: &str) {
+    let err = res.unwrap_err().to_string();
+    assert!(
+        err.starts_with(&format!("{file} {pointer}:")),
+        "expected '{file} {pointer}: ...', got '{err}'"
+    );
+}
+
+#[test]
+fn loads_real_web_fixtures() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/src/demo/fixtures");
+    let loaded = load(&dir).expect("real fixtures should validate");
+    assert_eq!(loaded.orgs.len(), 2);
+    assert_eq!(loaded.users.len(), 9);
+    assert_eq!(loaded.teams.len(), 4);
+    assert_eq!(loaded.contacts.len(), 1);
+}
+
+#[test]
+fn baseline_synthetic_fixtures_validate() {
+    assert!(validate_raw(base_org(), base_users(), base_teams(), base_external()).is_ok());
+}
+
+#[test]
+fn rejects_nil_invalid_and_duplicate_uuids_across_files() {
+    let mut org = base_org();
+    org.id = Uuid::nil().to_string();
+    assert_err_contains(
+        validate_raw(org, base_users(), base_teams(), base_external()),
+        "org.json",
+        "/id",
+    );
+
+    let mut org = base_org();
+    org.id = "not-a-uuid".to_owned();
+    assert_err_contains(
+        validate_raw(org, base_users(), base_teams(), base_external()),
+        "org.json",
+        "/id",
+    );
+
+    let mut teams = base_teams();
+    teams[0].id = base_users()[0].id.clone();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), teams, base_external()),
+        "teams.json",
+        "/0/id",
+    );
+
+    let mut ext = base_external();
+    ext.contacts[0].recipient_row_id = ext.contacts[0].requester_row_id.clone();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), base_teams(), ext),
+        "external.json",
+        "/contacts/0/recipientRowId",
+    );
+}
+
+#[test]
+fn rejects_missing_user_org_and_bad_owner_counts() {
+    let mut ext = base_external();
+    ext.users[0].org_id = "99999999-9999-4999-8999-999999999999".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), base_teams(), ext),
+        "external.json",
+        "/users/0/orgId",
+    );
+
+    let mut users = base_users();
+    users[0].org_role = "admin".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "org.json",
+        "/id",
+    );
+
+    let mut users = base_users();
+    users[1].org_role = "owner".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "org.json",
+        "/id",
+    );
+}
+
+#[test]
+fn rejects_bad_roles_names_and_emails() {
+    let mut users = base_users();
+    users[1].org_role = "superadmin".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/1/orgRole",
+    );
+
+    let mut users = base_users();
+    users[1].name = "   ".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/1/name",
+    );
+
+    let mut org = base_org();
+    org.name = "Bad\nName".to_owned();
+    assert_err_contains(
+        validate_raw(org, base_users(), base_teams(), base_external()),
+        "org.json",
+        "/name",
+    );
+
+    let mut users = base_users();
+    users[1].email = "not-an-email".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/1/email",
+    );
+
+    let mut ext = base_external();
+    ext.users[0].email = "  OWNER@ACME.TEST ".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), base_teams(), ext),
+        "external.json",
+        "/users/0/email",
+    );
+}
+
+#[test]
+fn rejects_invalid_manager_references_guests_and_cycles() {
+    let mut users = base_users();
+    users[1].manager_id = Some("99999999-9999-4999-8999-999999999999".to_owned());
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/1/managerId",
+    );
+
+    // Manager in another org
+    let mut users = base_users();
+    users[1].manager_id = Some(base_external().users[0].id.clone());
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/1/managerId",
+    );
+
+    // Manager is a guest
+    let mut users = base_users();
+    users[1].manager_id = Some(users[2].id.clone());
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/1/managerId",
+    );
+
+    // Guest has a manager
+    let mut users = base_users();
+    users[2].manager_id = Some(users[0].id.clone());
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/2/managerId",
+    );
+
+    // Self-manager
+    let mut users = base_users();
+    users[1].manager_id = Some(users[1].id.clone());
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/1/managerId",
+    );
+
+    // Cycle: owner -> member -> owner
+    let mut users = base_users();
+    users[0].manager_id = Some(users[1].id.clone());
+    assert_err_contains(
+        validate_raw(base_org(), users, base_teams(), base_external()),
+        "users.json",
+        "/0/managerId",
+    );
+}
+
+#[test]
+fn rejects_invalid_teams_handles_lengths_and_members() {
+    let mut teams = base_teams();
+    teams[0].handle = "Bad_Handle".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), teams, base_external()),
+        "teams.json",
+        "/0/handle",
+    );
+
+    let mut teams = base_teams();
+    let mut second = teams[0].clone();
+    second.id = "33333333-3333-4333-8333-333333333332".to_owned();
+    teams.push(second);
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), teams, base_external()),
+        "teams.json",
+        "/1/handle",
+    );
+
+    let mut teams = base_teams();
+    teams[0].name = "x".repeat(121);
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), teams, base_external()),
+        "teams.json",
+        "/0/name",
+    );
+
+    let mut teams = base_teams();
+    teams[0].description = "x".repeat(501);
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), teams, base_external()),
+        "teams.json",
+        "/0/description",
+    );
+
+    // Guest lead
+    let mut teams = base_teams();
+    teams[0].lead_id = base_users()[2].id.clone();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), teams, base_external()),
+        "teams.json",
+        "/0/leadId",
+    );
+
+    // External org user in memberIds
+    let mut teams = base_teams();
+    teams[0].member_ids[1] = base_external().users[0].id.clone();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), teams, base_external()),
+        "teams.json",
+        "/0/memberIds/1",
+    );
+}
+
+#[test]
+fn rejects_invalid_contacts() {
+    let mut ext = base_external();
+    ext.contacts[0].status = "pending".to_owned();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), base_teams(), ext),
+        "external.json",
+        "/contacts/0/status",
+    );
+
+    let mut ext = base_external();
+    ext.contacts[0].recipient_user_id = ext.contacts[0].requester_user_id.clone();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), base_teams(), ext),
+        "external.json",
+        "/contacts/0/recipientUserId",
+    );
+
+    // Guest in contact
+    let mut ext = base_external();
+    ext.contacts[0].requester_user_id = base_users()[2].id.clone();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), base_teams(), ext),
+        "external.json",
+        "/contacts/0/requesterUserId",
+    );
+
+    // Same org in contact
+    let mut ext = base_external();
+    ext.contacts[0].recipient_user_id = base_users()[1].id.clone();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), base_teams(), ext),
+        "external.json",
+        "/contacts/0/recipientUserId",
+    );
+}

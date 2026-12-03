@@ -3,10 +3,26 @@
 use std::fmt;
 
 use achilles_audit::{Actor, AuditError, AuditEvent, Outcome};
-use achilles_auth::{AuthError, AuthService, NewInvite, OrgRole, email};
+use achilles_auth::{AuthError, AuthService, NewInvite, OrgRole, PreparedInvite, email};
 use sqlx::PgPool;
 use thiserror::Error;
 use uuid::Uuid;
+
+/// Why an organization and its initial owner are being created.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrgCreation {
+    Bootstrap,
+    Seed,
+}
+
+impl OrgCreation {
+    const fn audit_action(self) -> &'static str {
+        match self {
+            Self::Bootstrap => "organization.bootstrapped",
+            Self::Seed => "organization.seeded",
+        }
+    }
+}
 
 /// Result of bootstrapping the first organization and its invited owner.
 /// `Debug` redacts `invite_link` because it carries the one-time invite token.
@@ -76,19 +92,62 @@ pub async fn bootstrap(
     }
 
     let org_id = Uuid::now_v7();
+    let owner_id = Uuid::now_v7();
+    let prepared = create_org_with_owner(
+        &mut tx,
+        auth,
+        OrgCreation::Bootstrap,
+        org_id,
+        org_name,
+        owner_id,
+        trimmed_email,
+        &display_name,
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(BootstrapOutput {
+        organization_id: org_id,
+        owner_user_id: prepared.user_id,
+        invite_link: prepared.link,
+    })
+}
+
+/// Creates an organization and its invited owner inside `tx` with caller-supplied ids and records
+/// the system audit events (`organization.bootstrapped` or `organization.seeded`, then
+/// `member.invited`).
+///
+/// seed-dev only (and `bootstrap`); HTTP handlers never call this.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "explicit domain fields shared by bootstrap and seed-dev"
+)]
+pub async fn create_org_with_owner(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    auth: &AuthService,
+    kind: OrgCreation,
+    org_id: Uuid,
+    org_name: &str,
+    owner_id: Uuid,
+    owner_email: &str,
+    owner_display_name: &str,
+) -> Result<PreparedInvite, BootstrapError> {
+    let org_name = validate_org_name(org_name)?;
     sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
         .bind(org_id)
         .bind(org_name)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
 
     let prepared = auth
-        .prepare_invite(
-            &mut tx,
+        .prepare_invite_with_id(
+            tx,
+            owner_id,
             NewInvite {
                 org_id,
-                email: trimmed_email.to_owned(),
-                display_name,
+                email: owner_email.to_owned(),
+                display_name: owner_display_name.to_owned(),
                 role: OrgRole::Owner,
                 invited_by: None,
             },
@@ -99,7 +158,7 @@ pub async fn bootstrap(
         org_id: Some(org_id),
         actor: Actor::system(),
         request_id: None,
-        action: "organization.bootstrapped".to_owned(),
+        action: kind.audit_action().to_owned(),
         object_type: Some("organization".to_owned()),
         object_id: Some(org_id),
         outcome: Outcome::Succeeded,
@@ -108,7 +167,7 @@ pub async fn bootstrap(
             "ownerUserId": prepared.user_id.to_string(),
         }),
     };
-    achilles_audit::record(&mut tx, &org_event).await?;
+    achilles_audit::record(&mut *tx, &org_event).await?;
 
     let invite_event = AuditEvent {
         org_id: Some(org_id),
@@ -123,21 +182,12 @@ pub async fn bootstrap(
             "role": OrgRole::Owner.as_str(),
         }),
     };
-    achilles_audit::record(&mut tx, &invite_event).await?;
+    achilles_audit::record(&mut *tx, &invite_event).await?;
 
-    tx.commit().await?;
-
-    Ok(BootstrapOutput {
-        organization_id: org_id,
-        owner_user_id: prepared.user_id,
-        invite_link: prepared.link,
-    })
+    Ok(prepared)
 }
 
-fn validate_inputs<'a>(
-    org_name: &'a str,
-    owner_email: &'a str,
-) -> Result<(&'a str, &'a str, String), BootstrapError> {
+fn validate_org_name(org_name: &str) -> Result<&str, BootstrapError> {
     let org_name = org_name.trim();
     let len = org_name.chars().count();
     if len == 0 || len > 200 {
@@ -150,6 +200,14 @@ fn validate_inputs<'a>(
             "organization name must not contain control characters",
         ));
     }
+    Ok(org_name)
+}
+
+fn validate_inputs<'a>(
+    org_name: &'a str,
+    owner_email: &'a str,
+) -> Result<(&'a str, &'a str, String), BootstrapError> {
+    let org_name = validate_org_name(org_name)?;
 
     let trimmed_email = owner_email.trim();
     let normalized = email::normalize(trimmed_email);
@@ -224,5 +282,14 @@ mod tests {
         let shown = format!("{out:?}");
         assert!(!shown.contains("secret-token"), "{shown}");
         assert!(shown.contains("<redacted>"), "{shown}");
+    }
+
+    #[test]
+    fn org_creation_audit_actions_match_spec() {
+        assert_eq!(
+            OrgCreation::Bootstrap.audit_action(),
+            "organization.bootstrapped"
+        );
+        assert_eq!(OrgCreation::Seed.audit_action(), "organization.seeded");
     }
 }
