@@ -1,0 +1,735 @@
+//! Blob storage service: creation, S3 verification on complete, metadata read, and download URLs.
+
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use achilles_audit::{Actor, ActorType, AuditContext, AuditEvent, Outcome};
+use achilles_core::request_id::RequestId;
+use achilles_core::s3_config::S3Config;
+use achilles_core::time::format_epoch_ms;
+use achilles_perm::{
+    ObjectRef, ObjectType, OrgId, PermissionService, PgTupleWriter, Relation, Subject, SubjectType,
+    Tuple, TupleSubject,
+};
+use base64ct::{Base64, Encoding};
+use serde_json::json;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+use crate::error::BlobError;
+use crate::sigv4::{self, Credentials};
+use crate::store::{ObjectStore, StoreError};
+use crate::validation::{self, content_disposition};
+
+const BEST_EFFORT_DELETE_CAP: Duration = Duration::from_secs(2);
+
+/// Authenticated principal invoking [`BlobService`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub org_id: Uuid,
+    pub user_id: Uuid,
+    pub is_guest: bool,
+    pub request_id: Option<RequestId>,
+}
+
+impl Caller {
+    fn org(&self) -> Result<OrgId, BlobError> {
+        OrgId::new(self.org_id).map_err(BlobError::from)
+    }
+
+    fn subject(&self) -> Result<Subject, BlobError> {
+        let kind = if self.is_guest {
+            SubjectType::Guest
+        } else {
+            SubjectType::User
+        };
+        Subject::new(kind, self.user_id).map_err(BlobError::from)
+    }
+
+    fn actor(&self) -> Result<Actor, BlobError> {
+        let kind = if self.is_guest {
+            ActorType::Guest
+        } else {
+            ActorType::User
+        };
+        Actor::new(kind, self.user_id).map_err(BlobError::from)
+    }
+
+    fn audit_context(&self) -> Result<AuditContext, BlobError> {
+        Ok(AuditContext {
+            actor: self.actor()?,
+            request_id: self.request_id.clone(),
+        })
+    }
+}
+
+/// Unvalidated input to [`BlobService::create`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewBlob {
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+}
+
+/// Lifecycle status of a blob record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlobStatus {
+    Pending,
+    Ready,
+}
+
+impl BlobStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Ready => "ready",
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, BlobError> {
+        match raw {
+            "pending" => Ok(Self::Pending),
+            "ready" => Ok(Self::Ready),
+            other => Err(BlobError::Internal(format!("unknown blob status: {other}"))),
+        }
+    }
+}
+
+/// Public representation of a blob with UTC millisecond-precision timestamps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blob {
+    pub id: Uuid,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub status: BlobStatus,
+    pub created_at: String,
+    pub uploaded_at: Option<String>,
+    pub expires_at: String,
+}
+
+/// Presigned PUT URL and exact headers the client must send to S3.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadTarget {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub expires_at: String,
+}
+
+/// Result of [`BlobService::create`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreatedBlob {
+    pub blob: Blob,
+    pub upload: UploadTarget,
+}
+
+/// Presigned GET URL for downloading a ready blob.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadTarget {
+    pub url: String,
+    pub expires_at: String,
+}
+
+/// Result of [`BlobService::download`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlobDownload {
+    pub blob: Blob,
+    pub download: DownloadTarget,
+}
+
+/// Coordinates PostgreSQL metadata, ReBAC permissions, audit events, and S3 object operations.
+pub struct BlobService {
+    pool: PgPool,
+    perm: Arc<dyn PermissionService>,
+    store: Arc<dyn ObjectStore>,
+    config: S3Config,
+    creds: Credentials,
+}
+
+impl std::fmt::Debug for BlobService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlobService")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BlobService {
+    /// Creates a new [`BlobService`].
+    #[must_use]
+    pub fn new(
+        pool: PgPool,
+        perm: Arc<dyn PermissionService>,
+        store: Arc<dyn ObjectStore>,
+        config: S3Config,
+    ) -> Self {
+        let creds = Credentials {
+            access_key_id: config.access_key_id.clone(),
+            secret_access_key: config.secret_access_key.clone(),
+            region: config.region.clone(),
+        };
+        Self {
+            pool,
+            perm,
+            store,
+            config,
+            creds,
+        }
+    }
+
+    /// Validates `input`, inserts a pending blob with owner/viewer tuples and `blob.created` audit
+    /// row atomically, and returns a presigned PUT URL targeting the staging key.
+    pub async fn create(&self, caller: &Caller, input: NewBlob) -> Result<CreatedBlob, BlobError> {
+        let validated = validation::validate_new_blob(input, self.config.max_size_bytes)?;
+        let org = caller.org()?;
+        let subject = caller.subject()?;
+        let actor = caller.actor()?;
+        let audit_ctx = caller.audit_context()?;
+
+        let blob_id = Uuid::now_v7();
+        let upload_ttl_secs = i64::try_from(self.config.upload_ttl.as_secs())
+            .map_err(|_| BlobError::Internal("upload ttl overflow".to_owned()))?;
+
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(
+            "INSERT INTO blobs \
+             (id, org_id, sha256, size, content_type, filename, uploaded_by, status, expires_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', now() + ($8 * interval '1 second')) \
+             RETURNING id, filename, content_type, size, sha256, status, storage_key, \
+               trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
+               trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
+               trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
+               trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
+               false AS is_expired",
+        )
+        .bind(blob_id)
+        .bind(caller.org_id)
+        .bind(validated.sha256_bytes.as_slice())
+        .bind(validated.size_bytes)
+        .bind(&validated.content_type)
+        .bind(&validated.filename)
+        .bind(caller.user_id)
+        .bind(upload_ttl_secs)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let (stored, now_ms) = row_to_stored_and_now(&row)?;
+
+        let blob_ref = blob_object_ref(blob_id)?;
+        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
+        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
+        let tuples = [
+            Tuple {
+                object: blob_ref.clone(),
+                relation: owner_rel,
+                subject: TupleSubject::Subject(subject),
+            },
+            Tuple {
+                object: blob_ref,
+                relation: viewer_rel,
+                subject: TupleSubject::Subject(subject),
+            },
+        ];
+        PgTupleWriter::write(&mut tx, org, &audit_ctx, &tuples).await?;
+
+        achilles_audit::record(
+            &mut tx,
+            &AuditEvent {
+                org_id: Some(caller.org_id),
+                actor,
+                request_id: caller.request_id.clone(),
+                action: "blob.created".to_owned(),
+                object_type: Some("blob".to_owned()),
+                object_id: Some(blob_id),
+                outcome: Outcome::Succeeded,
+                metadata: json!({
+                    "filename": validated.filename,
+                    "contentType": validated.content_type,
+                    "sizeBytes": validated.size_bytes,
+                }),
+            },
+        )
+        .await?;
+
+        tx.commit().await?;
+
+        let disposition = content_disposition(&validated.filename);
+        let checksum_b64 = Base64::encode_string(&validated.sha256_bytes);
+        let size_str = validated.size_bytes.to_string();
+        let path = self.s3_path(&staging_key(caller.org_id, blob_id));
+
+        let url = sigv4::presign_url(
+            &self.creds,
+            &sigv4::Request {
+                method: "PUT",
+                endpoint: &self.config.public_endpoint,
+                path: &path,
+                query: &[],
+                headers: &[
+                    ("content-type", &validated.content_type),
+                    ("content-disposition", &disposition),
+                    ("content-length", &size_str),
+                    ("x-amz-checksum-sha256", &checksum_b64),
+                ],
+            },
+            self.config.upload_ttl,
+            system_time_from_epoch_ms(now_ms),
+        );
+
+        let blob = stored.into_blob()?;
+        let expires_at = blob.expires_at.clone();
+        let headers = vec![
+            ("Content-Type".to_owned(), validated.content_type),
+            ("Content-Disposition".to_owned(), disposition),
+            ("x-amz-checksum-sha256".to_owned(), checksum_b64),
+        ];
+
+        Ok(CreatedBlob {
+            blob,
+            upload: UploadTarget {
+                url,
+                headers,
+                expires_at,
+            },
+        })
+    }
+
+    /// Verifies the staged upload in S3, copies it to an immutable final key, streams and verifies
+    /// bytes/hash/headers, and transitions the blob to `ready`.
+    pub async fn complete(&self, caller: &Caller, id: Uuid) -> Result<Blob, BlobError> {
+        let org = caller.org()?;
+        let subject = caller.subject()?;
+        let actor = caller.actor()?;
+        let blob_ref = blob_object_ref(id)?;
+        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
+
+        let row = self.load_row(caller.org_id, id).await?;
+        achilles_perm::require(self.perm.as_ref(), org, &subject, &owner_rel, &blob_ref).await?;
+
+        if row.status == BlobStatus::Ready {
+            return row.into_blob();
+        }
+        if row.is_expired {
+            return Err(BlobError::Conflict);
+        }
+
+        let staging = staging_key(caller.org_id, id);
+        let attempt_id = Uuid::now_v7();
+        let final_key = final_key(caller.org_id, id, attempt_id);
+        let expected_size = u64::try_from(row.size_bytes)
+            .map_err(|_| BlobError::Internal("negative blob size in database".to_owned()))?;
+        let expected_disposition = content_disposition(&row.filename);
+
+        let verification = match tokio::time::timeout(
+            self.config.timeout,
+            self.verify_and_copy(
+                &staging,
+                &final_key,
+                expected_size,
+                &row.sha256_bytes,
+                &row.content_type,
+                &expected_disposition,
+            ),
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(_elapsed) => return Err(BlobError::Timeout),
+        };
+
+        match verification {
+            VerifyOutcome::Ready => {}
+            VerifyOutcome::StagingMissing => {
+                let latest = self.load_row(caller.org_id, id).await?;
+                if latest.status == BlobStatus::Ready {
+                    return latest.into_blob();
+                }
+                return Err(BlobError::Conflict);
+            }
+            VerifyOutcome::Failed {
+                err,
+                delete_final_key,
+            } => {
+                if delete_final_key {
+                    self.best_effort_delete(&final_key).await;
+                }
+                return Err(err);
+            }
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let updated = sqlx::query(
+            "UPDATE blobs \
+             SET status = 'ready', storage_key = $3, uploaded_at = now(), updated_at = now() \
+             WHERE id = $1 AND org_id = $2 AND status = 'pending' \
+             RETURNING id, filename, content_type, size, sha256, status, storage_key, \
+               trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
+               trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
+               trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
+               false AS is_expired",
+        )
+        .bind(id)
+        .bind(caller.org_id)
+        .bind(&final_key)
+        .fetch_optional(&mut *tx)
+        .await;
+
+        let updated = match updated {
+            Ok(row) => row,
+            Err(err) => {
+                drop(tx);
+                self.best_effort_delete(&final_key).await;
+                return Err(BlobError::from(err));
+            }
+        };
+
+        if let Some(updated_row) = updated {
+            let stored = match row_to_stored(&updated_row) {
+                Ok(stored) => stored,
+                Err(err) => {
+                    drop(tx);
+                    self.best_effort_delete(&final_key).await;
+                    return Err(err);
+                }
+            };
+            if let Err(err) = achilles_audit::record(
+                &mut tx,
+                &AuditEvent {
+                    org_id: Some(caller.org_id),
+                    actor,
+                    request_id: caller.request_id.clone(),
+                    action: "blob.uploaded".to_owned(),
+                    object_type: Some("blob".to_owned()),
+                    object_id: Some(id),
+                    outcome: Outcome::Succeeded,
+                    metadata: json!({
+                        "storageKey": final_key,
+                        "sizeBytes": stored.size_bytes,
+                    }),
+                },
+            )
+            .await
+            {
+                drop(tx);
+                self.best_effort_delete(&final_key).await;
+                return Err(BlobError::from(err));
+            }
+            if let Err(err) = tx.commit().await {
+                self.best_effort_delete(&final_key).await;
+                return Err(BlobError::from(err));
+            }
+            self.best_effort_delete(&staging).await;
+            stored.into_blob()
+        } else {
+            // Another concurrent complete won; discard this attempt's copy and return winner's row.
+            drop(tx);
+            self.best_effort_delete(&final_key).await;
+            let winner = self.load_row(caller.org_id, id).await?;
+            winner.into_blob()
+        }
+    }
+
+    /// Reads blob metadata if it belongs to `caller.org_id` and `caller` holds `viewer`.
+    pub async fn get(&self, caller: &Caller, id: Uuid) -> Result<Blob, BlobError> {
+        let org = caller.org()?;
+        let subject = caller.subject()?;
+        let blob_ref = blob_object_ref(id)?;
+        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
+
+        let row = self.load_row(caller.org_id, id).await?;
+        achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
+        row.into_blob()
+    }
+
+    /// Issues a presigned GET URL for a ready blob after checking `viewer` and recording
+    /// `blob.download_issued`.
+    pub async fn download(&self, caller: &Caller, id: Uuid) -> Result<BlobDownload, BlobError> {
+        let org = caller.org()?;
+        let subject = caller.subject()?;
+        let actor = caller.actor()?;
+        let blob_ref = blob_object_ref(id)?;
+        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
+
+        let row = self.load_row(caller.org_id, id).await?;
+        achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
+
+        if row.status != BlobStatus::Ready {
+            return Err(BlobError::Conflict);
+        }
+        let storage_key = row
+            .storage_key
+            .clone()
+            .ok_or_else(|| BlobError::Internal("ready blob missing storage_key".to_owned()))?;
+
+        let download_ttl_secs = i64::try_from(self.config.download_ttl.as_secs())
+            .map_err(|_| BlobError::Internal("download ttl overflow".to_owned()))?;
+
+        let mut tx = self.pool.begin().await?;
+        let times = sqlx::query(
+            "SELECT \
+               trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
+               trunc(extract(epoch FROM (now() + ($1 * interval '1 second'))) * 1000)::bigint AS expires_ms",
+        )
+        .bind(download_ttl_secs)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let now_ms: i64 = times.try_get("now_ms")?;
+        let expires_ms: i64 = times.try_get("expires_ms")?;
+
+        achilles_audit::record(
+            &mut tx,
+            &AuditEvent {
+                org_id: Some(caller.org_id),
+                actor,
+                request_id: caller.request_id.clone(),
+                action: "blob.download_issued".to_owned(),
+                object_type: Some("blob".to_owned()),
+                object_id: Some(id),
+                outcome: Outcome::Succeeded,
+                metadata: json!({}),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+
+        let disposition = content_disposition(&row.filename);
+        let path = self.s3_path(&storage_key);
+        let url = sigv4::presign_url(
+            &self.creds,
+            &sigv4::Request {
+                method: "GET",
+                endpoint: &self.config.public_endpoint,
+                path: &path,
+                query: &[
+                    ("response-content-disposition", &disposition),
+                    ("response-content-type", &row.content_type),
+                ],
+                headers: &[],
+            },
+            self.config.download_ttl,
+            system_time_from_epoch_ms(now_ms),
+        );
+
+        Ok(BlobDownload {
+            blob: row.into_blob()?,
+            download: DownloadTarget {
+                url,
+                expires_at: format_epoch_ms(expires_ms),
+            },
+        })
+    }
+
+    async fn load_row(&self, org_id: Uuid, id: Uuid) -> Result<StoredBlob, BlobError> {
+        let maybe_row = sqlx::query(
+            "SELECT id, filename, content_type, size, sha256, status, storage_key, \
+               trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
+               trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
+               trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
+               (expires_at <= now()) AS is_expired \
+             FROM blobs \
+             WHERE id = $1 AND org_id = $2",
+        )
+        .bind(id)
+        .bind(org_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let row = maybe_row.ok_or(BlobError::NotFound)?;
+        row_to_stored(&row)
+    }
+
+    async fn verify_and_copy(
+        &self,
+        staging: &str,
+        final_key: &str,
+        expected_size: u64,
+        expected_sha256: &[u8; 32],
+        expected_content_type: &str,
+        expected_disposition: &str,
+    ) -> VerifyOutcome {
+        match self.store.head(staging).await {
+            Ok(Some(len)) => {
+                if len != expected_size {
+                    return VerifyOutcome::Failed {
+                        err: BlobError::Conflict,
+                        delete_final_key: false,
+                    };
+                }
+            }
+            Ok(None) | Err(StoreError::Missing) => return VerifyOutcome::StagingMissing,
+            Err(StoreError::Upstream(cause)) => {
+                return VerifyOutcome::Failed {
+                    err: BlobError::Upstream(cause),
+                    delete_final_key: false,
+                };
+            }
+        }
+
+        match self.store.copy(staging, final_key).await {
+            Ok(()) => {}
+            Err(StoreError::Missing) => return VerifyOutcome::StagingMissing,
+            Err(StoreError::Upstream(cause)) => {
+                return VerifyOutcome::Failed {
+                    err: BlobError::Upstream(cause),
+                    delete_final_key: false,
+                };
+            }
+        }
+
+        match self.store.read_verified(final_key, expected_size).await {
+            Ok(verified) => {
+                let matches = verified.length == expected_size
+                    && verified.sha256 == *expected_sha256
+                    && verified.content_type.as_deref() == Some(expected_content_type)
+                    && verified.content_disposition.as_deref() == Some(expected_disposition);
+                if matches {
+                    VerifyOutcome::Ready
+                } else {
+                    VerifyOutcome::Failed {
+                        err: BlobError::Conflict,
+                        delete_final_key: true,
+                    }
+                }
+            }
+            Err(StoreError::Missing) => VerifyOutcome::Failed {
+                err: BlobError::Upstream("copied final object disappeared".to_owned()),
+                delete_final_key: false,
+            },
+            Err(StoreError::Upstream(cause)) => VerifyOutcome::Failed {
+                err: BlobError::Upstream(cause),
+                delete_final_key: true,
+            },
+        }
+    }
+
+    async fn best_effort_delete(&self, key: &str) {
+        let limit = self.config.timeout.min(BEST_EFFORT_DELETE_CAP);
+        match tokio::time::timeout(limit, self.store.delete(key)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                tracing::warn!(key, error = %err, "best-effort S3 delete failed");
+            }
+            Err(_elapsed) => {
+                tracing::warn!(key, "best-effort S3 delete timed out");
+            }
+        }
+    }
+
+    fn s3_path(&self, key: &str) -> String {
+        format!("/{}/{}", self.config.bucket, key.trim_start_matches('/'))
+    }
+}
+
+enum VerifyOutcome {
+    Ready,
+    StagingMissing,
+    Failed {
+        err: BlobError,
+        delete_final_key: bool,
+    },
+}
+
+struct StoredBlob {
+    id: Uuid,
+    filename: String,
+    content_type: String,
+    size_bytes: i64,
+    sha256_bytes: [u8; 32],
+    status: BlobStatus,
+    storage_key: Option<String>,
+    created_at_ms: i64,
+    uploaded_at_ms: Option<i64>,
+    expires_at_ms: i64,
+    is_expired: bool,
+}
+
+impl StoredBlob {
+    fn into_blob(self) -> Result<Blob, BlobError> {
+        Ok(Blob {
+            id: self.id,
+            filename: self.filename,
+            content_type: self.content_type,
+            size_bytes: self.size_bytes,
+            sha256: hex::encode(self.sha256_bytes),
+            status: self.status,
+            created_at: format_epoch_ms(self.created_at_ms),
+            uploaded_at: self.uploaded_at_ms.map(format_epoch_ms),
+            expires_at: format_epoch_ms(self.expires_at_ms),
+        })
+    }
+}
+
+fn row_to_stored(row: &sqlx::postgres::PgRow) -> Result<StoredBlob, BlobError> {
+    let sha_vec: Vec<u8> = row.try_get("sha256")?;
+    let sha256_bytes: [u8; 32] = sha_vec
+        .try_into()
+        .map_err(|_| BlobError::Internal("blob sha256 column is not 32 bytes".to_owned()))?;
+    let status_str: String = row.try_get("status")?;
+    let status = BlobStatus::parse(&status_str)?;
+
+    Ok(StoredBlob {
+        id: row.try_get("id")?,
+        filename: row.try_get("filename")?,
+        content_type: row.try_get("content_type")?,
+        size_bytes: row.try_get("size")?,
+        sha256_bytes,
+        status,
+        storage_key: row.try_get("storage_key")?,
+        created_at_ms: row.try_get("created_at_ms")?,
+        uploaded_at_ms: row.try_get("uploaded_at_ms")?,
+        expires_at_ms: row.try_get("expires_at_ms")?,
+        is_expired: row.try_get("is_expired")?,
+    })
+}
+
+fn row_to_stored_and_now(row: &sqlx::postgres::PgRow) -> Result<(StoredBlob, i64), BlobError> {
+    let stored = row_to_stored(row)?;
+    let now_ms: i64 = row.try_get("now_ms")?;
+    Ok((stored, now_ms))
+}
+
+fn blob_object_ref(id: Uuid) -> Result<ObjectRef, BlobError> {
+    let obj_type = ObjectType::new("blob").map_err(BlobError::from)?;
+    ObjectRef::new(obj_type, id).map_err(BlobError::from)
+}
+
+fn system_time_from_epoch_ms(epoch_ms: i64) -> SystemTime {
+    let millis = u64::try_from(epoch_ms).unwrap_or(0);
+    UNIX_EPOCH + Duration::from_millis(millis)
+}
+
+/// Staging key browsers upload to: `uploads/{org_id}/{id}`.
+#[must_use]
+pub fn staging_key(org_id: Uuid, id: Uuid) -> String {
+    format!("uploads/{org_id}/{id}")
+}
+
+/// Immutable final key copied to on complete: `blobs/{org_id}/{id}/{attempt_id}`.
+#[must_use]
+pub fn final_key(org_id: Uuid, id: Uuid, attempt_id: Uuid) -> String {
+    format!("blobs/{org_id}/{id}/{attempt_id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_layouts_and_status_strings_match_spec() {
+        let org = Uuid::from_u128(0x0193_b2c4_7a1e_7c3f_9d2a_5e8f_1b6c_4d90);
+        let id = Uuid::from_u128(0x0193_b2c4_7a1e_7c3f_9d2a_5e8f_1b6c_4d91);
+        let attempt = Uuid::from_u128(0x0193_b2c4_7a1e_7c3f_9d2a_5e8f_1b6c_4d92);
+
+        assert_eq!(staging_key(org, id), format!("uploads/{org}/{id}"));
+        assert_eq!(
+            final_key(org, id, attempt),
+            format!("blobs/{org}/{id}/{attempt}")
+        );
+        assert_eq!(BlobStatus::Pending.as_str(), "pending");
+        assert_eq!(BlobStatus::Ready.as_str(), "ready");
+    }
+}
