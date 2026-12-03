@@ -114,7 +114,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
     return null;
   }
 
-  if (appMode === 'prototype' && activeModule === 'home') {
+  if (appMode === 'prototype' && activeModule === 'home' && canAccess('home')) {
     return null;
   }
 

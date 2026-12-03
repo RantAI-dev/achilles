@@ -919,9 +919,9 @@ export const AdminModule: React.FC = () => {
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <button
-                                    type="button"
+                                    type="button" disabled={!canAccess('agents')}
                                     onClick={() => openAgent(ag.id, 'studio')}
-                                    className="text-sm font-semibold text-foreground hover:text-primary transition-colors cursor-pointer truncate"
+                                    className="text-sm font-semibold text-foreground enabled:hover:text-primary transition-colors enabled:cursor-pointer truncate"
                                   >
                                     {ag.name}
                                   </button>
