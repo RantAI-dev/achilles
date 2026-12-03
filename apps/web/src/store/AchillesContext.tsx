@@ -926,7 +926,7 @@ export const AchillesProvider: React.FC<{
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         if (!canAccess('copilot')) return;
         e.preventDefault();
-        if (appMode === 'prototype' && activeModule === 'home') {
+        if (appMode === 'prototype' && activeModule === 'home' && canAccess('home')) {
           setCopilotOpen(false);
           setCopilotFocusTick((n) => n + 1);
         } else {
