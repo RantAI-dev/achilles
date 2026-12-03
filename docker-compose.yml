@@ -66,6 +66,15 @@ services:
       ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-local}
       ACHILLES_S3_ACCESS_KEY_ID: ${ACHILLES_S3_ACCESS_KEY_ID:-achilles-local-access-key} # local-only default; must match deploy/local/seaweedfs-s3.json
       ACHILLES_S3_SECRET_ACCESS_KEY: ${ACHILLES_S3_SECRET_ACCESS_KEY:-achilles-local-secret-key} # local-only default; must match deploy/local/seaweedfs-s3.json
+      # The same web origin seaweedfs-init allows in the bucket CORS, so the public-endpoint check
+      # compares against it. The optional settings below pass through; empty means the default.
+      ACHILLES_WEB_ORIGIN: ${ACHILLES_WEB_ORIGIN:-http://localhost:5173}
+      ACHILLES_CORS_ALLOWED_ORIGINS: ${ACHILLES_CORS_ALLOWED_ORIGINS:-}
+      ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}
+      ACHILLES_S3_TIMEOUT_MS: ${ACHILLES_S3_TIMEOUT_MS:-}
+      ACHILLES_BLOB_UPLOAD_TTL_SECONDS: ${ACHILLES_BLOB_UPLOAD_TTL_SECONDS:-}
+      ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS: ${ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS:-}
+      ACHILLES_BLOB_MAX_SIZE_BYTES: ${ACHILLES_BLOB_MAX_SIZE_BYTES:-}
     ports:
       - "${ACHILLES_PUBLISH_PORT:-8080}:8080"
     healthcheck:
