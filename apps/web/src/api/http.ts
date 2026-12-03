@@ -47,10 +47,12 @@ function parseRetryAfterSeconds(header: string | null): number | null {
   return Number.parseInt(trimmed, 10);
 }
 
+function withLeadingSlash(path: string): string {
+  return path.startsWith('/') ? path : `/${path}`;
+}
+
 function joinBaseUrl(baseUrl: string, path: string): string {
-  const cleanBase = baseUrl.replace(/\/+$/, '');
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return `${cleanBase}${normalizedPath}`;
+  return `${baseUrl.replace(/\/+$/, '')}${withLeadingSlash(path)}`;
 }
 
 /**
@@ -121,7 +123,7 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
             retryAfterSeconds,
           });
 
-      const pathname = req.path.split(/[?#]/)[0];
+      const pathname = withLeadingSlash(req.path).split(/[?#]/)[0];
       if (
         apiError.status === 401 &&
         apiError.code === 'unauthenticated' &&
