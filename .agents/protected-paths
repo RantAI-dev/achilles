@@ -41,4 +41,4 @@
 ^apps/web/src/data/__tests__/emptySnapshot\.test\.ts$
 ^apps/web/src/store/__tests__/(resetRegistry\.test\.ts|shortcuts\.dom\.test\.tsx|personaReset\.dom\.test\.tsx)$
 ^apps/web/src/components/layout/__tests__/gatedShell\.dom\.test\.tsx$
-^apps/web/src/auth/__tests__/(SessionGate|authPages|appDemo)\.dom\.test\.tsx$
+^apps/web/src/auth/__tests__/((SessionGate|authPages|appDemo)\.dom\.test\.tsx|fakeServer\.ts)$

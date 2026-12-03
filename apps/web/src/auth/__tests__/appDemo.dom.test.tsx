@@ -1,0 +1,26 @@
+// The Vercel door: with VITE_API_MODE unset, App opens straight on the full demo shell.
+import { afterEach, describe, expect, it } from 'bun:test';
+import { render, screen, within } from '@testing-library/react';
+import { App } from '../../App';
+import { tick } from './fakeServer';
+
+const MODULE_LABELS = ['Home', 'Agents', 'Chat', 'Mail', 'Calendar', 'Meetings', 'Workspace', 'Tasks', 'Approvals', 'Contacts', 'Admin'];
+
+afterEach(async () => {
+  await tick(20);
+});
+
+describe('App in demo mode', () => {
+  it('renders the shell on the first render, with every module, no session check and no redirect', () => {
+    expect(import.meta.env.VITE_API_MODE ?? '').toBe('');
+    window.history.replaceState(null, '', '/');
+    render(<App />);
+    expect(screen.queryByText('Checking your session…')).toBeNull();
+    const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
+    const labels = within(nav)
+      .queryAllByRole('button')
+      .map((b) => (b.textContent ?? '').trim().replace(/\d+$/, ''));
+    for (const label of MODULE_LABELS) expect(labels).toContain(label);
+    expect(window.location.pathname).toBe('/');
+  });
+});
