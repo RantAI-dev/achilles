@@ -28,3 +28,7 @@
 # W1-3 acceptance tests and schema, written by the lead before the build.
 ^crates/achilles-perm/tests/
 ^crates/achilles-audit/tests/
+# W1-2 acceptance tests, written by the lead before the build (contract fixtures are under tests/contract/).
+^crates/achilles-core/tests/auth_config\.rs$
+^crates/achilles-server/tests/(auth_binary|logging_spans)\.rs$
+^crates/achilles-auth/tests/postgres\.rs$
