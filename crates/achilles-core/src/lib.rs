@@ -5,4 +5,6 @@ mod axum_response;
 pub mod config;
 pub mod error;
 pub mod error_codes;
+pub mod ip_cidr;
+pub mod mail;
 pub mod request_id;

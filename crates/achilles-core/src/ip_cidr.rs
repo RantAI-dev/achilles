@@ -1,0 +1,122 @@
+//! An IP address or CIDR network, as configured for `ACHILLES_TRUSTED_PROXIES`.
+
+use std::net::IpAddr;
+
+/// A trusted proxy entry: a single address or a CIDR network.
+///
+/// `contains` is family-strict: an IPv4 network never contains an IPv6 address, including the
+/// IPv4-mapped form, so a spoofed `::ffff:10.0.0.1` peer never matches `10.0.0.0/8`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IpCidr {
+    pub addr: IpAddr,
+    pub prefix_len: u8,
+}
+
+impl IpCidr {
+    /// Builds a network covering exactly `addr`.
+    #[must_use]
+    pub fn host(addr: IpAddr) -> Self {
+        let prefix_len = match addr {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        Self { addr, prefix_len }
+    }
+
+    /// Whether `ip` falls inside the network.
+    #[must_use]
+    pub fn contains(self, ip: IpAddr) -> bool {
+        match (self.addr, ip) {
+            (IpAddr::V4(net), IpAddr::V4(ip)) => {
+                let prefix = u32::from(self.prefix_len.min(32));
+                v4_mask(prefix) & u32::from(net) == v4_mask(prefix) & u32::from(ip)
+            }
+            (IpAddr::V6(net), IpAddr::V6(ip)) => {
+                let prefix = u32::from(self.prefix_len.min(128));
+                v6_mask(prefix) & u128::from(net) == v6_mask(prefix) & u128::from(ip)
+            }
+            _ => false,
+        }
+    }
+}
+
+fn v4_mask(prefix: u32) -> u32 {
+    if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    }
+}
+
+fn v6_mask(prefix: u32) -> u128 {
+    if prefix == 0 {
+        0
+    } else {
+        u128::MAX << (128 - prefix)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::*;
+
+    fn cidr(text: &str) -> IpCidr {
+        let (addr, prefix) = text.split_once('/').expect("a /-form network");
+        IpCidr {
+            addr: addr.parse().expect("an IP address"),
+            prefix_len: prefix.parse().expect("a prefix length"),
+        }
+    }
+
+    #[test]
+    fn contains_honours_the_prefix() {
+        let net = cidr("10.0.0.0/8");
+        assert!(net.contains("10.200.3.4".parse().unwrap()));
+        assert!(net.contains("10.0.0.0".parse().unwrap()));
+        assert!(!net.contains("11.0.0.1".parse().unwrap()));
+
+        let host = cidr("192.168.1.7/32");
+        assert!(host.contains("192.168.1.7".parse().unwrap()));
+        assert!(!host.contains("192.168.1.8".parse().unwrap()));
+
+        let v6 = cidr("::1/128");
+        assert!(v6.contains("::1".parse().unwrap()));
+        assert!(!v6.contains("::2".parse().unwrap()));
+
+        let wide = cidr("2001:db8::/32");
+        assert!(wide.contains("2001:db8::1".parse().unwrap()));
+        assert!(!wide.contains("2001:db9::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_zero_prefix_covers_everything() {
+        let net = cidr("0.0.0.0/0");
+        assert!(net.contains("203.0.113.9".parse().unwrap()));
+        let v6 = cidr("::/0");
+        assert!(v6.contains("2001:db8::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn families_are_strict() {
+        let net = cidr("10.0.0.0/8");
+        assert!(!net.contains("::ffff:10.0.0.1".parse().unwrap()));
+        let v6 = cidr("::/0");
+        assert!(!v6.contains("10.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_host_entry_matches_only_itself() {
+        assert_eq!(
+            IpCidr::host(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            cidr("127.0.0.1/32")
+        );
+        assert_eq!(
+            IpCidr::host(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            cidr("::1/128")
+        );
+    }
+}
