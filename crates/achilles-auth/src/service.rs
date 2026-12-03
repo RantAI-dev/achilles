@@ -18,7 +18,7 @@ use crate::model::{
     OrgRole, SessionContext,
 };
 use crate::password;
-use crate::rate_limit::LoginLimiter;
+use crate::rate_limit::{EmailKey, LoginLimiter};
 use crate::token;
 
 /// Invite links stay valid for seven days.
@@ -85,17 +85,25 @@ impl AuthService {
         client: &ClientInfo,
     ) -> Result<NewSession, AuthError> {
         let normalized = email::normalize(email);
+        // The limiter keys the email by digest, so a request body cannot choose a bucket's size.
+        let email_key = EmailKey::of(&normalized);
         let now = Instant::now();
         // One atomic step: a blocked key refuses the attempt before any work, an allowed attempt is
         // counted for both keys at once, so concurrent sign-ins cannot slip past the limit between
         // a check and its count.
         self.limiter
-            .attempt_login(client.ip, &normalized, now)
+            .attempt_login(client.ip, &email_key, now)
             .map_err(|retry_after_seconds| AuthError::RateLimited {
                 retry_after_seconds,
             })?;
 
-        let user = self.find_user_by_email(&normalized).await?;
+        // An address no user can own (invites cap addresses at email::MAX_BYTES) is unknown without
+        // a database query.
+        let user = if normalized.len() > email::MAX_BYTES {
+            None
+        } else {
+            self.find_user_by_email(&normalized).await?
+        };
 
         // A password longer than 1024 bytes is rejected as wrong without hashing, so the body
         // length cannot make argon2 do useless work.
@@ -131,7 +139,7 @@ impl AuthService {
         let me = self.load_me(user_id, org_id).await?;
         // A successful login clears the email's failures and gives back its one IP attempt; the
         // IP keeps the failures of other attempts.
-        self.limiter.login_succeeded(client.ip, &normalized);
+        self.limiter.login_succeeded(client.ip, &email_key);
         Ok(NewSession { token, me })
     }
 

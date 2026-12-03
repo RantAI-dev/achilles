@@ -379,6 +379,25 @@ async fn cors_headers_follow_the_configuration() {
 }
 
 #[tokio::test]
+async fn a_login_body_over_the_auth_limit_is_413_payload_too_large() {
+    let app = app(true);
+    let body = format!(
+        r#"{{"email":"a@b.test","password":"{}"}}"#,
+        "x".repeat(20 * 1024)
+    );
+    let reply = send(app, post_json("/v1/auth/login", &body)).await;
+    assert_envelope(&reply, StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+}
+
+#[tokio::test]
+async fn a_login_email_longer_than_the_address_limit_is_401_without_a_query() {
+    let app = app(true);
+    let body = format!(r#"{{"email":"{}@x.test","password":"p"}}"#, "a".repeat(300));
+    let reply = send(app, post_json("/v1/auth/login", &body)).await;
+    assert_envelope(&reply, StatusCode::UNAUTHORIZED, "unauthenticated");
+}
+
+#[tokio::test]
 async fn capabilities_is_empty_and_reexported_from_the_crate_root() {
     assert_eq!(CAPABILITIES, &[] as &[&str]);
 }

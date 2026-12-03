@@ -11,11 +11,14 @@ pub fn normalize(raw: &str) -> String {
     raw.trim().nfkc().collect::<String>().to_lowercase()
 }
 
+/// The RFC 5321 limit on an address, in bytes after normalization.
+pub const MAX_BYTES: usize = 254;
+
 /// Whether a normalized address can be invited: exactly one `@`, non-empty local and domain parts,
-/// and at most 254 bytes after normalization (the RFC 5321 limit).
+/// and at most [`MAX_BYTES`] bytes after normalization.
 #[must_use]
 pub fn is_valid(normalized: &str) -> bool {
-    if normalized.len() > 254 {
+    if normalized.len() > MAX_BYTES {
         return false;
     }
     match normalized.split_once('@') {
