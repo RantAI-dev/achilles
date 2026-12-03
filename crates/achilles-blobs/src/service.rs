@@ -303,10 +303,11 @@ impl BlobService {
         let org = caller.org()?;
         let subject = caller.subject()?;
         let actor = caller.actor()?;
-        let blob_ref = blob_object_ref(id)?;
         let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
 
         let row = self.load_row(caller.org_id, id).await?;
+        // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
+        let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &owner_rel, &blob_ref).await?;
 
         if row.status == BlobStatus::Ready {
@@ -360,7 +361,13 @@ impl BlobService {
             }
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = match self.pool.begin().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                self.best_effort_delete(&final_key).await;
+                return Err(err.into());
+            }
+        };
         let updated = sqlx::query(
             "UPDATE blobs \
              SET status = 'ready', storage_key = $3, uploaded_at = now(), updated_at = now() \
@@ -436,10 +443,11 @@ impl BlobService {
     pub async fn get(&self, caller: &Caller, id: Uuid) -> Result<Blob, BlobError> {
         let org = caller.org()?;
         let subject = caller.subject()?;
-        let blob_ref = blob_object_ref(id)?;
         let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
 
         let row = self.load_row(caller.org_id, id).await?;
+        // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
+        let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
         row.into_blob()
     }
@@ -450,10 +458,11 @@ impl BlobService {
         let org = caller.org()?;
         let subject = caller.subject()?;
         let actor = caller.actor()?;
-        let blob_ref = blob_object_ref(id)?;
         let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
 
         let row = self.load_row(caller.org_id, id).await?;
+        // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
+        let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
 
         if row.status != BlobStatus::Ready {
