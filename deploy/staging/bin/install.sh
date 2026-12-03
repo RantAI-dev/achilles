@@ -195,12 +195,13 @@ else
 
   (
     umask 077
-    jq -n --arg key "$s3_key_id" --arg secret "$s3_secret" '{
+    # The keys reach jq through its environment, never its argv (visible in ps).
+    S3_KEY_ID="$s3_key_id" S3_SECRET="$s3_secret" jq -n '{
       identities: [
         {
           name: "achilles-staging",
           credentials: [
-            { accessKey: $key, secretKey: $secret }
+            { accessKey: env.S3_KEY_ID, secretKey: env.S3_SECRET }
           ],
           actions: ["Admin", "Read", "List", "Tagging", "Write"]
         }

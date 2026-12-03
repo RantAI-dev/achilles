@@ -43,14 +43,34 @@ fi
 pull_or_local "$STG_SERVER_IMAGE:sha-$target_sha"
 pull_or_local "$STG_WEB_IMAGE:sha-$target_sha"
 
-stg_release_set "$target_sha"
-git -C "$STG_REPO" checkout --detach "$target_sha" >/dev/null 2>&1 || stg_die "failed to checkout $target_sha"
-stg_compose up -d --wait --remove-orphans >/dev/null 2>&1 || stg_die "compose up failed rolling back to $target_sha"
+# On failure, put release.env and the checkout back to the release that was running and bring it
+# up again, so the state files keep describing the running stack.
+revert_to_running() {
+  [ -n "$running_sha" ] || return 0
+  stg_release_set "$running_sha"
+  git -C "$STG_REPO" checkout --detach "$running_sha" >/dev/null 2>&1 || stg_log "could not check out $running_sha again"
+  stg_compose up -d --wait --remove-orphans >/dev/null 2>&1 || stg_log "could not bring $running_sha back up"
+}
 
+stg_release_set "$target_sha"
+if ! git -C "$STG_REPO" checkout --detach "$target_sha" >/dev/null 2>&1; then
+  revert_to_running
+  stg_die "failed to checkout $target_sha"
+fi
+if ! stg_compose up -d --wait --remove-orphans >/dev/null 2>&1; then
+  revert_to_running
+  stg_die "compose up failed rolling back to $target_sha"
+fi
+
+# Leaving a completed deploy marks that release failed, so `deploy.sh --unpin` does not deploy it
+# again while it is still the staging tag. A release that failed at migrate is already marked.
+if [ -n "$running_sha" ] && [ "$running_sha" = "$current_sha" ] && [ "$running_sha" != "$target_sha" ]; then
+  stg_state_set failed-sha "$running_sha"
+fi
 if [ -n "$current_sha" ] && [ "$target_sha" != "$current_sha" ]; then
   stg_state_set previous-sha "$current_sha"
 fi
 stg_state_set current-sha "$target_sha"
 stg_state_set pinned "$target_sha"
 
-stg_log "rolled back to $target_sha (timer pinned; failed-sha kept)"
+stg_log "rolled back to $target_sha (timer pinned; failed-sha is $(stg_state_get failed-sha))"
