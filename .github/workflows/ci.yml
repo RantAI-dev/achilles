@@ -108,11 +108,21 @@ jobs:
         run: (cd apps/web && bun install --frozen-lockfile)
       - name: Setup Rust
         if: matrix.part == 'rust'
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - name: Cache Rust dependencies
+        if: matrix.part == 'rust' && hashFiles('Cargo.toml') != ''
+        uses: actions/cache@v4
         with:
-          components: rustfmt, clippy
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml') }}-
+            ${{ runner.os }}-cargo-
       - name: Fetch Rust dependencies
-        if: matrix.part == 'rust'
+        if: matrix.part == 'rust' && hashFiles('Cargo.toml') != ''
         run: cargo fetch --locked
       # The same script people and agents run. If CI needs a step that is not in check.sh, put it in
       # check.sh, or "green locally" stops meaning "green in CI".

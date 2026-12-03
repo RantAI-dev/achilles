@@ -35,9 +35,15 @@ web_full() {
 }
 web_fast() { (cd apps/web && bun run sync-docs && bun run typecheck); }
 
-rust_paths='^crates/|(^|/)Cargo\.(toml|lock)$'
-rust_full() { cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace; }
-rust_fast() { cargo fmt --check; }
+rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$'
+rust_full() {
+  [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
+  cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+}
+rust_fast() {
+  [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
+  cargo fmt --all --check
+}
 # Split by crate once Wave 1+ adds multiple crates in crates/:
 #   rust_chat_paths='^crates/achilles-(realtime|message)/'
 #   rust_chat_full() { cargo clippy -p achilles-realtime -p achilles-message --all-targets -- -D warnings && cargo test -p achilles-realtime -p achilles-message; }
@@ -120,7 +126,11 @@ for part in "${selected[@]}"; do
   fn="${part}_full"; [ "$mode" = staged ] && fn="${part}_fast"
   start=$SECONDS
   if "$fn" >"$log" 2>&1; then
-    echo "check: $part ok ($((SECONDS - start))s)"
+    if grep -Eq "^check: ${part} skipped" "$log"; then
+      cat "$log"
+    else
+      echo "check: $part ok ($((SECONDS - start))s)"
+    fi
   else
     echo "check: $part FAILED ($((SECONDS - start))s) — last $TAIL_LINES lines:"
     tail -n "$TAIL_LINES" "$log"
