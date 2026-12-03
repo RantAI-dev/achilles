@@ -83,6 +83,9 @@ pub(crate) fn handle_panic(err: Box<dyn Any + Send + 'static>) -> Response {
 /// The most of a framework error body kept as the log-only cause.
 const FRAMEWORK_CAUSE_LIMIT: usize = 4096;
 
+/// How long the middleware waits for a framework 5xx body before logging without it.
+const FRAMEWORK_CAUSE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// An error status the framework produced on its own (an extractor rejection, a bare status, a
 /// missing extension): no `ApiError` and no JSON body. `/ready`'s 503 is JSON, so it is left alone.
 fn is_framework_error(response: &Response) -> bool {
@@ -95,21 +98,43 @@ fn is_framework_error(response: &Response) -> bool {
     (status.is_client_error() || status.is_server_error()) && !is_json
 }
 
-/// The registry code for a status the framework chose. A 422 becomes `invalid_request` (400),
-/// because docs/conventions.md does not use 422.
+/// The log-only cause of a framework error. Only a 5xx body is read, at most
+/// `FRAMEWORK_CAUSE_LIMIT` bytes within `FRAMEWORK_CAUSE_TIMEOUT`, so a stalled or endless body
+/// cannot hold the response; a 4xx body is dropped unread because a 4xx is not logged.
+async fn framework_cause(status: StatusCode, body: axum::body::Body) -> String {
+    let fallback = format!(
+        "framework response {} without a readable body",
+        status.as_u16()
+    );
+    if !status.is_server_error() {
+        return fallback;
+    }
+    let read = tokio::time::timeout(
+        FRAMEWORK_CAUSE_TIMEOUT,
+        axum::body::to_bytes(body, FRAMEWORK_CAUSE_LIMIT),
+    )
+    .await;
+    match read {
+        Ok(Ok(bytes)) if !bytes.is_empty() => String::from_utf8_lossy(&bytes).into_owned(),
+        _ => fallback,
+    }
+}
+
+/// The registry code for a status the framework chose. docs/conventions.md does not use 422 or
+/// 408: a 422 becomes `invalid_request` (400) and a 408 becomes `timeout` (504).
 fn code_for_status(status: StatusCode) -> ErrorCode {
     match status.as_u16() {
         401 => ErrorCode::Unauthenticated,
         403 => ErrorCode::PermissionDenied,
         404 => ErrorCode::NotFound,
         405 => ErrorCode::MethodNotAllowed,
+        408 | 504 => ErrorCode::Timeout,
         409 => ErrorCode::Conflict,
         413 => ErrorCode::PayloadTooLarge,
         415 => ErrorCode::UnsupportedMediaType,
         429 => ErrorCode::RateLimited,
         502 => ErrorCode::UpstreamFailed,
         503 => ErrorCode::Unavailable,
-        504 => ErrorCode::Timeout,
         code if code >= 500 => ErrorCode::Internal,
         _ => ErrorCode::InvalidRequest,
     }
@@ -138,10 +163,7 @@ pub(crate) async fn request_layer(mut request: Request, next: Next) -> Response 
         Some(api_error) => Some(api_error),
         None if is_framework_error(&response) => {
             let (parts, body) = response.into_parts();
-            let cause = axum::body::to_bytes(body, FRAMEWORK_CAUSE_LIMIT)
-                .await
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default();
+            let cause = framework_cause(parts.status, body).await;
             let api_error = ApiError::new(code_for_status(parts.status)).with_cause(cause);
             response = Response::from_parts(parts, axum::body::Body::empty());
             Some(api_error)
