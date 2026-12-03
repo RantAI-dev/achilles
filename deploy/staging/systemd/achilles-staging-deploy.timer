@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Achilles Staging Deploy Updater every 3 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=3min
+RandomizedDelaySec=20
+Unit=achilles-staging-deploy.service
+
+[Install]
+WantedBy=timers.target
