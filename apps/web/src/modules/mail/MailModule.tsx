@@ -12,7 +12,10 @@ import {
   Sparkles,
   Star,
 } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
+import { useExternalContacts } from '../../api/queries/useContacts';
 import { useAchilles } from '../../store/AchillesContext';
+import { buildMailContactSuggestions } from './contactSuggestions';
 import { canViewEmail, getCollaboratorIdsForGuest } from '../../lib/permissions';
 import type { MailFolder } from '../../types/achilles';
 import { Button } from '../../components/ui/button';
@@ -53,10 +56,10 @@ export const MailModule: React.FC = () => {
     projects,
     spaces,
     teams,
-    externalContacts,
     setCopilotOpen,
     sendCopilotPrompt,
   } = useAchilles();
+  const { canAccess } = useAccess();
 
   const [listSearch, setListSearch] = useState('');
   const [replyDraft, setReplyDraft] = useState('');
@@ -103,6 +106,10 @@ export const MailModule: React.FC = () => {
   );
 
   const isGuest = currentUser.orgRole === 'guest';
+  const { data: acceptedExternalContacts = [] } = useExternalContacts(
+    { status: 'accepted' },
+    { enabled: canAccess('contacts') && !isGuest }
+  );
   const guestCollaboratorIds = useMemo(
     () =>
       isGuest
@@ -111,53 +118,27 @@ export const MailModule: React.FC = () => {
     [isGuest, currentUser, channels, projects, spaces, teams]
   );
 
-  const contactSuggestions = useMemo(() => {
-    const allowedUsers = guestCollaboratorIds
-      ? users.filter((u) => guestCollaboratorIds.has(u.id))
-      : users;
-    const domain = currentUser.email.split('@')[1]?.toLowerCase();
-    const allowedExternal = isGuest
-      ? externalContacts.filter(
-          (c) =>
-            c.email.toLowerCase() === currentUser.email.toLowerCase() ||
-            (domain ? c.email.toLowerCase().endsWith(`@${domain}`) : false)
-        )
-      : externalContacts;
-
-    const map = new Map<string, { name: string; email: string; tag: string }>();
-    for (const u of allowedUsers) {
-      map.set(u.email.toLowerCase(), { name: u.name, email: u.email, tag: u.departmentName });
-    }
-    for (const c of allowedExternal) {
-      const key = c.email.toLowerCase();
-      if (!map.has(key)) {
-        map.set(key, { name: c.name, email: c.email, tag: c.company });
-      }
-    }
-    if (isGuest) {
-      for (const em of userEmails) {
-        if (em.fromEmail.toLowerCase() !== currentUser.email.toLowerCase()) {
-          const k = em.fromEmail.toLowerCase();
-          if (!map.has(k)) {
-            map.set(k, { name: em.fromName, email: em.fromEmail, tag: 'Mail Contact' });
-          }
-        }
-        if (em.toEmail.toLowerCase() !== currentUser.email.toLowerCase()) {
-          const k = em.toEmail.toLowerCase();
-          if (!map.has(k)) {
-            map.set(k, { name: em.toEmail, email: em.toEmail, tag: 'Mail Contact' });
-          }
-        }
-      }
-    }
-
-    const all = Array.from(map.values());
-    const q = toInput.trim().toLowerCase();
-    if (!q) return all.slice(0, 6);
-    return all
-      .filter((c) => c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q))
-      .slice(0, 6);
-  }, [users, externalContacts, guestCollaboratorIds, isGuest, currentUser.email, userEmails, toInput]);
+  const contactSuggestions = useMemo(
+    () =>
+      buildMailContactSuggestions({
+        users,
+        acceptedExternalContacts,
+        guestCollaboratorIds,
+        isGuest,
+        currentUserEmail: currentUser.email,
+        userEmails,
+        query: toInput,
+      }),
+    [
+      users,
+      acceptedExternalContacts,
+      guestCollaboratorIds,
+      isGuest,
+      currentUser.email,
+      userEmails,
+      toInput,
+    ]
+  );
 
   const handleReply = (e: React.FormEvent) => {
     e.preventDefault();
