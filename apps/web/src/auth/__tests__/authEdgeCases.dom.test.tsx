@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -64,6 +65,56 @@ describe('SessionGate edge cases', () => {
 
     await client.refetchQueries({ queryKey: ['auth', 'me'] });
     expect(sourceCreations).toBe(1);
+  });
+
+  it('keeps the shell mounted when a /me refetch fails after a session was loaded', async () => {
+    let fail = false;
+    const { runtime } = scriptedRuntime({
+      'GET /v1/auth/me': () => (fail ? envelope(503, 'unavailable') : Response.json(ME)),
+    });
+    let mounts = 0;
+    function MountProbe() {
+      const [id] = useState(() => (mounts += 1));
+      return <span>shell {id}</span>;
+    }
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/', search: '' }}>
+          <MountProbe />
+        </SessionGate>
+      </QueryClientProvider>
+    );
+    await screen.findByText('shell 1', {}, { timeout: 4000 });
+
+    fail = true;
+    await client.refetchQueries({ queryKey: ['auth', 'me'] });
+    await tick(10);
+    expect(screen.queryByText('Could not reach the server.')).toBeNull();
+    expect(screen.getByText('shell 1')).toBeTruthy();
+    expect(mounts).toBe(1);
+  });
+
+  it('still sends a loaded session to /login when a /me refetch returns 401', async () => {
+    let signedOut = false;
+    const { runtime } = scriptedRuntime({
+      'GET /v1/auth/me': () => (signedOut ? envelope(401, 'unauthenticated') : Response.json(ME)),
+    });
+    const navigations: string[] = [];
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SessionGate runtime={runtime} navigate={(to) => navigations.push(to)} location={{ pathname: '/chat', search: '' }}>
+          <span>ready</span>
+        </SessionGate>
+      </QueryClientProvider>
+    );
+    await screen.findByText('ready', {}, { timeout: 4000 });
+
+    signedOut = true;
+    await client.refetchQueries({ queryKey: ['auth', 'me'] });
+    await tick(10);
+    expect(navigations).toEqual(['/login?next=%2Fchat']);
   });
 
   it('clears stores, removes /me and navigates to /login on successful signOut', async () => {
