@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useAccess } from '../api/AccessProvider';
+import { useRuntime, useRuntimeActions } from '../api/RuntimeProvider';
+import type { components } from '../api/schema.gen';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import {
   clearPersistedWorkspace,
@@ -141,11 +143,16 @@ import type {
 } from '../types/achilles';
 import {
   MAX_NAV_HISTORY,
+  buildCopilotRefusalMessage,
   buildTemplateRecords,
+  buildUniqueAgentHandle,
   createUniqueId,
+  filterCopilotCitations,
+  normalizeTeamHandle,
   nowTimeStr,
   snapshotsEqual,
 } from './helpers';
+import { mergeDirectoryTeams, mergeDirectoryUsers } from './directoryMerge';
 import type {
   AchillesContextValue,
   AdminTab,
@@ -172,6 +179,8 @@ export const AchillesProvider: React.FC<{
   dataSource: WorkspaceDataSource;
 }> = ({ children, dataSource }) => {
   const { canAccess } = useAccess();
+  const runtime = useRuntime();
+  const { setActingUser, resetDemo } = useRuntimeActions();
   const isDemoMode = dataSource.mode === 'demo';
   const snapshotRef = useRef<{
     sourceId: string;
@@ -200,7 +209,12 @@ export const AchillesProvider: React.FC<{
     initialSnapshot.users.find((u) => u.id === initialUserId) ?? initialSnapshot.users[0];
 
   // Initialise synchronously before subscribing to the store so an earlier mount cannot leak state.
-  if (didInitSnapshot) initUiStore({ darkMode: initialPrefs?.darkMode ?? false, canAccessAdmin: Boolean(initialUser && canAccessAdminConsole(initialUser)) });
+  if (didInitSnapshot) {
+    if (isDemoMode && initialUserId) {
+      runtime.setActingUser(initialUserId);
+    }
+    initUiStore({ darkMode: initialPrefs?.darkMode ?? false, canAccessAdmin: Boolean(initialUser && canAccessAdminConsole(initialUser)) });
+  }
 
   const {
     darkMode, setDarkMode, appMode, setAppMode, docsTab, setDocsTab, docsScrollQuery, setDocsScrollQuery,
@@ -312,6 +326,10 @@ export const AchillesProvider: React.FC<{
 
   const [teams, setTeams] = useState<Team[]>(initialSnapshot.teams);
   const [spaces, setSpaces] = useState<WorkspaceSpace[]>(initialSnapshot.spaces);
+  const teamsRef = useRef(teams);
+  teamsRef.current = teams;
+  const spacesRef = useRef(spaces);
+  spacesRef.current = spaces;
   const [assets, setAssets] = useState<WorkspaceAsset[]>(initialSnapshot.assets);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [workspaceTypeFilter, setWorkspaceTypeFilter] = useState<WorkspaceAssetType | 'all'>('all');
@@ -964,6 +982,7 @@ export const AchillesProvider: React.FC<{
       const nextUser = users.find((u) => u.id === userId);
       if (!nextUser) return;
 
+      setActingUser(nextUser.id);
       resetAllStores();
       setCurrentUserId(nextUser.id);
 
@@ -1182,6 +1201,7 @@ export const AchillesProvider: React.FC<{
       contactsTab,
       calendarViewMode,
       setCreateEventModalOpen,
+      setActingUser,
       appendAudit,
       showToast,
     ]
@@ -3089,19 +3109,6 @@ export const AchillesProvider: React.FC<{
     [meetings, currentUser, projects, teams, appendAudit, addTask, showToast]
   );
 
-  const normalizeTeamHandle = useCallback((raw: string, fallbackName?: string) => {
-    const clean = (val: string) =>
-      val
-        .trim()
-        .toLowerCase()
-        .replace(/^@+/, '')
-        .replace(/[^a-z0-9-]+/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 24);
-    return clean(raw) || (fallbackName ? clean(fallbackName) : '') || 'team';
-  }, []);
-
   const createSpace = useCallback(
     (input: CreateSpaceInput): WorkspaceSpace => {
       const id = createUniqueId('space');
@@ -3496,6 +3503,40 @@ export const AchillesProvider: React.FC<{
     [assets, spaces, currentUser, teams, getUserById, appendAudit, showToast]
   );
 
+  const applyDirectory = useCallback(
+    (
+      entries: components['schemas']['DirectoryEntryResponse'][],
+      nextTeams?: components['schemas']['TeamResponse'][]
+    ) => {
+      setUsers((prev) => mergeDirectoryUsers(prev, entries));
+      if (!nextTeams) return;
+      const nextIds = new Set(nextTeams.map((t) => t.id));
+      const removedIds = new Set(
+        teamsRef.current.filter((t) => !nextIds.has(t.id)).map((t) => t.id)
+      );
+      setTeams((prev) => mergeDirectoryTeams(prev, nextTeams, entries, spacesRef.current));
+      if (removedIds.size > 0) {
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.ownerTeamId && removedIds.has(p.ownerTeamId) ? { ...p, ownerTeamId: undefined } : p
+          )
+        );
+        setSpaces((prev) =>
+          prev.map((s) =>
+            s.teamId && removedIds.has(s.teamId) ? { ...s, visibility: 'company', teamId: undefined } : s
+          )
+        );
+      }
+    },
+    []
+  );
+
+  const setTeamDefaultSpace = useCallback((teamId: string, spaceId: string | null) => {
+    setTeams((prev) =>
+      prev.map((t) => (t.id === teamId ? { ...t, defaultSpaceId: spaceId || undefined } : t))
+    );
+  }, []);
+
   const createTeam = useCallback(
     (input: CreateTeamInput): { team: Team; space?: WorkspaceSpace } => {
       const id = createUniqueId('team');
@@ -3563,7 +3604,7 @@ export const AchillesProvider: React.FC<{
 
       return { team, space: createdSpace };
     },
-    [currentUserId, normalizeTeamHandle, appendAudit, getUserById, showToast]
+    [currentUserId, appendAudit, getUserById, showToast]
   );
 
   const updateTeam = useCallback(
@@ -3611,7 +3652,7 @@ export const AchillesProvider: React.FC<{
       );
       showToast('Team updated', `"${nextName}" (@${nextHandle}) changes saved.`, 'success');
     },
-    [teams, normalizeTeamHandle, appendAudit, getUserById, showToast]
+    [teams, appendAudit, getUserById, showToast]
   );
 
   const deleteTeam = useCallback(
@@ -5501,54 +5542,9 @@ export const AchillesProvider: React.FC<{
       const lower = trimmed.toLowerCase();
 
       const filterCitations = (candidates: CopilotCitation[]): CopilotCitation[] =>
-        candidates.filter((c) => {
-          if (c.module === 'workspace') {
-            if (!c.entityId) return false;
-            const asset = assets.find((a) => a.id === c.entityId);
-            if (!asset) return false;
-            if (scopedProject && !asset.projectIds?.includes(scopedProject.id)) return false;
-            return canAiRetrieveAsset(currentUser, asset, spaces, teams, aiExcludedFolders).allowed;
-          }
-          if (c.module === 'tasks') {
-            if (!c.entityId) return true;
-            const task = tasks.find((t) => t.id === c.entityId);
-            if (!task) return false;
-            if (scopedProject && task.projectId !== scopedProject.id) return false;
-            if (task.projectId) {
-              const proj = projects.find((p) => p.id === task.projectId);
-              return Boolean(
-                proj && proj.status !== 'archived' && canViewProject(currentUser, proj, teams)
-              );
-            }
-            return (
-              task.assigneeId === currentUser.id ||
-              task.reporterId === currentUser.id ||
-              canTriageProject(currentUser, undefined, teams)
-            );
-          }
-          if (c.module === 'chat') {
-            if (!c.entityId) return false;
-            const channel = channels.find((ch) => ch.id === c.entityId);
-            return Boolean(channel && canViewChannel(currentUser, channel));
-          }
-          if (c.module === 'mail') {
-            if (!c.entityId) return false;
-            const email = emails.find((e) => e.id === c.entityId);
-            return Boolean(email && canViewEmail(currentUser, email));
-          }
-          if (c.module === 'approvals') {
-            if (!c.entityId) {
-              return approvals.some((a) => canViewApproval(currentUser, a));
-            }
-            const approval = approvals.find((a) => a.id === c.entityId);
-            return Boolean(approval && canViewApproval(currentUser, approval));
-          }
-          if (c.module === 'meetings') {
-            if (!c.entityId) return false;
-            const meeting = meetings.find((m) => m.id === c.entityId);
-            return Boolean(meeting && canViewMeeting(currentUser, meeting));
-          }
-          return true;
+        filterCopilotCitations(candidates, {
+          currentUser, scopedProject, assets, spaces, teams, aiExcludedFolders,
+          tasks, projects, channels, emails, approvals, meetings,
         });
 
       const accessibleScopedAssets = scopedAssets.filter(
@@ -5616,21 +5612,7 @@ export const AchillesProvider: React.FC<{
 
       const makeRefusal = (
         reason: 'no_space_access' | 'confidential_excluded' | 'folder_excluded'
-      ): CopilotMessage => {
-        const reasonDetail =
-          reason === 'confidential_excluded'
-            ? 'This file is marked confidential and isn’t available to Copilot.'
-            : reason === 'folder_excluded'
-              ? 'This folder is excluded from Copilot search in your organization settings.'
-              : `You don’t have access to those files under **${currentUser.name}**’s workspace permissions.`;
-        return {
-          id: createUniqueId('cp-a'),
-          role: 'assistant',
-          timestamp: nowTimeStr(),
-          content: `**Access Restricted**\n\n${reasonDetail}\n\nTry asking about files in Spaces or projects you belong to.`,
-          citations: [],
-        };
-      };
+      ): CopilotMessage => buildCopilotRefusalMessage(reason, currentUser.name);
 
       const hasHrCompTopic =
         /\b(hr|compensation|salary|salaries|payroll|pay band|equity band|bonus)\b/i.test(lower);
@@ -6801,18 +6783,11 @@ export const AchillesProvider: React.FC<{
       });
 
       const cleanName = input.name.trim() || 'Custom Workspace Agent';
-      const rawSlug = (input.handle || cleanName)
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 28) || 'custom-agent';
-      const existingHandles = new Set(agents.map((a) => a.handle.toLowerCase()));
-      let handle = rawSlug;
-      let suffix = 2;
-      while (existingHandles.has(handle)) {
-        handle = `${rawSlug}-${suffix}`;
-        suffix += 1;
-      }
+      const handle = buildUniqueAgentHandle(
+        input.handle,
+        cleanName,
+        new Set(agents.map((a) => a.handle.toLowerCase()))
+      );
 
       const canEnableExternalGuests =
         input.visibility === 'project' &&
@@ -8409,6 +8384,7 @@ export const AchillesProvider: React.FC<{
   ]);
 
   const resetDemoData = useCallback(() => {
+    resetDemo();
     resetAllStores();
     clearPersistedWorkspace();
     const fresh = dataSource.loadInitialSnapshot();
@@ -8556,7 +8532,7 @@ export const AchillesProvider: React.FC<{
     }
 
     showToast('Demo data reset', 'Workspace restored to the default seed dataset.', 'info');
-  }, [dataSource, showToast]);
+  }, [dataSource, resetDemo, showToast]);
 
   const value: AchillesContextValue = {
     darkMode,
@@ -8597,6 +8573,8 @@ export const AchillesProvider: React.FC<{
     departments,
     groups,
     teams,
+    applyDirectory,
+    setTeamDefaultSpace,
     createTeam,
     updateTeam,
     deleteTeam,
