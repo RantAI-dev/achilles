@@ -80,6 +80,41 @@ pub(crate) fn handle_panic(err: Box<dyn Any + Send + 'static>) -> Response {
         .into_response()
 }
 
+/// The most of a framework error body kept as the log-only cause.
+const FRAMEWORK_CAUSE_LIMIT: usize = 4096;
+
+/// An error status the framework produced on its own (an extractor rejection, a bare status, a
+/// missing extension): no `ApiError` and no JSON body. `/ready`'s 503 is JSON, so it is left alone.
+fn is_framework_error(response: &Response) -> bool {
+    let status = response.status();
+    let is_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    (status.is_client_error() || status.is_server_error()) && !is_json
+}
+
+/// The registry code for a status the framework chose. A 422 becomes `invalid_request` (400),
+/// because docs/conventions.md does not use 422.
+fn code_for_status(status: StatusCode) -> ErrorCode {
+    match status.as_u16() {
+        401 => ErrorCode::Unauthenticated,
+        403 => ErrorCode::PermissionDenied,
+        404 => ErrorCode::NotFound,
+        405 => ErrorCode::MethodNotAllowed,
+        409 => ErrorCode::Conflict,
+        413 => ErrorCode::PayloadTooLarge,
+        415 => ErrorCode::UnsupportedMediaType,
+        429 => ErrorCode::RateLimited,
+        502 => ErrorCode::UpstreamFailed,
+        503 => ErrorCode::Unavailable,
+        504 => ErrorCode::Timeout,
+        code if code >= 500 => ErrorCode::Internal,
+        _ => ErrorCode::InvalidRequest,
+    }
+}
+
 /// Outer middleware: attaches `RequestId`, renders `ApiError` responses, and logs completion.
 pub(crate) async fn request_layer(mut request: Request, next: Next) -> Response {
     let started = Instant::now();
@@ -99,7 +134,22 @@ pub(crate) async fn request_layer(mut request: Request, next: Next) -> Response 
 
     let mut response = next.run(request).await;
 
-    if let Some(api_error) = response.extensions().get::<ApiError>().cloned() {
+    let api_error = match response.extensions().get::<ApiError>().cloned() {
+        Some(api_error) => Some(api_error),
+        None if is_framework_error(&response) => {
+            let (parts, body) = response.into_parts();
+            let cause = axum::body::to_bytes(body, FRAMEWORK_CAUSE_LIMIT)
+                .await
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default();
+            let api_error = ApiError::new(code_for_status(parts.status)).with_cause(cause);
+            response = Response::from_parts(parts, axum::body::Body::empty());
+            Some(api_error)
+        }
+        None => None,
+    };
+
+    if let Some(api_error) = api_error {
         if api_error.status() >= 500 {
             let cause = api_error
                 .cause()
