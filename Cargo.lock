@@ -32,6 +32,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-contacts"
+version = "0.1.0"
+dependencies = [
+ "achilles-audit",
+ "achilles-auth",
+ "achilles-core",
+ "achilles-perm",
+ "base64ct",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "achilles-core"
 version = "0.1.0"
 dependencies = [
@@ -71,12 +88,15 @@ name = "achilles-server"
 version = "0.1.0"
 dependencies = [
  "achilles-auth",
+ "achilles-contacts",
  "achilles-core",
  "achilles-db",
+ "achilles-perm",
  "axum",
  "http-body-util",
  "serde",
  "serde_json",
+ "sqlx",
  "thiserror",
  "tokio",
  "tower",

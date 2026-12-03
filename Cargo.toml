@@ -14,6 +14,7 @@ achilles-audit = { path = "crates/achilles-audit" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-db = { path = "crates/achilles-db" }
 achilles-auth = { path = "crates/achilles-auth" }
+achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-perm = { path = "crates/achilles-perm" }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
