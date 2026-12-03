@@ -26,12 +26,27 @@ if [ -f .agents/risky-paths ]; then
   done < .agents/risky-paths
 fi
 
+guard_err=0
+guard_out="$(scripts/guard-diff.sh "$base" --max-lines "$max_lines" 2>&1)" || guard_err=$?
 while IFS= read -r line; do
   case "$line" in
     "BLOCK "*)                      reasons+=("${line#BLOCK }") ;;
     "WARN  suppression:"*|"WARN  deps:"*|"WARN  size:"*) reasons+=("${line#WARN  }") ;;
   esac
-done < <(scripts/guard-diff.sh "$base" --max-lines "$max_lines" 2>/dev/null || true)
+done <<< "$guard_out"
+
+if [ "$guard_err" -ne 0 ]; then
+  if [ "$guard_err" -eq 1 ] && printf '%s\n' "$guard_out" | grep -Eq '^guard: [1-9][0-9]* block,'; then
+    : # normal BLOCK findings are already in reasons
+  else
+    detail="$(printf '%s\n' "$guard_out" | awk 'NF { line = $0 } END { print line }')"
+    if [ -n "$detail" ]; then
+      reasons+=("guard-diff error (exit $guard_err): $detail")
+    else
+      reasons+=("guard-diff error (exit $guard_err)")
+    fi
+  fi
+fi
 
 if [ "${#reasons[@]}" -eq 0 ]; then
   echo "lane: auto"
