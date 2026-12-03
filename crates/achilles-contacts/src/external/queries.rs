@@ -254,6 +254,7 @@ pub(super) async fn insert_recipient_incoming_row(
     caller: &Caller,
     recipient_user_id: Uuid,
     recipient_org_id: Uuid,
+    incoming_id: Uuid,
 ) -> Result<(), ContactsError> {
     let (caller_email, caller_email_normalized) = sqlx::query_as::<_, (String, String)>(
         "SELECT email, email_normalized FROM user_emails WHERE user_id = $1 AND is_primary",
@@ -279,7 +280,6 @@ pub(super) async fn insert_recipient_incoming_row(
     .execute(&mut *conn)
     .await?;
 
-    let incoming_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO contact_connections \
          (id, org_id, user_id, contact_user_id, contact_org_id, contact_email, \

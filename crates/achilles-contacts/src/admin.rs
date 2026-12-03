@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use achilles_auth::{AuthService, NewInvite, OrgRole};
+use achilles_auth::{AuthService, NewInvite, OrgRole, PreparedInvite};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -95,6 +95,22 @@ impl OrgAdminService {
         caller: &Caller,
         input: InviteUserInput,
     ) -> Result<AdminUser, ContactsError> {
+        let (user, prepared) = self
+            .invite_user_with_id(caller, Uuid::now_v7(), input)
+            .await?;
+        self.auth.deliver_invite(prepared).await?;
+        Ok(user)
+    }
+
+    /// Invites a new member with a caller-supplied `user_id` without delivering mail.
+    ///
+    /// seed-dev only; HTTP handlers never call this.
+    pub async fn invite_user_with_id(
+        &self,
+        caller: &Caller,
+        user_id: Uuid,
+        input: InviteUserInput,
+    ) -> Result<(AdminUser, PreparedInvite), ContactsError> {
         caller.require_org_admin()?;
         if !can_invite_role(caller.role, input.role) {
             return Err(ContactsError::PermissionDenied);
@@ -105,8 +121,9 @@ impl OrgAdminService {
 
         let prepared = self
             .auth
-            .prepare_invite(
+            .prepare_invite_with_id(
                 &mut tx,
+                user_id,
                 NewInvite {
                     org_id: caller.org_id,
                     email: input.email,
@@ -133,9 +150,7 @@ impl OrgAdminService {
 
         let user = fetch_admin_user(&mut *tx, caller.org_id, user_id).await?;
         tx.commit().await?;
-
-        self.auth.deliver_invite(prepared).await?;
-        Ok(user)
+        Ok((user, prepared))
     }
 
     /// Deactivates a membership in the caller's organization and revokes their org sessions.

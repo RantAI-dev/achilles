@@ -266,6 +266,21 @@ impl ExternalContactService {
         caller: &Caller,
         raw_email: &str,
     ) -> Result<RequestOutcome, ContactsError> {
+        self.request_with_ids(caller, raw_email, Uuid::now_v7(), Uuid::now_v7())
+            .await
+    }
+
+    /// Creates or idempotently repeats an outgoing external contact request with caller-supplied
+    /// row ids.
+    ///
+    /// seed-dev only; HTTP handlers never call this.
+    pub async fn request_with_ids(
+        &self,
+        caller: &Caller,
+        raw_email: &str,
+        outgoing_id: Uuid,
+        incoming_id: Uuid,
+    ) -> Result<RequestOutcome, ContactsError> {
         caller.require_not_guest()?;
         let (trimmed_email, normalized_email) = validate_request_email(raw_email)?;
 
@@ -351,7 +366,6 @@ impl ExternalContactService {
             _ => (None, None),
         };
 
-        let outgoing_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO contact_connections \
              (id, org_id, user_id, contact_user_id, contact_org_id, contact_email, \
@@ -370,8 +384,14 @@ impl ExternalContactService {
 
         if let (Some(recipient_user_id), Some(recipient_org_id)) = (contact_user_id, contact_org_id)
         {
-            insert_recipient_incoming_row(&mut tx, caller, recipient_user_id, recipient_org_id)
-                .await?;
+            insert_recipient_incoming_row(
+                &mut tx,
+                caller,
+                recipient_user_id,
+                recipient_org_id,
+                incoming_id,
+            )
+            .await?;
         }
 
         caller

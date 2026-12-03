@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
-use achilles_server::{ServerError, bootstrap, logging, openapi, run};
+use achilles_server::{ServerError, bootstrap, logging, openapi, run, seed_dev};
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -23,6 +23,7 @@ fn main() -> ExitCode {
         }
         [arg] if arg == "migrate" => return migrate(),
         [arg, rest @ ..] if arg == "bootstrap" => return bootstrap::run_cli(rest),
+        [arg, rest @ ..] if arg == "seed-dev" => return seed_dev::run_cli(rest),
         _ => {
             eprintln!("{}", bootstrap::USAGE);
             return ExitCode::from(2);

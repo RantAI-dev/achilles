@@ -9,6 +9,7 @@ pub mod openapi;
 pub mod org;
 mod ready;
 mod router;
+pub mod seed_dev;
 mod serve;
 mod web_guard;
 
