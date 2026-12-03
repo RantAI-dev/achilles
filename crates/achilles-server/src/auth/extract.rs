@@ -3,7 +3,7 @@
 use achilles_auth::SessionContext;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRef, FromRequestParts};
 use axum::http::request::Parts;
 
 use super::AuthState;
@@ -17,17 +17,19 @@ pub struct Session {
     pub ctx: SessionContext,
 }
 
-impl FromRequestParts<AuthState> for Session {
+impl<S> FromRequestParts<S> for Session
+where
+    AuthState: FromRef<S>,
+    S: Send + Sync,
+{
     type Rejection = ApiError;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AuthState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let auth = AuthState::from_ref(state);
         let Some(token) = cookie::session_token(&parts.headers) else {
             return Err(ApiError::new(ErrorCode::Unauthenticated));
         };
-        let ctx = state
+        let ctx = auth
             .service
             .authenticate(token)
             .await
