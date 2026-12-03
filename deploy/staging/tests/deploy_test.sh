@@ -169,6 +169,20 @@ expect_rc 0; expect_release "$A"; expect_state current-sha "$A"; has "pull ghcr.
 lacks "^migrate"
 teardown
 
+setup "rollback from a completed deploy marks it failed, so unpinning does not redeploy it"
+deployed "$C" "$B"; ancestor "$B" "$C"; revision "$C"; run rollback.sh
+expect_rc 0; expect_state failed-sha "$C"
+run deploy.sh --unpin; : >"$FAKE_DIR/log"; run deploy.sh
+expect_rc 0; expect_state current-sha "$B"; expect_release "$B"; lacks "^migrate"; lacks "^up "
+teardown
+
+setup "rollback that cannot start the target puts the running release back and does not pin"
+deployed "$C" "$B"; failing up; run rollback.sh
+expect_rc_nonzero; expect_release "$C"; expect_state current-sha "$C"; expect_state previous-sha "$B"
+expect_state pinned "<absent>"
+[ "$(cat "$FAKE_DIR/checkout" 2>/dev/null)" = "$C" ] || fail "repo not checked out at the running release again"
+teardown
+
 setup "rollback with nothing to go back to fails"
 deployed "$C"; run rollback.sh
 expect_rc_nonzero; expect_release "$C"; lacks "^up "
