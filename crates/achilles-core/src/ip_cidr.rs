@@ -26,9 +26,21 @@ impl IpCidr {
     }
 
     /// Whether `ip` falls inside the network.
+    ///
+    /// An IPv4 address is tried in both notations, so `127.0.0.1/32`, `::ffff:127.0.0.1/128` and
+    /// `::/0` all match the IPv4 client `127.0.0.1` however the socket reports it.
     #[must_use]
     pub fn contains(self, ip: IpAddr) -> bool {
-        match (self.addr, ip.to_canonical()) {
+        match ip.to_canonical() {
+            IpAddr::V4(v4) => {
+                self.matches(IpAddr::V4(v4)) || self.matches(IpAddr::V6(v4.to_ipv6_mapped()))
+            }
+            v6 @ IpAddr::V6(_) => self.matches(v6),
+        }
+    }
+
+    fn matches(self, ip: IpAddr) -> bool {
+        match (self.addr, ip) {
             (IpAddr::V4(net), IpAddr::V4(ip)) => {
                 let prefix = u32::from(self.prefix_len.min(32));
                 v4_mask(prefix) & u32::from(net) == v4_mask(prefix) & u32::from(ip)
@@ -103,11 +115,29 @@ mod tests {
     }
 
     #[test]
-    fn families_are_strict() {
+    fn an_ipv4_network_never_matches_genuine_ipv6() {
         let net = cidr("10.0.0.0/8");
         assert!(!net.contains("11.0.0.1".parse().unwrap()));
+        assert!(!net.contains("2001:db8::1".parse().unwrap()));
+        assert!(!cidr("0.0.0.0/0").contains("2001:db8::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn an_ipv6_zero_prefix_also_covers_ipv4_clients() {
         let v6 = cidr("::/0");
-        assert!(!v6.contains("10.0.0.1".parse().unwrap()));
+        assert!(v6.contains("10.0.0.1".parse().unwrap()));
+        assert!(v6.contains("::ffff:10.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_configured_mapped_network_matches_in_either_notation() {
+        let host = cidr("::ffff:127.0.0.1/128");
+        assert!(host.contains("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(host.contains("127.0.0.1".parse().unwrap()));
+        assert!(!host.contains("127.0.0.2".parse().unwrap()));
+        let net = cidr("::ffff:10.0.0.0/104");
+        assert!(net.contains("10.1.2.3".parse().unwrap()));
+        assert!(!net.contains("11.0.0.1".parse().unwrap()));
     }
 
     #[test]
