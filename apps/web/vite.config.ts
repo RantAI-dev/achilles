@@ -49,6 +49,15 @@ function demoBoundary(includeDemo: boolean): Plugin {
   const includeDemo = apiMode === 'demo' || hybridFlag;
     return {
     plugins: [demoBoundary(includeDemo), react(), tailwindcss()],
+    server: {
+      proxy: {
+        '/v1': {
+          target: 'http://localhost:8080',
+          ws: true,
+          changeOrigin: false,
+        },
+      },
+    },
     build: {
       chunkSizeWarningLimit: 600,
       rollupOptions: {
