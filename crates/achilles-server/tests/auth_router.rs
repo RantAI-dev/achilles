@@ -398,6 +398,63 @@ async fn a_login_email_longer_than_the_address_limit_is_401_without_a_query() {
 }
 
 #[tokio::test]
+async fn a_login_email_with_a_control_character_is_401_without_a_query() {
+    let app = app(true);
+    let reply = send(
+        app,
+        post_json(
+            "/v1/auth/login",
+            r#"{"email":"a\u0000b@x.test","password":"p"}"#,
+        ),
+    )
+    .await;
+    assert_envelope(&reply, StatusCode::UNAUTHORIZED, "unauthenticated");
+}
+
+#[tokio::test]
+async fn an_accept_display_name_with_a_control_character_is_400_on_display_name() {
+    let app = app(true);
+    let reply = send(
+        app,
+        post_json(
+            "/v1/auth/invites/accept",
+            r#"{"token":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","password":"a long password","displayName":"Ada\u0000L."}"#,
+        ),
+    )
+    .await;
+    assert_envelope(&reply, StatusCode::BAD_REQUEST, "invalid_request");
+    let fields: Vec<String> = reply.body["error"]["errors"]
+        .as_array()
+        .expect("field errors")
+        .iter()
+        .map(|error| error["field"].as_str().expect("a field").to_owned())
+        .collect();
+    assert_eq!(fields, vec!["/displayName".to_owned()], "{}", reply.body);
+}
+
+#[tokio::test]
+async fn an_accept_token_outside_the_token_shape_is_400_on_token_without_a_query() {
+    let app = app(true);
+    for token in [
+        "not-a-token",
+        // 43 characters with a NUL inside: rejected by the token shape, not by the database.
+        // The JSON escape arrives as one NUL byte inside the token string.
+        &format!("{}\\u0000", "A".repeat(42)),
+    ] {
+        let body = format!(r#"{{"token":"{token}","password":"a long password"}}"#);
+        let reply = send(app.clone(), post_json("/v1/auth/invites/accept", &body)).await;
+        assert_envelope(&reply, StatusCode::BAD_REQUEST, "invalid_request");
+        let fields: Vec<String> = reply.body["error"]["errors"]
+            .as_array()
+            .expect("field errors")
+            .iter()
+            .map(|error| error["field"].as_str().expect("a field").to_owned())
+            .collect();
+        assert_eq!(fields, vec!["/token".to_owned()], "{}", reply.body);
+    }
+}
+
+#[tokio::test]
 async fn capabilities_is_empty_and_reexported_from_the_crate_root() {
     assert_eq!(CAPABILITIES, &[] as &[&str]);
 }

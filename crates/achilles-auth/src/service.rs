@@ -97,9 +97,12 @@ impl AuthService {
                 retry_after_seconds,
             })?;
 
-        // An address no user can own (invites cap addresses at email::MAX_BYTES) is unknown without
-        // a database query.
-        let user = if normalized.len() > email::MAX_BYTES {
+        // An address no user can own is unknown without a database query: a control character
+        // (for example a NUL byte) can never match a stored address and PostgreSQL rejects it in
+        // text, and invites cap addresses at email::MAX_BYTES.
+        let unknown =
+            normalized.chars().any(char::is_control) || normalized.len() > email::MAX_BYTES;
+        let user = if unknown {
             None
         } else {
             self.find_user_by_email(&normalized).await?
@@ -675,7 +678,18 @@ fn validated_display_name(display_name: Option<&str>) -> Result<Option<&str>, Au
             "required",
             "Use 1 to 200 characters.",
         )])),
-        Some(name) if name.chars().count() <= 200 => Ok(Some(name)),
+        Some(name) if name.chars().count() <= 200 => {
+            // A control character would be stored in the user's name and shown in every UI;
+            // PostgreSQL would reject a NUL outright.
+            if name.chars().any(char::is_control) {
+                return Err(AuthError::InvalidInput(vec![field_error(
+                    "/displayName",
+                    "invalid",
+                    "Control characters are not allowed.",
+                )]));
+            }
+            Ok(Some(name))
+        }
         Some(_) => Err(AuthError::InvalidInput(vec![field_error(
             "/displayName",
             "invalid",
