@@ -26,11 +26,22 @@ impl MailKind {
 
 /// One outbound message. `to` is the address as given to the sender; `link` is the full URL the
 /// recipient opens. Bodies and subjects belong to the delivery implementation, not here.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MailMessage {
     pub kind: MailKind,
     pub to: String,
     pub link: String,
+}
+
+// The link carries a one-time token and `to` is personal data, so Debug prints neither.
+impl std::fmt::Debug for MailMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MailMessage")
+            .field("kind", &self.kind)
+            .field("to", &"<redacted>")
+            .field("link", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Why a delivery failed. Deliberately a string: only the transport knows its own reasons.
@@ -58,7 +69,7 @@ mod tests {
     }
 
     #[test]
-    fn messages_clone_and_debug_without_panicking() {
+    fn debug_never_prints_the_link_or_the_address() {
         let message = MailMessage {
             kind: MailKind::Invite,
             to: "ada@example.test".to_owned(),
@@ -66,6 +77,9 @@ mod tests {
         };
         let copy = message.clone();
         assert_eq!(copy.kind, MailKind::Invite);
-        assert!(format!("{message:?}").contains("ada@example.test"));
+        let debug = format!("{message:?}");
+        assert!(!debug.contains("ada@example.test"), "{debug}");
+        assert!(!debug.contains("/invite/t"), "{debug}");
+        assert!(debug.contains("Invite"), "{debug}");
     }
 }
