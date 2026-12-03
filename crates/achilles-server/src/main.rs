@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("configuration error: {err}");
             return ExitCode::FAILURE;
         }
     };
