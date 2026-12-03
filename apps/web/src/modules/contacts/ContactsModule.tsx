@@ -108,7 +108,7 @@ export const ContactsModule: React.FC = () => {
       return true;
     });
     const base =
-      selectedDepartmentId === 'dept-root' || guestCollaboratorIds
+      (activeDept && !activeDept.parentId) || guestCollaboratorIds
         ? internalUsers
         : internalUsers.filter((u) => u.departmentId === selectedDepartmentId);
     const q = search.trim().toLowerCase();
@@ -120,7 +120,7 @@ export const ContactsModule: React.FC = () => {
         u.email.toLowerCase().includes(q) ||
         u.departmentName.toLowerCase().includes(q)
     );
-  }, [users, selectedDepartmentId, search, guestCollaboratorIds]);
+  }, [users, selectedDepartmentId, activeDept, search, guestCollaboratorIds]);
 
   const visibleExternalContacts = useMemo(() => {
     const domain = currentUser.email.split('@')[1]?.toLowerCase();
