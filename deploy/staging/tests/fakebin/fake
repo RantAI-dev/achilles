@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Stands in for docker, git and curl in deploy_test.sh (dispatch on the name it is called by).
+# Every call appends one event line to $FAKE_DIR/log. A step fails when its name is a word in
+# $FAKE_DIR/fail (for example "migrate" or "pull").
+set -uo pipefail
+: "${FAKE_DIR:?}"
+log() { printf '%s\n' "$*" >>"$FAKE_DIR/log"; }
+fails() { [ -f "$FAKE_DIR/fail" ] && grep -qw "$1" "$FAKE_DIR/fail"; }
+
+# The tag in the release.env passed with --env-file, so a test can see which release a step used.
+release_tag() {
+  local prev="" a
+  for a in "$@"; do
+    if [ "$prev" = --env-file ] && [ -f "$a" ] && grep -q '^ACHILLES_IMAGE_TAG=' "$a"; then
+      sed -n 's/^ACHILLES_IMAGE_TAG=//p' "$a"; return
+    fi
+    prev="$a"
+  done
+  echo none
+}
+
+fake_docker() {
+  case "${1:-}" in
+    pull)
+      log "pull ${2:-}"; fails pull && { echo "fake: pull failed" >&2; exit 1; }; exit 0 ;;
+    inspect|image)
+      if printf '%s ' "$@" | grep -q revision; then
+        log "inspect-revision"; cat "$FAKE_DIR/revision"; exit 0
+      fi
+      log "docker $*"; exit 0 ;;
+    compose)
+      local tag; tag="$(release_tag "$@")"
+      local args=" $* "
+      if [[ "$args" == *" pg_dump "* ]]; then
+        log "dump $tag"; fails dump && exit 1; echo FAKEDUMP; exit 0
+      elif [[ "$args" == *" pg_restore "* || "$args" == *" psql "* ]]; then
+        log "db $tag"; exit 0
+      elif [[ "$args" == *" migrate "* ]]; then
+        log "migrate $tag"; fails migrate && exit 1; exit 0
+      elif [[ "$args" == *" up "* ]]; then
+        if [[ "$args" == *" postgres "* ]]; then log "up-postgres $tag"; exit 0; fi
+        log "up $tag"; fails up && exit 1; exit 0
+      elif [[ "$args" == *" cp "* ]]; then
+        local last="${*: -1}"; log "cp"; mkdir -p "$(dirname "$last")"; echo FAKECERT >"$last"; exit 0
+      else
+        log "compose-other $tag"; exit 0
+      fi ;;
+    *)
+      log "docker $*"; exit 0 ;;
+  esac
+}
+
+fake_git() {
+  local args=" $* "
+  if [[ "$args" == *" merge-base "* ]]; then
+    local a="${*: -2:1}" b="${*: -1}"
+    grep -qx "$a $b" "$FAKE_DIR/ancestors" 2>/dev/null && exit 0; exit 1
+  elif [[ "$args" == *" fetch "* ]]; then
+    log "fetch"; fails fetch && exit 1; exit 0
+  elif [[ "$args" == *" checkout "* ]]; then
+    local last="${*: -1}"; log "checkout $last"; echo "$last" >"$FAKE_DIR/checkout"; exit 0
+  elif [[ "$args" == *" clone "* ]]; then
+    log "clone"; exit 0
+  elif [[ "$args" == *" cat-file "* || "$args" == *" rev-parse "* ]]; then
+    exit 0
+  fi
+  log "git $*"; exit 0
+}
+
+fake_curl() {
+  local url="${*: -1}"
+  log "curl $url"
+  case "$url" in
+    */ready) fails ready && { echo '{"status":"degraded"}'; exit 22; }; echo '{"status":"ok","checks":{"postgres":"ok"}}' ;;
+    *) fails page && exit 22; echo '<!doctype html><html><body><div id="root"></div></body></html>' ;;
+  esac
+}
+
+case "$(basename "$0")" in
+  docker) fake_docker "$@" ;;
+  git) fake_git "$@" ;;
+  curl) fake_curl "$@" ;;
+  *) echo "fake: unknown name $0" >&2; exit 2 ;;
+esac

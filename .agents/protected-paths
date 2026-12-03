@@ -62,3 +62,6 @@
 ^apps/web/src/store/__tests__/directoryMerge\.test\.ts$
 ^apps/web/src/modules/admin/__tests__/usersTab\.dom\.test\.tsx$
 ^apps/web/src/modules/contacts/__tests__/externalContacts\.dom\.test\.tsx$
+
+# W1-10 acceptance tests, written by the lead before the build.
+^deploy/staging/tests/
