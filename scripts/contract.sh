@@ -5,18 +5,43 @@
 #
 #   scripts/contract.sh       (normally through: scripts/check.sh --part contract)
 #
+# It also runs the Rust PostgreSQL tests: the `postgres` test target of every crate in
+# PG_TEST_CRATES, built with that crate's `pg-tests` feature, plus clippy over them. Those need
+# only TEST_DATABASE_URL.
+#
 # Needs TEST_DATABASE_URL and the TEST_S3_* variables. Without them it prints
 # "check: contract skipped" and passes, except under CI=true, where it fails: CI must run it.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
+# A crate joins this list when it gains a `pg-tests` feature and a `tests/postgres.rs` target.
+PG_TEST_CRATES=(achilles-audit achilles-perm)
+
 required=(TEST_DATABASE_URL TEST_S3_ENDPOINT TEST_S3_BUCKET TEST_S3_ACCESS_KEY_ID TEST_S3_SECRET_ACCESS_KEY)
 missing=()
 for name in "${required[@]}"; do [ -n "${!name:-}" ] || missing+=("$name"); done
+if [ "${#missing[@]}" -gt 0 ] && [ "${CI:-}" = true ]; then
+  echo "contract: CI=true and these variables are unset: ${missing[*]}. CI must run the contract suite."
+  exit 1
+fi
+
+pg_ran=0
+if [ -n "${TEST_DATABASE_URL:-}" ]; then
+  pg_args=(); pg_features=()
+  for crate in "${PG_TEST_CRATES[@]}"; do pg_args+=(-p "$crate"); pg_features+=("$crate/pg-tests"); done
+  features="$(IFS=,; echo "${pg_features[*]}")"
+  cargo clippy --quiet --locked "${pg_args[@]}" --features "$features" --all-targets -- -D warnings \
+    || { echo "contract: clippy failed on the PostgreSQL tests"; exit 1; }
+  cargo test --quiet --locked "${pg_args[@]}" --features "$features" --test postgres \
+    || { echo "contract: the Rust PostgreSQL tests failed"; exit 1; }
+  pg_ran=1
+fi
+
 if [ "${#missing[@]}" -gt 0 ]; then
-  if [ "${CI:-}" = true ]; then
-    echo "contract: CI=true and these variables are unset: ${missing[*]}. CI must run the contract suite."
-    exit 1
+  if [ "$pg_ran" -eq 1 ]; then
+    # Not "check: contract skipped": the Rust PostgreSQL tests did run and pass.
+    echo "contract: Rust PostgreSQL tests passed; the server suite needs ${missing[*]}"
+    exit 0
   fi
   echo "check: contract skipped (set TEST_DATABASE_URL and TEST_S3_* to run; missing: ${missing[*]})"
   exit 0

@@ -24,3 +24,7 @@
 # W1-0c acceptance tests and contract harness, written by the lead before the build.
 ^crates/achilles-server/tests/openapi_export\.rs$
 ^scripts/(contract|gen-api)\.sh$
+
+# W1-3 acceptance tests and schema, written by the lead before the build.
+^crates/achilles-perm/tests/
+^crates/achilles-audit/tests/
