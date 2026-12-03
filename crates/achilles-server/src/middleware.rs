@@ -216,13 +216,8 @@ pub(crate) async fn request_layer(mut request: Request, next: Next) -> Response 
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "tests"
-)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 mod tests {
     use std::sync::Arc;
     use std::time::Duration;
@@ -300,10 +295,7 @@ mod tests {
                 res
             }),
         );
-        let state = AppState {
-            probe: Arc::new(OkProbe),
-            ready_timeout: Duration::from_millis(100),
-        };
+        let state = AppState::new(Arc::new(OkProbe), Duration::from_millis(100));
         let app = build_router_with(state, extra);
         let res = app
             .oneshot(

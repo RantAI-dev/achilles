@@ -1,10 +1,5 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "tests"
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Acceptance tests for the W1-1 binary (plan behaviours 15 and 16). They start the real
 //! `achilles-server` with a database URL where nothing listens, so no PostgreSQL is needed.
 //! Written before the build; do not edit to make them pass.
@@ -82,6 +77,22 @@ fn invalid_port_exits_1_naming_it_without_the_value() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("PORT"), "{stderr}");
     assert!(!stderr.contains("eighty"), "{stderr}");
+}
+
+#[test]
+fn unparseable_database_url_exits_1_naming_it_without_the_value() {
+    let output = server(&[(
+        "DATABASE_URL",
+        "postgres://u:s3cret-pw@127.0.0.1:notaport/db".to_owned(),
+    )])
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("DATABASE_URL"), "{stderr}");
+    assert!(!stderr.contains("s3cret-pw"), "{stderr}");
+    assert!(!stderr.contains("notaport"), "{stderr}");
+    assert_eq!(stderr.trim_end().lines().count(), 1, "one line: {stderr}");
 }
 
 #[test]

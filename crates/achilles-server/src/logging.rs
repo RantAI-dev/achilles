@@ -6,10 +6,12 @@ use serde::ser::{SerializeMap, Serializer as _};
 use serde_json::{Number, Value};
 use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
+use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
 
 /// Converts `LogLevel` into a `tracing` `LevelFilter`.
 #[must_use]
@@ -74,12 +76,41 @@ struct JsonLogLayer<W> {
     writer: W,
 }
 
+/// The fields a span was created or recorded with, kept in the span's extensions so every event
+/// inside it carries them (later crates set `request_id`, `tenant_id`, `user_id` on spans).
+struct SpanFields(Vec<(&'static str, Value)>);
+
 impl<S, W> Layer<S> for JsonLogLayer<W>
 where
-    S: Subscriber,
+    S: Subscriber + for<'a> LookupSpan<'a>,
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+    fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
+        let Some(span) = ctx.span(id) else { return };
+        let mut visitor = FieldVisitor::default();
+        attrs.record(&mut visitor);
+        span.extensions_mut().insert(SpanFields(visitor.fields));
+    }
+
+    fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
+        let Some(span) = ctx.span(id) else { return };
+        let mut visitor = FieldVisitor::default();
+        values.record(&mut visitor);
+        let mut extensions = span.extensions_mut();
+        match extensions.get_mut::<SpanFields>() {
+            Some(SpanFields(fields)) => {
+                for (key, value) in visitor.fields {
+                    match fields.iter_mut().find(|(existing, _)| *existing == key) {
+                        Some(slot) => slot.1 = value,
+                        None => fields.push((key, value)),
+                    }
+                }
+            }
+            None => extensions.insert(SpanFields(visitor.fields)),
+        }
+    }
+
+    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let ts = format_ts(SystemTime::now());
         let level = match *event.metadata().level() {
             Level::TRACE => "trace",
@@ -94,6 +125,18 @@ where
         // Library events (sqlx at debug) carry no message; the target keeps `msg` a fixed string.
         if visitor.msg.is_empty() {
             event.metadata().target().clone_into(&mut visitor.msg);
+        }
+        // Span fields follow the event's own, innermost span first; the first value of a key wins.
+        if let Some(scope) = ctx.event_scope(event) {
+            for span in scope {
+                if let Some(SpanFields(fields)) = span.extensions().get::<SpanFields>() {
+                    for (key, value) in fields {
+                        if !visitor.fields.iter().any(|(existing, _)| existing == key) {
+                            visitor.fields.push((key, value.clone()));
+                        }
+                    }
+                }
+            }
         }
 
         let mut buf = Vec::with_capacity(256);
@@ -194,13 +237,8 @@ impl Visit for FieldVisitor {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "tests"
-)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 mod tests {
     use std::sync::{Arc, Mutex};
 
@@ -279,6 +317,43 @@ mod tests {
         let parsed: Value = serde_json::from_str(text.trim_end()).unwrap();
         assert_eq!(parsed["msg"], "sqlx::query");
         assert_eq!(parsed["summary"], "SELECT 1");
+    }
+
+    #[test]
+    fn span_fields_appear_flat_and_the_event_and_inner_span_win() {
+        let sink = Sink::default();
+        let writer = sink.0.clone();
+        let sub = subscriber(LevelFilter::INFO, move || SinkWriter(writer.clone()));
+        tracing::subscriber::with_default(sub, || {
+            let outer = tracing::info_span!(
+                "request",
+                request_id = "r-1",
+                tenant_id = "t-1",
+                user_id = tracing::field::Empty
+            );
+            let _outer = outer.enter();
+            outer.record("user_id", "u-1");
+            let inner = tracing::info_span!("handler", tenant_id = "t-2", route = "/x");
+            let _inner = inner.enter();
+            tracing::info!(route = "/event", "inside spans");
+        });
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let line = text.lines().next().unwrap();
+        let parsed: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(parsed["msg"], "inside spans");
+        assert_eq!(parsed["request_id"], "r-1");
+        assert_eq!(
+            parsed["user_id"], "u-1",
+            "fields recorded after creation count"
+        );
+        assert_eq!(parsed["tenant_id"], "t-2", "the inner span wins");
+        assert_eq!(parsed["route"], "/event", "the event's own field wins");
+        assert_eq!(
+            line.matches("\"route\"").count(),
+            1,
+            "no duplicate keys: {line}"
+        );
+        assert!(line.starts_with("{\"ts\":"), "{line}");
     }
 
     #[tokio::test]

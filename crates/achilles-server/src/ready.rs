@@ -37,11 +37,22 @@ impl ReadinessProbe for achilles_db::Db {
     }
 }
 
-/// Shared state mounted on the core server routes.
+/// Shared state mounted on the core server routes. Built with `AppState::new`, so later waves can
+/// add fields without breaking callers.
 #[derive(Clone)]
 pub struct AppState {
-    pub probe: Arc<dyn ReadinessProbe>,
-    pub ready_timeout: Duration,
+    pub(crate) probe: Arc<dyn ReadinessProbe>,
+    pub(crate) ready_timeout: Duration,
+}
+
+impl AppState {
+    #[must_use]
+    pub fn new(probe: Arc<dyn ReadinessProbe>, ready_timeout: Duration) -> Self {
+        Self {
+            probe,
+            ready_timeout,
+        }
+    }
 }
 
 #[derive(Serialize)]
