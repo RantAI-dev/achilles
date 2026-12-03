@@ -136,6 +136,10 @@ fn boots_without_postgres_reports_503_and_exits_0_on_sigterm() {
         .read_to_string(&mut stdout)
         .unwrap();
     assert!(
+        stdout.contains("\"msg\":\"server started\""),
+        "the server logs its start on stdout: {stdout}"
+    );
+    assert!(
         !stdout.contains("s3cret-pw"),
         "the database password never reaches the log"
     );
