@@ -107,6 +107,8 @@ Every seeded fixture user signs in with the development password `achilles-dev-p
 Staging (W1-10) serves the door 2 web build and `/v1` from the same origin, behind one reverse proxy,
 on one host. It runs PostgreSQL, S3, daily PostgreSQL backups with a tested restore, and
 `achilles-server migrate` as a deploy step. It deploys from `main`.
+`docs/staging.md` is the runbook: first install, deploy, rollback, backups, restore and the first
+owner account.
 
 Production is a copy of staging with its own environment variables and domain. Switching to production
 needs no code change. Vercel remains door 1.
