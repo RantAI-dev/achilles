@@ -120,7 +120,7 @@ export const TopBar: React.FC = () => {
   const effectiveAppMode = appMode === 'docs' && canAccessDocs ? 'docs' : 'prototype';
   const activeModuleAccessible = shellModules.includes(activeModule);
   const firstAccessibleAdminTab = ADMIN_TABS.find((t) => canAccess(`admin.${t}`)) ?? null;
-  const isHomeInlineCopilot = effectiveAppMode === 'prototype' && activeModule === 'home';
+  const isHomeInlineCopilot = effectiveAppMode === 'prototype' && activeModule === 'home' && canAccess('home');
 
   const breadcrumbs = useMemo<BreadcrumbItem[]>(() => {
     if (effectiveAppMode === 'docs') {
