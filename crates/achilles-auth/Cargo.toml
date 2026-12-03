@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# PostgreSQL acceptance tests. scripts/contract.sh enables it where TEST_DATABASE_URL is set.
+pg-tests = []
+
 [dependencies]
 achilles-core.workspace = true
 argon2.workspace = true
@@ -21,6 +25,10 @@ uuid.workspace = true
 
 [dev-dependencies]
 achilles-db.workspace = true
+
+[[test]]
+name = "postgres"
+required-features = ["pg-tests"]
 
 [lints]
 workspace = true
