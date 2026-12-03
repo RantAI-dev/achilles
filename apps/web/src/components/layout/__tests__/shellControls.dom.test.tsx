@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -75,6 +75,11 @@ function mountShell(opts: {
       gated
     )
   );
+}
+
+async function expectExpandedCopilotFocused() {
+  expect(await screen.findByLabelText(/^(Close|Collapse) Copilot$/)).toBeTruthy();
+  await waitFor(() => expect(document.activeElement?.getAttribute('placeholder') ?? '').toMatch(/Ask Copilot/));
 }
 
 afterEach(async () => {
@@ -212,13 +217,13 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     mountShell({ path: '/', config: API_ONLY, features: ['copilot'] });
     expect(screen.getByText('Nothing is available here yet.')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /^Copilot/ }));
-    expect(await screen.findByPlaceholderText(/Ask Copilot/)).toBeTruthy();
+    await expectExpandedCopilotFocused();
   });
 
   it('opens the Copilot drawer with Ctrl+J when copilot is the only feature', async () => {
     mountShell({ path: '/', config: API_ONLY, features: ['copilot'] });
     await userEvent.keyboard('{Control>}j{/Control}');
-    expect(await screen.findByPlaceholderText(/Ask Copilot/)).toBeTruthy();
+    await expectExpandedCopilotFocused();
   });
 
   it('shows Admin without tab crumb when no admin tab is accessible', async () => {
