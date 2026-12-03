@@ -6,6 +6,7 @@ use crate::error_codes::ErrorCode;
 
 /// Validation error for a single request field or parameter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FieldError {
     pub field: String,

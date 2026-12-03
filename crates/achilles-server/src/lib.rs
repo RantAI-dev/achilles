@@ -2,6 +2,7 @@
 
 pub mod logging;
 mod middleware;
+pub mod openapi;
 mod ready;
 mod router;
 mod serve;

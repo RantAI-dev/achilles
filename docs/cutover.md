@@ -46,6 +46,8 @@ owner runs `achilles-server bootstrap --org <name> --owner <email>` once, then i
   `ACHILLES_ENV=development`.
 - `achilles-server bootstrap --org <name> --owner <email>` creates the first org and owner, and prints
   an invite link to set the password.
+- `achilles-server openapi` prints the OpenAPI document to stdout; `scripts/gen-api.sh` writes it to
+  `apps/web/src/api/openapi.json`.
 
 Subcommands log to stderr.
 

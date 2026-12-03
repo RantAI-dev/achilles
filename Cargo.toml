@@ -25,6 +25,7 @@ tower = { version = "0.5.3", default-features = false, features = ["util"] }
 tower-http = { version = "0.7.1", default-features = false, features = ["catch-panic"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
+utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
 uuid = { version = "1.29.3", default-features = false, features = ["v7", "std"] }
 
 [workspace.lints.rust]

@@ -12,20 +12,21 @@ use serde::Serialize;
 
 const X_REQUEST_ID_NAME: &str = "x-request-id";
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-struct ErrorEnvelope<'a> {
-    error: ErrorBody<'a>,
+pub(crate) struct ErrorEnvelope {
+    error: ErrorBody,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-struct ErrorBody<'a> {
-    code: &'static str,
-    message: &'a str,
-    request_id: &'a str,
-    #[serde(skip_serializing_if = "<[FieldError]>::is_empty")]
-    errors: &'a [FieldError],
+pub(crate) struct ErrorBody {
+    code: String,
+    message: String,
+    request_id: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false)]
+    errors: Vec<FieldError>,
 }
 
 /// The single function responsible for rendering `ApiError` into the standard JSON envelope.
@@ -34,10 +35,10 @@ pub fn render_error(err: &ApiError, request_id: &RequestId) -> Response {
     let status = StatusCode::from_u16(err.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let payload = ErrorEnvelope {
         error: ErrorBody {
-            code: err.code().as_str(),
-            message: err.public_message(),
-            request_id: request_id.as_str(),
-            errors: err.field_errors(),
+            code: err.code().as_str().to_owned(),
+            message: err.public_message().to_owned(),
+            request_id: request_id.as_str().to_owned(),
+            errors: err.field_errors().to_vec(),
         },
     };
 
