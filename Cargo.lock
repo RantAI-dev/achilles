@@ -99,8 +99,10 @@ name = "achilles-server"
 version = "0.1.0"
 dependencies = [
  "achilles-auth",
+ "achilles-blobs",
  "achilles-core",
  "achilles-db",
+ "achilles-perm",
  "axum",
  "http-body-util",
  "serde",
@@ -112,6 +114,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "utoipa",
+ "uuid",
 ]
 
 [[package]]

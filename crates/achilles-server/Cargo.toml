@@ -17,8 +17,10 @@ pg-tests = []
 
 [dependencies]
 achilles-auth.workspace = true
+achilles-blobs.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-db.workspace = true
+achilles-perm.workspace = true
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -28,6 +30,7 @@ tower-http = { workspace = true, features = ["cors"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
