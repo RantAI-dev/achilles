@@ -69,7 +69,7 @@ Subcommands log to stderr.
 | `ACHILLES_TRUSTED_PROXIES` | server | Comma-separated proxy IPs or CIDRs whose `X-Forwarded-For` may be trusted. Default empty: never trust the header. |
 | `ACHILLES_CORS_ALLOWED_ORIGINS` | server | Origins allowed to call `/v1` with credentials. |
 | `ACHILLES_WS_ALLOWED_ORIGINS` | server | Origins allowed to open the WebSocket at `/v1/ws`. |
-| `ACHILLES_COOKIE_SECURE` | server | Sets the `Secure` flag on the session cookie. Defaults to true. |
+| `ACHILLES_COOKIE_SECURE` | server | Sets the `Secure` flag on the session cookie. Defaults to true. Set it to `false` for the local trial over plain `http://localhost`, or the browser drops the cookie. |
 | `ACHILLES_S3_ENDPOINT` | server | S3 origin the server calls. Set this with bucket and keys to enable blob storage. |
 | `ACHILLES_S3_PUBLIC_ENDPOINT` | server | S3 origin that presigned URLs use in the browser. Defaults to `ACHILLES_S3_ENDPOINT`. It must be its own origin, never `ACHILLES_WEB_ORIGIN` or any `ACHILLES_CORS_ALLOWED_ORIGINS` entry, because uploaded HTML must not run on the app's origin. |
 | `ACHILLES_S3_BUCKET` | server | S3 bucket name for blobs. Required when S3 is configured. |
@@ -93,7 +93,8 @@ ACHILLES_ENV=development achilles-server seed-dev apps/web/src/demo/fixtures
 (cd apps/web && VITE_API_MODE=api VITE_HYBRID_DEMO=true bun run dev)
 ```
 
-Vite proxies `/v1` to `localhost:8080`.
+Vite proxies `/v1` to `localhost:8080`. The trial runs over plain `http`, so start the server with
+`ACHILLES_COOKIE_SECURE=false`; with the default the browser drops the session cookie.
 
 Every seeded fixture user signs in with the development password `achilles-dev-password`:
 

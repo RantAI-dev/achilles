@@ -25,6 +25,10 @@ export interface AppRuntime {
   initialMe: MeResponse | null;
   setCapabilities(caps: readonly string[]): void;
   route(key: FeatureKey): FeatureRoute;
+  /** Demo door only: the demo transport acts as this persona. Elsewhere it does nothing. */
+  setActingUser(userId: string): void;
+  /** Restores the demo transport's store when there is one (demo door and hybrid). */
+  resetDemo(): void;
   createDataSource(me: MeResponse): WorkspaceDataSource;
 }
 
@@ -210,6 +214,12 @@ export function createAppRuntime(
       capabilities = [...caps];
     },
     route,
+    setActingUser(userId: string) {
+      if (config.mode === 'demo') demo!.fetch.setActingUser(userId);
+    },
+    resetDemo() {
+      demo?.fetch.reset();
+    },
     createDataSource(me: MeResponse): WorkspaceDataSource {
       if (config.mode === 'demo') {
         return demo!.seedDataSource;

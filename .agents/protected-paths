@@ -55,3 +55,10 @@
 ^crates/achilles-realtime/tests/
 ^crates/achilles-realtime/src/protocol\.rs$
 ^crates/achilles-core/tests/ws_config\.rs$
+
+# W1-8b acceptance tests, written by the lead before the build (contract changes are under tests/contract/).
+^apps/web/src/api/__tests__/capabilities\.test\.ts$
+^apps/web/src/demo/__tests__/sessions\.test\.ts$
+^apps/web/src/store/__tests__/directoryMerge\.test\.ts$
+^apps/web/src/modules/admin/__tests__/usersTab\.dom\.test\.tsx$
+^apps/web/src/modules/contacts/__tests__/externalContacts\.dom\.test\.tsx$

@@ -5,19 +5,56 @@ import { beforeAll, describe, expect } from "bun:test";
 
 import { ERROR_CODES, type ErrorCode } from "../../apps/web/src/api/error-codes.gen.ts";
 import { MIGRATED_MODULES } from "../../apps/web/src/api/migratedModules.ts";
+import { serverFixtures } from "./fixtures.ts";
 import type { components } from "../../apps/web/src/api/schema.gen.ts";
 
 export type ContractFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
+/**
+ * The state a suite sets up without an endpoint (W1-8b). The server target writes PostgreSQL rows
+ * (fixtures.ts `serverFixtures`); the demo target writes the demo transport's in-memory store
+ * (`contractFixtures` in apps/web/src/demo/transport.ts, bound to the same store as `contractFetch`).
+ */
+export interface ContractFixtures {
+  /** A new organization; returns its id. */
+  createOrg(name?: string): Promise<string>;
+  /** A user with password PASSWORD (none when invited) and a membership in `orgId` (a new org when omitted). */
+  createUser(opts?: { orgId?: string; role?: string; status?: string }): Promise<{ userId: string; orgId: string; email: string; password: string }>;
+  /** Changes a membership behind the API: deactivated or not, and the reporting line. */
+  setMembership(orgId: string, userId: string, change: { deactivated?: boolean; managerId?: string | null }): Promise<void>;
+  /** Adds an existing user to another org. */
+  addMembership(orgId: string, userId: string, role: string): Promise<void>;
+  /** Stores an unexpired token the test knows; an invite token replaces the user's current invite. */
+  setAuthToken(userId: string, kind: "invite" | "password_reset", token: string): Promise<void>;
+  /** One outgoing pending external-contact row, as a request would leave it. */
+  addPendingOutgoingContact(orgId: string, userId: string, email: string): Promise<void>;
+  /** Audit actions recorded for `orgId`, oldest first. */
+  auditActions(orgId: string): Promise<string[]>;
+  /** External-contact rows owned by `userId`, real or shadow. */
+  contactRowCount(userId: string): Promise<number>;
+}
+
+const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
+  "createOrg",
+  "createUser",
+  "setMembership",
+  "addMembership",
+  "setAuthToken",
+  "addPendingOutgoingContact",
+  "auditActions",
+  "contactRowCount",
+];
+
 export interface ContractTarget {
   name: "server" | "demo";
   fetch: ContractFetch;
+  fixtures: ContractFixtures;
 }
 
 export type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
 
-// The demo transport (W1-8) must export `contractFetch: ContractFetch` from this file. It is
-// resolved at run time, in beforeAll, so the suite loads while the file does not exist yet.
+// The demo transport (W1-8) must export `contractFetch: ContractFetch` and (W1-8b)
+// `contractFixtures: ContractFixtures` from this file. They are resolved at run time, in beforeAll.
 const DEMO_TRANSPORT = new URL("../../apps/web/src/demo/transport.ts", import.meta.url).href;
 
 function serverTarget(): ContractTarget {
@@ -25,7 +62,7 @@ function serverTarget(): ContractTarget {
   if (!base) {
     throw new Error("CONTRACT_BASE_URL is unset. Run the suite with scripts/check.sh --part contract.");
   }
-  return { name: "server", fetch: (path, init) => fetch(new URL(path, base), init) };
+  return { name: "server", fetch: (path, init) => fetch(new URL(path, base), init), fixtures: serverFixtures };
 }
 
 /**
@@ -40,11 +77,15 @@ export function describeContract(module: string, suite: (target: () => ContractT
   describe(`${module} (demo transport)`, () => {
     let demo: ContractTarget | undefined;
     beforeAll(async () => {
-      const loaded = (await import(DEMO_TRANSPORT)) as { contractFetch?: unknown };
+      const loaded = (await import(DEMO_TRANSPORT)) as { contractFetch?: unknown; contractFixtures?: Record<string, unknown> };
       if (typeof loaded.contractFetch !== "function") {
         throw new Error(`${module} is a migrated module, but ${DEMO_TRANSPORT} exports no contractFetch.`);
       }
-      demo = { name: "demo", fetch: loaded.contractFetch as ContractFetch };
+      const missing = FIXTURE_METHODS.filter((name) => typeof loaded.contractFixtures?.[name] !== "function");
+      if (missing.length > 0) {
+        throw new Error(`${module} is a migrated module, but ${DEMO_TRANSPORT} contractFixtures lacks ${missing.join(", ")}.`);
+      }
+      demo = { name: "demo", fetch: loaded.contractFetch as ContractFetch, fixtures: loaded.contractFixtures as unknown as ContractFixtures };
     });
     suite(() => {
       if (!demo) throw new Error(`the demo transport for ${module} did not load`);

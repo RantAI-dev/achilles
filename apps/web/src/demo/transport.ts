@@ -1,10 +1,10 @@
-import type { DemoFetch } from '../api/demoRuntimeTypes';
+import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import { ERROR_CODES, type ErrorCode } from '../api/error-codes.gen';
 import type { components } from '../api/schema.gen';
 import orgFixture from './fixtures/org.json';
 import usersFixture from './fixtures/users.json';
 
-export type { DemoFetch };
+export type { DemoFetch, DemoFetchOptions };
 
 type MeResponse = components['schemas']['MeResponse'];
 type OrgRole = components['schemas']['OrgRole'];
@@ -142,7 +142,9 @@ function validateLoginBody(obj: Record<string, unknown>): {
  * In-process `/v1` fetch handler for demo mode and the contract suite. Keeps one mutable session
  * per instance, starting signed in as the default owner persona.
  */
-export function createDemoFetch(): DemoFetch {
+export function createDemoFetch(options: DemoFetchOptions = {}): DemoFetch {
+  // W1-8b contract: slice S1 honours `options` (capabilities, browserSession).
+  void options;
   let currentUser: FixtureUser | null = DEFAULT_DEMO_USER;
 
   const demoFetch = async (path: string, init: RequestInit = {}): Promise<Response> => {
@@ -210,7 +212,47 @@ export function createDemoFetch(): DemoFetch {
     currentUser = DEFAULT_DEMO_USER;
   };
 
+  // Stub until S1 (W1-8b): a no-op, so views that call it keep working before the demo store lands.
+  demoFetch.setActingUser = (userId: string) => {
+    void userId;
+  };
+
   return demoFetch;
 }
 
-export const contractFetch: DemoFetch = createDemoFetch();
+export const contractFetch: DemoFetch = createDemoFetch({ capabilities: ['admin', 'contacts'], browserSession: false });
+
+function notImplemented(name: string): () => Promise<never> {
+  return () => Promise.reject(new Error(`contractFixtures.${name} is not implemented yet`));
+}
+
+/**
+ * The contract harness's fixtures for the demo target (tests/contract/harness.ts `ContractFixtures`),
+ * bound to the same store as `contractFetch`. W1-8b contract: slice S1 implements them.
+ */
+export const contractFixtures = {
+  createOrg: notImplemented('createOrg') as (name?: string) => Promise<string>,
+  createUser: notImplemented('createUser') as (opts?: {
+    orgId?: string;
+    role?: string;
+    status?: string;
+  }) => Promise<{ userId: string; orgId: string; email: string; password: string }>,
+  setMembership: notImplemented('setMembership') as (
+    orgId: string,
+    userId: string,
+    change: { deactivated?: boolean; managerId?: string | null }
+  ) => Promise<void>,
+  addMembership: notImplemented('addMembership') as (orgId: string, userId: string, role: string) => Promise<void>,
+  setAuthToken: notImplemented('setAuthToken') as (
+    userId: string,
+    kind: 'invite' | 'password_reset',
+    token: string
+  ) => Promise<void>,
+  addPendingOutgoingContact: notImplemented('addPendingOutgoingContact') as (
+    orgId: string,
+    userId: string,
+    email: string
+  ) => Promise<void>,
+  auditActions: notImplemented('auditActions') as (orgId: string) => Promise<string[]>,
+  contactRowCount: notImplemented('contactRowCount') as (userId: string) => Promise<number>,
+};
