@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use achilles_auth::AuthService;
 use achilles_core::config::WebConfig;
+use achilles_realtime::gateway::Gateway;
 use axum::Router;
 use axum::routing::{get, post};
 
@@ -28,6 +29,7 @@ pub struct AuthState {
     pub(crate) web: WebConfig,
     pub(crate) cookie_secure: bool,
     pub(crate) session_ttl: Duration,
+    pub(crate) gateway: Option<Arc<Gateway>>,
 }
 
 impl AuthState {
@@ -45,7 +47,15 @@ impl AuthState {
             web,
             cookie_secure,
             session_ttl,
+            gateway: None,
         }
+    }
+
+    /// Attaches the realtime gateway so logout and password reset disconnect active sockets.
+    #[must_use]
+    pub fn with_gateway(mut self, gateway: Arc<Gateway>) -> Self {
+        self.gateway = Some(gateway);
+        self
     }
 }
 

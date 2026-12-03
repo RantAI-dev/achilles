@@ -2297,6 +2297,73 @@
           }
         }
       }
+    },
+    "/v1/ws-ticket": {
+      "post": {
+        "tags": [
+          "crate::ws::handlers"
+        ],
+        "summary": "Issues a single-use, 30-second WebSocket authentication ticket bound to the caller's session and\n`Origin`.",
+        "operationId": "issue_ticket",
+        "responses": {
+          "201": {
+            "description": "One-time WebSocket authentication ticket",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WsTicketResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "WebSocket ticket store is full",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3190,6 +3257,22 @@
             "type": "string"
           },
           "url": {
+            "type": "string"
+          }
+        }
+      },
+      "WsTicketResponse": {
+        "type": "object",
+        "description": "One-time WebSocket authentication ticket returned by `POST /v1/ws-ticket`.",
+        "required": [
+          "ticket",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string"
+          },
+          "ticket": {
             "type": "string"
           }
         }

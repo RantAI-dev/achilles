@@ -18,6 +18,7 @@ use sqlx::types::Uuid;
 use super::{OrgCaller, OrgState};
 use crate::auth::handlers::OrgRole;
 use crate::middleware::ErrorEnvelope;
+use crate::web_guard::percent_decode_lossy;
 
 /// This area's OpenAPI paths and schemas.
 #[derive(utoipa::OpenApi)]
@@ -158,47 +159,6 @@ pub(super) fn parse_list_query(uri: &Uri) -> (Option<String>, Option<String>) {
         }
     }
     (limit, cursor)
-}
-
-fn percent_decode_lossy(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes.get(i).copied() {
-            Some(b'+') => {
-                out.push(b' ');
-                i += 1;
-            }
-            Some(b'%') => {
-                if let (Some(h1), Some(h2)) = (
-                    bytes.get(i + 1).and_then(|b| hex_val(*b)),
-                    bytes.get(i + 2).and_then(|b| hex_val(*b)),
-                ) {
-                    out.push((h1 << 4) | h2);
-                    i += 3;
-                } else {
-                    out.push(b'%');
-                    i += 1;
-                }
-            }
-            Some(b) => {
-                out.push(b);
-                i += 1;
-            }
-            None => break,
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-const fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 pub(super) fn router() -> Router<OrgState> {
@@ -350,7 +310,12 @@ pub(crate) async fn deactivate_user(
     };
     let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
     match service.deactivate_user(&caller, target_user_id).await {
-        Ok(user) => (StatusCode::OK, Json(AdminUserResponse::from(user))).into_response(),
+        Ok(user) => {
+            if let Some(gateway) = state.gateway() {
+                gateway.disconnect_user(target_user_id, Some(caller.org_id));
+            }
+            (StatusCode::OK, Json(AdminUserResponse::from(user))).into_response()
+        }
         Err(err) => ApiError::from(err).into_response(),
     }
 }

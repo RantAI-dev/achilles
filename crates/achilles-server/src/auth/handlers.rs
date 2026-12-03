@@ -210,7 +210,10 @@ pub(crate) async fn logout(
         None => Ok(None),
     };
     match outcome {
-        Ok(_revoked_session) => {
+        Ok(revoked_session) => {
+            if let (Some(session_id), Some(gateway)) = (revoked_session, &auth.gateway) {
+                gateway.disconnect_session(session_id);
+            }
             let mut response = StatusCode::NO_CONTENT.into_response();
             cookie::clear_session(response.headers_mut(), auth.cookie_secure);
             response
@@ -279,7 +282,10 @@ pub(crate) async fn confirm_password_reset(
         .confirm_password_reset(&request.token, &request.password, &client)
         .await
     {
-        Ok(_user_id) => {
+        Ok(user_id) => {
+            if let Some(gateway) = &auth.gateway {
+                gateway.disconnect_user(user_id, None);
+            }
             let mut response = StatusCode::NO_CONTENT.into_response();
             cookie::clear_session(response.headers_mut(), auth.cookie_secure);
             response
