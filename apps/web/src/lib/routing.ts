@@ -8,7 +8,7 @@ export interface ParsedAppRoute {
   docsTab: DocsRouteTab;
 }
 
-const VALID_MODULES: readonly ModuleId[] = [
+export const VALID_MODULES: readonly ModuleId[] = [
   'home',
   'agents',
   'chat',

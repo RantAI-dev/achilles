@@ -38,3 +38,11 @@
 # W1-5 acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/sigv4\.rs$
 ^crates/achilles-core/tests/s3_config\.rs$
+
+# W1-8 acceptance tests, written by the lead before the build.
+^apps/web/src/api/__tests__/(config|access|apiBundle|http|router|ws|runtime|viteProxy)\.test\.ts$
+^apps/web/src/demo/__tests__/transport\.test\.ts$
+^apps/web/src/data/__tests__/emptySnapshot\.test\.ts$
+^apps/web/src/store/__tests__/(resetRegistry\.test\.ts|shortcuts\.dom\.test\.tsx|personaReset\.dom\.test\.tsx)$
+^apps/web/src/components/layout/__tests__/gatedShell\.dom\.test\.tsx$
+^apps/web/src/auth/__tests__/(SessionGate|authPages|appDemo)\.dom\.test\.tsx$
