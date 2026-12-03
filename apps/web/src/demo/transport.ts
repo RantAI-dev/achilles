@@ -1,75 +1,129 @@
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
-import { ERROR_CODES, type ErrorCode } from '../api/error-codes.gen';
 import type { components } from '../api/schema.gen';
 import orgFixture from './fixtures/org.json';
 import usersFixture from './fixtures/users.json';
+import {
+  handleDeactivateUser,
+  handleInviteUser,
+  handleIssuePasswordReset,
+  handleListAdminUsers,
+  handleReactivateUser,
+  handleSetManager,
+} from './handlers/adminUsers';
+import {
+  type BrowserSessionState,
+  handleAcceptInvite,
+  handleConfirmPasswordReset,
+  handleLogin,
+  handleLogout,
+  handleMe,
+  type RequestContext,
+} from './handlers/auth';
+import {
+  handleAcceptExternalContact,
+  handleBlockExternalContact,
+  handleDeleteExternalContact,
+  handleGetDirectoryEntry,
+  handleListDirectory,
+  handleListExternalContacts,
+  handleRequestExternalContact,
+} from './handlers/contacts';
+import {
+  handleAddTeamMember,
+  handleCreateTeam,
+  handleDeleteTeam,
+  handleGetTeam,
+  handleListTeamMembers,
+  handleListTeams,
+  handleRemoveTeamMember,
+  handleUpdateTeam,
+} from './handlers/teams';
+import { errorResponse, resolveRequestId } from './http';
+import { type ContractFixturesApi, DemoStore } from './store';
 
 export type { DemoFetch, DemoFetchOptions };
 
 type MeResponse = components['schemas']['MeResponse'];
 type OrgRole = components['schemas']['OrgRole'];
-type FieldError = components['schemas']['FieldError'];
 type FixtureUser = (typeof usersFixture)[number];
+type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 
-const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
-
-const ROUTE_METHODS: Record<string, readonly string[]> = {
-  '/v1/auth/me': ['GET'],
-  '/v1/auth/login': ['POST'],
-  '/v1/auth/logout': ['POST'],
-  '/v1/auth/invites/accept': ['POST'],
-  '/v1/auth/password-resets/confirm': ['POST'],
-};
-
-function resolveRequestId(headersInit: HeadersInit | undefined): string {
-  const candidate = new Headers(headersInit).get('X-Request-Id');
-  if (candidate !== null && REQUEST_ID_RE.test(candidate)) {
-    return candidate;
-  }
-  return crypto.randomUUID();
+interface RouteEntry {
+  pattern: string;
+  segments: string[];
+  methods: Record<string, RouteHandler>;
 }
 
-function escapeJsonPointer(segment: string): string {
-  return segment.replace(/~/g, '~0').replace(/\//g, '~1');
+const ROUTES: RouteEntry[] = [
+  route('/v1/auth/me', { GET: handleMe }),
+  route('/v1/auth/login', { POST: handleLogin }),
+  route('/v1/auth/logout', { POST: handleLogout }),
+  route('/v1/auth/invites/accept', { POST: handleAcceptInvite }),
+  route('/v1/auth/password-resets/confirm', { POST: handleConfirmPasswordReset }),
+  route('/v1/admin/users', { GET: handleListAdminUsers }),
+  route('/v1/admin/users/invites', { POST: handleInviteUser }),
+  route('/v1/admin/users/:userId', { PATCH: handleSetManager }),
+  route('/v1/admin/users/:userId/deactivate', { POST: handleDeactivateUser }),
+  route('/v1/admin/users/:userId/reactivate', { POST: handleReactivateUser }),
+  route('/v1/admin/users/:userId/password-reset', { POST: handleIssuePasswordReset }),
+  route('/v1/teams', { GET: handleListTeams, POST: handleCreateTeam }),
+  route('/v1/teams/:teamId', { GET: handleGetTeam, PATCH: handleUpdateTeam, DELETE: handleDeleteTeam }),
+  route('/v1/teams/:teamId/members', { GET: handleListTeamMembers, POST: handleAddTeamMember }),
+  route('/v1/teams/:teamId/members/:userId', { DELETE: handleRemoveTeamMember }),
+  route('/v1/contacts/directory', { GET: handleListDirectory }),
+  route('/v1/contacts/directory/:userId', { GET: handleGetDirectoryEntry }),
+  route('/v1/contacts/external', { GET: handleListExternalContacts, POST: handleRequestExternalContact }),
+  route('/v1/contacts/external/:id', { DELETE: handleDeleteExternalContact }),
+  route('/v1/contacts/external/:id/accept', { POST: handleAcceptExternalContact }),
+  route('/v1/contacts/external/:id/block', { POST: handleBlockExternalContact }),
+];
+
+function route(pattern: string, methods: Record<string, RouteHandler>): RouteEntry {
+  return { pattern, segments: pattern.split('/'), methods };
 }
 
-function jsonResponse(body: unknown, status: number, requestId: string, extraHeaders?: Record<string, string>): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Request-Id': requestId,
-      ...extraHeaders,
-    },
-  });
+function matchRoute(
+  pathname: string
+): { entry: RouteEntry; params: Record<string, string> } | null {
+  const parts = pathname.split('/');
+  for (const entry of ROUTES) {
+    if (entry.segments.length !== parts.length) continue;
+    const params: Record<string, string> = {};
+    let matched = true;
+    for (let i = 0; i < entry.segments.length; i += 1) {
+      const expected = entry.segments[i];
+      const actual = parts[i];
+      if (expected.startsWith(':')) {
+        if (actual === '') {
+          matched = false;
+          break;
+        }
+        params[expected.slice(1)] = actual;
+      } else if (expected !== actual) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return { entry, params };
+  }
+  return null;
 }
 
-function errorResponse(
-  code: ErrorCode,
-  requestId: string,
-  options?: { errors?: FieldError[]; allow?: readonly string[] }
-): Response {
-  const spec = ERROR_CODES[code];
-  const headers: Record<string, string> = {};
-  if (spec.status === 401) {
-    headers['WWW-Authenticate'] = 'Bearer';
+function splitUrl(path: string): { pathname: string; rawQuery: string | undefined } {
+  let clean = path;
+  if (path.startsWith('http://') || path.startsWith('https://')) {
+    const url = new URL(path);
+    return { pathname: url.pathname, rawQuery: url.search ? url.search.slice(1) : undefined };
   }
-  if (options?.allow) {
-    headers.Allow = options.allow.join(', ');
-  }
-  const error: Record<string, unknown> = {
-    code,
-    message: spec.message,
-    requestId,
-  };
-  if (code === 'invalid_request' && options?.errors && options.errors.length > 0) {
-    error.errors = options.errors;
-  }
-  return jsonResponse({ error }, spec.status, requestId, headers);
+  const hashIdx = clean.indexOf('#');
+  if (hashIdx !== -1) clean = clean.slice(0, hashIdx);
+  const qIdx = clean.indexOf('?');
+  if (qIdx === -1) return { pathname: clean, rawQuery: undefined };
+  return { pathname: clean.slice(0, qIdx), rawQuery: clean.slice(qIdx + 1) };
 }
 
 /** Builds a `MeResponse` from a fixture user record and the demo organization fixture. */
-export function buildDemoMe(user: FixtureUser): MeResponse {
+export function buildDemoMe(user: FixtureUser, capabilities: readonly string[] = []): MeResponse {
   return {
     user: {
       id: user.id,
@@ -81,178 +135,83 @@ export function buildDemoMe(user: FixtureUser): MeResponse {
       name: orgFixture.name,
       role: user.orgRole as OrgRole,
     },
-    capabilities: [],
+    capabilities: [...capabilities],
   };
 }
 
 export const DEFAULT_DEMO_USER: FixtureUser = usersFixture[0];
 
-async function readJsonObject(
-  body: RequestInit['body'] | undefined
-): Promise<Record<string, unknown> | null> {
-  if (body === undefined || body === null) return null;
-  const text = typeof body === 'string' ? body : await new Response(body).text();
-  if (text.trim() === '') return null;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return null;
-    }
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-function validateLoginBody(obj: Record<string, unknown>): {
-  errors: FieldError[];
-  email?: string;
-  password?: string;
-} {
-  const errors: FieldError[] = [];
-  if (!('email' in obj)) {
-    errors.push({ field: '/email', code: 'required', message: 'Email is required.' });
-  } else if (typeof obj.email !== 'string') {
-    errors.push({ field: '/email', code: 'invalid_type', message: 'Email must be a string.' });
-  }
-
-  if (!('password' in obj)) {
-    errors.push({ field: '/password', code: 'required', message: 'Password is required.' });
-  } else if (typeof obj.password !== 'string') {
-    errors.push({ field: '/password', code: 'invalid_type', message: 'Password must be a string.' });
-  }
-
-  for (const key of Object.keys(obj)) {
-    if (key !== 'email' && key !== 'password') {
-      errors.push({
-        field: `/${escapeJsonPointer(key)}`,
-        code: 'unknown_field',
-        message: `Unknown field "${key}".`,
-      });
-    }
-  }
-
-  if (errors.length > 0) {
-    return { errors };
-  }
-  return { errors, email: obj.email as string, password: obj.password as string };
-}
-
-/**
- * In-process `/v1` fetch handler for demo mode and the contract suite. Keeps one mutable session
- * per instance, starting signed in as the default owner persona.
- */
-export function createDemoFetch(options: DemoFetchOptions = {}): DemoFetch {
-  // W1-8b contract: slice S1 honours `options` (capabilities, browserSession).
-  void options;
-  let currentUser: FixtureUser | null = DEFAULT_DEMO_USER;
+function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOptions = {}): DemoFetch {
+  const capabilities = [...(options.capabilities ?? [])];
+  const browserSessionEnabled = options.browserSession ?? true;
+  const browserSession: BrowserSessionState = {
+    enabled: browserSessionEnabled,
+    current: browserSessionEnabled ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id } : null,
+  };
 
   const demoFetch = async (path: string, init: RequestInit = {}): Promise<Response> => {
     const requestId = resolveRequestId(init.headers);
-    const pathname = path.startsWith('http') ? new URL(path).pathname : path.split(/[?#]/)[0];
+    const { pathname, rawQuery } = splitUrl(path);
     const method = (init.method ?? 'GET').toUpperCase();
 
-    const allowed = ROUTE_METHODS[pathname];
-    if (!allowed) {
+    const matched = matchRoute(pathname);
+    if (!matched) {
       return errorResponse('not_found', requestId);
     }
-    if (!allowed.includes(method)) {
-      return errorResponse('method_not_allowed', requestId, { allow: allowed });
-    }
 
-    if (pathname === '/v1/auth/me') {
-      if (!currentUser) {
-        return errorResponse('unauthenticated', requestId);
-      }
-      return jsonResponse(buildDemoMe(currentUser), 200, requestId);
-    }
-
-    if (pathname === '/v1/auth/logout') {
-      currentUser = null;
-      return new Response(null, {
-        status: 204,
-        headers: { 'X-Request-Id': requestId },
+    const handler = matched.entry.methods[method];
+    if (!handler) {
+      return errorResponse('method_not_allowed', requestId, {
+        allow: Object.keys(matched.entry.methods),
       });
     }
 
-    if (pathname === '/v1/auth/login') {
-      const obj = await readJsonObject(init.body);
-      if (!obj) {
-        return errorResponse('invalid_request', requestId);
-      }
-      const validated = validateLoginBody(obj);
-      if (validated.errors.length > 0) {
-        return errorResponse('invalid_request', requestId, { errors: validated.errors });
-      }
-      const normalizedEmail = validated.email!.trim().toLowerCase();
-      const matched =
-        validated.password!.length > 0
-          ? usersFixture.find((u) => u.email.trim().toLowerCase() === normalizedEmail)
-          : undefined;
-      if (!matched) {
-        return errorResponse('unauthenticated', requestId);
-      }
-      currentUser = matched;
-      return jsonResponse(buildDemoMe(matched), 200, requestId);
-    }
-
-    // /v1/auth/invites/accept and /v1/auth/password-resets/confirm always reject tokens in demo mode.
-    return errorResponse('invalid_request', requestId, {
-      errors: [
-        {
-          field: '/token',
-          code: 'invalid_token',
-          message: 'This link is not valid or has expired.',
-        },
-      ],
+    return handler({
+      store,
+      browserSession,
+      capabilities,
+      pathname,
+      rawQuery,
+      method,
+      init,
+      requestId,
+      params: matched.params,
     });
   };
 
   demoFetch.reset = () => {
-    currentUser = DEFAULT_DEMO_USER;
+    store.reset();
+    browserSession.current = browserSessionEnabled
+      ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id }
+      : null;
   };
 
-  // Stub until S1 (W1-8b): a no-op, so views that call it keep working before the demo store lands.
   demoFetch.setActingUser = (userId: string) => {
-    void userId;
+    if (!browserSession.enabled) return;
+    const membership = store.findActingMembership(userId);
+    browserSession.current = membership ? { userId: membership.userId, orgId: membership.orgId } : null;
   };
 
   return demoFetch;
 }
 
-export const contractFetch: DemoFetch = createDemoFetch({ capabilities: ['admin', 'contacts'], browserSession: false });
-
-function notImplemented(name: string): () => Promise<never> {
-  return () => Promise.reject(new Error(`contractFixtures.${name} is not implemented yet`));
+/**
+ * In-process `/v1` fetch handler for demo mode and the contract suite. Keeps an isolated
+ * multi-org store and supports both cookie sessions and a mutable browser session.
+ */
+export function createDemoFetch(options: DemoFetchOptions = {}): DemoFetch {
+  return createDemoFetchWithStore(new DemoStore(), options);
 }
+
+const contractStore = new DemoStore();
+
+export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, {
+  capabilities: ['admin', 'contacts'],
+  browserSession: false,
+});
 
 /**
  * The contract harness's fixtures for the demo target (tests/contract/harness.ts `ContractFixtures`),
- * bound to the same store as `contractFetch`. W1-8b contract: slice S1 implements them.
+ * bound to the same store as `contractFetch`.
  */
-export const contractFixtures = {
-  createOrg: notImplemented('createOrg') as (name?: string) => Promise<string>,
-  createUser: notImplemented('createUser') as (opts?: {
-    orgId?: string;
-    role?: string;
-    status?: string;
-  }) => Promise<{ userId: string; orgId: string; email: string; password: string }>,
-  setMembership: notImplemented('setMembership') as (
-    orgId: string,
-    userId: string,
-    change: { deactivated?: boolean; managerId?: string | null }
-  ) => Promise<void>,
-  addMembership: notImplemented('addMembership') as (orgId: string, userId: string, role: string) => Promise<void>,
-  setAuthToken: notImplemented('setAuthToken') as (
-    userId: string,
-    kind: 'invite' | 'password_reset',
-    token: string
-  ) => Promise<void>,
-  addPendingOutgoingContact: notImplemented('addPendingOutgoingContact') as (
-    orgId: string,
-    userId: string,
-    email: string
-  ) => Promise<void>,
-  auditActions: notImplemented('auditActions') as (orgId: string) => Promise<string[]>,
-  contactRowCount: notImplemented('contactRowCount') as (userId: string) => Promise<number>,
-};
+export const contractFixtures: ContractFixturesApi = contractStore.contractFixtures();
