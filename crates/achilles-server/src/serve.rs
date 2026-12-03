@@ -5,12 +5,14 @@ use std::sync::Arc;
 use achilles_auth::{AuthService, AuthSettings, LogOnly};
 use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
+use achilles_perm::PgPermissionService;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::auth::AuthState;
+use crate::org::OrgState;
 use crate::ready::AppState;
-use crate::router::build_app;
+use crate::router::build_app_with_org;
 
 /// Errors returned while starting or running the HTTP server. Each variant carries exactly one
 /// message prefix and `main` prints `{err}` without adding its own, so a start failure names its
@@ -50,7 +52,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.auth.cookie_secure,
         config.auth.session_ttl,
     );
-    let router = build_app(state, auth);
+    let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
+    let org = OrgState::new(auth, db.pool().clone(), perm);
+    let router = build_app_with_org(state, org);
 
     let addr = SocketAddr::from((config.host, config.port));
     let listener = TcpListener::bind(addr).await.map_err(ServerError::Bind)?;

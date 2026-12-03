@@ -455,8 +455,8 @@ async fn an_accept_token_outside_the_token_shape_is_400_on_token_without_a_query
 }
 
 #[tokio::test]
-async fn capabilities_is_empty_and_reexported_from_the_crate_root() {
-    assert_eq!(CAPABILITIES, &[] as &[&str]);
+async fn capabilities_name_the_backed_modules_and_are_reexported_from_the_crate_root() {
+    assert_eq!(CAPABILITIES, &["admin", "contacts"]);
 }
 
 #[tokio::test]
