@@ -57,7 +57,8 @@ export function SessionGate({
     source: WorkspaceDataSource;
   } | null>(null);
 
-  const me = meQuery.isSuccess ? meQuery.data : null;
+  // A failed background refetch keeps the cached session, so the shell and its state stay mounted.
+  const me = isUnauthenticated ? null : (meQuery.data ?? null);
   if (me) {
     // Sync capabilities before children mount so router/ws and AccessProvider agree on the first render.
     runtime.setCapabilities(me.capabilities);
@@ -93,7 +94,7 @@ export function SessionGate({
     return null;
   }
 
-  if (meQuery.isError || !me || !dataSourceRef.current) {
+  if (!me || !dataSourceRef.current) {
     return (
       <div className="min-h-screen w-full flex flex-col items-center justify-center bg-background text-foreground px-4">
         <div className="w-full max-w-[360px] rounded-xl border border-border bg-card text-card-foreground shadow-sm p-6 text-center space-y-4">
