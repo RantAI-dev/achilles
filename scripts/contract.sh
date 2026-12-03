@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The contract part of scripts/check.sh: builds achilles-server, starts it against the test
-# database, and runs tests/contract/ against it. tests/contract/harness.ts also runs a module's
+# The contract part of scripts/check.sh: builds achilles-server, applies migrations to the test
+# database with `achilles-server migrate`, runs the Rust tests that need PostgreSQL (the ones marked
+# #[ignore] for that reason), then starts the server against the database and runs tests/contract/. tests/contract/harness.ts also runs a module's
 # tests against the demo transport when the module is in apps/web/src/api/migratedModules.ts.
 #
 #   scripts/contract.sh       (normally through: scripts/check.sh --part contract)
@@ -50,6 +51,16 @@ fi
 cargo build --quiet --locked -p achilles-server || exit 1
 bin="${CARGO_TARGET_DIR:-target}/debug/achilles-server"
 
+# Migrations are a deploy step, never part of boot (docs/cutover.md), so the suite runs it first.
+env -i PATH="$PATH" HOME="${HOME:-/tmp}" DATABASE_URL="$TEST_DATABASE_URL" "$bin" migrate \
+  || { echo "contract: achilles-server migrate failed"; exit 1; }
+
+# Rust tests that need PostgreSQL are #[ignore]d in the rust part, which has no database.
+TEST_DATABASE_URL="$TEST_DATABASE_URL" cargo test --quiet --locked -p achilles-auth -- --ignored \
+  || { echo "contract: the achilles-auth PostgreSQL tests failed"; exit 1; }
+TEST_DATABASE_URL="$TEST_DATABASE_URL" cargo test --quiet --locked -p achilles-server --test auth_binary -- --ignored \
+  || { echo "contract: the achilles-server PostgreSQL tests failed"; exit 1; }
+
 # PORT=0 is rejected by the server's config, so ask the OS for a free port first. Another process
 # could take it before the server binds; the server then exits and the log below says so.
 port="$(bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true);')" \
@@ -67,8 +78,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
+# tests/contract/fixtures.ts names these origins. Trusting loopback as a proxy lets each test send
+# its own X-Forwarded-For, so rate-limit buckets never collide between tests.
 env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
   DATABASE_URL="$TEST_DATABASE_URL" ACHILLES_HOST=127.0.0.1 PORT="$port" \
+  ACHILLES_WEB_ORIGIN=http://web.allowed.test \
+  ACHILLES_CORS_ALLOWED_ORIGINS=http://cors.allowed.test \
+  ACHILLES_TRUSTED_PROXIES=127.0.0.1/32,::1/128 \
   "$bin" >"$log" 2>&1 &
 pid=$!
 
