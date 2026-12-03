@@ -113,7 +113,14 @@ export function createBrowserWs(options: BrowserWsOptions): WsTransport {
 
     if (epoch !== activeEpoch || currentState === 'closed') return;
 
-    const socket = new WebSocketImpl(url);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocketImpl(url);
+    } catch {
+      // The constructor throws synchronously for a blocked or malformed URL; retry like a lost socket.
+      scheduleReconnect(epoch);
+      return;
+    }
     activeSocket = socket;
 
     socket.onopen = () => {

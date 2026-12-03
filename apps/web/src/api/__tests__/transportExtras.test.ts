@@ -55,6 +55,19 @@ describe('createFetchTransport edge cases', () => {
     await rejection(t.request({ method: 'POST', path: '/v1/auth/logout' }));
     expect(count).toBe(1);
   });
+
+  it('exempts auth paths given without a leading slash', async () => {
+    let count = 0;
+    const fetch = async () =>
+      new Response(
+        JSON.stringify({ error: { code: 'unauthenticated', message: 'no', requestId: 'r1' } }),
+        { status: 401 }
+      );
+    const t = createFetchTransport({ fetch, baseUrl: '', onUnauthorized: () => count++ });
+    await rejection(t.request({ method: 'GET', path: 'v1/auth/me' }));
+    await rejection(t.request({ method: 'POST', path: 'v1/auth/login' }));
+    expect(count).toBe(0);
+  });
 });
 
 class MockSocket {
@@ -85,6 +98,41 @@ class MockSocket {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('createBrowserWs and noopWs edge cases', () => {
+  it('backs off and keeps trying when the socket constructor throws', async () => {
+    let constructed = 0;
+    class ThrowingSocket {
+      constructor() {
+        constructed += 1;
+        throw new Error('SecurityError');
+      }
+    }
+    const scheduled: (() => void)[] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const ws = createBrowserWs({
+        url: 'ws://insecure.example/v1/ws',
+        fetchTicket: async () => 't-ok',
+        WebSocketImpl: ThrowingSocket as unknown as typeof WebSocket,
+        backoff: { schedule: (fn) => scheduled.push(fn), cancel: () => {}, random: () => 0 },
+      });
+      ws.connect();
+      await tick();
+      await tick();
+      expect(constructed).toBe(1);
+      expect(scheduled.length).toBe(1);
+      expect(unhandled).toEqual([]);
+      scheduled[0]();
+      await tick();
+      await tick();
+      expect(constructed).toBe(2);
+      ws.disconnect();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('sends frames only when open, ignores malformed JSON, and supports unsubscribe', async () => {
     MockSocket.instances = [];
     const ws = createBrowserWs({
