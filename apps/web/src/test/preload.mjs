@@ -29,6 +29,9 @@ plugin({
         `});`,
         `__afterAll(async () => {`,
         `  await __resetDom();`,
+        // React's scheduler may still hold a queued task (a toast timer, a dialog transition). It
+        // reads window.event when it runs, so let it run before the DOM globals are removed.
+        `  await new Promise((resolve) => setTimeout(resolve, 50));`,
         `  if (__previousActEnv === undefined) {`,
         `    delete globalThis.IS_REACT_ACT_ENVIRONMENT;`,
         `  } else {`,
