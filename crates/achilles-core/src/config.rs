@@ -13,6 +13,7 @@ pub struct Config {
     pub shutdown_timeout: Duration,
     pub auth: AuthConfig,
     pub web: WebConfig,
+    pub ws: WsConfig,
     /// `None` when no `ACHILLES_S3_*` variable is set: blob storage is off.
     pub s3: Option<S3Config>,
 }
@@ -75,6 +76,14 @@ pub struct WebConfig {
     pub cors_allowed_origins: Vec<String>,
     pub web_origin: String,
     pub trusted_proxies: Vec<IpCidr>,
+}
+
+/// WebSocket settings, named by `ACHILLES_WS_*` variables.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WsConfig {
+    /// Origins allowed to open `/v1/ws`, ASCII-lowercased. Never empty: when
+    /// `ACHILLES_WS_ALLOWED_ORIGINS` is unset it is the web origin plus every CORS origin.
+    pub allowed_origins: Vec<String>,
 }
 
 /// Re-exported so `config` names the whole config surface in one place.
@@ -231,6 +240,13 @@ impl Config {
             None => DEFAULT_WEB_ORIGIN.to_owned(),
         };
 
+        let ws_allowed_origins = match non_empty("ACHILLES_WS_ALLOWED_ORIGINS") {
+            Some(raw) => parse_origin_list(&raw, "ACHILLES_WS_ALLOWED_ORIGINS")?,
+            None => std::iter::once(web_origin.clone())
+                .chain(cors_allowed_origins.iter().cloned())
+                .collect(),
+        };
+
         let trusted_proxies = match non_empty("ACHILLES_TRUSTED_PROXIES") {
             Some(raw) => parse_trusted_proxies(&raw, "ACHILLES_TRUSTED_PROXIES")?,
             None => Vec::new(),
@@ -290,6 +306,9 @@ impl Config {
                 session_idle_timeout,
             },
             web,
+            ws: WsConfig {
+                allowed_origins: ws_allowed_origins,
+            },
             s3,
         })
     }
