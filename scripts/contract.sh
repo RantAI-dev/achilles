@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# The contract part of scripts/check.sh: builds achilles-server, starts it against the test
+# database, and runs tests/contract/ against it. tests/contract/harness.ts also runs a module's
+# tests against the demo transport when the module is in apps/web/src/api/migratedModules.ts.
+#
+#   scripts/contract.sh       (normally through: scripts/check.sh --part contract)
+#
+# Needs TEST_DATABASE_URL and the TEST_S3_* variables. Without them it prints
+# "check: contract skipped" and passes, except under CI=true, where it fails: CI must run it.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+required=(TEST_DATABASE_URL TEST_S3_ENDPOINT TEST_S3_BUCKET TEST_S3_ACCESS_KEY_ID TEST_S3_SECRET_ACCESS_KEY)
+missing=()
+for name in "${required[@]}"; do [ -n "${!name:-}" ] || missing+=("$name"); done
+if [ "${#missing[@]}" -gt 0 ]; then
+  if [ "${CI:-}" = true ]; then
+    echo "contract: CI=true and these variables are unset: ${missing[*]}. CI must run the contract suite."
+    exit 1
+  fi
+  echo "check: contract skipped (set TEST_DATABASE_URL and TEST_S3_* to run; missing: ${missing[*]})"
+  exit 0
+fi
+
+cargo build --quiet --locked -p achilles-server || exit 1
+bin="${CARGO_TARGET_DIR:-target}/debug/achilles-server"
+
+# PORT=0 is rejected by the server's config, so ask the OS for a free port first. Another process
+# could take it before the server binds; the server then exits and the log below says so.
+port="$(bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true);')" \
+  || { echo "contract: could not find a free port"; exit 1; }
+
+log="$(mktemp)"; pid=""
+cleanup() {
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill -TERM "$pid" 2>/dev/null
+    for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    kill -KILL "$pid" 2>/dev/null
+  fi
+  rm -f "$log"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
+  DATABASE_URL="$TEST_DATABASE_URL" ACHILLES_HOST=127.0.0.1 PORT="$port" \
+  "$bin" >"$log" 2>&1 &
+pid=$!
+
+base="http://127.0.0.1:$port"
+up=0
+for _ in $(seq 150); do
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "contract: achilles-server exited before it answered /health. Its log:"; tail -n 40 "$log"; exit 1
+  fi
+  if curl -fsS -o /dev/null --max-time 1 "$base/health" 2>/dev/null; then
+    up=1; break
+  fi
+  sleep 0.1
+done
+[ "$up" -eq 1 ] || { echo "contract: achilles-server did not answer /health within 15 s. Its log:"; tail -n 40 "$log"; exit 1; }
+
+if ! CONTRACT_BASE_URL="$base" bun test ./tests/contract/; then
+  echo "contract: the suite failed. The server log:"; tail -n 40 "$log"; exit 1
+fi

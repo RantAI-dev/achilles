@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       parts: ${{ steps.plan.outputs.parts }}
+      contract: ${{ steps.plan.outputs.contract }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,9 +36,13 @@ jobs:
           SCOPED: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:all-parts') }}
           CHECK_BASE: origin/${{ github.base_ref }}
         run: |
-          if [ "$SCOPED" = true ]; then parts="$(scripts/check.sh --plan --changed)"; else parts="$(scripts/check.sh --plan)"; fi
-          echo "parts: $parts"
+          if [ "$SCOPED" = true ]; then all="$(scripts/check.sh --plan --changed)"; else all="$(scripts/check.sh --plan)"; fi
+          # The contract part needs PostgreSQL and S3, so it runs in its own job, not the matrix.
+          parts="$(jq -c 'map(select(. != "contract"))' <<<"$all")"
+          contract="$(jq -r 'index("contract") != null' <<<"$all")"
+          echo "parts: $parts; contract: $contract"
           echo "parts=$parts" >> "$GITHUB_OUTPUT"
+          echo "contract=$contract" >> "$GITHUB_OUTPUT"
       - name: Guard branch, commits, and pull request body
         if: github.event_name == 'pull_request'
         env:
@@ -129,10 +134,78 @@ jobs:
       - name: Run gate
         run: scripts/check.sh --part "${{ matrix.part }}"
 
+  # tests/contract/ against the real server, with PostgreSQL and S3 (SeaweedFS: ADR-008, no MinIO).
+  # CI=true makes scripts/contract.sh fail instead of skipping when a TEST_* variable is missing.
+  contract:
+    needs: plan
+    if: needs.plan.outputs.contract == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    name: check (contract)
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: achilles
+          POSTGRES_PASSWORD: achilles
+          POSTGRES_DB: achilles_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U achilles -d achilles_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://achilles:achilles@127.0.0.1:5432/achilles_test
+      TEST_S3_ENDPOINT: http://127.0.0.1:8333
+      TEST_S3_BUCKET: achilles-test
+      TEST_S3_ACCESS_KEY_ID: contract-test
+      TEST_S3_SECRET_ACCESS_KEY: contract-test-secret
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Start SeaweedFS S3
+        run: |
+          printf '{"identities":[{"name":"contract","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}\n' \
+            "$TEST_S3_ACCESS_KEY_ID" "$TEST_S3_SECRET_ACCESS_KEY" > "$RUNNER_TEMP/s3.json"
+          docker run -d --name seaweedfs -p 127.0.0.1:8333:8333 \
+            -v "$RUNNER_TEMP/s3.json:/etc/seaweedfs/s3.json:ro" \
+            chrislusf/seaweedfs:3.97 server -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+          for _ in $(seq 60); do curl -s -o /dev/null "$TEST_S3_ENDPOINT" && break; sleep 1; done
+          AWS_ACCESS_KEY_ID="$TEST_S3_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$TEST_S3_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=us-east-1 \
+            aws --endpoint-url "$TEST_S3_ENDPOINT" s3 mb "s3://$TEST_S3_BUCKET"
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Install web dependencies
+        run: (cd apps/web && bun install --frozen-lockfile)
+      - name: Setup Rust
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      # Its own key, so this job never saves a target/ without the rust part's clippy and test builds.
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-contract-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-contract-
+            ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml') }}-
+            ${{ runner.os }}-cargo-
+      - name: Fetch Rust dependencies
+        run: cargo fetch --locked
+      - name: Run gate
+        run: scripts/check.sh --part contract
+      - name: SeaweedFS log
+        if: failure()
+        run: docker logs --tail 50 seaweedfs || true
+
   # The only check branch protection requires. A part that was not selected does not run; a part
-  # that was selected and failed, or was cancelled, fails this job.
+  # that was selected and failed, or was cancelled, fails this job. The contract job may be
+  # skipped (no file it covers changed) but never failed or cancelled.
   ci-required:
-    needs: [plan, check]
+    needs: [plan, check, contract]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -140,7 +213,8 @@ jobs:
       - env:
           PLAN: ${{ needs.plan.result }}
           CHECK: ${{ needs.check.result }}
+          CONTRACT: ${{ needs.contract.result }}
         run: |
-          echo "plan: $PLAN, check: $CHECK"
-          [ "$PLAN" = success ] && [ "$CHECK" = success ]
+          echo "plan: $PLAN, check: $CHECK, contract: $CONTRACT"
+          [ "$PLAN" = success ] && [ "$CHECK" = success ] && { [ "$CONTRACT" = success ] || [ "$CONTRACT" = skipped ]; }
 
