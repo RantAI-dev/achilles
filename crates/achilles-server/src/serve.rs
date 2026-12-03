@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use achilles_auth::{AuthService, AuthSettings, LogOnly};
+use achilles_blobs::{BlobError, BlobService, S3ObjectStore};
 use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
 use achilles_perm::PgPermissionService;
@@ -24,6 +25,8 @@ pub enum ServerError {
     InvalidDatabaseUrl,
     #[error("database error: {0}")]
     Db(#[from] DbError),
+    #[error("blob storage initialization failed: {0}")]
+    Blob(#[from] BlobError),
     #[error("failed to bind listener: {0}")]
     Bind(std::io::Error),
     #[error("server error: {0}")]
@@ -32,9 +35,9 @@ pub enum ServerError {
     Logging(#[from] tracing::subscriber::SetGlobalDefaultError),
 }
 
-/// Creates the lazy database pool, the auth service, binds `config.host:config.port`, and serves
-/// until SIGINT or SIGTERM. Never applies migrations: that is the `migrate` subcommand's deploy
-/// step (docs/cutover.md).
+/// Creates the lazy database pool, the auth and blob services, binds `config.host:config.port`,
+/// and serves until SIGINT or SIGTERM. Never applies migrations: that is the `migrate` subcommand's
+/// deploy step (docs/cutover.md).
 pub async fn run(config: Config) -> Result<(), ServerError> {
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
         DbError::InvalidUrl => ServerError::InvalidDatabaseUrl,
@@ -52,9 +55,22 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.auth.cookie_secure,
         config.auth.session_ttl,
     );
+    let blobs = match config.s3 {
+        Some(s3_config) => {
+            let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
+            let store = Arc::new(S3ObjectStore::new(&s3_config)?);
+            Some(Arc::new(BlobService::new(
+                db.pool().clone(),
+                perm,
+                store,
+                s3_config,
+            )))
+        }
+        None => None,
+    };
     let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
     let org = OrgState::new(auth, db.pool().clone(), perm);
-    let router = build_app_with_org(state, org);
+    let router = build_app_with_org(state, org, blobs);
 
     let addr = SocketAddr::from((config.host, config.port));
     let listener = TcpListener::bind(addr).await.map_err(ServerError::Bind)?;

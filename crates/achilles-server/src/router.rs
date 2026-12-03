@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use achilles_blobs::BlobService;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use axum::Router;
@@ -5,6 +8,7 @@ use axum::routing::get;
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::auth;
+use crate::blobs;
 use crate::middleware;
 use crate::org::{self, OrgState};
 use crate::ready::{self, AppState};
@@ -29,25 +33,46 @@ pub fn build_router_with(state: AppState, extra: Router) -> Router {
         .layer(axum::middleware::from_fn(middleware::request_layer))
 }
 
-/// Builds the application router without the org endpoints: `/health`, `/ready` and
-/// `/v1/auth/*`, wrapped — outermost first — in the request layer, CORS, the Origin guard and the
-/// panic catcher (plan: "Layer order in build_app").
+/// Builds the application router without the org endpoints and with S3 unconfigured: `/health`,
+/// `/ready`, `/v1/auth/*` and `/v1/blobs/*` (the `blobs` routes answer 503), wrapped — outermost
+/// first — in the request layer, CORS, the Origin guard and the panic catcher (plan: "Layer order
+/// in build_app").
 pub fn build_app(state: AppState, auth: auth::AuthState) -> Router {
-    layered(state, auth, Router::new())
+    build_app_with_blobs(state, auth, None)
 }
 
-/// The full application: [`build_app`] plus the W1-4 org endpoints, under the same layers.
-pub fn build_app_with_org(state: AppState, org: OrgState) -> Router {
+/// [`build_app`] with the blob service: `/v1/blobs/*` serves when `blobs` is `Some`.
+pub fn build_app_with_blobs(
+    state: AppState,
+    auth: auth::AuthState,
+    blobs: Option<Arc<BlobService>>,
+) -> Router {
+    layered(state, auth, blobs, Router::new())
+}
+
+/// The full application: [`build_app_with_blobs`] plus the W1-4 org endpoints, under the same layers.
+pub fn build_app_with_org(
+    state: AppState,
+    org: OrgState,
+    blobs: Option<Arc<BlobService>>,
+) -> Router {
     let auth = org.auth.clone();
-    layered(state, auth, org::router().with_state(org))
+    layered(state, auth, blobs, org::router().with_state(org))
 }
 
-fn layered(state: AppState, auth: auth::AuthState, extra: Router) -> Router {
+fn layered(
+    state: AppState,
+    auth: auth::AuthState,
+    blobs: Option<Arc<BlobService>>,
+    extra: Router,
+) -> Router {
+    let blob_state = blobs::BlobState::new(auth.clone(), blobs);
     let routes = Router::new()
         .route("/health", get(ready::health))
         .route("/ready", get(ready::ready))
         .with_state(state)
         .merge(auth::router().with_state(auth.clone()))
+        .merge(blobs::router().with_state(blob_state))
         .merge(extra)
         .fallback(fallback_not_found)
         .method_not_allowed_fallback(fallback_method_not_allowed);
@@ -72,4 +97,115 @@ async fn fallback_not_found() -> ApiError {
 
 async fn fallback_method_not_allowed() -> ApiError {
     ApiError::new(ErrorCode::MethodNotAllowed)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+mod tests {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::time::Duration;
+
+    use achilles_auth::{AuthService, AuthSettings, LogOnly};
+    use achilles_core::config::{DbConfig, WebConfig};
+    use achilles_db::Db;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use http_body_util::BodyExt;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::ready::{ProbeError, ReadinessProbe};
+
+    struct OkProbe;
+
+    impl ReadinessProbe for OkProbe {
+        fn check_postgres(
+            &self,
+        ) -> Pin<Box<dyn Future<Output = Result<(), ProbeError>> + Send + '_>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn test_app() -> Router {
+        let db = Db::connect_lazy(&DbConfig {
+            url: "postgres://u:p@127.0.0.1:1/db".to_owned(),
+            max_connections: 1,
+            acquire_timeout: Duration::from_millis(100),
+        })
+        .unwrap();
+        let auth_svc = Arc::new(AuthService::new(
+            db.pool().clone(),
+            Arc::new(LogOnly),
+            AuthSettings {
+                web_origin: "http://web.allowed.test".to_owned(),
+                session_ttl: Duration::from_secs(3600),
+                session_idle_timeout: Duration::from_secs(1800),
+            },
+        ));
+        let auth = auth::AuthState::new(
+            auth_svc,
+            WebConfig {
+                cors_allowed_origins: Vec::new(),
+                web_origin: "http://web.allowed.test".to_owned(),
+                trusted_proxies: Vec::new(),
+            },
+            true,
+            Duration::from_secs(3600),
+        );
+        build_app(
+            AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
+            auth,
+        )
+    }
+
+    #[tokio::test]
+    async fn blob_routes_require_session_before_503_or_path_validation() {
+        let app = test_app();
+        for (method, path) in [
+            ("POST", "/v1/blobs"),
+            ("GET", "/v1/blobs/not-a-uuid"),
+            ("POST", "/v1/blobs/not-a-uuid/complete"),
+            ("GET", "/v1/blobs/not-a-uuid/download"),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header("origin", "http://web.allowed.test")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let json: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(json["error"]["code"], "unauthenticated", "{method} {path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn blob_post_routes_sit_behind_origin_guard() {
+        let app = test_app();
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/blobs")
+                    .header(header::COOKIE, "achilles_session=x")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["code"], "permission_denied");
+    }
 }
