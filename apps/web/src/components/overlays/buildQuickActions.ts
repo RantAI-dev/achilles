@@ -1,0 +1,143 @@
+import type React from 'react';
+import {
+  Bot,
+  Calendar,
+  CheckCircle2,
+  CheckSquare,
+  Mail,
+  Video,
+} from 'lucide-react';
+import type { FeatureKey } from '../../api/access';
+import type { ModuleId } from '../../types/achilles';
+
+export interface QuickAction {
+  id: string;
+  label: string;
+  hint: string;
+  keywords: string;
+  Icon: React.FC<{ className?: string }>;
+  iconClass: string;
+  run: () => void;
+}
+
+interface BuildQuickActionsArgs {
+  canAccess: (key: FeatureKey) => boolean;
+  isGuest: boolean;
+  canCreateAgent: boolean;
+  setActiveModule: (module: ModuleId) => void;
+  setCreateIssueModalOpen: (open: boolean) => void;
+  setCreateEventModalOpen: (open: boolean) => void;
+  setCreateMeetingModalOpen: (open: boolean) => void;
+  setCreateApprovalModalOpen: (open: boolean) => void;
+  setAgentDialogOpen: (open: boolean) => void;
+  openComposeMail: () => void;
+}
+
+export function buildQuickActions({
+  canAccess,
+  isGuest,
+  canCreateAgent,
+  setActiveModule,
+  setCreateIssueModalOpen,
+  setCreateEventModalOpen,
+  setCreateMeetingModalOpen,
+  setCreateApprovalModalOpen,
+  setAgentDialogOpen,
+  openComposeMail,
+}: BuildQuickActionsArgs): QuickAction[] {
+  return [
+    ...(canAccess('tasks')
+      ? [
+          {
+            id: 'new-issue',
+            label: 'New Issue',
+            hint: 'Tasks',
+            keywords: 'task ticket story bug issue',
+            Icon: CheckSquare,
+            iconClass: 'text-sky-600 dark:text-sky-400',
+            run: () => {
+              setActiveModule('tasks');
+              setCreateIssueModalOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(canAccess('calendar')
+      ? [
+          {
+            id: 'new-event',
+            label: 'New Event',
+            hint: 'Calendar',
+            keywords: 'event calendar schedule appointment',
+            Icon: Calendar,
+            iconClass: 'text-primary',
+            run: () => {
+              setActiveModule('calendar');
+              setCreateEventModalOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(!isGuest && canAccess('meetings')
+      ? [
+          {
+            id: 'new-meeting',
+            label: 'New Meeting',
+            hint: 'Meetings',
+            keywords: 'meeting video room call',
+            Icon: Video,
+            iconClass: 'text-emerald-600 dark:text-emerald-400',
+            run: () => {
+              setActiveModule('meetings');
+              setCreateMeetingModalOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(!isGuest && canAccess('approvals')
+      ? [
+          {
+            id: 'new-request',
+            label: 'New Request',
+            hint: 'Approvals',
+            keywords: 'request approval approve sign off',
+            Icon: CheckCircle2,
+            iconClass: 'text-amber-600 dark:text-amber-400',
+            run: () => {
+              setActiveModule('approvals');
+              setCreateApprovalModalOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(canCreateAgent && canAccess('agents')
+      ? [
+          {
+            id: 'new-agent',
+            label: 'New Agent',
+            hint: 'Agents',
+            keywords: 'agent bot assistant',
+            Icon: Bot,
+            iconClass: 'text-primary',
+            run: () => {
+              setActiveModule('agents');
+              setAgentDialogOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(canAccess('mail')
+      ? [
+          {
+            id: 'compose-email',
+            label: 'Compose Email',
+            hint: 'Mail',
+            keywords: 'compose email mail message write',
+            Icon: Mail,
+            iconClass: 'text-sky-600 dark:text-sky-400',
+            run: () => openComposeMail(),
+          },
+        ]
+      : []),
+  ];
+}

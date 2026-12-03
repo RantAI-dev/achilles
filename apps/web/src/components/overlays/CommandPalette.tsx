@@ -13,6 +13,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import {
   canViewAgent,
@@ -37,16 +38,7 @@ import { Dialog, DialogContent } from '../ui/dialog';
 import { GroupAvatar } from '../ui/GroupAvatar';
 import { UserAvatar } from '../ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
-
-interface QuickAction {
-  id: string;
-  label: string;
-  hint: string;
-  keywords: string;
-  Icon: React.FC<{ className?: string }>;
-  iconClass: string;
-  run: () => void;
-}
+import { buildQuickActions } from './buildQuickActions';
 
 export const CommandPalette: React.FC = () => {
   const {
@@ -84,6 +76,7 @@ export const CommandPalette: React.FC = () => {
     setCreateApprovalModalOpen,
     setAgentDialogOpen,
   } = useAchilles();
+  const { canAccess } = useAccess();
 
   const [query, setQuery] = useState('');
   const isGuest = currentUser.orgRole === 'guest';
@@ -167,85 +160,18 @@ export const CommandPalette: React.FC = () => {
     [currentUser, teams]
   );
 
-  const quickActions: QuickAction[] = [
-    {
-      id: 'new-issue',
-      label: 'New Issue',
-      hint: 'Tasks',
-      keywords: 'task ticket story bug issue',
-      Icon: CheckSquare,
-      iconClass: 'text-sky-600 dark:text-sky-400',
-      run: () => {
-        setActiveModule('tasks');
-        setCreateIssueModalOpen(true);
-      },
-    },
-    {
-      id: 'new-event',
-      label: 'New Event',
-      hint: 'Calendar',
-      keywords: 'event calendar schedule appointment',
-      Icon: Calendar,
-      iconClass: 'text-primary',
-      run: () => {
-        setActiveModule('calendar');
-        setCreateEventModalOpen(true);
-      },
-    },
-    ...(isGuest
-      ? []
-      : [
-          {
-            id: 'new-meeting',
-            label: 'New Meeting',
-            hint: 'Meetings',
-            keywords: 'meeting video room call',
-            Icon: Video,
-            iconClass: 'text-emerald-600 dark:text-emerald-400',
-            run: () => {
-              setActiveModule('meetings');
-              setCreateMeetingModalOpen(true);
-            },
-          },
-          {
-            id: 'new-request',
-            label: 'New Request',
-            hint: 'Approvals',
-            keywords: 'request approval approve sign off',
-            Icon: CheckCircle2,
-            iconClass: 'text-amber-600 dark:text-amber-400',
-            run: () => {
-              setActiveModule('approvals');
-              setCreateApprovalModalOpen(true);
-            },
-          },
-        ]),
-    ...(canCreateAgent
-      ? [
-          {
-            id: 'new-agent',
-            label: 'New Agent',
-            hint: 'Agents',
-            keywords: 'agent bot assistant',
-            Icon: Bot,
-            iconClass: 'text-primary',
-            run: () => {
-              setActiveModule('agents');
-              setAgentDialogOpen(true);
-            },
-          },
-        ]
-      : []),
-    {
-      id: 'compose-email',
-      label: 'Compose Email',
-      hint: 'Mail',
-      keywords: 'compose email mail message write',
-      Icon: Mail,
-      iconClass: 'text-sky-600 dark:text-sky-400',
-      run: () => openComposeMail(),
-    },
-  ];
+  const quickActions = buildQuickActions({
+    canAccess,
+    isGuest,
+    canCreateAgent,
+    setActiveModule,
+    setCreateIssueModalOpen,
+    setCreateEventModalOpen,
+    setCreateMeetingModalOpen,
+    setCreateApprovalModalOpen,
+    setAgentDialogOpen,
+    openComposeMail,
+  });
 
   const visibleApprovals = useMemo(
     () => approvals.filter((a) => canViewApproval(currentUser, a)),
@@ -293,6 +219,8 @@ export const CommandPalette: React.FC = () => {
     return [...matches, ...rest];
   }, [tasks, projectMap, scopedProject, currentUser.orgRole, currentUser.id]);
 
+  if (!canAccess('search')) return null;
+
   return (
     <Dialog open={searchOpen} onOpenChange={handleOpenChange}>
       <DialogContent
@@ -314,7 +242,7 @@ export const CommandPalette: React.FC = () => {
               placeholder="Search Agents, Docs, Base, Chat, Mail, Calendar, Meetings, Contacts, or Approvals..."
               className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
-            {scopedProject && (
+            {canAccess('tasks') && scopedProject && (
               <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary shrink-0">
                 <span
                   className="h-1.5 w-1.5 rounded-full shrink-0"
@@ -330,7 +258,7 @@ export const CommandPalette: React.FC = () => {
               No matching records found within your permissions.
             </Command.Empty>
 
-            {query.trim() && (
+            {query.trim() && canAccess('copilot') && (
               <Command.Group
                 heading="Copilot AI"
                 className="px-1 py-1 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
@@ -365,75 +293,79 @@ export const CommandPalette: React.FC = () => {
               </Command.Group>
             )}
 
-            <Command.Group
-              heading="Quick Actions"
-              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
-            >
-              {quickActions.map((action) => (
-                <Command.Item
-                  key={action.id}
-                  value={`quick action ${action.label} ${action.keywords}`}
-                  onSelect={() => closeAnd(action.run)}
-                  className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <action.Icon className={`h-4 w-4 shrink-0 ${action.iconClass}`} />
-                    <p className="text-sm font-medium text-foreground truncate">{action.label}</p>
-                  </div>
-                  <span className="text-xs text-muted-foreground shrink-0">{action.hint}</span>
-                </Command.Item>
-              ))}
-            </Command.Group>
-
-            <Command.Group
-              heading="Project Scope"
-              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
-            >
-              {scopedProject && (
-                <Command.Item
-                  value="clear project scope all projects"
-                  onSelect={() => closeAnd(() => setActiveProjectScope(null))}
-                  className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <X className="h-4 w-4 text-muted-foreground shrink-0" />
-                    <p className="text-sm font-medium text-foreground truncate">
-                      Clear project scope (All Projects)
-                    </p>
-                  </div>
-                  <span className="text-xs text-muted-foreground shrink-0">Reset</span>
-                </Command.Item>
-              )}
-              {viewableProjects.map((p) => {
-                const isActive = scopedProject?.id === p.id;
-                return (
+            {quickActions.length > 0 && (
+              <Command.Group
+                heading="Quick Actions"
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {quickActions.map((action) => (
                   <Command.Item
-                    key={p.id}
-                    value={`scope project ${p.key} ${p.name}`}
-                    onSelect={() => closeAnd(() => setActiveProjectScope(p.id))}
+                    key={action.id}
+                    value={`quick action ${action.label} ${action.keywords}`}
+                    onSelect={() => closeAnd(action.run)}
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-foreground shrink-0">
-                        <span
-                          className="h-1.5 w-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: p.color }}
-                        />
-                        <span>{p.key}</span>
-                      </span>
-                      <p className="text-sm font-medium text-foreground truncate">{p.name}</p>
+                      <action.Icon className={`h-4 w-4 shrink-0 ${action.iconClass}`} />
+                      <p className="text-sm font-medium text-foreground truncate">{action.label}</p>
                     </div>
-                    {isActive && (
-                      <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary shrink-0">
-                        Active
-                      </span>
-                    )}
+                    <span className="text-xs text-muted-foreground shrink-0">{action.hint}</span>
                   </Command.Item>
-                );
-              })}
-            </Command.Group>
+                ))}
+              </Command.Group>
+            )}
 
-            {viewableAgents.length > 0 && (
+            {canAccess('tasks') && (scopedProject || viewableProjects.length > 0) && (
+              <Command.Group
+                heading="Project Scope"
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {scopedProject && (
+                  <Command.Item
+                    value="clear project scope all projects"
+                    onSelect={() => closeAnd(() => setActiveProjectScope(null))}
+                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <X className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <p className="text-sm font-medium text-foreground truncate">
+                        Clear project scope (All Projects)
+                      </p>
+                    </div>
+                    <span className="text-xs text-muted-foreground shrink-0">Reset</span>
+                  </Command.Item>
+                )}
+                {viewableProjects.map((p) => {
+                  const isActive = scopedProject?.id === p.id;
+                  return (
+                    <Command.Item
+                      key={p.id}
+                      value={`scope project ${p.key} ${p.name}`}
+                      onSelect={() => closeAnd(() => setActiveProjectScope(p.id))}
+                      className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-foreground shrink-0">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: p.color }}
+                          />
+                          <span>{p.key}</span>
+                        </span>
+                        <p className="text-sm font-medium text-foreground truncate">{p.name}</p>
+                      </div>
+                      {isActive && (
+                        <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary shrink-0">
+                          Active
+                        </span>
+                      )}
+                    </Command.Item>
+                  );
+                })}
+              </Command.Group>
+            )}
+
+            {canAccess('agents') && viewableAgents.length > 0 && (
               <Command.Group
                 heading="Agents"
                 className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
@@ -466,8 +398,9 @@ export const CommandPalette: React.FC = () => {
               </Command.Group>
             )}
 
-            <Command.Group
-              heading="Workspace Assets"
+            {canAccess('workspace') && orderedAssets.length > 0 && (
+              <Command.Group
+                heading="Workspace Assets"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               {orderedAssets.map((a) => {
@@ -516,10 +449,12 @@ export const CommandPalette: React.FC = () => {
                   </Command.Item>
                 );
               })}
-            </Command.Group>
+              </Command.Group>
+            )}
 
-            <Command.Group
-              heading="Chats & Groups"
+            {canAccess('chat') && visibleChannels.length > 0 && (
+              <Command.Group
+                heading="Chats & Groups"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               {visibleChannels.map((c) => {
@@ -561,10 +496,12 @@ export const CommandPalette: React.FC = () => {
                   </Command.Item>
                 );
               })}
-            </Command.Group>
+              </Command.Group>
+            )}
 
-            <Command.Group
-              heading="Mail"
+            {canAccess('mail') && unreadEmails.length > 0 && (
+              <Command.Group
+                heading="Mail"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               {unreadEmails.map((em) => (
@@ -588,10 +525,12 @@ export const CommandPalette: React.FC = () => {
                   </span>
                 </Command.Item>
               ))}
-            </Command.Group>
+              </Command.Group>
+            )}
 
-            <Command.Group
-              heading="Contacts"
+            {canAccess('contacts') && canAccess('chat') && (
+              <Command.Group
+                heading="Contacts"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
               {users
@@ -619,76 +558,80 @@ export const CommandPalette: React.FC = () => {
                     <span className="text-xs text-muted-foreground">DM in Chat</span>
                   </Command.Item>
                 ))}
-            </Command.Group>
+              </Command.Group>
+            )}
 
-            <Command.Group
-              heading="Approvals & Tasks"
-              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
-            >
-              {visibleApprovals.map((ap) => (
-                <Command.Item
-                  key={ap.id}
-                  value={`approval ${ap.code} ${ap.title} ${ap.category}`}
-                  onSelect={() => closeAnd(() => navigateToEntity('approvals', ap.id))}
-                  className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <CheckCircle2 className="h-4 w-4 text-amber-500 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">
-                        {ap.code} — {ap.title}
-                      </p>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {ap.status.toUpperCase()} · {ap.category}
-                      </p>
-                    </div>
-                  </div>
-                </Command.Item>
-              ))}
-
-              {orderedTasks.slice(0, 6).map((t) => {
-                const taskProj = t.projectId ? projectMap.get(t.projectId) : undefined;
-                return (
+            {((canAccess('approvals') && visibleApprovals.length > 0) ||
+              (canAccess('tasks') && orderedTasks.length > 0)) && (
+              <Command.Group
+                heading="Approvals & Tasks"
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {canAccess('approvals') && visibleApprovals.map((ap) => (
                   <Command.Item
-                    key={t.id}
-                    value={`task ${t.title} ${t.sourceLabel} ${
-                      taskProj ? `${taskProj.key} ${taskProj.name}` : ''
-                    }`}
-                    onSelect={() => closeAnd(() => navigateToEntity('tasks', t.id))}
+                    key={ap.id}
+                    value={`approval ${ap.code} ${ap.title} ${ap.category}`}
+                    onSelect={() => closeAnd(() => navigateToEntity('approvals', ap.id))}
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <CheckSquare className="h-4 w-4 text-primary shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 text-amber-500 shrink-0" />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">{t.title}</p>
-                          {taskProj && (
-                            <span
-                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-semibold shrink-0 ${
-                                scopedProject?.id === taskProj.id
-                                  ? 'border-primary/35 bg-primary/10 text-primary'
-                                  : 'border-border bg-muted/60 text-muted-foreground'
-                              }`}
-                            >
-                              <span
-                                className="h-1.5 w-1.5 rounded-full shrink-0"
-                                style={{ backgroundColor: taskProj.color }}
-                              />
-                              <span>{taskProj.key}</span>
-                            </span>
-                          )}
-                        </div>
+                        <p className="text-sm font-medium text-foreground truncate">
+                          {ap.code} — {ap.title}
+                        </p>
                         <p className="text-xs text-muted-foreground truncate">
-                          {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
+                          {ap.status.toUpperCase()} · {ap.category}
                         </p>
                       </div>
                     </div>
                   </Command.Item>
-                );
-              })}
-            </Command.Group>
+                ))}
 
-            {visibleCalendarEvents.length > 0 && (
+                {canAccess('tasks') && orderedTasks.slice(0, 6).map((t) => {
+                  const taskProj = t.projectId ? projectMap.get(t.projectId) : undefined;
+                  return (
+                    <Command.Item
+                      key={t.id}
+                      value={`task ${t.title} ${t.sourceLabel} ${
+                        taskProj ? `${taskProj.key} ${taskProj.name}` : ''
+                      }`}
+                      onSelect={() => closeAnd(() => navigateToEntity('tasks', t.id))}
+                      className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CheckSquare className="h-4 w-4 text-primary shrink-0" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-sm font-medium text-foreground truncate">{t.title}</p>
+                            {taskProj && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-semibold shrink-0 ${
+                                  scopedProject?.id === taskProj.id
+                                    ? 'border-primary/35 bg-primary/10 text-primary'
+                                    : 'border-border bg-muted/60 text-muted-foreground'
+                                }`}
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: taskProj.color }}
+                                />
+                                <span>{taskProj.key}</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
+                          </p>
+                        </div>
+                      </div>
+                    </Command.Item>
+                  );
+                })}
+              </Command.Group>
+            )}
+
+            {canAccess('calendar') && visibleCalendarEvents.length > 0 && (
               <Command.Group
                 heading="Calendar Events"
                 className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
@@ -722,7 +665,7 @@ export const CommandPalette: React.FC = () => {
               </Command.Group>
             )}
 
-            {visibleMeetings.length > 0 && (
+            {canAccess('meetings') && visibleMeetings.length > 0 && (
               <Command.Group
                 heading="Meetings"
                 className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
@@ -748,41 +691,43 @@ export const CommandPalette: React.FC = () => {
               </Command.Group>
             )}
 
-            <Command.Group
-              heading="Requirements & Architecture"
-              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
-            >
-              <Command.Item
-                value="requirements.md product requirements prd document wave 1-5"
-                onSelect={() => closeAnd(() => openDocsSection('requirements'))}
-                className="flex items-center gap-2.5 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+            {canAccess('docs') && (
+              <Command.Group
+                heading="Requirements & Architecture"
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
-                <BookOpen className="h-4 w-4 text-primary shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">
-                    Open Product Requirements (REQUIREMENTS.md)
-                  </p>
-                  <p className="text-xs text-muted-foreground truncate">
-                    Full Bahasa Indonesia specification &amp; Wave 1–5 roadmap
-                  </p>
-                </div>
-              </Command.Item>
-              <Command.Item
-                value="architecture.md system architecture rust monorepo"
-                onSelect={() => closeAnd(() => openDocsSection('architecture'))}
-                className="flex items-center gap-2.5 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-              >
-                <BookOpen className="h-4 w-4 text-primary shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">
-                    Open System Architecture &amp; Monorepo (ARCHITECTURE.md)
-                  </p>
-                  <p className="text-xs text-muted-foreground truncate">
-                    Rust Modular Monolith, Mermaid diagrams &amp; ADR summary
-                  </p>
-                </div>
-              </Command.Item>
-            </Command.Group>
+                <Command.Item
+                  value="requirements.md product requirements prd document wave 1-5"
+                  onSelect={() => closeAnd(() => openDocsSection('requirements'))}
+                  className="flex items-center gap-2.5 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                >
+                  <BookOpen className="h-4 w-4 text-primary shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground truncate">
+                      Open Product Requirements (REQUIREMENTS.md)
+                    </p>
+                    <p className="text-xs text-muted-foreground truncate">
+                      Full Bahasa Indonesia specification &amp; Wave 1–5 roadmap
+                    </p>
+                  </div>
+                </Command.Item>
+                <Command.Item
+                  value="architecture.md system architecture rust monorepo"
+                  onSelect={() => closeAnd(() => openDocsSection('architecture'))}
+                  className="flex items-center gap-2.5 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+                >
+                  <BookOpen className="h-4 w-4 text-primary shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground truncate">
+                      Open System Architecture &amp; Monorepo (ARCHITECTURE.md)
+                    </p>
+                    <p className="text-xs text-muted-foreground truncate">
+                      Rust Modular Monolith, Mermaid diagrams &amp; ADR summary
+                    </p>
+                  </div>
+                </Command.Item>
+              </Command.Group>
+            )}
           </Command.List>
 
           <div className="px-4 py-2.5 border-t border-border bg-muted/40 flex items-center justify-between text-xs text-muted-foreground">

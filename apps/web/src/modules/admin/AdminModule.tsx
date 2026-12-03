@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import {
   ArrowUpRight,
@@ -18,17 +18,17 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
-  X,
 } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
+import { ADMIN_TABS } from '../../api/access';
+import { useShellModules } from '../../components/layout/useShellModules';
 import { useAchilles } from '../../store/AchillesContext';
 import { canAccessAdminConsole, isOrgAdmin } from '../../lib/permissions';
-import { formatHour, formatShortDate, formatWorkingDaysLabel } from '../../lib/schedule';
 import { CreateSpaceDialog } from '../../components/overlays/CreateSpaceDialog';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
-import { DatePicker } from '../../components/ui/date-picker';
 import {
   Dialog,
   DialogClose,
@@ -42,12 +42,8 @@ import { SpaceIcon } from '../../components/ui/SpaceIcon';
 import { Switch } from '../../components/ui/switch';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import type {
-  AiProviderMode,
-  CompanyHoliday,
-  OrganizationCalendarSettings,
-  SpaceCreationPolicy,
-} from '../../types/achilles';
+import type { AiProviderMode, SpaceCreationPolicy } from '../../types/achilles';
+import { CalendarSettingsCard } from './CalendarSettingsCard';
 
 const AUDIT_CATEGORY_OPTIONS = [
   { value: 'ALL', label: 'All Events' },
@@ -73,299 +69,6 @@ function slugifyHandle(input: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 24);
 }
-
-const WORKING_DAY_OPTIONS: { day: number; label: string }[] = [
-  { day: 0, label: 'Sun' },
-  { day: 1, label: 'Mon' },
-  { day: 2, label: 'Tue' },
-  { day: 3, label: 'Wed' },
-  { day: 4, label: 'Thu' },
-  { day: 5, label: 'Fri' },
-  { day: 6, label: 'Sat' },
-];
-
-const WORK_START_HOURS = [7, 8, 9, 10, 11];
-const WORK_END_HOURS = [16, 17, 18, 19, 20, 21];
-
-const WEEK_START_OPTIONS: SelectOption<string>[] = [
-  { value: '1', label: 'Monday' },
-  { value: '0', label: 'Sunday' },
-];
-
-const HOLIDAY_KIND_OPTIONS: SelectOption<string>[] = [
-  { value: 'public', label: 'Public Holiday' },
-  { value: 'company', label: 'Company Off' },
-];
-
-const FIELD_INPUT_CLASS =
-  'w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:opacity-60';
-
-function hourOptions(hours: number[], current: number): SelectOption<string>[] {
-  // Keep a stored value selectable even when it falls outside the preset list.
-  const unique = Array.from(new Set([...hours, current])).sort((a, b) => a - b);
-  return unique.map((h) => ({ value: String(h), label: formatHour(h) }));
-}
-
-function formatHolidayDate(iso: string): string {
-  return `${formatShortDate(iso)}, ${iso.slice(0, 4)}`;
-}
-
-interface CalendarSettingsCardProps {
-  organizationName: string;
-  settings: OrganizationCalendarSettings;
-  canEdit: boolean;
-  onUpdate: (patch: Partial<OrganizationCalendarSettings>) => boolean;
-}
-
-const CalendarSettingsCard: React.FC<CalendarSettingsCardProps> = ({
-  organizationName,
-  settings,
-  canEdit,
-  onUpdate,
-}) => {
-  const [holidayDate, setHolidayDate] = useState('');
-  const [holidayName, setHolidayName] = useState('');
-  const [holidayKind, setHolidayKind] = useState<string>('public');
-
-  const sortedHolidays = useMemo(
-    () => [...settings.holidays].sort((a, b) => a.date.localeCompare(b.date)),
-    [settings.holidays]
-  );
-
-  const holidayByDate = useMemo(() => {
-    const map = new Map<string, CompanyHoliday>();
-    settings.holidays.forEach((h) => map.set(h.date, h));
-    return map;
-  }, [settings.holidays]);
-  const duplicateDate =
-    holidayDate !== '' && settings.holidays.some((h) => h.date === holidayDate);
-  const canAddHoliday =
-    canEdit && holidayDate !== '' && holidayName.trim() !== '' && !duplicateDate;
-
-  const toggleWorkingDay = (day: number) => {
-    const isActive = settings.workingDays.includes(day);
-    if (isActive && settings.workingDays.length === 1) return;
-    const next = isActive
-      ? settings.workingDays.filter((d) => d !== day)
-      : [...settings.workingDays, day].sort((a, b) => a - b);
-    onUpdate({ workingDays: next });
-  };
-
-  const removeHoliday = (id: string) => {
-    onUpdate({ holidays: settings.holidays.filter((h) => h.id !== id) });
-  };
-
-  const addHoliday = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canAddHoliday) return;
-    const added = onUpdate({
-      holidays: [
-        ...settings.holidays,
-        {
-          id: `hol-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-          date: holidayDate,
-          name: holidayName.trim(),
-          kind: holidayKind === 'public' ? 'public' : 'company',
-        },
-      ],
-    });
-    if (added) {
-      setHolidayDate('');
-      setHolidayName('');
-      setHolidayKind('public');
-    }
-  };
-
-  return (
-    <section
-      aria-labelledby="calendar-settings-title"
-      className="rounded-lg border border-border bg-card overflow-hidden shadow-2xs"
-    >
-      <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
-        <div>
-          <h2 id="calendar-settings-title" className="text-sm font-semibold text-foreground">
-            Calendar, Working Hours &amp; Holidays
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Applies to every calendar, meeting picker and schedule view in {organizationName}
-          </p>
-        </div>
-        {!canEdit && (
-          <span className="shrink-0 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground">
-            Read only
-          </span>
-        )}
-      </div>
-
-      <div className="p-4 space-y-5">
-        <div className="space-y-2">
-          <span className="text-xs font-medium text-foreground block">Working days</span>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Working days">
-            {WORKING_DAY_OPTIONS.map(({ day, label }) => {
-              const active = settings.workingDays.includes(day);
-              const locked = active && settings.workingDays.length === 1;
-              return (
-                <button
-                  key={day}
-                  type="button"
-                  aria-pressed={active}
-                  disabled={!canEdit || locked}
-                  title={locked ? 'At least one working day is required' : undefined}
-                  onClick={() => toggleWorkingDay(day)}
-                  className={`h-8 min-w-[3.25rem] px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                    active
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground hover:border-primary/40'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            {formatWorkingDaysLabel(settings.workingDays)}. At least one working day stays selected.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Work start</span>
-            <Select
-              value={String(settings.workStartHour)}
-              onValueChange={(v) => onUpdate({ workStartHour: Number(v) })}
-              options={hourOptions(WORK_START_HOURS, settings.workStartHour)}
-              disabled={!canEdit}
-              aria-label="Work start"
-              className="w-full"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Work end</span>
-            <Select
-              value={String(settings.workEndHour)}
-              onValueChange={(v) => onUpdate({ workEndHour: Number(v) })}
-              options={hourOptions(WORK_END_HOURS, settings.workEndHour)}
-              disabled={!canEdit}
-              aria-label="Work end"
-              className="w-full"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Week starts on</span>
-            <Select
-              value={String(settings.weekStartsOn)}
-              onValueChange={(v) => onUpdate({ weekStartsOn: v === '0' ? 0 : 1 })}
-              options={WEEK_START_OPTIONS}
-              disabled={!canEdit}
-              aria-label="Week starts on"
-              className="w-full"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">Company &amp; public holidays</span>
-            <span className="text-[11px] text-muted-foreground tabular-nums">
-              {sortedHolidays.length} configured
-            </span>
-          </div>
-
-          <div className="rounded-md border border-border divide-y divide-border">
-            {sortedHolidays.length === 0 ? (
-              <p className="px-3 py-3 text-xs text-muted-foreground">
-                No holidays yet. Add one below.
-              </p>
-            ) : (
-              sortedHolidays.map((h) => (
-                <div key={h.id} className="flex items-center gap-3 px-3 py-2">
-                  <span className="w-36 shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {formatHolidayDate(h.date)}
-                  </span>
-                  <span className="flex-1 min-w-0 truncate text-sm text-foreground">{h.name}</span>
-                  <span
-                    className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                      h.kind === 'public'
-                        ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                        : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                    }`}
-                  >
-                    {h.kind === 'public' ? 'Public' : 'Company'}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="iconSm"
-                    aria-label={`Remove ${h.name}`}
-                    disabled={!canEdit}
-                    onClick={() => removeHoliday(h.id)}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              ))
-            )}
-          </div>
-
-          <form
-            onSubmit={addHoliday}
-            className="grid grid-cols-1 md:grid-cols-[9.5rem_minmax(0,1fr)_10.5rem_auto] gap-2 items-end pt-1"
-          >
-            <div className="space-y-1">
-              <span className="text-[11px] text-muted-foreground block">Date</span>
-              <DatePicker
-                value={holidayDate}
-                onValueChange={setHolidayDate}
-                size="sm"
-                disabled={!canEdit}
-                weekStartsOn={settings.weekStartsOn}
-                workingDays={settings.workingDays}
-                holidayByDate={holidayByDate}
-                aria-label="Holiday date"
-                className="w-full"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="holiday-name" className="text-[11px] text-muted-foreground block">
-                Name
-              </label>
-              <input
-                id="holiday-name"
-                type="text"
-                required
-                value={holidayName}
-                onChange={(e) => setHolidayName(e.target.value)}
-                disabled={!canEdit}
-                placeholder="Holiday name"
-                className={FIELD_INPUT_CLASS}
-              />
-            </div>
-            <div className="space-y-1">
-              <span className="text-[11px] text-muted-foreground block">Type</span>
-              <Select
-                value={holidayKind}
-                onValueChange={setHolidayKind}
-                options={HOLIDAY_KIND_OPTIONS}
-                disabled={!canEdit}
-                aria-label="Holiday type"
-                className="w-full"
-              />
-            </div>
-            <Button type="submit" size="sm" disabled={!canAddHoliday}>
-              <Plus className="h-3.5 w-3.5" />
-              Add Holiday
-            </Button>
-          </form>
-          {duplicateDate && (
-            <p className="text-[11px] text-destructive">
-              A holiday is already set for this date. Remove it first to replace it.
-            </p>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-};
 
 export const AdminModule: React.FC = () => {
   const {
@@ -417,6 +120,17 @@ export const AdminModule: React.FC = () => {
   const [teamDescription, setTeamDescription] = useState('');
   const [teamLeadId, setTeamLeadId] = useState<string>(currentUser.id);
   const [autoCreateSpace, setAutoCreateSpace] = useState(true);
+
+  const { canAccess } = useAccess();
+  const shellModules = useShellModules();
+  const firstAccessibleTab = ADMIN_TABS.find((t) => canAccess(`admin.${t}`)) ?? null;
+  const activeTab = canAccess(`admin.${adminTab}`) ? adminTab : firstAccessibleTab;
+
+  useEffect(() => {
+    if (!canAccess(`admin.${adminTab}`) && firstAccessibleTab) {
+      setAdminTab(firstAccessibleTab);
+    }
+  }, [adminTab, canAccess, firstAccessibleTab, setAdminTab]);
 
   const managingTeam = useMemo(
     () => (managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null),
@@ -482,7 +196,8 @@ export const AdminModule: React.FC = () => {
     resetCreateTeamForm();
   };
 
-  if (!canAccessAdminConsole(currentUser)) {
+  if (!canAccessAdminConsole(currentUser) || !canAccess('admin')) {
+    const fallbackModule = shellModules.includes('home') ? 'home' : (shellModules[0] ?? null);
     return (
       <div className="h-full flex items-center justify-center bg-muted/25 p-6">
         <div className="max-w-sm rounded-xl border border-border bg-card p-6 text-center space-y-3 shadow-2xs">
@@ -495,9 +210,11 @@ export const AdminModule: React.FC = () => {
               Only Organization Admins can view or modify workspace security, teams, and audit policies.
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => setActiveModule('home')}>
-            Back to Home
-          </Button>
+          {fallbackModule && (
+            <Button variant="outline" size="sm" onClick={() => setActiveModule(fallbackModule)}>
+              {fallbackModule === 'home' ? 'Back to Home' : 'Back to Workspace'}
+            </Button>
+          )}
         </div>
       </div>
     );
@@ -507,7 +224,7 @@ export const AdminModule: React.FC = () => {
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
       {/* Flush h-14 Header */}
       <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
-        {adminTab === 'teams' && (
+        {activeTab === 'teams' && (
           <>
             <div className="flex items-center gap-2.5 min-w-0">
               <Users className="h-5 w-5 text-primary shrink-0" />
@@ -542,7 +259,7 @@ export const AdminModule: React.FC = () => {
           </>
         )}
 
-        {adminTab === 'dlp' && (
+        {activeTab === 'dlp' && (
           <>
             <div className="flex items-center gap-2.5 min-w-0">
               <ShieldAlert className="h-5 w-5 text-primary shrink-0" />
@@ -558,7 +275,7 @@ export const AdminModule: React.FC = () => {
           </>
         )}
 
-        {adminTab === 'sso' && (
+        {activeTab === 'sso' && (
           <div className="flex items-center gap-2.5 min-w-0">
             <KeyRound className="h-5 w-5 text-primary shrink-0" />
             <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
@@ -567,7 +284,7 @@ export const AdminModule: React.FC = () => {
           </div>
         )}
 
-        {adminTab === 'ai_gov' && (
+        {activeTab === 'ai_gov' && (
           <div className="flex items-center gap-2.5 min-w-0">
             <Cpu className="h-5 w-5 text-primary shrink-0" />
             <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
@@ -579,7 +296,7 @@ export const AdminModule: React.FC = () => {
           </div>
         )}
 
-        {adminTab === 'audit' && (
+        {activeTab === 'audit' && (
           <>
             <div className="flex items-center gap-2.5 min-w-0">
               <FileSearch className="h-5 w-5 text-primary shrink-0" />
@@ -611,8 +328,14 @@ export const AdminModule: React.FC = () => {
 
       <div className="flex-1 overflow-y-auto p-6 pb-24">
         <div className="max-w-5xl mx-auto space-y-5">
+          {activeTab === null && (
+            <p className="text-sm text-muted-foreground">
+              No admin sections are enabled on the server.
+            </p>
+          )}
+
           {/* TEAMS & SPACES */}
-          {adminTab === 'teams' && (
+          {activeTab === 'teams' && (
             <div className="space-y-5">
               <p className="text-xs text-muted-foreground">
                 3-Pillar Architecture: <strong className="font-medium text-foreground">Organization</strong> ({organization.name}) → <strong className="font-medium text-foreground">Teams</strong> (People &amp; RBAC) + <strong className="font-medium text-foreground">Spaces</strong> (Workspace Docs &amp; Bases) → <strong className="font-medium text-foreground">Projects</strong> (Tasks)
@@ -696,16 +419,18 @@ export const AdminModule: React.FC = () => {
                       className="w-full"
                     />
                   </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setAdminTab('ai_gov')}
-                  >
-                    <Cpu className="h-3.5 w-3.5" />
-                    <span>AI Governance</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Button>
+                  {canAccess('admin.ai_gov') && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAdminTab('ai_gov')}
+                    >
+                      <Cpu className="h-3.5 w-3.5" />
+                      <span>AI Governance</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -784,17 +509,24 @@ export const AdminModule: React.FC = () => {
                             </td>
                             <td className="py-3 px-3 whitespace-nowrap">
                               {linkedSpace ? (
-                                <Tooltip content="Open linked Space in Workspace">
-                                  <button
-                                    type="button"
-                                    onClick={() => jumpToSpace(linkedSpace.id)}
-                                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 hover:bg-accent hover:border-primary/40 px-2.5 py-1 text-xs font-medium text-foreground transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                                  >
+                                canAccess('workspace') ? (
+                                  <Tooltip content="Open linked Space in Workspace">
+                                    <button
+                                      type="button"
+                                      onClick={() => jumpToSpace(linkedSpace.id)}
+                                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 hover:bg-accent hover:border-primary/40 px-2.5 py-1 text-xs font-medium text-foreground transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                                    >
+                                      <Layers className="h-3 w-3 text-primary shrink-0" />
+                                      <span className="truncate max-w-[160px]">{linkedSpace.name}</span>
+                                      <ArrowUpRight className="h-3 w-3 text-muted-foreground shrink-0" />
+                                    </button>
+                                  </Tooltip>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
                                     <Layers className="h-3 w-3 text-primary shrink-0" />
                                     <span className="truncate max-w-[160px]">{linkedSpace.name}</span>
-                                    <ArrowUpRight className="h-3 w-3 text-muted-foreground shrink-0" />
-                                  </button>
-                                </Tooltip>
+                                  </span>
+                                )
                               ) : (
                                 <span className="text-xs text-muted-foreground">No linked Space</span>
                               )}
@@ -891,14 +623,16 @@ export const AdminModule: React.FC = () => {
                             <Settings className="h-3.5 w-3.5" />
                             Manage
                           </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => jumpToSpace(space.id)}
-                          >
-                            Open
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                          </Button>
+                          {canAccess('workspace') && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => jumpToSpace(space.id)}
+                            >
+                              Open
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                         </div>
                       </div>
                     );
@@ -916,7 +650,7 @@ export const AdminModule: React.FC = () => {
           )}
 
           {/* SECURITY & DLP */}
-          {adminTab === 'dlp' && (
+          {activeTab === 'dlp' && (
             <>
               <p className="text-xs text-muted-foreground">
                 Encrypted in transit &amp; at rest · Workspace access controls · Non-removable UI watermark
@@ -998,7 +732,7 @@ export const AdminModule: React.FC = () => {
           )}
 
           {/* SSO & SCIM */}
-          {adminTab === 'sso' && (
+          {activeTab === 'sso' && (
             <div className="space-y-4">
               <p className="text-xs text-muted-foreground">
                 Single Sign-On, automated team directory sync, and multi-factor authentication policies
@@ -1028,7 +762,7 @@ export const AdminModule: React.FC = () => {
           )}
 
           {/* AI GOVERNANCE */}
-          {adminTab === 'ai_gov' && (
+          {activeTab === 'ai_gov' && (
             <div className="space-y-5">
               <p className="text-xs text-muted-foreground">
                 Zero training on customer data · Per-workspace provider switching · Confidential folder exclusions
@@ -1158,16 +892,18 @@ export const AdminModule: React.FC = () => {
                           </p>
                         </div>
                       </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openAgentsDirectory('audit')}
-                        className="shrink-0"
-                      >
-                        <span>Agent Audit Log</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                      </Button>
+                      {canAccess('agents') && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openAgentsDirectory('audit')}
+                          className="shrink-0"
+                        >
+                          <span>Agent Audit Log</span>
+                          <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
+                        </Button>
+                      )}
                     </div>
                     <div className="divide-y divide-border">
                       {governedAgents.map((ag) => {
@@ -1244,7 +980,7 @@ export const AdminModule: React.FC = () => {
           )}
 
           {/* AUDIT LOGS */}
-          {adminTab === 'audit' && (
+          {activeTab === 'audit' && (
             <div className="space-y-4">
               <p className="text-xs text-muted-foreground">
                 Includes Copilot queries, permission checks, and DLP enforcement events

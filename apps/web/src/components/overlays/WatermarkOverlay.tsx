@@ -1,9 +1,11 @@
 import React from 'react';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 
 export const WatermarkOverlay: React.FC = () => {
   const { watermarkEnabled, currentUser } = useAchilles();
-  if (!watermarkEnabled) return null;
+  const { canAccess } = useAccess();
+  if (!watermarkEnabled || !canAccess('dlp')) return null;
 
   const stamp = `${currentUser.name} · ${currentUser.email} · ACHILLES DLP`;
 
