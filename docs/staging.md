@@ -97,8 +97,11 @@ sudo /opt/achilles-staging/bin/bootstrap.sh --org "<org name>" --owner <email>
 ```
 
 It prints one invite link. Send it to the owner over a private channel; anyone with the link can
-set the password. Never run `seed-dev` on staging. The server runs with `ACHILLES_ENV=staging`,
-which will stop `seed-dev` once that command exists.
+set the password. Never run `seed-dev` on staging. The stack sets `ACHILLES_ENV=staging`, so
+`seed-dev` refuses to run there.
+
+The WebSocket at `/v1/ws` goes through the same Caddy route as the rest of `/v1`. With
+`ACHILLES_WS_ALLOWED_ORIGINS` unset, the server allows the web origin, which is the staging origin.
 
 ## Day to day
 
