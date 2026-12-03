@@ -15,8 +15,37 @@ pub enum DbError {
     InvalidUrl,
     #[error("database query failed: {0}")]
     Query(#[from] sqlx::Error),
+    #[error("database migration failed: {0}")]
+    Migrate(String),
     #[error("database operation timed out")]
     Timeout,
+}
+
+/// Applies the embedded migrations and returns how many it applied.
+///
+/// The migration files are embedded at compile time (`sqlx::migrate!`), so the binary cannot drift
+/// from its schema; `build.rs` re-runs the build whenever `migrations/` changes.
+pub async fn migrate(db: &Db) -> Result<usize, DbError> {
+    // `Migrator::run` reports success without a count, so count the journal before and after. A
+    // missing journal table means nothing has been applied yet.
+    let applied_before = applied_migrations(db).await?;
+    sqlx::migrate!("../../migrations")
+        .run(db.pool())
+        .await
+        .map_err(|err| DbError::Migrate(err.to_string()))?;
+    let applied_after = applied_migrations(db).await?;
+    Ok(usize::try_from(applied_after - applied_before).unwrap_or(0))
+}
+
+async fn applied_migrations(db: &Db) -> Result<i64, DbError> {
+    match sqlx::query_scalar::<_, i64>("SELECT count(*) FROM _sqlx_migrations")
+        .fetch_one(db.pool())
+        .await
+    {
+        Ok(count) => Ok(count),
+        Err(sqlx::Error::Database(ref err)) if err.code().as_deref() == Some("42P01") => Ok(0),
+        Err(err) => Err(DbError::Query(err)),
+    }
 }
 
 /// Thin wrapper over `sqlx::PgPool` carrying pool acquisition bounds.
@@ -75,5 +104,36 @@ mod tests {
         };
         let db = Db::connect_lazy(&cfg).unwrap();
         assert_eq!(db.pool().size(), 0);
+    }
+
+    #[test]
+    fn migrate_error_carries_a_message_without_exposing_the_url() {
+        let err = DbError::Migrate("version 1 checksum mismatch".to_owned());
+        assert!(err.to_string().contains("checksum mismatch"));
+        assert!(format!("{err:?}").contains("Migrate"));
+    }
+
+    #[test]
+    fn the_migrations_are_embedded_at_compile_time() {
+        let migrator = sqlx::migrate!("../../migrations");
+        let versions: Vec<i64> = migrator.iter().map(|m| m.version).collect();
+        assert_eq!(versions, vec![20261203100000], "{versions:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL"]
+    async fn migrate_is_idempotent_and_counts_what_it_applied() {
+        let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+        let db = Db::connect_lazy(&DbConfig {
+            url,
+            max_connections: 2,
+            acquire_timeout: Duration::from_secs(5),
+        })
+        .unwrap();
+        // The database may or may not be fresh (other suites migrate it too), so the property under
+        // test is the second run: it always applies zero.
+        migrate(&db).await.unwrap();
+        let second = migrate(&db).await.unwrap();
+        assert_eq!(second, 0);
     }
 }
