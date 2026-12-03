@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { seedWorkspaceDataSource, type WorkspaceDataSource } from '../../../data/dataSource';
+import type { WorkspaceDataSource } from '../../../data/dataSource';
+import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { ContactsModule } from '../ContactsModule';
 
