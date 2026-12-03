@@ -18,11 +18,12 @@ use std::time::Duration;
 
 use achilles_server::{AppState, ProbeError, ReadinessProbe, build_router_with, logging};
 use axum::body::Body;
+use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::{Method, Request, StatusCode};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Full};
 use serde::Deserialize;
 use serde_json::Value;
 use tower::ServiceExt;
@@ -63,6 +64,24 @@ async fn bare_forbidden() -> StatusCode {
     StatusCode::FORBIDDEN
 }
 
+async fn bare_request_timeout() -> StatusCode {
+    StatusCode::REQUEST_TIMEOUT
+}
+
+async fn bare_internal() -> StatusCode {
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
+async fn large_internal() -> (StatusCode, String) {
+    (StatusCode::INTERNAL_SERVER_ERROR, "x".repeat(10_000))
+}
+
+async fn stalled_bad_gateway() -> (StatusCode, Body) {
+    let body =
+        Full::new(Bytes::from_static(b"upstream stalled")).with_trailers(std::future::pending());
+    (StatusCode::BAD_GATEWAY, Body::new(body))
+}
+
 fn router() -> Router {
     let state = AppState {
         probe: Arc::new(OkProbe),
@@ -72,7 +91,11 @@ fn router() -> Router {
         .route("/items", post(create))
         .route("/items/{id}", get(by_id))
         .route("/needs-extension", get(needs_extension))
-        .route("/forbidden", get(bare_forbidden));
+        .route("/forbidden", get(bare_forbidden))
+        .route("/request-timeout", get(bare_request_timeout))
+        .route("/bare-internal", get(bare_internal))
+        .route("/large-internal", get(large_internal))
+        .route("/stalled", get(stalled_bad_gateway));
     build_router_with(state, extra)
 }
 
@@ -255,4 +278,59 @@ async fn a_success_body_is_left_alone() {
     let reply = send(get_req("/health")).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.text, r#"{"status":"ok"}"#);
+}
+
+#[tokio::test]
+async fn request_timeout_408_becomes_504_timeout() {
+    let reply = send(get_req("/request-timeout")).await;
+    assert_envelope(&reply, StatusCode::GATEWAY_TIMEOUT, "timeout", &[]);
+}
+
+/// The one `error` line for a converted 5xx has a non-empty `error`.
+fn assert_logged_with_cause(reply: &Reply) {
+    let errors: Vec<&Value> = reply
+        .logs
+        .iter()
+        .filter(|r| r["level"] == "error")
+        .collect();
+    assert_eq!(errors.len(), 1, "{:?}", reply.logs);
+    assert!(
+        errors[0]["error"].as_str().is_some_and(|e| !e.is_empty()),
+        "{:?}",
+        errors[0]
+    );
+}
+
+#[tokio::test]
+async fn bare_and_oversized_500_are_logged_with_a_cause() {
+    for path in ["/bare-internal", "/large-internal"] {
+        let reply = send(get_req(path)).await;
+        assert_envelope(
+            &reply,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            &["xxxx"],
+        );
+        assert_logged_with_cause(&reply);
+    }
+}
+
+#[tokio::test]
+async fn a_stalled_error_body_does_not_hang_the_response() {
+    let started = std::time::Instant::now();
+    let reply = tokio::time::timeout(Duration::from_secs(3), send(get_req("/stalled")))
+        .await
+        .expect("the middleware must not wait for a stalled body");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_envelope(
+        &reply,
+        StatusCode::BAD_GATEWAY,
+        "upstream_failed",
+        &["stalled"],
+    );
+    assert_logged_with_cause(&reply);
 }
