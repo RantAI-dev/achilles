@@ -86,7 +86,14 @@ impl AuthService {
     ) -> Result<NewSession, AuthError> {
         let normalized = email::normalize(email);
         let now = Instant::now();
-        self.check_limiters(client, &normalized, now)?;
+        // One atomic step: a blocked key refuses the attempt before any work, an allowed attempt is
+        // counted for both keys at once, so concurrent sign-ins cannot slip past the limit between
+        // a check and its count.
+        self.limiter
+            .attempt_login(client.ip, &normalized, now)
+            .map_err(|retry_after_seconds| AuthError::RateLimited {
+                retry_after_seconds,
+            })?;
 
         let user = self.find_user_by_email(&normalized).await?;
 
@@ -107,7 +114,6 @@ impl AuthService {
         };
 
         if !verified {
-            self.record_login_failure(client, &normalized, now);
             return Err(AuthError::Unauthenticated);
         }
 
@@ -116,7 +122,6 @@ impl AuthService {
             return Err(AuthError::Unauthenticated);
         };
         let Some((org_id, _role)) = self.oldest_membership(user_id, &self.pool).await? else {
-            self.record_login_failure(client, &normalized, now);
             return Err(AuthError::Unauthenticated);
         };
 
@@ -124,8 +129,9 @@ impl AuthService {
             .create_session(user_id, org_id, client, &self.pool)
             .await?;
         let me = self.load_me(user_id, org_id).await?;
-        // A successful login clears the email's failures; the IP keeps counting.
-        self.limiter.clear_email(&normalized);
+        // A successful login clears the email's failures and gives back its one IP attempt; the
+        // IP keeps the failures of other attempts.
+        self.limiter.login_succeeded(client.ip, &normalized);
         Ok(NewSession { token, me })
     }
 
@@ -286,7 +292,7 @@ impl AuthService {
         client: &ClientInfo,
     ) -> Result<NewSession, AuthError> {
         let now = Instant::now();
-        self.check_ip_limiter(client, now)?;
+        self.attempt_token_use(client, now)?;
         let policy_errors = password::policy_errors(password);
         if !policy_errors.is_empty() {
             return Err(AuthError::InvalidInput(policy_errors));
@@ -298,7 +304,7 @@ impl AuthService {
             .map_err(internal_failure)?;
 
         if token::decode(invite_token).is_none() {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         }
         let token_hash = token::stored_hash(invite_token);
 
@@ -313,7 +319,7 @@ impl AuthService {
         .fetch_optional(&mut *tx)
         .await?;
         let Some((user_id,)) = row else {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         };
 
         let activated = sqlx::query(
@@ -327,10 +333,10 @@ impl AuthService {
         .await?
         .rows_affected();
         if activated == 0 {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         }
         let Some((org_id, _role)) = self.oldest_membership(user_id, &mut *tx).await? else {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         };
 
         let consumed = sqlx::query(
@@ -342,7 +348,7 @@ impl AuthService {
         .await?
         .rows_affected();
         if consumed != 1 {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         }
 
         let session_token = self
@@ -351,6 +357,8 @@ impl AuthService {
         tx.commit().await?;
 
         let me = self.load_me(user_id, org_id).await?;
+        // The acceptance succeeded, so its one IP attempt is given back.
+        self.limiter.token_use_succeeded(client.ip);
         Ok(NewSession {
             token: session_token,
             me,
@@ -417,7 +425,7 @@ impl AuthService {
         client: &ClientInfo,
     ) -> Result<(), AuthError> {
         let now = Instant::now();
-        self.check_ip_limiter(client, now)?;
+        self.attempt_token_use(client, now)?;
         let policy_errors = password::policy_errors(password);
         if !policy_errors.is_empty() {
             return Err(AuthError::InvalidInput(policy_errors));
@@ -427,7 +435,7 @@ impl AuthService {
             .map_err(internal_failure)?;
 
         if token::decode(reset_token).is_none() {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         }
         let token_hash = token::stored_hash(reset_token);
 
@@ -442,7 +450,7 @@ impl AuthService {
         .fetch_optional(&mut *tx)
         .await?;
         let Some((user_id,)) = row else {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         };
 
         let updated = sqlx::query(
@@ -455,7 +463,7 @@ impl AuthService {
         .await?
         .rows_affected();
         if updated == 0 {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         }
         let consumed = sqlx::query(
             "UPDATE auth_tokens SET consumed_at = now(), updated_at = now() \
@@ -466,7 +474,7 @@ impl AuthService {
         .await?
         .rows_affected();
         if consumed != 1 {
-            return Err(self.invalid_token(client, now));
+            return Err(self.invalid_token());
         }
         sqlx::query(
             "UPDATE sessions SET revoked_at = now(), updated_at = now() \
@@ -476,41 +484,24 @@ impl AuthService {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        // The confirmation succeeded, so its one IP attempt is given back.
+        self.limiter.token_use_succeeded(client.ip);
         Ok(())
     }
 
-    fn check_limiters(
-        &self,
-        client: &ClientInfo,
-        normalized_email: &str,
-        now: Instant,
-    ) -> Result<(), AuthError> {
-        self.check_ip_limiter(client, now)?;
-        if let Err(retry_after_seconds) = self.limiter.check_email(normalized_email, now) {
-            return Err(AuthError::RateLimited {
+    /// One counted token-use attempt for the caller's IP: checked and counted under the limiter's
+    /// one lock, before the password policy or any token work.
+    fn attempt_token_use(&self, client: &ClientInfo, now: Instant) -> Result<(), AuthError> {
+        self.limiter
+            .attempt_token_use(client.ip, now)
+            .map_err(|retry_after_seconds| AuthError::RateLimited {
                 retry_after_seconds,
-            });
-        }
-        Ok(())
+            })
     }
 
-    fn check_ip_limiter(&self, client: &ClientInfo, now: Instant) -> Result<(), AuthError> {
-        if let Err(retry_after_seconds) = self.limiter.check_ip(client.ip, now) {
-            return Err(AuthError::RateLimited {
-                retry_after_seconds,
-            });
-        }
-        Ok(())
-    }
-
-    fn record_login_failure(&self, client: &ClientInfo, normalized_email: &str, now: Instant) {
-        self.limiter.record_failure_ip(client.ip, now);
-        self.limiter.record_failure_email(normalized_email, now);
-    }
-
-    /// A bad, used or expired token: one IP failure and a field error pointing at `/token`.
-    fn invalid_token(&self, client: &ClientInfo, now: Instant) -> AuthError {
-        self.limiter.record_failure_ip(client.ip, now);
+    /// A bad, used or expired token: the attempt was already counted, so only the field error
+    /// pointing at `/token` remains.
+    fn invalid_token(&self) -> AuthError {
         AuthError::InvalidInput(vec![field_error(
             "/token",
             "invalid",
