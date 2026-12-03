@@ -28,6 +28,8 @@ impl PageRequest {
             None => DEFAULT_LIMIT,
             Some(raw) => match raw.trim().parse::<i64>() {
                 Ok(n) if n >= 1 => u32::try_from(n).unwrap_or(MAX_LIMIT).min(MAX_LIMIT),
+                // Too many digits for i64 is still a whole number above the cap, so it is lowered.
+                Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => MAX_LIMIT,
                 _ => {
                     errors.push(field_error("limit", "Use a whole number of at least 1."));
                     DEFAULT_LIMIT
@@ -142,7 +144,13 @@ mod tests {
                 .limit,
             MAX_LIMIT
         );
-        for bad in ["0", "-1", "abc", "", "1.5"] {
+        assert_eq!(
+            PageRequest::parse(Some("99999999999999999999"), None)
+                .unwrap()
+                .limit,
+            MAX_LIMIT
+        );
+        for bad in ["0", "-1", "abc", "", "1.5", "-99999999999999999999"] {
             assert_eq!(
                 fields(PageRequest::parse(Some(bad), None).unwrap_err()),
                 ["limit"]
