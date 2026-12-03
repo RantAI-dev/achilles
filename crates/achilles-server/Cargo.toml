@@ -11,6 +11,10 @@ publish.workspace = true
 name = "achilles-server"
 path = "src/main.rs"
 
+[features]
+# PostgreSQL acceptance tests. scripts/contract.sh enables it where TEST_DATABASE_URL is set.
+pg-tests = []
+
 [dependencies]
 achilles-auth.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
@@ -28,6 +32,10 @@ utoipa.workspace = true
 [dev-dependencies]
 http-body-util.workspace = true
 tower.workspace = true
+
+[[test]]
+name = "postgres"
+required-features = ["pg-tests"]
 
 [lints]
 workspace = true

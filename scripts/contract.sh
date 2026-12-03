@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The contract part of scripts/check.sh: builds achilles-server, applies migrations to the test
-# database with `achilles-server migrate`, runs the Rust tests that need PostgreSQL (the ones marked
-# #[ignore] for that reason), then starts the server against the database and runs tests/contract/. tests/contract/harness.ts also runs a module's
-# tests against the demo transport when the module is in apps/web/src/api/migratedModules.ts.
+# database with `achilles-server migrate`, starts the server against it, and runs tests/contract/
+# against it. tests/contract/harness.ts also runs a module's tests against the demo transport when
+# the module is in apps/web/src/api/migratedModules.ts.
 #
 #   scripts/contract.sh       (normally through: scripts/check.sh --part contract)
 #
@@ -16,7 +16,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 # A crate joins this list when it gains a `pg-tests` feature and a `tests/postgres.rs` target.
-PG_TEST_CRATES=(achilles-audit achilles-perm)
+PG_TEST_CRATES=(achilles-audit achilles-auth achilles-perm achilles-server)
 
 required=(TEST_DATABASE_URL TEST_S3_ENDPOINT TEST_S3_BUCKET TEST_S3_ACCESS_KEY_ID TEST_S3_SECRET_ACCESS_KEY)
 missing=()
@@ -54,12 +54,6 @@ bin="${CARGO_TARGET_DIR:-target}/debug/achilles-server"
 # Migrations are a deploy step, never part of boot (docs/cutover.md), so the suite runs it first.
 env -i PATH="$PATH" HOME="${HOME:-/tmp}" DATABASE_URL="$TEST_DATABASE_URL" "$bin" migrate \
   || { echo "contract: achilles-server migrate failed"; exit 1; }
-
-# Rust tests that need PostgreSQL are #[ignore]d in the rust part, which has no database.
-TEST_DATABASE_URL="$TEST_DATABASE_URL" cargo test --quiet --locked -p achilles-auth -- --ignored \
-  || { echo "contract: the achilles-auth PostgreSQL tests failed"; exit 1; }
-TEST_DATABASE_URL="$TEST_DATABASE_URL" cargo test --quiet --locked -p achilles-server --test auth_binary -- --ignored \
-  || { echo "contract: the achilles-server PostgreSQL tests failed"; exit 1; }
 
 # PORT=0 is rejected by the server's config, so ask the OS for a free port first. Another process
 # could take it before the server binds; the server then exits and the log below says so.

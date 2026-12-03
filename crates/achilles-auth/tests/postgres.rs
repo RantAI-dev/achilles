@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Acceptance tests for the W1-2 auth service against a real PostgreSQL (plan behaviours 8 to 14,
-//! 16, 18, 24, 25, 27 to 29). Every test is `#[ignore]`d because it needs `TEST_DATABASE_URL`;
-//! `scripts/contract.sh` runs them with `--ignored` after `achilles-server migrate`.
+//! 16, 18, 24, 25, 27 to 29). Needs `--features pg-tests` and `TEST_DATABASE_URL`;
+//! `scripts/contract.sh` runs it.
 //! Written by the lead before the build; do not edit to make them pass.
 
 use std::future::Future;
@@ -155,7 +155,6 @@ async fn active_user(f: &Fixture) -> (Uuid, String, NewSession) {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn invite_accept_login_me_and_logout() {
     let f = fixture().await;
     let given = format!("  Ada.{}@Example.TEST ", Uuid::now_v7().simple());
@@ -214,7 +213,6 @@ async fn invite_accept_login_me_and_logout() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn an_email_can_be_invited_once() {
     let f = fixture().await;
     let email = unique_email();
@@ -234,7 +232,6 @@ async fn an_email_can_be_invited_once() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn password_policy_runs_before_the_token_is_used() {
     let f = fixture().await;
     let (_, token) = invite(&f, &unique_email()).await;
@@ -258,7 +255,6 @@ async fn password_policy_runs_before_the_token_is_used() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn a_deactivated_invitee_cannot_accept() {
     let f = fixture().await;
     let (issued, token) = invite(&f, &unique_email()).await;
@@ -282,7 +278,6 @@ async fn a_deactivated_invitee_cannot_accept() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn an_invite_token_is_used_once_under_concurrency() {
     let f = fixture().await;
     let (_, token) = invite(&f, &unique_email()).await;
@@ -301,7 +296,6 @@ async fn an_invite_token_is_used_once_under_concurrency() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn wrong_credentials_are_one_unauthenticated() {
     let f = fixture().await;
     let (_, email, _) = active_user(&f).await;
@@ -327,7 +321,6 @@ async fn wrong_credentials_are_one_unauthenticated() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn password_reset_replaces_the_password_and_revokes_sessions() {
     let f = fixture().await;
     let (user_id, email, session) = active_user(&f).await;
@@ -365,7 +358,6 @@ async fn password_reset_replaces_the_password_and_revokes_sessions() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn a_new_reset_link_cancels_the_previous_one() {
     let f = fixture().await;
     let (user_id, _, _) = active_user(&f).await;
@@ -381,7 +373,6 @@ async fn a_new_reset_link_cancels_the_previous_one() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn reset_is_only_issued_for_active_users() {
     let f = fixture().await;
     let (issued, _) = invite(&f, &unique_email()).await;
@@ -396,7 +387,6 @@ async fn reset_is_only_issued_for_active_users() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn expired_idle_and_deactivated_sessions_are_rejected() {
     let f = fixture().await;
     for update in [
@@ -423,7 +413,6 @@ async fn expired_idle_and_deactivated_sessions_are_rejected() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn ten_failures_lock_an_email_for_any_ip() {
     let f = fixture().await;
     let (_, email, _) = active_user(&f).await;
@@ -448,7 +437,6 @@ async fn ten_failures_lock_an_email_for_any_ip() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn a_success_clears_the_email_count() {
     let f = fixture().await;
     let (_, email, _) = active_user(&f).await;
@@ -475,7 +463,6 @@ async fn a_success_clears_the_email_count() {
 }
 
 #[tokio::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn thirty_failures_lock_an_ip_but_not_others() {
     let f = fixture().await;
     let (_, email, _) = active_user(&f).await;

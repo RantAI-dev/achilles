@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Acceptance tests for the W1-2 binary: the pre-hijacking boot guard, the `migrate` subcommand and
-//! the single error prefix (plan behaviours 2, 32 to 34 and 37). The `#[ignore]`d test needs
-//! `TEST_DATABASE_URL`; `scripts/contract.sh` runs it. Written by the lead before the build; do not
-//! edit to make them pass.
+//! the single error prefix (plan behaviours 2, 32 to 34 and 37). The migrate test that needs a database
+//! is in `tests/postgres.rs`. Written by the lead before the build; do not edit to make them pass.
 
 use std::net::TcpListener;
 use std::process::{Command, Output, Stdio};
@@ -122,23 +121,4 @@ fn migrate_with_a_bad_config_exits_1_naming_the_variable() {
         "{}",
         text(&output.stderr)
     );
-}
-
-#[test]
-#[ignore = "needs TEST_DATABASE_URL; scripts/contract.sh runs it"]
-fn migrate_applies_then_is_a_no_op() {
-    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
-    let envs = [("DATABASE_URL", url)];
-    let first = run(&["migrate"], &envs);
-    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
-    let second = run(&["migrate"], &envs);
-    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
-    assert!(second.stdout.is_empty(), "subcommands log to stderr");
-    let stderr = text(&second.stderr);
-    let applied = stderr
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|line| line["msg"] == "migrations applied")
-        .unwrap_or_else(|| panic!("no 'migrations applied' line: {stderr}"));
-    assert_eq!(applied["count"], 0, "{applied}");
 }
