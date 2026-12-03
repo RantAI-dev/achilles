@@ -87,6 +87,27 @@ export function errorResponse(
   return jsonResponse({ error }, spec.status, requestId, headers);
 }
 
+/** The server's body limit on `/v1/auth/*` and the org routes (`crates/achilles-server/src/org/mod.rs`). */
+export const MAX_BODY_BYTES = 16 * 1024;
+
+/**
+ * What axum's `Json` extractor answers before a handler runs: 415 when a body is not JSON by its
+ * content type, then 413 when it is over the limit. Null when the body may go on.
+ */
+export function rejectBody(init: RequestInit, requestId: string): Response | null {
+  const body = init.body;
+  if (body === undefined || body === null || body === '') return null;
+  const contentType = new Headers(init.headers).get('content-type') ?? '';
+  const mime = contentType.split(';')[0].trim().toLowerCase();
+  if (!(mime === 'application/json' || (mime.startsWith('application/') && mime.endsWith('+json')))) {
+    return errorResponse('unsupported_media_type', requestId);
+  }
+  if (typeof body === 'string' && new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
+    return errorResponse('payload_too_large', requestId);
+  }
+  return null;
+}
+
 export async function readJsonObject(
   body: RequestInit['body'] | undefined
 ): Promise<Record<string, unknown> | null> {

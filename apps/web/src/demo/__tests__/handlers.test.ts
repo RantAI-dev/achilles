@@ -130,3 +130,39 @@ describe('demo handlers validation and edge cases', () => {
     expect(OWNER.id).toBeTruthy();
   });
 });
+
+describe('body checks before a handler, like axum Json', () => {
+  it('answers 415 for a body that is not JSON by its content type', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    const res = await fetch('/v1/contacts/external', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ email: 'someone@elsewhere.test' }),
+    });
+    expect(res.status).toBe(415);
+    expect((await res.json()).error.code).toBe('unsupported_media_type');
+  });
+
+  it('answers 413 for a JSON body over 16 KiB', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    const res = await fetch('/v1/contacts/external', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: `${'a'.repeat(17 * 1024)}@elsewhere.test` }),
+    });
+    expect(res.status).toBe(413);
+    expect((await res.json()).error.code).toBe('payload_too_large');
+  });
+
+  it('names an unknown invite token as an invalid /token field, like the server', async () => {
+    const fetch = createDemoFetch();
+    const res = await fetch('/v1/auth/invites/accept', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'no-such-token', password: 'a valid long password' }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.errors[0]).toMatchObject({ field: '/token', code: 'invalid' });
+  });
+});
