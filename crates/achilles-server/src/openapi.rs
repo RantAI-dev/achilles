@@ -39,7 +39,9 @@ struct ApiDoc;
 
 /// Serializes the OpenAPI document as pretty JSON followed by a single newline.
 pub fn spec_json() -> Result<String, serde_json::Error> {
-    let mut json = serde_json::to_string_pretty(&ApiDoc::openapi())?;
+    let mut doc = ApiDoc::openapi();
+    doc.merge(crate::org::openapi());
+    let mut json = serde_json::to_string_pretty(&doc)?;
     json.push('\n');
     Ok(json)
 }

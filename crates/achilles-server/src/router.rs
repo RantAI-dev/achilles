@@ -6,6 +6,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::auth;
 use crate::middleware;
+use crate::org::{self, OrgState};
 use crate::ready::{self, AppState};
 use crate::web_guard;
 
@@ -28,15 +29,26 @@ pub fn build_router_with(state: AppState, extra: Router) -> Router {
         .layer(axum::middleware::from_fn(middleware::request_layer))
 }
 
-/// Builds the full application router: `/health`, `/ready` and `/v1/auth/*`, wrapped — outermost
-/// first — in the request layer, CORS, the Origin guard and the panic catcher (plan: "Layer order
-/// in build_app").
+/// Builds the application router without the org endpoints: `/health`, `/ready` and
+/// `/v1/auth/*`, wrapped — outermost first — in the request layer, CORS, the Origin guard and the
+/// panic catcher (plan: "Layer order in build_app").
 pub fn build_app(state: AppState, auth: auth::AuthState) -> Router {
+    layered(state, auth, Router::new())
+}
+
+/// The full application: [`build_app`] plus the W1-4 org endpoints, under the same layers.
+pub fn build_app_with_org(state: AppState, org: OrgState) -> Router {
+    let auth = org.auth.clone();
+    layered(state, auth, org::router().with_state(org))
+}
+
+fn layered(state: AppState, auth: auth::AuthState, extra: Router) -> Router {
     let routes = Router::new()
         .route("/health", get(ready::health))
         .route("/ready", get(ready::ready))
         .with_state(state)
         .merge(auth::router().with_state(auth.clone()))
+        .merge(extra)
         .fallback(fallback_not_found)
         .method_not_allowed_fallback(fallback_method_not_allowed);
     // Applied inner-to-outer, so the outermost layer is added last: panics become ApiError inside
