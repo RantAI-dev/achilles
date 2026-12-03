@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use tracing::Instrument;
 
 const X_REQUEST_ID_NAME: &str = "x-request-id";
 
@@ -142,6 +143,8 @@ fn code_for_status(status: StatusCode) -> ErrorCode {
 }
 
 /// Outer middleware: attaches `RequestId`, renders `ApiError` responses, and logs completion.
+/// The request runs inside a `request` span carrying `request_id`, so every log line written while
+/// it is handled inherits it; auth records `user_id` and `tenant_id` on the same span.
 pub(crate) async fn request_layer(mut request: Request, next: Next) -> Response {
     let started = Instant::now();
     let request_id = RequestId::from_header(
@@ -151,7 +154,23 @@ pub(crate) async fn request_layer(mut request: Request, next: Next) -> Response 
             .and_then(|value| value.to_str().ok()),
     );
     request.extensions_mut().insert(request_id.clone());
+    let span = tracing::info_span!(
+        "request",
+        request_id = %request_id.as_str(),
+        user_id = tracing::field::Empty,
+        tenant_id = tracing::field::Empty,
+    );
+    handle_request(request, next, request_id, started)
+        .instrument(span)
+        .await
+}
 
+async fn handle_request(
+    request: Request,
+    next: Next,
+    request_id: RequestId,
+    started: Instant,
+) -> Response {
     let method = request.method().clone();
     let route = request
         .extensions()
