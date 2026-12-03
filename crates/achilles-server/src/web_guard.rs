@@ -186,7 +186,12 @@ pub fn client_ip(
     trusted_proxies: &[IpCidr],
     forwarded_for: Option<&str>,
 ) -> IpAddr {
-    let peer_ip = peer.map_or_else(|| IpAddr::V4(Ipv4Addr::LOCALHOST), |addr| addr.ip());
+    let peer_ip = peer.map_or_else(
+        || IpAddr::V4(Ipv4Addr::LOCALHOST),
+        // An IPv4 client on a dual-stack socket arrives as ::ffff:a.b.c.d; its bucket is the
+        // plain IPv4 address.
+        |addr| addr.ip().to_canonical(),
+    );
     let peer_trusted = trusted_proxies.iter().any(|cidr| cidr.contains(peer_ip));
     if !peer_trusted {
         return peer_ip;
@@ -201,6 +206,7 @@ pub fn client_ip(
             // remaining entries cannot be trusted either. The peer is the honest answer.
             return peer_ip;
         };
+        let ip = ip.to_canonical();
         if trusted_proxies.iter().any(|cidr| cidr.contains(ip)) {
             left_most = Some(ip);
             continue;
@@ -384,6 +390,23 @@ mod tests {
         assert_eq!(
             client_ip(peer(1), &proxies(), Some("::1, 10.0.0.1")),
             "::1".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    #[test]
+    fn an_ipv4_mapped_peer_and_forwarded_entry_behave_as_plain_ipv4() {
+        // On a dual-stack socket (ACHILLES_HOST=::) an IPv4 client arrives as
+        // ::ffff:127.0.0.1, and must be trusted like 127.0.0.1 itself.
+        let mapped_peer = SocketAddr::new("::ffff:127.0.0.1".parse().unwrap(), 1);
+        assert_eq!(
+            client_ip(Some(mapped_peer), &proxies(), Some("198.51.100.9")),
+            "198.51.100.9".parse::<IpAddr>().unwrap(),
+            "a mapped loopback peer is the trusted proxy"
+        );
+        // A mapped entry in X-Forwarded-For names the same client as its IPv4 form.
+        assert_eq!(
+            client_ip(peer(1), &proxies(), Some("::ffff:198.51.100.9")),
+            "198.51.100.9".parse::<IpAddr>().unwrap()
         );
     }
 
