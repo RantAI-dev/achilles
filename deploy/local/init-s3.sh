@@ -13,9 +13,16 @@ body_file="$(mktemp)"
 cors_file="$(mktemp)"
 trap 'rm -f "$body_file" "$cors_file"' EXIT
 
-status="$(curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
+# Pass credentials via stdin (-K -) so S3 keys never appear on curl's argv.
+curl_auth_config() {
+  esc_id="$(printf '%s' "$S3_ACCESS_KEY_ID" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  esc_secret="$(printf '%s' "$S3_SECRET_ACCESS_KEY" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf 'user = "%s:%s"\n' "$esc_id" "$esc_secret"
+}
+
+status="$(curl_auth_config | curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
   --aws-sigv4 "aws:amz:${S3_REGION}:s3" \
-  --user "${S3_ACCESS_KEY_ID}:${S3_SECRET_ACCESS_KEY}" \
+  -K - \
   "${S3_ENDPOINT}/${S3_BUCKET}")"
 
 case "$status" in
@@ -53,9 +60,9 @@ cat >"$cors_file" <<EOF
 </CORSConfiguration>
 EOF
 
-cors_status="$(curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
+cors_status="$(curl_auth_config | curl -sS -o "$body_file" -w '%{http_code}' -X PUT \
   --aws-sigv4 "aws:amz:${S3_REGION}:s3" \
-  --user "${S3_ACCESS_KEY_ID}:${S3_SECRET_ACCESS_KEY}" \
+  -K - \
   -H "Content-Type: application/xml" \
   --data-binary "@${cors_file}" \
   "${S3_ENDPOINT}/${S3_BUCKET}?cors")"

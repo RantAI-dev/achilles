@@ -1,0 +1,10 @@
+[Unit]
+Description=Achilles Staging Deploy Updater
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/achilles-staging/bin/deploy.sh
+StandardOutput=journal
+StandardError=journal
