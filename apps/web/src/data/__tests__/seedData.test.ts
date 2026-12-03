@@ -2,15 +2,280 @@ import { describe, expect, it } from 'bun:test';
 import orgFixture from '../../demo/fixtures/org.json';
 import teamsFixture from '../../demo/fixtures/teams.json';
 import usersFixture from '../../demo/fixtures/users.json';
-import { seedWorkspaceDataSource } from '../dataSource';
+import type { ModuleId } from '../../types/achilles';
+import { seedWorkspaceDataSource, type WorkspaceSnapshot } from '../dataSource';
 import { PERSISTENCE_SCHEMA_VERSION } from '../persistence';
 import { CURRENT_USER_ID, INITIAL_TEAMS, SEED_ORGANIZATION, SEED_USERS } from '../seedData';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const EXTERNAL_GUEST_EMAIL = 'taylor@northstar.test';
+const INTENTIONAL_EXTERNAL_DEPT_ID = 'a6f7c0b2-ae93-500d-a452-e5d50e7d4ac5';
 
 function assertUuid(value: string | undefined, label: string) {
   expect(value, `${label} should be defined`).toBeDefined();
   expect(UUID_RE.test(value ?? ''), `${label} (${value}) should be a valid UUID`).toBe(true);
+}
+
+function assertRef(value: string | undefined, targetIds: Set<string>, label: string) {
+  if (!value) return;
+  if (!targetIds.has(value)) {
+    throw new Error(`Broken reference at ${label}: ${value}`);
+  }
+}
+
+function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
+  const userIds = new Set(snap.users.map((u) => u.id));
+  const deptIds = new Set(snap.departments.map((d) => d.id));
+  const teamIds = new Set(snap.teams.map((t) => t.id));
+  const spaceIds = new Set(snap.spaces.map((s) => s.id));
+  const assetIds = new Set(snap.assets.map((a) => a.id));
+  const baseAssetIds = new Set(snap.assets.filter((a) => a.type === 'base').map((a) => a.id));
+  const channelIds = new Set(snap.channels.map((c) => c.id));
+  const approvalIds = new Set(snap.approvals.map((a) => a.id));
+  const roomIds = new Set(snap.meetingRooms.map((r) => r.id));
+  const meetingIds = new Set(snap.meetings.map((m) => m.id));
+  const projectIds = new Set(snap.projects.map((p) => p.id));
+  const sprintIds = new Set(snap.sprints.map((s) => s.id));
+  const taskIds = new Set(snap.tasks.map((t) => t.id));
+  const epicIds = new Set(snap.tasks.filter((t) => t.issueType === 'epic').map((t) => t.id));
+  const baseAccountIds = new Set(snap.baseAccounts.map((a) => a.id));
+  const baseRecordIds = new Set(snap.baseRecords.map((r) => r.id));
+  const emailIds = new Set(snap.emails.map((e) => e.id));
+  const agentIds = new Set(snap.agents.map((a) => a.id));
+
+  const moduleTargetIds: Partial<Record<ModuleId, Set<string>>> = {
+    tasks: taskIds,
+    workspace: assetIds,
+    approvals: approvalIds,
+    meetings: meetingIds,
+    chat: channelIds,
+    mail: emailIds,
+  };
+
+  assertRef(snap.defaultUserId, userIds, 'defaultUserId');
+
+  for (const u of snap.users) {
+    if (
+      u.orgRole === 'guest' &&
+      u.email === EXTERNAL_GUEST_EMAIL &&
+      u.departmentId === INTENTIONAL_EXTERNAL_DEPT_ID
+    ) {
+      // Intentional exception: Taylor Scott's external departmentId has no org-chart department row.
+    } else {
+      assertRef(u.departmentId, deptIds, `user(${u.name}).departmentId`);
+    }
+    assertRef(u.managerId, userIds, `user(${u.name}).managerId`);
+  }
+
+  for (const d of snap.departments) {
+    assertRef(d.headId, userIds, `department(${d.name}).headId`);
+    assertRef(d.parentId, deptIds, `department(${d.name}).parentId`);
+  }
+
+  for (const g of snap.groups) {
+    for (const m of g.memberIds) assertRef(m, userIds, `group(${g.name}).memberIds`);
+  }
+
+  for (const t of snap.teams) {
+    assertRef(t.leadId, userIds, `team(${t.name}).leadId`);
+    for (const m of t.memberIds) assertRef(m, userIds, `team(${t.name}).memberIds`);
+    assertRef(t.defaultSpaceId, spaceIds, `team(${t.name}).defaultSpaceId`);
+  }
+
+  for (const s of snap.spaces) {
+    assertRef(s.teamId, teamIds, `space(${s.name}).teamId`);
+    for (const m of s.managerIds) assertRef(m, userIds, `space(${s.name}).managerIds`);
+    for (const m of s.memberIds ?? []) assertRef(m, userIds, `space(${s.name}).memberIds`);
+  }
+
+  for (const a of snap.assets) {
+    assertRef(a.ownerId, userIds, `asset(${a.title}).ownerId`);
+    assertRef(a.spaceId, spaceIds, `asset(${a.title}).spaceId`);
+    assertRef(a.backingBaseId, baseAssetIds, `asset(${a.title}).backingBaseId`);
+    assertRef(a.embeddedBaseId, baseAssetIds, `asset(${a.title}).embeddedBaseId`);
+    for (const p of a.projectIds ?? []) assertRef(p, projectIds, `asset(${a.title}).projectIds`);
+  }
+
+  for (const ch of snap.channels) {
+    for (const uid of Object.keys(ch.unreadByUser)) assertRef(uid, userIds, `channel(${ch.name}).unreadByUser`);
+    for (const m of ch.memberIds) assertRef(m, userIds, `channel(${ch.name}).memberIds`);
+    assertRef(ch.dmUserId, userIds, `channel(${ch.name}).dmUserId`);
+    assertRef(ch.pinnedAssetId, assetIds, `channel(${ch.name}).pinnedAssetId`);
+    for (const ag of ch.agentIds ?? []) assertRef(ag, agentIds, `channel(${ch.name}).agentIds`);
+    assertRef(ch.agentDmId, agentIds, `channel(${ch.name}).agentDmId`);
+  }
+
+  for (const msg of snap.messages) {
+    assertRef(msg.channelId, channelIds, `message(${msg.id}).channelId`);
+    assertRef(msg.senderId, userIds, `message(${msg.id}).senderId`);
+    assertRef(msg.senderAgentId, agentIds, `message(${msg.id}).senderAgentId`);
+    assertRef(msg.approvalId, approvalIds, `message(${msg.id}).approvalId`);
+    assertRef(msg.convertedTaskId, taskIds, `message(${msg.id}).convertedTaskId`);
+    if (msg.linkPreview) assertRef(msg.linkPreview.assetId, assetIds, `message(${msg.id}).linkPreview.assetId`);
+    for (const cit of msg.citations ?? []) {
+      if (cit.entityId) {
+        const set = moduleTargetIds[cit.module];
+        if (!set) throw new Error(`Unsupported citation module ${cit.module}`);
+        assertRef(cit.entityId, set, `message(${msg.id}).citation.entityId`);
+      }
+    }
+    if (msg.proposedAction?.payload) {
+      const p = msg.proposedAction.payload;
+      assertRef(p.roomId, roomIds, `message(${msg.id}).proposedAction.payload.roomId`);
+      assertRef(p.approvalId, approvalIds, `message(${msg.id}).proposedAction.payload.approvalId`);
+      assertRef(p.projectId, projectIds, `message(${msg.id}).proposedAction.payload.projectId`);
+      for (const a of p.attendeeIds ?? []) assertRef(a, userIds, `message(${msg.id}).proposedAction.payload.attendeeIds`);
+    }
+  }
+
+  for (const apr of snap.approvals) {
+    assertRef(apr.requesterId, userIds, `approval(${apr.code}).requesterId`);
+    assertRef(apr.chatChannelId, channelIds, `approval(${apr.code}).chatChannelId`);
+    assertRef(apr.baseRecordId, baseRecordIds, `approval(${apr.code}).baseRecordId`);
+    assertRef(apr.archiveBaseId, baseAssetIds, `approval(${apr.code}).archiveBaseId`);
+    for (const step of apr.chain) assertRef(step.approverId, userIds, `approval(${apr.code}).chain.approverId`);
+  }
+
+  for (const ev of snap.calendarEvents) {
+    assertRef(ev.roomId, roomIds, `calendarEvent(${ev.title}).roomId`);
+    assertRef(ev.meetingId, meetingIds, `calendarEvent(${ev.title}).meetingId`);
+    assertRef(ev.agendaDocId, assetIds, `calendarEvent(${ev.title}).agendaDocId`);
+    for (const att of ev.attendeeIds) assertRef(att, userIds, `calendarEvent(${ev.title}).attendeeIds`);
+  }
+
+  for (const mtg of snap.meetings) {
+    assertRef(mtg.hostId, userIds, `meeting(${mtg.title}).hostId`);
+    for (const p of mtg.participantIds) assertRef(p, userIds, `meeting(${mtg.title}).participantIds`);
+    assertRef(mtg.linkedAssetId, assetIds, `meeting(${mtg.title}).linkedAssetId`);
+    assertRef(mtg.projectId, projectIds, `meeting(${mtg.title}).projectId`);
+    for (const tr of mtg.transcript) assertRef(tr.speakerId, userIds, `meeting(${mtg.title}).transcript.speakerId`);
+    for (const ai of mtg.actionItems) {
+      assertRef(ai.assigneeId, userIds, `meeting(${mtg.title}).actionItem.assigneeId`);
+      assertRef(ai.pushedTaskId, taskIds, `meeting(${mtg.title}).actionItem.pushedTaskId`);
+    }
+  }
+
+  for (const proj of snap.projects) {
+    assertRef(proj.leadId, userIds, `project(${proj.name}).leadId`);
+    for (const m of proj.memberIds) assertRef(m, userIds, `project(${proj.name}).memberIds`);
+    assertRef(proj.ownerTeamId, teamIds, `project(${proj.name}).ownerTeamId`);
+    assertRef(proj.defaultSpaceId, spaceIds, `project(${proj.name}).defaultSpaceId`);
+  }
+
+  for (const spr of snap.sprints) {
+    assertRef(spr.projectId, projectIds, `sprint(${spr.name}).projectId`);
+  }
+
+  for (const t of snap.tasks) {
+    assertRef(t.assigneeId, userIds, `task(${t.title}).assigneeId`);
+    assertRef(t.reporterId, userIds, `task(${t.title}).reporterId`);
+    assertRef(t.projectId, projectIds, `task(${t.title}).projectId`);
+    assertRef(t.sprintId, sprintIds, `task(${t.title}).sprintId`);
+    assertRef(t.epicId, epicIds, `task(${t.title}).epicId`);
+    if (t.sourceEntityId) {
+      const set = moduleTargetIds[t.sourceModule];
+      if (!set) throw new Error(`Unsupported task sourceModule ${t.sourceModule}`);
+      assertRef(t.sourceEntityId, set, `task(${t.title}).sourceEntityId`);
+    }
+    assertRef(t.triagedById, userIds, `task(${t.title}).triagedById`);
+    for (const cmt of t.comments ?? []) assertRef(cmt.authorId, userIds, `task(${t.title}).comment.authorId`);
+    for (const act of t.activityLog ?? []) assertRef(act.actorId, userIds, `task(${t.title}).activityLog.actorId`);
+  }
+
+  for (const acc of snap.baseAccounts) {
+    assertRef(acc.baseAssetId, baseAssetIds, `baseAccount(${acc.name}).baseAssetId`);
+    assertRef(acc.ownerId, userIds, `baseAccount(${acc.name}).ownerId`);
+  }
+
+  for (const rec of snap.baseRecords) {
+    assertRef(rec.tableId, baseAssetIds, `baseRecord(${rec.title}).tableId`);
+    assertRef(rec.accountId, baseAccountIds, `baseRecord(${rec.title}).accountId`);
+    assertRef(rec.ownerId, userIds, `baseRecord(${rec.title}).ownerId`);
+  }
+
+  for (const ms of snap.baseMilestones) {
+    assertRef(ms.baseAssetId, baseAssetIds, `baseMilestone(${ms.title}).baseAssetId`);
+    assertRef(ms.recordId, baseRecordIds, `baseMilestone(${ms.title}).recordId`);
+    assertRef(ms.ownerId, userIds, `baseMilestone(${ms.title}).ownerId`);
+  }
+
+  for (const app of snap.baseApps) {
+    assertRef(app.baseAssetId, baseAssetIds, `baseApp(${app.name}).baseAssetId`);
+  }
+
+  for (const rule of snap.baseAutomations) {
+    assertRef(rule.baseAssetId, baseAssetIds, `baseAutomation(${rule.name}).baseAssetId`);
+    assertRef(rule.targetChannelId, channelIds, `baseAutomation(${rule.name}).targetChannelId`);
+  }
+
+  for (const aud of snap.auditLogs) {
+    assertRef(aud.actorId, userIds, `auditLog(${aud.id}).actorId`);
+  }
+
+  for (const cs of snap.copilotSessions) {
+    assertRef(cs.projectId, projectIds, `copilotSession(${cs.title}).projectId`);
+    assertRef(cs.ownerId, userIds, `copilotSession(${cs.title}).ownerId`);
+    assertRef(cs.agentId ?? undefined, agentIds, `copilotSession(${cs.title}).agentId`);
+    for (const m of cs.messages) {
+      assertRef(m.agentId, agentIds, `copilotMessage(${m.id}).agentId`);
+      for (const cit of m.citations ?? []) {
+        if (cit.entityId) {
+          const set = moduleTargetIds[cit.module];
+          if (!set) throw new Error(`Unsupported citation module ${cit.module}`);
+          assertRef(cit.entityId, set, `copilotMessage(${m.id}).citation.entityId`);
+        }
+      }
+      if (m.actionProposal?.payload) {
+        const p = m.actionProposal.payload;
+        assertRef(p.roomId, roomIds, `copilotMessage(${m.id}).actionProposal.payload.roomId`);
+        assertRef(p.approvalId, approvalIds, `copilotMessage(${m.id}).actionProposal.payload.approvalId`);
+        assertRef(p.projectId, projectIds, `copilotMessage(${m.id}).actionProposal.payload.projectId`);
+        for (const a of p.attendeeIds ?? []) {
+          assertRef(a, userIds, `copilotMessage(${m.id}).actionProposal.payload.attendeeIds`);
+        }
+      }
+    }
+  }
+
+  for (const n of snap.notifications) {
+    assertRef(n.actorId, userIds, `notification(${n.title}).actorId`);
+    assertRef(n.recipientId, userIds, `notification(${n.title}).recipientId`);
+    if (n.targetEntityId) {
+      const set = moduleTargetIds[n.targetModule];
+      if (!set) throw new Error(`Unsupported notification targetModule ${n.targetModule}`);
+      assertRef(n.targetEntityId, set, `notification(${n.title}).targetEntityId`);
+    }
+  }
+
+  for (const e of snap.emails) {
+    assertRef(e.ownerId, userIds, `email(${e.subject}).ownerId`);
+    assertRef(e.convertedTaskId, taskIds, `email(${e.subject}).convertedTaskId`);
+  }
+
+  for (const ag of snap.agents) {
+    assertRef(ag.ownerId, userIds, `agent(${ag.name}).ownerId`);
+    assertRef(ag.ownerTeamId, teamIds, `agent(${ag.name}).ownerTeamId`);
+    assertRef(ag.projectId, projectIds, `agent(${ag.name}).projectId`);
+    for (const s of ag.knowledgeSpaceIds) assertRef(s, spaceIds, `agent(${ag.name}).knowledgeSpaceIds`);
+    for (const p of ag.knowledgeProjectIds) assertRef(p, projectIds, `agent(${ag.name}).knowledgeProjectIds`);
+    for (const a of ag.knowledgeAssetIds) assertRef(a, assetIds, `agent(${ag.name}).knowledgeAssetIds`);
+  }
+
+  for (const aaud of snap.agentAuditLogs) {
+    assertRef(aaud.agentId, agentIds, `agentAuditLog(${aaud.id}).agentId`);
+    assertRef(aaud.agentOwnerId, userIds, `agentAuditLog(${aaud.id}).agentOwnerId`);
+    assertRef(aaud.agentOwnerTeamId, teamIds, `agentAuditLog(${aaud.id}).agentOwnerTeamId`);
+    assertRef(aaud.invokedByUserId, userIds, `agentAuditLog(${aaud.id}).invokedByUserId`);
+    assertRef(aaud.channelId, channelIds, `agentAuditLog(${aaud.id}).channelId`);
+    for (const a of aaud.retrievedAssetIds) assertRef(a, assetIds, `agentAuditLog(${aaud.id}).retrievedAssetIds`);
+    for (const a of aaud.blockedAssetIds) assertRef(a, assetIds, `agentAuditLog(${aaud.id}).blockedAssetIds`);
+  }
+
+  for (const tpl of snap.baseTemplates) {
+    for (const rec of tpl.records) {
+      assertRef(rec.ownerId, userIds, `baseTemplate(${tpl.id}).record.ownerId`);
+    }
+  }
 }
 
 describe('seedData UUIDs and fixtures', () => {
@@ -249,12 +514,28 @@ describe('seedData UUIDs and fixtures', () => {
     }
   });
 
+  it('resolves every entity reference in the seed snapshot to an existing entity of the right kind', () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    assertSnapshotReferentialIntegrity(snap);
+  });
+
+  it('rejects a snapshot with a broken entity reference', () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const broken: WorkspaceSnapshot = {
+      ...snap,
+      teams: [{ ...snap.teams[0], leadId: '00000000-0000-5000-8000-000000000000' }, ...snap.teams.slice(1)],
+    };
+    expect(() => assertSnapshotReferentialIntegrity(broken)).toThrow(
+      /Broken reference at team\(Product & Design\)\.leadId/
+    );
+  });
+
   it('derives org, users, and teams from shared JSON fixtures and bumps persistence version', () => {
     expect(SEED_ORGANIZATION.id).toBe(orgFixture.id);
     expect(SEED_ORGANIZATION.name).toBe(orgFixture.name);
     expect(SEED_USERS).toEqual(usersFixture as typeof SEED_USERS);
     expect(INITIAL_TEAMS).toEqual(teamsFixture as typeof INITIAL_TEAMS);
     expect(CURRENT_USER_ID).toBe(SEED_USERS[0].id);
-    expect(PERSISTENCE_SCHEMA_VERSION).toBeGreaterThanOrEqual(2);
+    expect(PERSISTENCE_SCHEMA_VERSION).toBe(2);
   });
 });
