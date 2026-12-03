@@ -1,0 +1,110 @@
+// Database fixtures for the auth contract suite. There is no signup and no admin endpoint yet (W1-4),
+// so a test creates its org, users and one-time tokens straight in the test database, the same way
+// the server stores them: argon2id PHC hashes (Bun.password) and sha256 token digests. Server target
+// only; when auth joins MIGRATED_MODULES the demo transport needs its own fixture (W1-8).
+import { SQL } from "bun";
+
+/** The origins scripts/contract.sh gives the server. */
+export const WEB_ORIGIN = "http://web.allowed.test";
+export const CORS_ORIGIN = "http://cors.allowed.test";
+export const EVIL_ORIGIN = "https://evil.test";
+export const PASSWORD = "correct horse battery";
+
+let db: SQL | undefined;
+
+function sql(): SQL {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) throw new Error("TEST_DATABASE_URL is unset. Run the suite with scripts/check.sh --part contract.");
+  db ??= new SQL(url);
+  return db;
+}
+
+/** Runs one statement with positional parameters ($1, $2, ...). */
+export async function exec(query: string, ...params: unknown[]): Promise<void> {
+  await sql().unsafe(query, params);
+}
+
+/** A client IP nobody else uses, sent as X-Forwarded-For, so rate-limit buckets never collide. */
+export function freshIp(): string {
+  const n = crypto.getRandomValues(new Uint16Array(3));
+  return `2001:db8::${n[0].toString(16)}:${n[1].toString(16)}:${n[2].toString(16)}`;
+}
+
+export function uniqueEmail(): string {
+  return `user-${Bun.randomUUIDv7().replaceAll("-", "")}@contract.test`;
+}
+
+/** 32 random bytes, base64url without padding: the server's token format. */
+export function randomToken(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+}
+
+function digest(token: string): Buffer {
+  return Buffer.from(new Bun.CryptoHasher("sha256").update(token).digest());
+}
+
+export async function createOrg(name = "Contract Org"): Promise<string> {
+  const id = Bun.randomUUIDv7();
+  await exec("INSERT INTO organizations (id, name) VALUES ($1, $2)", id, name);
+  return id;
+}
+
+export interface FixtureUser {
+  userId: string;
+  orgId: string;
+  email: string;
+  password: string;
+}
+
+/** An `active` user with a password and a membership in `orgId` (a new org when omitted). */
+export async function createUser(opts: { orgId?: string; role?: string; status?: string } = {}): Promise<FixtureUser> {
+  const orgId = opts.orgId ?? (await createOrg());
+  const userId = Bun.randomUUIDv7();
+  const email = uniqueEmail();
+  const status = opts.status ?? "active";
+  const hash = status === "invited" ? null : await Bun.password.hash(PASSWORD, { algorithm: "argon2id" });
+  await exec(
+    "INSERT INTO users (id, display_name, password_hash, status) VALUES ($1, $2, $3, $4)",
+    userId,
+    "Contract User",
+    hash,
+    status,
+  );
+  await exec(
+    "INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) VALUES ($1, $2, $3, $4, true)",
+    Bun.randomUUIDv7(),
+    userId,
+    email,
+    email.toLowerCase(),
+  );
+  await exec(
+    "INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, $4)",
+    Bun.randomUUIDv7(),
+    orgId,
+    userId,
+    opts.role ?? "member",
+  );
+  return { userId, orgId, email, password: PASSWORD };
+}
+
+async function createToken(userId: string, kind: "invite" | "password_reset", ttl: string): Promise<string> {
+  const token = randomToken();
+  await exec(
+    `INSERT INTO auth_tokens (id, user_id, kind, token_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '${ttl}')`,
+    Bun.randomUUIDv7(),
+    userId,
+    kind,
+    digest(token),
+  );
+  return token;
+}
+
+/** An `invited` user with a membership and an unexpired invite token. */
+export async function createInvite(orgId?: string): Promise<FixtureUser & { token: string }> {
+  const user = await createUser({ orgId, status: "invited" });
+  return { ...user, token: await createToken(user.userId, "invite", "7 days") };
+}
+
+export async function createResetToken(userId: string): Promise<string> {
+  return createToken(userId, "password_reset", "1 hour");
+}

@@ -1,0 +1,16 @@
+[package]
+name = "achilles-auth"
+description = "Invite-only email and password auth: argon2id, opaque sessions, rate limits, invite and reset tokens."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+achilles-core.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true
