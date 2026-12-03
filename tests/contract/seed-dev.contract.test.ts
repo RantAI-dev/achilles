@@ -262,8 +262,9 @@ describe("seed-dev (server binary)", () => {
       const rows = await query<{ id: string; org_id: string; user_id: string; contact_user_id: string; contact_org_id: string; direction: string; status: string }>(
         db,
         "SELECT id::text, org_id::text, user_id::text, contact_user_id::text, contact_org_id::text, direction, status \
-         FROM contact_connections WHERE id = ANY($1::uuid[]) ORDER BY direction DESC",
-        [contact.requesterRowId, contact.recipientRowId],
+         FROM contact_connections WHERE id IN ($1::uuid, $2::uuid) ORDER BY direction DESC",
+        contact.requesterRowId,
+        contact.recipientRowId,
       );
       expect(rows).toEqual([
         {
