@@ -70,7 +70,17 @@ Subcommands log to stderr.
 | `ACHILLES_CORS_ALLOWED_ORIGINS` | server | Origins allowed to call `/v1` with credentials. |
 | `ACHILLES_WS_ALLOWED_ORIGINS` | server | Origins allowed to open the WebSocket at `/v1/ws`. |
 | `ACHILLES_COOKIE_SECURE` | server | Sets the `Secure` flag on the session cookie. Defaults to true. |
-| `ACHILLES_S3_PUBLIC_ENDPOINT` | server | The host that presigned S3 URLs use in the browser. |
+| `ACHILLES_S3_ENDPOINT` | server | S3 origin the server calls. Set this with bucket and keys to enable blob storage. |
+| `ACHILLES_S3_PUBLIC_ENDPOINT` | server | S3 origin that presigned URLs use in the browser. Defaults to `ACHILLES_S3_ENDPOINT`. It must be its own origin, never `ACHILLES_WEB_ORIGIN` or any `ACHILLES_CORS_ALLOWED_ORIGINS` entry, because uploaded HTML must not run on the app's origin. |
+| `ACHILLES_S3_BUCKET` | server | S3 bucket name for blobs. Required when S3 is configured. |
+| `ACHILLES_S3_REGION` | server | S3 region for SigV4 signing. Default `us-east-1`. |
+| `ACHILLES_S3_ACCESS_KEY_ID` | server | S3 access key ID. Required when S3 is configured. |
+| `ACHILLES_S3_SECRET_ACCESS_KEY` | server | S3 secret access key. Required when S3 is configured. |
+| `ACHILLES_S3_TIMEOUT_MS` | server | Milliseconds allowed for the server S3 sequence on upload complete. Default 30000. Range 500 to 120000. |
+| `ACHILLES_BLOB_UPLOAD_TTL_SECONDS` | server | Lifetime in seconds of a presigned upload URL. Default 900. Range 60 to 3600. |
+| `ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS` | server | Lifetime in seconds of a presigned download URL. Default 300. Range 30 to 3600. |
+| `ACHILLES_BLOB_MAX_SIZE_BYTES` | server | Maximum blob size in bytes. Default 26214400. Range 1 to 104857600. |
+| `ACHILLES_S3_PUBLISH_PORT` | compose | Host port published on `127.0.0.1` for local SeaweedFS S3 port 8333. Default 8333. |
 
 ## Local trial
 
