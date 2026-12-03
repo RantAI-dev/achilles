@@ -64,6 +64,9 @@ pub struct GatewaySettings {
     pub queue_capacity: usize,
     pub rate_window: Duration,
     pub rate_max_frames: usize,
+    /// The longest a session check or a visibility query may take. A slower answer counts as
+    /// unavailable, so the socket's ping and idle timers are never held up for longer than this.
+    pub dependency_timeout: Duration,
 }
 
 impl Default for GatewaySettings {
@@ -82,6 +85,7 @@ impl Default for GatewaySettings {
             queue_capacity: 128,
             rate_window: Duration::from_secs(10),
             rate_max_frames: 30,
+            dependency_timeout: Duration::from_secs(5),
         }
     }
 }
@@ -214,6 +218,34 @@ impl Gateway {
             shutdown_tx,
             all_done: Notify::new(),
         })
+    }
+
+    /// `session_by_id`, bounded by `dependency_timeout`; running out of time is `Unavailable`.
+    pub(crate) async fn check_session(
+        &self,
+        session_id: Uuid,
+    ) -> Result<SessionContext, SessionCheckError> {
+        tokio::time::timeout(
+            self.settings.dependency_timeout,
+            self.sessions.session_by_id(session_id),
+        )
+        .await
+        .unwrap_or(Err(SessionCheckError::Unavailable))
+    }
+
+    /// `PresenceVisibility::visible`, bounded by `dependency_timeout`; running out of time is a
+    /// `VisibilityError`.
+    pub(crate) async fn check_visible(
+        &self,
+        viewer: &SessionContext,
+        targets: &[Uuid],
+    ) -> Result<HashSet<Uuid>, VisibilityError> {
+        tokio::time::timeout(
+            self.settings.dependency_timeout,
+            self.visibility.visible(viewer, targets),
+        )
+        .await
+        .unwrap_or(Err(VisibilityError))
     }
 
     /// Reserves a pre-auth waiting slot and active shutdown slot before switching to WebSocket.
