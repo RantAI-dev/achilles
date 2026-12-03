@@ -181,9 +181,11 @@ impl AuthService {
         // once per request for no gain.
         sqlx::query(
             "UPDATE sessions SET last_seen_at = now(), updated_at = now() \
-             WHERE id = $1 AND now() - last_seen_at > ($2 * interval '1 second')",
+             WHERE id = $1 AND org_id = $2 \
+               AND now() - last_seen_at > ($3 * interval '1 second')",
         )
         .bind(session_id)
+        .bind(org_id)
         .bind(LAST_SEEN_THROTTLE_SECONDS)
         .execute(&self.pool)
         .await?;
@@ -221,14 +223,7 @@ impl AuthService {
     /// Invites a person to `org_id`: creates the invited user, their primary email, the membership
     /// and the invite token in one transaction, then hands the link to the mail transport.
     pub async fn issue_invite(&self, invite: NewInvite) -> Result<InviteIssued, AuthError> {
-        let display_name = invite.display_name.trim();
-        if display_name.is_empty() || display_name.chars().count() > 200 {
-            return Err(AuthError::InvalidInput(vec![field_error(
-                "/displayName",
-                "invalid",
-                "Use 1 to 200 characters.",
-            )]));
-        }
+        let display_name = validated_name(&invite.display_name)?;
         let given_email = invite.email.trim();
         let normalized = email::normalize(given_email);
         if !email::is_valid(&normalized) {
@@ -309,15 +304,15 @@ impl AuthService {
         if !policy_errors.is_empty() {
             return Err(AuthError::InvalidInput(policy_errors));
         }
-        let display_name = validated_display_name(display_name)?;
+        let display_name = display_name.map(validated_name).transpose()?;
+        // A malformed token is refused before argon2 spends its time on the password.
+        if token::decode(invite_token).is_none() {
+            return Err(self.invalid_token());
+        }
         // Hash outside the transaction so the token row stays locked for the shortest time.
         let password_hash = password::hash(password.to_owned())
             .await
             .map_err(internal_failure)?;
-
-        if token::decode(invite_token).is_none() {
-            return Err(self.invalid_token());
-        }
         let token_hash = token::stored_hash(invite_token);
 
         let mut tx = self.pool.begin().await?;
@@ -442,13 +437,13 @@ impl AuthService {
         if !policy_errors.is_empty() {
             return Err(AuthError::InvalidInput(policy_errors));
         }
-        let password_hash = password::hash(password.to_owned())
-            .await
-            .map_err(internal_failure)?;
-
+        // A malformed token is refused before argon2 spends its time on the password.
         if token::decode(reset_token).is_none() {
             return Err(self.invalid_token());
         }
+        let password_hash = password::hash(password.to_owned())
+            .await
+            .map_err(internal_failure)?;
         let token_hash = token::stored_hash(reset_token);
 
         let mut tx = self.pool.begin().await?;
@@ -671,15 +666,14 @@ fn email_taken_if_unique_violation(err: sqlx::Error) -> AuthError {
     }
 }
 
-fn validated_display_name(display_name: Option<&str>) -> Result<Option<&str>, AuthError> {
-    match display_name.map(str::trim) {
-        None => Ok(None),
-        Some("") => Err(AuthError::InvalidInput(vec![field_error(
+fn validated_name(display_name: &str) -> Result<&str, AuthError> {
+    match display_name.trim() {
+        "" => Err(AuthError::InvalidInput(vec![field_error(
             "/displayName",
             "required",
             "Use 1 to 200 characters.",
         )])),
-        Some(name) if name.chars().count() <= 200 => {
+        name if name.chars().count() <= 200 => {
             // A control character would be stored in the user's name and shown in every UI;
             // PostgreSQL would reject a NUL outright.
             if name.chars().any(char::is_control) {
@@ -689,12 +683,105 @@ fn validated_display_name(display_name: Option<&str>) -> Result<Option<&str>, Au
                     "Control characters are not allowed.",
                 )]));
             }
-            Ok(Some(name))
+            Ok(name)
         }
-        Some(_) => Err(AuthError::InvalidInput(vec![field_error(
+        _ => Err(AuthError::InvalidInput(vec![field_error(
             "/displayName",
             "invalid",
             "Use 1 to 200 characters.",
         )])),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+mod tests {
+    use std::time::Duration;
+
+    use crate::LogOnly;
+
+    use super::*;
+
+    /// A service whose pool points at a closed port: every path tested here must stay off it.
+    fn service() -> AuthService {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(100))
+            .connect_lazy("postgres://u:p@127.0.0.1:1/db")
+            .unwrap();
+        let settings = AuthSettings {
+            web_origin: "http://web.test".to_owned(),
+            session_ttl: Duration::from_secs(3600),
+            session_idle_timeout: Duration::from_secs(1800),
+        };
+        AuthService::new(pool, Arc::new(LogOnly), settings)
+    }
+
+    fn invite(email: &str, display_name: &str) -> NewInvite {
+        NewInvite {
+            org_id: Uuid::now_v7(),
+            email: email.to_owned(),
+            display_name: display_name.to_owned(),
+            role: OrgRole::Member,
+            invited_by: None,
+        }
+    }
+
+    fn invalid_fields(result: Result<InviteIssued, AuthError>) -> Vec<String> {
+        match result {
+            Err(AuthError::InvalidInput(errors)) => errors.into_iter().map(|e| e.field).collect(),
+            other => panic!("expected invalid input, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invite_email_with_a_control_character_or_inner_space_is_invalid_input() {
+        let service = service();
+        for email in [
+            "a\0b@x.test",
+            "a\nb@x.test",
+            "a b@x.test",
+            "a@x\u{2003}y.test",
+        ] {
+            let fields = invalid_fields(service.issue_invite(invite(email, "Ada")).await);
+            assert_eq!(fields, vec!["/email".to_owned()], "{email:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invite_display_name_with_a_control_character_is_invalid_input() {
+        let service = service();
+        for name in ["Ada\0L.", "Ada\nL.", "   ", &"a".repeat(201)] {
+            let fields = invalid_fields(service.issue_invite(invite("a@x.test", name)).await);
+            assert_eq!(fields, vec!["/displayName".to_owned()], "{name:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_malformed_token_is_refused_before_any_password_hash() {
+        // Five malformed-token requests together must cost less than one argon2 hash; before the
+        // token check moved up, each of them hashed the password first.
+        let service = service();
+        let client = ClientInfo {
+            ip: "203.0.113.9".parse().unwrap(),
+            user_agent: None,
+        };
+        let password = "a long enough password";
+        let timer = Instant::now();
+        password::hash(password.to_owned()).await.unwrap();
+        let one_hash = timer.elapsed();
+
+        let timer = Instant::now();
+        for _ in 0..5 {
+            let accepted = service.accept_invite("not-a-token", password, None, &client);
+            assert!(matches!(accepted.await, Err(AuthError::InvalidInput(_))));
+            let reset = service.confirm_password_reset("not-a-token", password, &client);
+            assert!(matches!(reset.await, Err(AuthError::InvalidInput(_))));
+        }
+        let malformed = timer.elapsed();
+        assert!(
+            malformed < one_hash,
+            "{malformed:?} vs one hash {one_hash:?}"
+        );
     }
 }

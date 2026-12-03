@@ -15,10 +15,18 @@ pub fn normalize(raw: &str) -> String {
 pub const MAX_BYTES: usize = 254;
 
 /// Whether a normalized address can be invited: exactly one `@`, non-empty local and domain parts,
-/// and at most [`MAX_BYTES`] bytes after normalization.
+/// no control or whitespace character, and at most [`MAX_BYTES`] bytes after normalization.
 #[must_use]
 pub fn is_valid(normalized: &str) -> bool {
     if normalized.len() > MAX_BYTES {
+        return false;
+    }
+    // PostgreSQL rejects a NUL in text, and an address with a control or space character could
+    // be stored but never typed at login.
+    if normalized
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace())
+    {
         return false;
     }
     match normalized.split_once('@') {
@@ -63,6 +71,9 @@ mod tests {
             "ada@",
             "ada@@example.test",
             "ada@exa@mple.test",
+            "a\0b@x.test",
+            "a\nb@x.test",
+            "a b@x.test",
             too_long.as_str(),
         ];
         for case in bad {
