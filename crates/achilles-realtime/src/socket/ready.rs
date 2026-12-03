@@ -118,6 +118,9 @@ pub(crate) async fn run_ready<T: Transport>(
                 ).await {
                     break reason;
                 }
+                // As with the ping: a revalidation slower than its interval must not leave the
+                // tick always ready.
+                revalidate_interval.reset();
             }
             // Order matters with `biased` (behaviour 21): the ping before everything that can stay
             // ready, inbound frames before the idle close so a frame buffered during a slow write
