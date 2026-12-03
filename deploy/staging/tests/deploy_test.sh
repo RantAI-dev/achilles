@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Acceptance tests for the staging updater and rollback (plan W1-10, items E1-E3, F1).
+# Runs deploy.sh and rollback.sh against fake docker, git and curl (tests/fakebin/fake) in a
+# temporary directory, and checks the state files and the order of steps. No Docker needed.
+#
+#   deploy/staging/tests/deploy_test.sh        exit 0 when every case passes
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+BIN="$here/../bin"
+A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+C=cccccccccccccccccccccccccccccccccccccccc
+
+failures=0; passed=0; case_name=""
+fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
+
+setup() {
+  case_name="$1"; case_ok=1
+  T="$(mktemp -d)"
+  export FAKE_DIR="$T/fake" ACHILLES_STAGING_HOME="$T/home" ACHILLES_STAGING_ETC="$T/etc"
+  export ACHILLES_STAGING_BACKUPS="$T/backups" ACHILLES_STAGING_LOCK="$T/lock"
+  export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
+  mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/.git" "$T/home/repo/deploy/staging" "$T/home/state"
+  : >"$FAKE_DIR/log"; : >"$FAKE_DIR/ancestors"
+  for n in docker git curl; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
+  printf 'ACHILLES_STAGING_HOST=10.9.8.7\nACHILLES_APP_PORT=8443\nACHILLES_S3_PORT=8444\n' >"$T/etc/staging.env"
+  : >"$T/home/repo/deploy/staging/compose.yaml"
+}
+teardown() { [ "$case_ok" -eq 1 ] && passed=$((passed + 1)); rm -rf "$T"; }
+
+run() { PATH="$T/fakebin:$PATH" bash "$BIN/$1" "${@:2}" >"$T/out" 2>&1; echo $? >"$T/rc"; }
+rc() { cat "$T/rc"; }
+state() { [ -f "$T/home/state/$1" ] && cat "$T/home/state/$1" || echo "<absent>"; }
+release() { sed -n 's/^ACHILLES_IMAGE_TAG=sha-//p' "$T/home/state/release.env" 2>/dev/null || true; }
+revision() { echo "$1" >"$FAKE_DIR/revision"; }
+ancestor() { echo "$1 $2" >>"$FAKE_DIR/ancestors"; }
+failing() { echo "$*" >"$FAKE_DIR/fail"; }
+deployed() { # a stack already running sha $1 (and previous $2 if given)
+  echo "$1" >"$T/home/state/current-sha"
+  printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$1" >"$T/home/state/release.env"
+  [ -n "${2:-}" ] && echo "$2" >"$T/home/state/previous-sha"
+  return 0
+}
+
+expect_rc() { [ "$(rc)" = "$1" ] || fail "exit $(rc), want $1; output: $(tail -5 "$T/out")"; }
+expect_rc_nonzero() { [ "$(rc)" != 0 ] || fail "exit 0, want non-zero"; }
+expect_state() { [ "$(state "$1")" = "$2" ] || fail "state $1 is '$(state "$1")', want '$2'"; }
+expect_release() { [ "$(release)" = "$1" ] || fail "release.env sha is '$(release)', want '$1'"; }
+has() { grep -qx -- "$1" "$FAKE_DIR/log" || fail "no step '$1' in: $(tr '\n' '|' <"$FAKE_DIR/log")"; }
+lacks() { ! grep -q -- "$1" "$FAKE_DIR/log" || fail "unexpected step matching '$1' in: $(tr '\n' '|' <"$FAKE_DIR/log")"; }
+before() { # step $1 happens before step $2 (first occurrences, whole lines)
+  local i j; i="$(grep -nx -- "$1" "$FAKE_DIR/log" | head -1 | cut -d: -f1)"
+  j="$(grep -nx -- "$2" "$FAKE_DIR/log" | head -1 | cut -d: -f1)"
+  { [ -n "$i" ] && [ -n "$j" ] && [ "$i" -lt "$j" ]; } || fail "'$1' should come before '$2' in: $(tr '\n' '|' <"$FAKE_DIR/log")"
+}
+
+# --- deploy.sh -------------------------------------------------------------------------------
+
+setup "first deploy skips the dump and records the release"
+revision "$C"; run deploy.sh
+expect_rc 0; expect_state current-sha "$C"; expect_state previous-sha "<absent>"; expect_release "$C"
+has "pull ghcr.io/rantai-dev/achilles-server:sha-$C"; has "pull ghcr.io/rantai-dev/achilles-web:sha-$C"
+lacks "^dump"; before "fetch" "pull ghcr.io/rantai-dev/achilles-server:sha-$C"
+before "up-postgres sha-$C" "migrate sha-$C"; before "migrate sha-$C" "up sha-$C"
+has "curl https://10.9.8.7:8443/ready"
+teardown
+
+setup "upgrade dumps first, migrates, then moves current and previous"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"; run deploy.sh
+expect_rc 0; expect_state current-sha "$C"; expect_state previous-sha "$B"; expect_release "$C"
+before "dump sha-$B" "migrate sha-$C"; before "migrate sha-$C" "up sha-$C"
+ls "$T/backups" 2>/dev/null | grep -Eq "^pre-deploy-[0-9TZ]+-$C\.dump\$" || fail "no pre-deploy-<ts>-$C.dump in $T/backups: $(ls "$T/backups" 2>/dev/null)"
+teardown
+
+setup "nothing new: no pull of a sha tag, no migrate"
+deployed "$C" "$B"; revision "$C"; run deploy.sh
+expect_rc 0; expect_state current-sha "$C"; lacks "^pull .*:sha-"; lacks "^migrate"; lacks "^up "
+teardown
+
+setup "pinned: the timer does nothing at all"
+deployed "$B"; echo "$B" >"$T/home/state/pinned"; revision "$C"; run deploy.sh
+expect_rc 0; expect_state current-sha "$B"; lacks "^pull"; lacks "^migrate"
+teardown
+
+setup "a SHA that failed before is not retried"
+deployed "$B"; echo "$C" >"$T/home/state/failed-sha"; revision "$C"; run deploy.sh
+expect_rc 0; expect_state current-sha "$B"; lacks "^migrate"; lacks "^up "
+teardown
+
+setup "never moves backward on its own"
+deployed "$C" "$B"; ancestor "$B" "$C"; revision "$B"; run deploy.sh
+expect_rc 0; expect_state current-sha "$C"; expect_release "$C"; lacks "^migrate"; lacks "^up "
+teardown
+
+setup "registry failure retries next tick without failed-sha"
+deployed "$B"; ancestor "$B" "$C"; revision "$C"; failing pull; run deploy.sh
+expect_rc_nonzero; expect_state failed-sha "<absent>"; expect_state current-sha "$B"; expect_release "$B"
+lacks "^migrate"
+teardown
+
+setup "fetch failure retries next tick without failed-sha"
+deployed "$B"; ancestor "$B" "$C"; revision "$C"; failing fetch; run deploy.sh
+expect_rc_nonzero; expect_state failed-sha "<absent>"; expect_state current-sha "$B"; expect_release "$B"
+lacks "^migrate"
+teardown
+
+setup "dump failure reverts to the current release before migrate"
+deployed "$B"; ancestor "$B" "$C"; revision "$C"; failing dump; run deploy.sh
+expect_rc_nonzero; expect_state current-sha "$B"; expect_release "$B"; lacks "^migrate"
+[ "$(cat "$FAKE_DIR/checkout" 2>/dev/null)" != "$C" ] || fail "repo left checked out at the new SHA"
+teardown
+
+setup "migrate failure marks the SHA failed and leaves the new release"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"; failing migrate; run deploy.sh
+expect_rc_nonzero; expect_state failed-sha "$C"; expect_state current-sha "$B"; expect_state previous-sha "$A"
+expect_release "$C"; lacks "^up sha"
+teardown
+
+setup "ready probe failure marks the SHA failed"
+deployed "$B"; ancestor "$B" "$C"; revision "$C"; failing ready; run deploy.sh
+expect_rc_nonzero; expect_state failed-sha "$C"; expect_state current-sha "$B"
+teardown
+
+setup "--retry clears failed-sha, --unpin clears pinned"
+deployed "$B"; echo "$C" >"$T/home/state/failed-sha"; echo "$B" >"$T/home/state/pinned"
+run deploy.sh --retry; expect_rc 0; expect_state failed-sha "<absent>"
+run deploy.sh --unpin; expect_rc 0; expect_state pinned "<absent>"
+teardown
+
+setup "a busy lock makes the timer tick a no-op"
+deployed "$B"; ancestor "$B" "$C"; revision "$C"
+exec 8>"$ACHILLES_STAGING_LOCK"; flock -n 8
+run deploy.sh
+exec 8>&-
+expect_rc 0; expect_state current-sha "$B"; lacks "^pull"
+teardown
+
+setup "a retry after a failed migrate keeps the first pre-deploy dump"
+deployed "$B"; ancestor "$B" "$C"; revision "$C"; failing migrate; run deploy.sh
+first="$(ls "$T/backups" 2>/dev/null)"; sleep 1
+run deploy.sh --retry; : >"$FAKE_DIR/fail"; run deploy.sh
+expect_rc 0; expect_state current-sha "$C"
+for f in $first; do [ -f "$T/backups/$f" ] || fail "first pre-deploy dump $f was removed"; done
+[ "$(ls "$T/backups" | grep -c "pre-deploy-")" -ge 2 ] || fail "retry overwrote the first pre-deploy dump"
+teardown
+
+# --- rollback.sh -----------------------------------------------------------------------------
+
+setup "rollback after a failed migrate returns to current-sha and keeps failed-sha"
+deployed "$B" "$A"; printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$C" >"$T/home/state/release.env"
+echo "$C" >"$T/home/state/failed-sha"
+run rollback.sh
+expect_rc 0; expect_release "$B"; expect_state current-sha "$B"; expect_state failed-sha "$C"
+expect_state previous-sha "$A"
+[ "$(state pinned)" != "<absent>" ] || fail "rollback did not pin"
+has "up sha-$B"; lacks "^migrate"; has "checkout $B"
+teardown
+
+setup "rollback after a completed deploy returns to previous-sha"
+deployed "$C" "$B"; run rollback.sh
+expect_rc 0; expect_release "$B"; expect_state current-sha "$B"; expect_state previous-sha "$C"
+[ "$(state pinned)" != "<absent>" ] || fail "rollback did not pin"
+has "up sha-$B"; lacks "^migrate"
+teardown
+
+setup "rollback to a named SHA"
+deployed "$C" "$B"; run rollback.sh "$A"
+expect_rc 0; expect_release "$A"; expect_state current-sha "$A"; has "pull ghcr.io/rantai-dev/achilles-web:sha-$A"
+lacks "^migrate"
+teardown
+
+setup "rollback with nothing to go back to fails"
+deployed "$C"; run rollback.sh
+expect_rc_nonzero; expect_release "$C"; lacks "^up "
+teardown
+
+echo "deploy_test: $passed passed, $failures failed"
+[ "$failures" -eq 0 ]
