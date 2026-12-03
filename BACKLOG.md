@@ -3,7 +3,7 @@
 Master work list for the production backend roadmap (6 Core Waves + 3 Independent Tracks).
 `scripts/backlog.sh` reads this file from `main`; a row's status changes only inside the PR that does the work.
 Task statuses: Todo, Done, Blocked, QA Review, Cancelled.
-Feature statuses: Idea, Planned, Building, In Acceptance, Dev Complete, Fixing, Released, Killed.
+Feature statuses: Idea, Planned, Todo, Building, In Acceptance, Dev Complete, Fixing, Released, Killed.
 
 From Wave 2 on, every backend Feature row gets a matching web row, added when its wave is planned, with this acceptance pattern: the module's views use TanStack Query hooks over the typed client, demo handlers and fixtures serve the same `/v1` routes, the same UI runs in both modes, the module's slice is deleted from `AchillesContext.tsx` and `seedData.ts`, and demo-transport contract parity passes. The two-door plan is `docs/cutover.md`.
 
