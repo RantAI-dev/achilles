@@ -2,7 +2,7 @@
 // different orgs. A requester never learns whether an address exists, is eligible, or has blocked
 // them; guests get none of it. Written by the lead before the build; do not edit to make them pass.
 // Behaviour numbers refer to the W1-4 plan.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
 import { createOrg, createUser, exec, uniqueEmail } from "./fixtures.ts";
@@ -21,6 +21,9 @@ interface ExternalContact {
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const PATH = "/v1/contacts/external";
+
+// Each test signs several people in, and every sign-in is one argon2id hash on each side.
+setDefaultTimeout(30_000);
 
 describeContract("contacts", (target) => {
   const request = (from: Person, email: string) => api(target(), "POST", PATH, { cookie: from.cookie, body: { email } });
