@@ -153,10 +153,11 @@ impl Transport for ChanTransport {
             }
             let is_ping = matches!(frame, Outbound::Ping);
             self.outbound.send(frame).map_err(|_| TransportClosed)?;
-            if is_ping && self.auto_pong.load(Ordering::SeqCst) {
-                if let Some(tx) = self.pong.upgrade() {
-                    let _ = tx.send(Inbound::Pong);
-                }
+            if is_ping
+                && self.auto_pong.load(Ordering::SeqCst)
+                && let Some(tx) = self.pong.upgrade()
+            {
+                let _ = tx.send(Inbound::Pong);
             }
             Ok(())
         })
@@ -203,8 +204,10 @@ impl Client {
     }
 
     async fn next_outbound(&mut self, within: Duration) -> Option<Option<Outbound>> {
+        // One deadline for the whole wait: server Pings must not extend it.
+        let deadline = tokio::time::Instant::now() + within;
         loop {
-            match tokio::time::timeout(within, self.rx.recv()).await {
+            match tokio::time::timeout_at(deadline, self.rx.recv()).await {
                 Err(_) => return None,
                 Ok(Some(Outbound::Ping)) => self.pings += 1,
                 Ok(other) => return Some(other),
