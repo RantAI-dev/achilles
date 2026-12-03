@@ -32,6 +32,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-blobs"
+version = "0.1.0"
+
+[[package]]
 name = "achilles-contacts"
 version = "0.1.0"
 dependencies = [
