@@ -1,7 +1,7 @@
 // Contract for W1-4 teams: org admins manage teams, a team lead manages only their own team's
 // roster, guests see no team at all, and one org never reaches another org's teams. Written by the
 // lead before the build; do not edit to make them pass. Behaviour numbers refer to the W1-4 plan.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
@@ -31,6 +31,9 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 function handle(): string {
   return `h-${Bun.randomUUIDv7().replaceAll("-", "").slice(-12)}`;
 }
+
+// Each test signs several people in, and every sign-in is one argon2id hash on each side.
+setDefaultTimeout(30_000);
 
 describeContract("teams", (target) => {
   test("openapi.json documents the team paths", () => {
