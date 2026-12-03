@@ -7,7 +7,7 @@ Feature statuses: Idea, Planned, Building, In Acceptance, Dev Complete, Fixing, 
 
 | ID | Type | Title | Status | Depends on | Acceptance | Source |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| W1-0a | Task | Add Rust part to the gate | Todo | - | `scripts/check.sh` and CI run `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` for `crates/` once the workspace exists (`scripts/check.sh` is a protected path, so its PR is in the owner lane). | AGENTS.md (Rules); scripts/check.sh |
+| W1-0a | Task | Add Rust part to the gate | Done | - | `scripts/check.sh` and CI run `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` for `crates/` once the workspace exists (`scripts/check.sh` is a protected path, so its PR is in the owner lane). | AGENTS.md (Rules); scripts/check.sh |
 | W1-0b | Task | Register emitted error codes | Todo | W1-1 | `.agents/error-codes.tsv` includes an `@emit` line for the Rust API and `scripts/audit.sh` reports no missing `@emit` gap. | docs/conventions.md (Where this repository differs); scripts/audit.sh |
 | W1-1 | Feature | Rust workspace, DB pool, server shell, and Compose | Todo | W1-0a | `achilles-server` compiles as a single binary, `GET /health` returns `200 {"status":"ok"}`, `GET /ready` verifies PostgreSQL, and `docker-compose` boots cleanly. | docs/REQUIREMENTS.md §8.2 A; docs/ARCHITECTURE.md §3, §5; docs/conventions.md |
 | W1-2 | Feature | Invite-only auth, sessions, and pre-hijacking guard | Todo | W1-1, W1-0b | Server refuses to boot when `signup_mode=open` with `email_verification=off`, hashes passwords with `argon2id`, rate-limits IP/email logins, and revokes opaque `HttpOnly` sessions on logout. | docs/REQUIREMENTS.md §8.2 A; docs/ARCHITECTURE.md §4.1, §6.3 |
