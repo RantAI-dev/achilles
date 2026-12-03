@@ -31,11 +31,21 @@ web_paths='^apps/web/|^docs/(REQUIREMENTS|ARCHITECTURE)\.md$'
 web_full() {
   (cd apps/web && bun run sync-docs) && \
     git diff --exit-code -- apps/web/src/content && \
+    schema_current && \
     (cd apps/web && bun run typecheck && bun test && bun run build)
 }
+# schema.gen.ts must be what openapi-typescript writes from openapi.json. A subshell keeps this
+# script's own EXIT trap.
+schema_current() (
+  tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+  (cd apps/web && ./node_modules/.bin/openapi-typescript src/api/openapi.json -o "$tmp" >/dev/null) || return 1
+  diff -u apps/web/src/api/schema.gen.ts "$tmp" \
+    || { echo "apps/web/src/api/schema.gen.ts is out of date. Run scripts/gen-api.sh and commit the result."; return 1; }
+)
 web_fast() { (cd apps/web && bun run sync-docs && bun run typecheck); }
 
-rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$'
+# openapi.json is written by achilles-server; tests/openapi_export.rs fails when it is stale.
+rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$'
 rust_full() {
   [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
   cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
@@ -48,7 +58,13 @@ rust_fast() {
 #   rust_chat_paths='^crates/achilles-(realtime|message)/'
 #   rust_chat_full() { cargo clippy -p achilles-realtime -p achilles-message --all-targets -- -D warnings && cargo test -p achilles-realtime -p achilles-message; }
 
-PARTS=(web rust)
+# The contract suite against a running server (scripts/contract.sh). Skipped locally without the
+# TEST_* variables; CI runs it in its own job, with PostgreSQL and S3.
+contract_paths='^tests/contract/|^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/|^apps/web/src/demo/'
+contract_full() { scripts/contract.sh; }
+contract_fast() { echo "check: contract skipped (staged mode)"; }
+
+PARTS=(web rust contract)
 
 # A changed file here can affect every part, so --changed runs all of them.
 ALL_PATHS='^scripts/|^\.github/|^\.agents/|^\.githooks/|^\.env\.example$|(^|/)Dockerfile|^compose|^migrations/'
