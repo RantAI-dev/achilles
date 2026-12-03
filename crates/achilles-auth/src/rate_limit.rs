@@ -62,6 +62,14 @@ pub struct LoginLimiter {
 /// Seconds until the window ends and the key may try again.
 pub type RetryAfterSeconds = u64;
 
+/// Proof of one counted attempt: the window its IP failure was counted in. A success gives the
+/// attempt back only to that same window, so a refund never lands in a later window or in an
+/// entry that was evicted and recreated.
+#[derive(Clone, Copy, Debug)]
+pub struct Attempt {
+    ip_window: Instant,
+}
+
 impl Default for LoginLimiter {
     fn default() -> Self {
         Self::new()
@@ -92,7 +100,7 @@ impl LoginLimiter {
         ip: IpAddr,
         email: &EmailKey,
         now: Instant,
-    ) -> Result<(), RetryAfterSeconds> {
+    ) -> Result<Attempt, RetryAfterSeconds> {
         let ip_key = Key::Ip(ip);
         let email_key = Key::Email(*email);
         let mut entries = self.lock();
@@ -102,35 +110,39 @@ impl LoginLimiter {
         if let Some(seconds) = blocked(&entries, &email_key, EMAIL_LIMIT, now) {
             return Err(seconds);
         }
-        count(&mut entries, ip_key, now, self.max_keys);
+        let ip_window = count(&mut entries, ip_key, now, self.max_keys);
         count(&mut entries, email_key, now, self.max_keys);
-        Ok(())
+        Ok(Attempt { ip_window })
     }
 
     /// One one-time-token use (invite acceptance, reset confirmation) for `ip`, checked and counted
     /// under one lock like `attempt_login`. A success is refunded by `token_use_succeeded`.
-    pub fn attempt_token_use(&self, ip: IpAddr, now: Instant) -> Result<(), RetryAfterSeconds> {
+    pub fn attempt_token_use(
+        &self,
+        ip: IpAddr,
+        now: Instant,
+    ) -> Result<Attempt, RetryAfterSeconds> {
         let ip_key = Key::Ip(ip);
         let mut entries = self.lock();
         if let Some(seconds) = blocked(&entries, &ip_key, IP_LIMIT, now) {
             return Err(seconds);
         }
-        count(&mut entries, ip_key, now, self.max_keys);
-        Ok(())
+        let ip_window = count(&mut entries, ip_key, now, self.max_keys);
+        Ok(Attempt { ip_window })
     }
 
     /// A successful sign-in: forgets one email's failures and gives back the one IP attempt the
     /// login took. The IP keeps the failures of its other attempts.
-    pub fn login_succeeded(&self, ip: IpAddr, email: &EmailKey) {
+    pub fn login_succeeded(&self, ip: IpAddr, email: &EmailKey, attempt: Attempt) {
         let mut entries = self.lock();
         entries.remove(&Key::Email(*email));
-        give_back(&mut entries, Key::Ip(ip));
+        give_back(&mut entries, Key::Ip(ip), attempt);
     }
 
     /// A successful token use gives back the one IP attempt it took.
-    pub fn token_use_succeeded(&self, ip: IpAddr) {
+    pub fn token_use_succeeded(&self, ip: IpAddr, attempt: Attempt) {
         let mut entries = self.lock();
-        give_back(&mut entries, Key::Ip(ip));
+        give_back(&mut entries, Key::Ip(ip), attempt);
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<Key, Entry>> {
@@ -166,13 +178,15 @@ fn blocked(
     }
 }
 
-/// Counts one failure for `key`, making room for a brand-new key first if needed.
-fn count(entries: &mut HashMap<Key, Entry>, key: Key, now: Instant, max_keys: usize) {
+/// Counts one failure for `key`, making room for a brand-new key first if needed, and returns the
+/// start of the window the failure was counted in.
+fn count(entries: &mut HashMap<Key, Entry>, key: Key, now: Instant, max_keys: usize) -> Instant {
     match entries.get(&key) {
         Some(entry) if now < entry.window_start + WINDOW => {
             let mut entry = *entry;
             entry.failures += 1;
             entries.insert(key, entry);
+            entry.window_start
         }
         _ => {
             // A brand-new key may need room first.
@@ -189,16 +203,20 @@ fn count(entries: &mut HashMap<Key, Entry>, key: Key, now: Instant, max_keys: us
                     failures: 1,
                 },
             );
+            now
         }
     }
 }
 
 /// Gives back one attempt for `key`: decrements, never below zero, and a key left at zero is
 /// dropped so a refunded limiter holds no residue.
-fn give_back(entries: &mut HashMap<Key, Entry>, key: Key) {
+fn give_back(entries: &mut HashMap<Key, Entry>, key: Key, attempt: Attempt) {
     let Some(entry) = entries.get(&key) else {
         return;
     };
+    if entry.window_start != attempt.ip_window {
+        return;
+    }
     let remaining = entry.failures.saturating_sub(1);
     if remaining == 0 {
         entries.remove(&key);
@@ -411,8 +429,8 @@ mod tests {
         let email = EmailKey::of("ada@example.test");
         let ip = addr("203.0.113.9");
         limiter.attempt_login(ip, &email, start).expect("counted");
-        limiter.attempt_login(ip, &email, start).expect("counted");
-        limiter.login_succeeded(ip, &email);
+        let attempt = limiter.attempt_login(ip, &email, start).expect("counted");
+        limiter.login_succeeded(ip, &email, attempt);
         assert_eq!(
             limiter.failure_count(Key::Email(email), start),
             0,
@@ -433,12 +451,36 @@ mod tests {
         let limiter = LoginLimiter::new();
         let start = Instant::now();
         let ip = addr("203.0.113.9");
-        limiter.attempt_token_use(ip, start).expect("counted");
-        limiter.token_use_succeeded(ip);
+        let attempt = limiter.attempt_token_use(ip, start).expect("counted");
+        limiter.token_use_succeeded(ip, attempt);
         assert_eq!(limiter.failure_count(Key::Ip(ip), start), 0);
         limiter
             .attempt_token_use(ip, start)
             .expect("the ip may try again");
+    }
+
+    #[test]
+    fn a_refund_never_lands_in_a_later_window() {
+        // Logins started at the end of one window succeed after the next window has begun; their
+        // refunds must not erase failures counted in the new window.
+        let limiter = LoginLimiter::new();
+        let start = Instant::now();
+        let ip = addr("203.0.113.11");
+        let own = EmailKey::of("attacker@example.test");
+        let early: Vec<Attempt> = (0..10)
+            .map(|_| limiter.attempt_login(ip, &own, start).expect("counted"))
+            .collect();
+        let next = start + WINDOW + Duration::from_secs(1);
+        for i in 0..IP_LIMIT {
+            let victim = EmailKey::of(&format!("victim{i}@example.test"));
+            limiter.attempt_login(ip, &victim, next).expect("counted");
+        }
+        for attempt in early {
+            limiter.login_succeeded(ip, &own, attempt);
+        }
+        assert_eq!(limiter.failure_count(Key::Ip(ip), next), IP_LIMIT);
+        let one_more = EmailKey::of("victim-extra@example.test");
+        assert!(limiter.attempt_login(ip, &one_more, next).is_err());
     }
 
     #[test]
