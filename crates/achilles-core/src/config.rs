@@ -346,7 +346,12 @@ fn parse_origin(raw: &str, variable: &'static str) -> Result<String, ConfigError
         })?;
 
     // Anything after the authority — a path, query, fragment or userinfo — is not an origin.
-    if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
+    // Whitespace and control characters fail here at boot: they can never match a browser's
+    // Origin, and a CR or NUL cannot become the header value the CORS layer needs.
+    if rest.is_empty()
+        || rest.contains(['/', '?', '#', '@'])
+        || rest.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err(ConfigError::new(
             variable,
             "must be an origin like https://app.example.com with no path",
@@ -496,6 +501,14 @@ mod tests {
             "https://a.test:0",
             "https://a.test:65536",
             "https://a.test:8x",
+            // Whitespace or a control character can never match a browser's Origin, and a CR or
+            // NUL cannot become a header value, which would switch the CORS layer off.
+            "https://a.\rtest",
+            "https://a.test\r",
+            "https://a.test\0",
+            "https://a .test",
+            "https://a.test ",
+            "https://a.test\t",
         ] {
             assert!(parse_origin(bad, "V").is_err(), "{bad:?} must be rejected");
         }
