@@ -13,6 +13,8 @@ pub struct Config {
     pub shutdown_timeout: Duration,
     pub auth: AuthConfig,
     pub web: WebConfig,
+    /// `None` when no `ACHILLES_S3_*` variable is set: blob storage is off.
+    pub s3: Option<S3Config>,
 }
 
 /// PostgreSQL connection pool configuration with redacted URL debug output.
@@ -77,6 +79,7 @@ pub struct WebConfig {
 
 /// Re-exported so `config` names the whole config surface in one place.
 pub use crate::ip_cidr::IpCidr;
+pub use crate::s3_config::S3Config;
 
 /// Session lifetime bounds in seconds: 5 minutes to 90 days.
 const SESSION_SECONDS_MIN: u64 = 300;
@@ -284,6 +287,8 @@ impl Config {
                 web_origin,
                 trusted_proxies,
             },
+            // W1-5 contract placeholder: the worker parses the ACHILLES_S3_* variables here.
+            s3: None,
         })
     }
 }
