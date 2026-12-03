@@ -1,11 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import {
-  resolveApprovalRoute,
-  seedWorkspaceDataSource,
-  type WorkspaceDataSource,
-  type WorkspaceSnapshot,
-} from '../data/dataSource';
+import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import {
   clearPersistedWorkspace,
   loadPersistedWorkspace,
@@ -172,8 +167,8 @@ const AchillesContext = createContext<AchillesContextValue | null>(null);
 
 export const AchillesProvider: React.FC<{
   children: React.ReactNode;
-  dataSource?: WorkspaceDataSource;
-}> = ({ children, dataSource = seedWorkspaceDataSource }) => {
+  dataSource: WorkspaceDataSource;
+}> = ({ children, dataSource }) => {
   const isDemoMode = dataSource.mode === 'demo';
   const snapshotRef = useRef<{
     sourceId: string;

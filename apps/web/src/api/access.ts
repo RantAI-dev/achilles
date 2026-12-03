@@ -1,0 +1,45 @@
+import type { AdminTab } from '../store/types';
+import type { ModuleId } from '../types/achilles';
+import type { ApiMode } from './config';
+
+/**
+ * Everything the shell can show or hide: the modules, plus shell features that later tickets back
+ * on the server. The server lists the keys it backs in `capabilities`.
+ */
+export type FeatureKey =
+  | ModuleId
+  | 'search'
+  | 'copilot'
+  | 'docs'
+  | 'dlp'
+  | 'presence'
+  | `admin.${AdminTab}`;
+
+/** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */
+export const ADMIN_TABS: readonly AdminTab[] = ['dlp', 'sso', 'ai_gov', 'audit', 'teams'];
+
+export type FeatureRoute = 'api' | 'demo' | 'hidden';
+
+export interface RouteContext {
+  mode: ApiMode;
+  hybrid: boolean;
+  capabilities: readonly string[];
+  migrated: readonly string[];
+}
+
+/** Where one feature's calls go (docs/cutover.md, "Two doors"). */
+export function routeFeature(key: FeatureKey, ctx: RouteContext): FeatureRoute {
+  if (ctx.mode === 'demo') return 'demo';
+  if (ctx.capabilities.includes(key) && ctx.migrated.includes(key)) return 'api';
+  return ctx.hybrid ? 'demo' : 'hidden';
+}
+
+export interface Access {
+  route(key: FeatureKey): FeatureRoute;
+  canAccess(key: FeatureKey): boolean;
+  /** Visible modules, in the order of the rail. */
+  visibleModules: ModuleId[];
+  canSwitchPersona: boolean;
+  canResetDemo: boolean;
+  canSignOut: boolean;
+}
