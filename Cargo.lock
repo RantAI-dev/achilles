@@ -112,6 +112,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-realtime"
+version = "0.1.0"
+dependencies = [
+ "achilles-auth",
+ "achilles-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "achilles-server"
 version = "0.1.0"
 dependencies = [
