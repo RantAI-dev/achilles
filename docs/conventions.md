@@ -165,9 +165,6 @@ stderr. Offer `--json` where another program will read the output.
 
 ## Where this repository differs
 
-- **Error-code codegen (`@emit` in `.agents/error-codes.tsv`)**: deferred until Wave 1 introduces
-  the Rust network API (`crates/`); `apps/web` is currently an in-memory SPA with no network API.
-  Approved by `@sulthannauval`.
 - **Git commit/PR trailers**: no `Co-Authored-By:` or AI tool attribution lines (e.g.
   `Generated with ...`); enforced by `.githooks/commit-msg` and `.claude/settings.json`.
   Approved by `@sulthannauval`.

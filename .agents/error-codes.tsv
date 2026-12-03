@@ -13,6 +13,8 @@
 #   @emit rust rust/crates/api/src/error_codes.rs
 # A published API that already returns a status outside the standard table names it here:
 #   @allow-status 422
+@emit rust crates/achilles-core/src/error_codes.rs
+@emit ts apps/web/src/api/error-codes.gen.ts
 invalid_request	400	The request is not valid.
 unauthenticated	401	Sign in or send a valid API key.
 permission_denied	403	You do not have permission to do this.
