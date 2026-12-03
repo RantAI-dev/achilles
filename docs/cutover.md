@@ -71,7 +71,7 @@ Run these commands in order:
 ```bash
 docker compose up
 achilles-server migrate
-achilles-server seed-dev apps/web/src/demo/fixtures
+ACHILLES_ENV=development achilles-server seed-dev apps/web/src/demo/fixtures
 (cd apps/web && VITE_API_MODE=api VITE_HYBRID_DEMO=true bun run dev)
 ```
 
