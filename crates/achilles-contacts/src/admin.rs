@@ -471,6 +471,8 @@ async fn recheck_caller(
     Ok(())
 }
 
+/// `NO KEY UPDATE`, as in `members::find_for_update`: setting someone's manager to an owner takes a
+/// key-share lock on that owner's row, and a full `FOR UPDATE` here deadlocks with it.
 async fn lock_active_owners(
     conn: &mut sqlx::PgConnection,
     org_id: Uuid,
@@ -480,7 +482,7 @@ async fn lock_active_owners(
          FROM org_members om \
          JOIN users u ON u.id = om.user_id \
          WHERE om.org_id = $1 AND om.role = 'owner' AND om.deactivated_at IS NULL \
-         ORDER BY om.id FOR UPDATE OF om",
+         ORDER BY om.id FOR NO KEY UPDATE OF om",
     )
     .bind(org_id)
     .fetch_all(&mut *conn)
