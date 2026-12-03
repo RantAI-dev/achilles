@@ -162,12 +162,15 @@ impl FromRequestParts<AuthState> for Client {
 }
 
 /// Every `X-Forwarded-For` header value of the request joined with commas, as the walk in
-/// `client_ip` expects. `None` when the request carries no readable value.
+/// `client_ip` expects. `None` when the request carries no value.
 fn forwarded_for(headers: &HeaderMap) -> Option<String> {
     let joined: String = headers
         .get_all(X_FORWARDED_FOR)
         .iter()
-        .filter_map(|value| value.to_str().ok())
+        // Never drop a header with a non-ASCII byte: the proxy may have appended the real client
+        // to it, and dropping it would let an earlier, spoofed header win. The lossy conversion
+        // keeps the commas and turns the bad entry into a non-IP, which stops the walk.
+        .map(|value| String::from_utf8_lossy(value.as_bytes()))
         .collect::<Vec<_>>()
         .join(",");
     (!joined.is_empty()).then_some(joined)
@@ -378,6 +381,34 @@ mod tests {
             client_ip(peer(1), &proxies(), Some("not-an-address, 198.51.100.9")),
             "198.51.100.9".parse::<IpAddr>().unwrap(),
             "a bad entry left of a good one never matters"
+        );
+    }
+
+    #[test]
+    fn a_header_with_a_non_ascii_byte_stops_the_walk_at_the_peer() {
+        // A proxy appends the real client to the last header. If that header were dropped for its
+        // obs-text byte, the spoofed entry in the earlier header would win.
+        let mut headers = HeaderMap::new();
+        headers.append(X_FORWARDED_FOR, HeaderValue::from_static("203.0.113.66"));
+        headers.append(
+            X_FORWARDED_FOR,
+            HeaderValue::from_bytes(b"\x80, 198.51.100.7, 10.0.0.1").unwrap(),
+        );
+        assert_eq!(
+            client_ip(peer(1), &proxies(), forwarded_for(&headers).as_deref()),
+            "198.51.100.7".parse::<IpAddr>().unwrap(),
+            "valid entries right of the bad byte still count"
+        );
+        let mut headers = HeaderMap::new();
+        headers.append(X_FORWARDED_FOR, HeaderValue::from_static("203.0.113.66"));
+        headers.append(
+            X_FORWARDED_FOR,
+            HeaderValue::from_bytes(b"198.51.100.7\x80, 10.0.0.1").unwrap(),
+        );
+        assert_eq!(
+            client_ip(peer(1), &proxies(), forwarded_for(&headers).as_deref()),
+            "127.0.0.1".parse::<IpAddr>().unwrap(),
+            "the bad entry stops the walk; the spoofed earlier header never wins"
         );
     }
 
