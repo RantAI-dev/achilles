@@ -1,0 +1,63 @@
+//! The `/v1/auth/*` endpoints: sign-in, sessions, invite acceptance and password resets.
+//!
+//! HTTP wiring only — every rule lives in `achilles-auth`. Handlers map `AuthError` through
+//! `ApiError::from` and never build their own auth error responses (plan: "Server wiring").
+
+pub(crate) mod cookie;
+mod extract;
+pub(crate) mod handlers;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_auth::AuthService;
+use achilles_core::config::WebConfig;
+use axum::Router;
+use axum::routing::{get, post};
+
+pub use extract::{Session, SessionCookie};
+
+/// The module names this server backs, returned as `capabilities` by `/me`, sign-in and invite
+/// acceptance. Empty in W1-2; module tickets append to it.
+pub const CAPABILITIES: &[&str] = &[];
+
+/// Everything the auth endpoints and their middleware need.
+#[derive(Clone)]
+pub struct AuthState {
+    pub(crate) service: Arc<AuthService>,
+    pub(crate) web: WebConfig,
+    pub(crate) cookie_secure: bool,
+    pub(crate) session_ttl: Duration,
+}
+
+impl AuthState {
+    /// Builds the state around one shared service. Keeping `WebConfig` here puts the Origin guard
+    /// and the client-IP resolution on the same configuration the service's links point at.
+    #[must_use]
+    pub fn new(
+        service: Arc<AuthService>,
+        web: WebConfig,
+        cookie_secure: bool,
+        session_ttl: Duration,
+    ) -> Self {
+        Self {
+            service,
+            web,
+            cookie_secure,
+            session_ttl,
+        }
+    }
+}
+
+/// The auth routes, still carrying `AuthState`; `router.rs` supplies the state and the layers.
+pub(crate) fn router() -> Router<AuthState> {
+    Router::new()
+        .route("/v1/auth/login", post(handlers::login))
+        .route("/v1/auth/logout", post(handlers::logout))
+        .route("/v1/auth/me", get(handlers::me))
+        .route("/v1/auth/invites/accept", post(handlers::accept_invite))
+        .route(
+            "/v1/auth/password-resets/confirm",
+            post(handlers::confirm_password_reset),
+        )
+}

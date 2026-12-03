@@ -7,6 +7,9 @@ FROM rust:1.97-slim-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# sqlx::migrate! embeds migrations/ at compile time, so the image's binary cannot drift from its
+# schema; the runtime image carries them inside the binary.
+COPY migrations ./migrations
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p achilles-server \

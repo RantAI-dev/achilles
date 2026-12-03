@@ -2,7 +2,10 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use achilles_core::config::Config;
-use achilles_server::{logging, openapi, run};
+use achilles_db::{Db, DbError};
+use achilles_server::{ServerError, logging, openapi, run};
+
+const USAGE: &str = "usage: achilles-server [openapi|migrate]";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -20,8 +23,9 @@ fn main() -> ExitCode {
                 }
             };
         }
+        [arg] if arg == "migrate" => return migrate(),
         _ => {
-            eprintln!("usage: achilles-server [openapi]");
+            eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     }
@@ -29,7 +33,7 @@ fn main() -> ExitCode {
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(err) => {
-            eprintln!("configuration error: {err}");
+            eprintln!("{err}");
             return ExitCode::FAILURE;
         }
     };
@@ -51,9 +55,56 @@ fn main() -> ExitCode {
     };
 
     if let Err(err) = runtime.block_on(run(config)) {
-        eprintln!("server error: {err}");
+        eprintln!("{err}");
         return ExitCode::FAILURE;
     }
 
     ExitCode::SUCCESS
+}
+
+/// The `migrate` subcommand: applies the embedded migrations to `DATABASE_URL` and exits. It is a
+/// deploy step, never part of serving (docs/cutover.md). Logs go to stderr so the command composes
+/// in pipelines; the only output is one `migrations applied` line.
+fn migrate() -> ExitCode {
+    let config = match Config::from_env() {
+        Ok(config) => config,
+        Err(err) => return migrate_failed(err),
+    };
+
+    if let Err(err) = logging::init_stderr(logging::level_filter(config.log_level)) {
+        return migrate_failed(err);
+    }
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => return migrate_failed(err),
+    };
+
+    let applied = runtime.block_on(async {
+        let db = Db::connect_lazy(&config.db).map_err(|err| match err {
+            DbError::InvalidUrl => ServerError::InvalidDatabaseUrl,
+            other => ServerError::Db(other),
+        })?;
+        achilles_db::migrate(&db).await.map_err(ServerError::from)
+    });
+    let applied = match applied {
+        Ok(applied) => applied,
+        Err(err) => return migrate_failed(err),
+    };
+
+    tracing::info!(
+        count = u64::try_from(applied).unwrap_or(u64::MAX),
+        "migrations applied"
+    );
+    ExitCode::SUCCESS
+}
+
+/// One `migrate error: ` line on stderr and exit 1, whatever failed: configuration, connection or
+/// migration. Errors never echo their values (no URLs, no passwords).
+fn migrate_failed(err: impl std::fmt::Display) -> ExitCode {
+    eprintln!("migrate error: {err}");
+    ExitCode::FAILURE
 }
