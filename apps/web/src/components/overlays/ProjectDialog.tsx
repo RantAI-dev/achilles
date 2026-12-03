@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Archive, Check, FolderKanban, Globe, Lock, RotateCcw, Users } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ProjectVisibility } from '../../types/achilles';
 import { canManageProject, canViewSpace, isOrgAdmin, isTeamLead } from '../../lib/permissions';
@@ -53,6 +54,7 @@ export const ProjectDialog: React.FC = () => {
     activeProjectScope,
     setActiveProjectScope,
   } = useAchilles();
+  const { canAccess } = useAccess();
 
   const { open, mode, projectId } = projectDialogState;
   const editingProject = useMemo(
@@ -131,6 +133,8 @@ export const ProjectDialog: React.FC = () => {
     ],
     [viewableSpaces]
   );
+
+  if (!canAccess('tasks')) return null;
 
   const toggleMember = (userId: string) => {
     const lockedId = editingProject ? editingProject.leadId : currentUser.id;

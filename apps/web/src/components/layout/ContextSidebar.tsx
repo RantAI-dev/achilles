@@ -9,22 +9,18 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
-  Cpu,
   Database,
   FileEdit,
-  FileSearch,
   Flag,
   FolderClosed,
   Globe,
   HardDrive,
   Inbox,
-  KeyRound,
   Lock,
   MessageSquarePlus,
   Plus,
   Send,
   Settings,
-  ShieldAlert,
   Star,
   Table2,
   Users,
@@ -32,9 +28,12 @@ import {
   Video,
   XCircle,
 } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles, type ChatFilter } from '../../store/AchillesContext';
 import type { CalendarLayer, CompanyHoliday, DriveSection, MailFolder } from '../../types/achilles';
 import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
+import { AdminSidebarSection } from './AdminSidebarSection';
+import { useShellModules } from './useShellModules';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button, buttonVariants } from '../ui/button';
 import { Calendar } from '../ui/calendar';
@@ -175,7 +174,6 @@ export const ContextSidebar: React.FC = () => {
     selectedDepartmentId,
     setSelectedDepartmentId,
     // Admin
-    adminTab,
     setAdminTab,
     // Agents
     agents,
@@ -188,6 +186,8 @@ export const ContextSidebar: React.FC = () => {
     // Global
     openWorkspaceAsset,
   } = useAchilles();
+  const { canAccess } = useAccess();
+  const shellModules = useShellModules();
 
   const [chatSearch, setChatSearch] = useState('');
   const [projectTeamFilter, setProjectTeamFilter] = useState<string>('all');
@@ -333,7 +333,7 @@ export const ContextSidebar: React.FC = () => {
       });
   }, [viewablePublishedAgents, channels, messages, currentUser.id, chatFilter, chatSearch]);
 
-  if (!sidebarOpen || activeModule === 'home') return null;
+  if (!sidebarOpen || activeModule === 'home' || !shellModules.includes(activeModule)) return null;
 
   const userEmails = emails.filter((e) => canViewEmail(currentUser, e));
   const mailCounts: Record<MailFolder, number> = {
@@ -621,13 +621,15 @@ export const ContextSidebar: React.FC = () => {
                 <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
                 <span className="truncate">Connected: {organization.domain}</span>
               </span>
-              <button
-                type="button"
-                onClick={() => openDocsSection('requirements', 'Email')}
-                className="text-muted-foreground hover:text-foreground hover:underline shrink-0 cursor-pointer"
-              >
-                Spec
-              </button>
+              {canAccess('docs') && (
+                <button
+                  type="button"
+                  onClick={() => openDocsSection('requirements', 'Email')}
+                  className="text-muted-foreground hover:text-foreground hover:underline shrink-0 cursor-pointer"
+                >
+                  Spec
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -717,7 +719,7 @@ export const ContextSidebar: React.FC = () => {
                 <p className="text-xs font-medium text-muted-foreground truncate">
                   Company Schedule
                 </p>
-                {isOrgAdmin(currentUser) && (
+                {isOrgAdmin(currentUser) && shellModules.includes('admin') && canAccess('admin.teams') && (
                   <button
                     type="button"
                     title="Configure working hours & holidays in Admin"
@@ -1468,7 +1470,7 @@ export const ContextSidebar: React.FC = () => {
                     <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
                       Every decision is synced to Chat cards and logged in Base.
                     </p>
-                    {archiveAsset && canOpenArchive ? (
+                    {archiveAsset && canOpenArchive && canAccess('workspace') ? (
                       <button
                         type="button"
                         onClick={() => openWorkspaceAsset(archiveAsset.id)}
@@ -1476,11 +1478,11 @@ export const ContextSidebar: React.FC = () => {
                       >
                         Open Archive in Base →
                       </button>
-                    ) : (
+                    ) : !archiveAsset || !canOpenArchive ? (
                       <p className="mt-2 text-[11px] text-muted-foreground/80">
                         Archive access restricted to Roadmap Space members.
                       </p>
-                    )}
+                    ) : null}
                   </div>
                 );
               })()}
@@ -1592,66 +1594,7 @@ export const ContextSidebar: React.FC = () => {
       })()}
 
       {/* ADMIN SIDEBAR */}
-      {activeModule === 'admin' && (
-        <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Admin</h2>
-          </div>
-
-          <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              Organization
-            </p>
-            <div className="space-y-0.5 mb-4">
-              <button
-                type="button"
-                onClick={() => setAdminTab('teams')}
-                className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                  adminTab === 'teams'
-                    ? 'bg-primary/10 text-primary font-semibold'
-                    : 'text-foreground hover:bg-sidebar-accent'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Users className="h-4 w-4 opacity-75 shrink-0" />
-                  <span className="truncate">Teams &amp; Spaces</span>
-                </span>
-                <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
-                  {teams.length}
-                </span>
-              </button>
-            </div>
-
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
-              Security &amp; Controls
-            </p>
-            <div className="space-y-0.5">
-              {(
-                [
-                  { id: 'dlp', label: 'Security & DLP', Icon: ShieldAlert },
-                  { id: 'sso', label: 'SSO & Directory Sync', Icon: KeyRound },
-                  { id: 'ai_gov', label: 'AI Governance', Icon: Cpu },
-                  { id: 'audit', label: 'Audit Logs', Icon: FileSearch },
-                ] as const
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setAdminTab(id)}
-                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                    adminTab === id
-                      ? 'bg-primary/10 text-primary font-semibold'
-                      : 'text-foreground hover:bg-sidebar-accent'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 opacity-75" />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {activeModule === 'admin' && <AdminSidebarSection />}
 
       {/* AGENTS SIDEBAR */}
       {activeModule === 'agents' && (
