@@ -1,6 +1,6 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { Toaster } from 'sonner';
-import { canAccessAdminConsole } from '../../lib/permissions';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { AgentDialog } from '../overlays/AgentDialog';
 import { BaseTemplateModal } from '../overlays/BaseTemplateModal';
@@ -11,7 +11,9 @@ import { ProjectDialog } from '../overlays/ProjectDialog';
 import { WatermarkOverlay } from '../overlays/WatermarkOverlay';
 import { AppRail } from './AppRail';
 import { ContextSidebar } from './ContextSidebar';
+import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { TopBar } from './TopBar';
+import { useShellModules } from './useShellModules';
 
 const AdminModule = lazy(() =>
   import('../../modules/admin/AdminModule').then((m) => ({ default: m.AdminModule }))
@@ -64,34 +66,64 @@ const ModuleLoadingFallback: React.FC = () => (
 );
 
 export const AchillesShell: React.FC = () => {
-  const { appMode, activeModule, darkMode, currentUser } = useAchilles();
+  const { appMode, setAppMode, activeModule, setActiveModule, darkMode } = useAchilles();
+  const { canAccess } = useAccess();
+  const shellModules = useShellModules();
+
+  const canAccessDocs = canAccess('docs');
+  const effectiveAppMode = appMode === 'docs' && canAccessDocs ? 'docs' : 'prototype';
+  const activeModuleAccessible = shellModules.includes(activeModule);
+  const effectiveModule = activeModuleAccessible ? activeModule : (shellModules[0] ?? null);
+
+  useEffect(() => {
+    if (appMode === 'docs' && !canAccessDocs) {
+      setAppMode('prototype');
+    }
+  }, [appMode, canAccessDocs, setAppMode]);
+
+  useEffect(() => {
+    if (effectiveAppMode === 'prototype' && !activeModuleAccessible && shellModules.length > 0) {
+      setActiveModule(shellModules[0]);
+    }
+  }, [effectiveAppMode, activeModuleAccessible, shellModules, setActiveModule]);
+
+  const canCopilot = canAccess('copilot');
+  const canSearch = canAccess('search');
+  const canWorkspace = canAccess('workspace');
+  const canTasks = canAccess('tasks');
+  const canAgents = canAccess('agents');
+  const canDlp = canAccess('dlp');
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
       <TopBar />
 
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
-        {appMode === 'prototype' ? (
+        {effectiveAppMode === 'prototype' ? (
           <>
             <AppRail />
             <ContextSidebar />
             <div className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
               <main className="flex-1 min-w-0 h-full overflow-hidden">
-                <Suspense fallback={<ModuleLoadingFallback />}>
-                  {activeModule === 'home' && <HomeModule />}
-                  {activeModule === 'agents' && <AgentsModule />}
-                  {activeModule === 'chat' && <ChatModule />}
-                  {activeModule === 'calendar' && <CalendarModule />}
-                  {activeModule === 'meetings' && <MeetingsModule />}
-                  {activeModule === 'workspace' && <WorkspaceModule />}
-                  {activeModule === 'tasks' && <TasksModule />}
-                  {activeModule === 'approvals' && <ApprovalsModule />}
-                  {activeModule === 'contacts' && <ContactsModule />}
-                  {activeModule === 'mail' && <MailModule />}
-                  {activeModule === 'admin' && canAccessAdminConsole(currentUser) && <AdminModule />}
-                </Suspense>
+                {effectiveModule === null ? (
+                  <EmptyWorkspaceState />
+                ) : (
+                  <Suspense fallback={<ModuleLoadingFallback />}>
+                    {effectiveModule === 'home' && <HomeModule />}
+                    {effectiveModule === 'agents' && <AgentsModule />}
+                    {effectiveModule === 'chat' && <ChatModule />}
+                    {effectiveModule === 'calendar' && <CalendarModule />}
+                    {effectiveModule === 'meetings' && <MeetingsModule />}
+                    {effectiveModule === 'workspace' && <WorkspaceModule />}
+                    {effectiveModule === 'tasks' && <TasksModule />}
+                    {effectiveModule === 'approvals' && <ApprovalsModule />}
+                    {effectiveModule === 'contacts' && <ContactsModule />}
+                    {effectiveModule === 'mail' && <MailModule />}
+                    {effectiveModule === 'admin' && <AdminModule />}
+                  </Suspense>
+                )}
               </main>
-              <CopilotDrawer dockLayer="bottom" />
+              {canCopilot && <CopilotDrawer dockLayer="bottom" />}
             </div>
           </>
         ) : (
@@ -99,19 +131,19 @@ export const AchillesShell: React.FC = () => {
             <Suspense fallback={<ModuleLoadingFallback />}>
               <DocsViewerModule />
             </Suspense>
-            <CopilotDrawer dockLayer="bottom" />
+            {canCopilot && <CopilotDrawer dockLayer="bottom" />}
           </div>
         )}
 
-        <CopilotDrawer dockLayer="right" />
+        {canCopilot && <CopilotDrawer dockLayer="right" />}
       </div>
 
-      <CommandPalette />
-      <GuestShareModal />
-      <BaseTemplateModal />
-      <ProjectDialog />
-      <AgentDialog />
-      <WatermarkOverlay />
+      {canSearch && <CommandPalette />}
+      {canWorkspace && <GuestShareModal />}
+      {canWorkspace && <BaseTemplateModal />}
+      {canTasks && <ProjectDialog />}
+      {canAgents && <AgentDialog />}
+      {canDlp && <WatermarkOverlay />}
       <Toaster
         position="bottom-right"
         theme={darkMode ? 'dark' : 'light'}

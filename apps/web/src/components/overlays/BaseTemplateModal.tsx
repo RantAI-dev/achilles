@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bug, Database, FolderKanban, Table2, Users } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import type { BaseTemplateId } from '../../types/achilles';
 import { Button } from '../ui/button';
@@ -45,6 +46,7 @@ const TEMPLATES: {
 
 export const BaseTemplateModal: React.FC = () => {
   const { baseTemplateModalOpen, setBaseTemplateModalOpen, createBaseFromTemplate } = useAchilles();
+  const { canAccess } = useAccess();
   const [selectedTemplate, setSelectedTemplate] = useState<BaseTemplateId>('project');
   const [name, setName] = useState('');
 
@@ -54,6 +56,8 @@ export const BaseTemplateModal: React.FC = () => {
       setName('');
     }
   }, [baseTemplateModalOpen]);
+
+  if (!canAccess('workspace')) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

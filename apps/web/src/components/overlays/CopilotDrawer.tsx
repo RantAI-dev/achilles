@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { canViewAsset, canViewCopilotSession, canViewProject } from '../../lib/permissions';
 import { Tooltip } from '../ui/tooltip';
@@ -48,6 +49,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
     dismissCopilotAction,
     navigateToEntity,
   } = useAchilles();
+  const { canAccess } = useAccess();
 
   const [input, setInput] = useState('');
   const expandedInputRef = useRef<HTMLInputElement>(null);
@@ -107,6 +109,10 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
       });
     }
   }, [copilotMessages.length, copilotOpen, appMode, activeModule]);
+
+  if (!canAccess('copilot')) {
+    return null;
+  }
 
   if (appMode === 'prototype' && activeModule === 'home') {
     return null;

@@ -8,6 +8,7 @@ import {
   ShieldAlert,
   UserPlus,
 } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { canShareAsset } from '../../lib/permissions';
 import { AssetIcon } from '../ui/AssetBadge';
@@ -43,10 +44,13 @@ export const GuestShareModal: React.FC = () => {
     addGuestToAsset,
     showToast,
   } = useAchilles();
+  const { canAccess } = useAccess();
 
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<GuestRole>('Commenter');
   const [copied, setCopied] = useState(false);
+
+  if (!canAccess('workspace')) return null;
 
   const asset = assets.find((a) => a.id === shareModalAssetId);
   const canShare = asset ? canShareAsset(currentUser, asset, spaces, teams) : false;
