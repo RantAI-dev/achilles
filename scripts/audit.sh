@@ -67,7 +67,7 @@ metric() {  # name, command, what it means
 }
 if has '*.ts' '*.tsx'; then
   metric ts-any          "git grep -nE ':[[:space:]]*any\\b|\\bas any\\b' -- '*.ts' '*.tsx' ':!*.d.ts' | wc -l" "TypeScript: uses of any"
-  metric ts-suppress     "git grep -nE '@ts-(ignore|expect-error|nocheck)|(eslint|oxlint)-disable|biome-ignore' -- '*.ts' '*.tsx' | wc -l" "TypeScript: suppressions"
+  metric ts-suppress     "git grep -nE '@ts-(ignore|expect-error|nocheck)|(eslint|oxlint)-disable|biome-ignore' -- '*.ts' '*.tsx' ':!*.gen.ts' | wc -l" "TypeScript: suppressions (generated *.gen.ts excluded)"
   git grep -qE '\"strict\"[[:space:]]*:[[:space:]]*true' -- '*tsconfig*.json' 2>/dev/null && pass "TypeScript: strict mode on" || gap "TypeScript: strict mode is not on"
 fi
 if has '*.rs'; then
