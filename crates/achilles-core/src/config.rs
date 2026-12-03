@@ -104,7 +104,7 @@ impl ConfigError {
         self.variable
     }
 
-    const fn new(variable: &'static str, message: &'static str) -> Self {
+    pub(crate) const fn new(variable: &'static str, message: &'static str) -> Self {
         Self { variable, message }
     }
 }
@@ -264,6 +264,13 @@ impl Config {
             ));
         }
 
+        let web = WebConfig {
+            cors_allowed_origins,
+            web_origin,
+            trusted_proxies,
+        };
+        let s3 = crate::s3_config::parse(&non_empty, &web)?;
+
         Ok(Self {
             host,
             port,
@@ -282,13 +289,8 @@ impl Config {
                 session_ttl,
                 session_idle_timeout,
             },
-            web: WebConfig {
-                cors_allowed_origins,
-                web_origin,
-                trusted_proxies,
-            },
-            // W1-5 contract placeholder: the worker parses the ACHILLES_S3_* variables here.
-            s3: None,
+            web,
+            s3,
         })
     }
 }
@@ -327,7 +329,7 @@ fn parse_u32_range(
     val.ok_or_else(|| ConfigError::new(variable, "must be an integer within the allowed range"))
 }
 
-fn parse_u64_range(
+pub(crate) fn parse_u64_range(
     raw: &str,
     min: u64,
     max: u64,
@@ -338,7 +340,7 @@ fn parse_u64_range(
 }
 
 /// Validates one `scheme://host[:port]` origin and returns it lowercased.
-fn parse_origin(raw: &str, variable: &'static str) -> Result<String, ConfigError> {
+pub(crate) fn parse_origin(raw: &str, variable: &'static str) -> Result<String, ConfigError> {
     let lowered = raw.to_ascii_lowercase();
     let rest = lowered
         .strip_prefix("http://")
@@ -384,7 +386,7 @@ fn parse_origin(raw: &str, variable: &'static str) -> Result<String, ConfigError
 }
 
 /// Splits `host[:port]`, treating a leading `[...]` as a bracketed IPv6 host.
-fn host_and_port(rest: &str) -> Option<(&str, Option<&str>)> {
+pub(crate) fn host_and_port(rest: &str) -> Option<(&str, Option<&str>)> {
     if let Some(after_open) = rest.strip_prefix('[') {
         let close = after_open.find(']')?;
         if close == 0 {
