@@ -3,9 +3,7 @@ use std::process::ExitCode;
 
 use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
-use achilles_server::{ServerError, logging, openapi, run};
-
-const USAGE: &str = "usage: achilles-server [openapi|migrate]";
+use achilles_server::{ServerError, bootstrap, logging, openapi, run};
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -24,8 +22,9 @@ fn main() -> ExitCode {
             };
         }
         [arg] if arg == "migrate" => return migrate(),
+        [arg, rest @ ..] if arg == "bootstrap" => return bootstrap::run_cli(rest),
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", bootstrap::USAGE);
             return ExitCode::from(2);
         }
     }

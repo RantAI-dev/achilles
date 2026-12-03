@@ -1,6 +1,7 @@
 //! HTTP router, middleware, health, readiness and `/v1/auth/*` for the achilles-server binary.
 
 pub mod auth;
+pub mod bootstrap;
 pub mod logging;
 mod middleware;
 pub mod openapi;
