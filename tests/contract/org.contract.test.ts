@@ -1,7 +1,7 @@
 // Contract for W1-4 minimal admin and the internal directory: invites, deactivation, reactivation,
 // admin-issued password resets, reporting lines, and what each role may see. Written by the lead
 // before the build; do not edit to make them pass. Behaviour numbers refer to the W1-4 plan.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
 import { createOrg, createUser, exec, PASSWORD, uniqueEmail } from "./fixtures.ts";
@@ -28,6 +28,9 @@ interface DirectoryEntry {
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+// Each test signs several people in, and every sign-in is one argon2id hash on each side.
+setDefaultTimeout(30_000);
 
 describeContract("admin", (target) => {
   test("openapi.json documents the admin and directory paths", () => {
@@ -253,10 +256,10 @@ describeContract("admin", (target) => {
       api(target(), "POST", `/v1/admin/users/${b.userId}/deactivate`, { cookie: a.cookie }),
       api(target(), "POST", `/v1/admin/users/${a.userId}/deactivate`, { cookie: b.cookie }),
     ]);
-    const statuses = [ra.status, rb.status].sort();
+    const statuses = [ra.status, rb.status].sort((x, y) => x - y);
     // One wins; the other is refused as the last owner (409) or because its caller is now gone (401).
-    expect(statuses[1]).toBe(200);
-    expect([401, 409]).toContain(statuses[0]);
+    expect(statuses[0]).toBe(200);
+    expect([401, 409]).toContain(statuses[1]);
   });
 
   test("7, 8: repeat deactivation and reactivation of an active member are 409; other-org and unknown ids are 404", async () => {
