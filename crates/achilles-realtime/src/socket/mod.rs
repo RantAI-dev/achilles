@@ -53,6 +53,23 @@ pub trait Transport: Send + 'static {
     fn send(&mut self, frame: Outbound) -> BoxFuture<'_, Result<(), TransportClosed>>;
 }
 
+/// Counts a ready socket out of presence when dropped, so a panic or an aborted task can never leave
+/// its user online.
+struct ReadyPresence {
+    gateway: Arc<Gateway>,
+    user_id: uuid::Uuid,
+}
+
+impl Drop for ReadyPresence {
+    fn drop(&mut self) {
+        self.gateway.presence.socket_closed(
+            self.user_id,
+            self.gateway.settings.offline_grace,
+            Arc::clone(&self.gateway.bus),
+        );
+    }
+}
+
 pub(crate) async fn run_socket<T: Transport>(
     gateway: Arc<Gateway>,
     mut admission: Admission,
@@ -142,6 +159,10 @@ pub(crate) async fn run_socket<T: Transport>(
     gateway
         .presence
         .socket_ready(session.user_id, &*gateway.bus);
+    let presence_guard = ReadyPresence {
+        gateway: Arc::clone(&gateway),
+        user_id: session.user_id,
+    };
     let ready_started_at = Instant::now();
     admission.release_waiting();
 
@@ -216,11 +237,7 @@ pub(crate) async fn run_socket<T: Transport>(
         }
     };
 
-    gateway.presence.socket_closed(
-        session.user_id,
-        settings.offline_grace,
-        Arc::clone(&gateway.bus),
-    );
+    drop(presence_guard);
     let duration_ms = u64::try_from(ready_started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
     tracing::info!(
         request_id = %ctx.request_id,
@@ -327,7 +344,7 @@ async fn verify_session_for_auth<T: Transport>(
     disconnect_rx: &mut watch::Receiver<bool>,
 ) -> Option<achilles_auth::SessionContext> {
     let settings = &gateway.settings;
-    let check_fut = gateway.sessions.session_by_id(session_id);
+    let check_fut = gateway.check_session(session_id);
     tokio::pin!(check_fut);
     let result = loop {
         tokio::select! {
