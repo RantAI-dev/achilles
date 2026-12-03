@@ -139,6 +139,18 @@ impl TeamService {
 
     /// Creates a team, its roster, and its permission tuples in one transaction (behaviours 14, 15).
     pub async fn create(&self, caller: &Caller, input: CreateTeam) -> Result<Team, ContactsError> {
+        self.create_with_id(caller, Uuid::now_v7(), input).await
+    }
+
+    /// Creates a team with a caller-supplied `team_id`, its roster, and its permission tuples.
+    ///
+    /// seed-dev only; HTTP handlers never call this.
+    pub async fn create_with_id(
+        &self,
+        caller: &Caller,
+        team_id: Uuid,
+        input: CreateTeam,
+    ) -> Result<Team, ContactsError> {
         caller.require_not_guest()?;
         caller.require_org_admin()?;
 
@@ -185,7 +197,6 @@ impl TeamService {
         }
 
         let roster = dedupe_roster(lead_id, &member_ids);
-        let team_id = Uuid::now_v7();
         let org = caller.org()?;
         let audit_ctx = caller.audit_context()?;
         let obj = team_object(team_id)?;
