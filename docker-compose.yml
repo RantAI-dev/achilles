@@ -1,8 +1,10 @@
-# Single-node local stack: PostgreSQL (pgvector) and the Achilles server built from ./Dockerfile.
+# Single-node local stack: PostgreSQL (pgvector), SeaweedFS S3 (with one-shot bucket/CORS init),
+# and the Achilles server built from ./Dockerfile.
 # Run with a project name so it does not touch other stacks:  docker compose -p achilles up -d --build --wait
 #
-# The password defaults to a local-only value. Set POSTGRES_PASSWORD in .env to override it.
-# PostgreSQL's port is not published to the host. Only the server's port is.
+# PostgreSQL and S3 credentials default to local-only values; override them in .env as needed.
+# PostgreSQL's port is not published to the host. Only the server and SeaweedFS S3 ports are
+# published (S3 on 127.0.0.1 so browsers can reach presigned URLs).
 
 services:
   postgres:
@@ -19,13 +21,51 @@ services:
       timeout: 3s
       retries: 30
 
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.97
+    command: ["server", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data"]
+    volumes:
+      - ./deploy/local/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro # local-only keys
+      - seaweedfs-data:/data
+    ports:
+      - "127.0.0.1:${ACHILLES_S3_PUBLISH_PORT:-8333}:8333"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -Eq 'HTTP/1\\.[01] (200|403)'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  seaweedfs-init:
+    image: curlimages/curl:8.23.0
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/usr/local/bin/init-s3.sh"]
+    environment:
+      S3_ENDPOINT: http://seaweedfs:8333
+      ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-local}
+      ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}
+      ACHILLES_S3_ACCESS_KEY_ID: ${ACHILLES_S3_ACCESS_KEY_ID:-achilles-local-access-key} # local-only default; must match deploy/local/seaweedfs-s3.json
+      ACHILLES_S3_SECRET_ACCESS_KEY: ${ACHILLES_S3_SECRET_ACCESS_KEY:-achilles-local-secret-key} # local-only default; must match deploy/local/seaweedfs-s3.json
+      ACHILLES_WEB_ORIGIN: ${ACHILLES_WEB_ORIGIN:-http://localhost:5173}
+    volumes:
+      - ./deploy/local/init-s3.sh:/usr/local/bin/init-s3.sh:ro
+    restart: "no"
+
   server:
     build: .
     depends_on:
       postgres:
         condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgres://achilles:${POSTGRES_PASSWORD:-achilles}@postgres:5432/achilles
+      ACHILLES_S3_ENDPOINT: http://seaweedfs:8333
+      ACHILLES_S3_PUBLIC_ENDPOINT: ${ACHILLES_S3_PUBLIC_ENDPOINT:-http://localhost:${ACHILLES_S3_PUBLISH_PORT:-8333}}
+      ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-local}
+      ACHILLES_S3_ACCESS_KEY_ID: ${ACHILLES_S3_ACCESS_KEY_ID:-achilles-local-access-key} # local-only default; must match deploy/local/seaweedfs-s3.json
+      ACHILLES_S3_SECRET_ACCESS_KEY: ${ACHILLES_S3_SECRET_ACCESS_KEY:-achilles-local-secret-key} # local-only default; must match deploy/local/seaweedfs-s3.json
     ports:
       - "${ACHILLES_PUBLISH_PORT:-8080}:8080"
     healthcheck:
@@ -37,3 +77,4 @@ services:
 
 volumes:
   postgres-data:
+  seaweedfs-data:
