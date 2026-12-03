@@ -2,7 +2,7 @@ import type { WorkspaceSnapshot } from './dataSource';
 import type { SecondaryTimezoneId, TimezoneId } from '../lib/schedule';
 
 export const PERSISTENCE_STORAGE_KEY = 'achilles:workspace:v1';
-export const PERSISTENCE_SCHEMA_VERSION = 1;
+export const PERSISTENCE_SCHEMA_VERSION = 2;
 
 export interface PersistedWorkspacePreferences {
   currentUserId: string;
