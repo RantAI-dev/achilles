@@ -92,7 +92,7 @@ pub(crate) async fn handle_presence_watch<T: Transport>(
 
     // (2) Run visibility, then subscribe to each new visible id while holding un-forwarded.
     let visible_set = match await_with_control(
-        ctrl.gateway.visibility.visible(session, &ordered_unique),
+        ctrl.gateway.check_visible(session, &ordered_unique),
         ctrl.shutdown_rx,
         ctrl.disconnect_rx,
         transport,
@@ -187,7 +187,7 @@ pub(crate) async fn revalidate_tick<T: Transport>(
 ) -> Option<SocketEndReason> {
     let settings = &ctrl.gateway.settings;
     let check_res = await_with_control(
-        ctrl.gateway.sessions.session_by_id(session.session_id),
+        ctrl.gateway.check_session(session.session_id),
         ctrl.shutdown_rx,
         ctrl.disconnect_rx,
         transport,
@@ -247,7 +247,7 @@ pub(crate) async fn revalidate_tick<T: Transport>(
     }
 
     let vis_res = await_with_control(
-        ctrl.gateway.visibility.visible(session, watched_order),
+        ctrl.gateway.check_visible(session, watched_order),
         ctrl.shutdown_rx,
         ctrl.disconnect_rx,
         transport,
