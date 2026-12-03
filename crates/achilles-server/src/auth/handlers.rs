@@ -44,11 +44,14 @@ pub(crate) struct AcceptInviteRequest {
 
 impl std::fmt::Debug for AcceptInviteRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // A log line of a request must never show the one-time token or the password.
+        // A log line of a request must never show the one-time token, the password or a name.
         f.debug_struct("AcceptInviteRequest")
             .field("token", &"<redacted>")
             .field("password", &"<redacted>")
-            .field("display_name", &self.display_name)
+            .field(
+                "display_name",
+                &self.display_name.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -315,9 +318,10 @@ mod tests {
         let accept = AcceptInviteRequest {
             token: "secret-token-value".to_owned(),
             password: "secret-password".to_owned(),
-            display_name: Some("Ada".to_owned()),
+            display_name: Some("Ada Lovelace".to_owned()),
         };
         let text = format!("{accept:?}");
+        assert!(!text.contains("Ada Lovelace"), "{text}");
         assert!(!text.contains("secret-token-value"), "{text}");
         assert!(!text.contains("secret-password"), "{text}");
 
