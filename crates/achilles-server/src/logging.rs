@@ -9,6 +9,7 @@ use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
+use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
@@ -58,13 +59,23 @@ const fn civil_from_days(days_since_unix_epoch: i64) -> (i64, i64, i64) {
 }
 
 /// Builds a flat JSON line subscriber writing to `writer` at `level`.
+///
+/// `level` filters events only. Spans stay enabled down to `info` even when `level` is `warn` or
+/// `error`, so a warn event inside an info span (the request span) still carries its fields.
 pub fn subscriber<W>(level: LevelFilter, writer: W) -> impl Subscriber + Send + Sync + 'static
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    tracing_subscriber::registry()
-        .with(level)
-        .with(JsonLogLayer { writer })
+    let span_level = std::cmp::max(level, LevelFilter::INFO);
+    let filter = filter_fn(move |meta| {
+        if meta.is_span() {
+            span_level >= *meta.level()
+        } else {
+            level >= *meta.level()
+        }
+    })
+    .with_max_level_hint(span_level);
+    tracing_subscriber::registry().with(JsonLogLayer { writer }.with_filter(filter))
 }
 
 /// Installs the global JSON log subscriber writing to stdout.
