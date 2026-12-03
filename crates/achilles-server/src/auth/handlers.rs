@@ -16,15 +16,25 @@ use crate::middleware::ErrorEnvelope;
 use crate::web_guard::Client;
 
 /// The sign-in body.
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct LoginRequest {
     pub email: String,
     pub password: String,
 }
 
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A log line of a request must never show the password or the address.
+        f.debug_struct("LoginRequest")
+            .field("email", &"<redacted>")
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
 /// The invite-acceptance body. `displayName`, when given, replaces the invite's name after trim.
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AcceptInviteRequest {
     pub token: String,
@@ -32,12 +42,33 @@ pub(crate) struct AcceptInviteRequest {
     pub display_name: Option<String>,
 }
 
+impl std::fmt::Debug for AcceptInviteRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A log line of a request must never show the one-time token or the password.
+        f.debug_struct("AcceptInviteRequest")
+            .field("token", &"<redacted>")
+            .field("password", &"<redacted>")
+            .field("display_name", &self.display_name)
+            .finish()
+    }
+}
+
 /// The password-reset confirmation body.
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ConfirmPasswordResetRequest {
     pub token: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for ConfirmPasswordResetRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A log line of a request must never show the one-time token or the password.
+        f.debug_struct("ConfirmPasswordResetRequest")
+            .field("token", &"<redacted>")
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 /// A person's role in one organization, spelled as stored in `org_members.role`.
@@ -264,4 +295,38 @@ fn signed_in(auth: &AuthState, token: &str, me: Me) -> Response {
         auth.cookie_secure,
     );
     response
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_hides_secrets_and_personal_data() {
+        let login = LoginRequest {
+            email: "ada@example.test".to_owned(),
+            password: "secret-password".to_owned(),
+        };
+        let text = format!("{login:?}");
+        assert!(!text.contains("ada@example.test"), "{text}");
+        assert!(!text.contains("secret-password"), "{text}");
+
+        let accept = AcceptInviteRequest {
+            token: "secret-token-value".to_owned(),
+            password: "secret-password".to_owned(),
+            display_name: Some("Ada".to_owned()),
+        };
+        let text = format!("{accept:?}");
+        assert!(!text.contains("secret-token-value"), "{text}");
+        assert!(!text.contains("secret-password"), "{text}");
+
+        let confirm = ConfirmPasswordResetRequest {
+            token: "secret-token-value".to_owned(),
+            password: "secret-password".to_owned(),
+        };
+        let text = format!("{confirm:?}");
+        assert!(!text.contains("secret-token-value"), "{text}");
+        assert!(!text.contains("secret-password"), "{text}");
+    }
 }
