@@ -1,10 +1,5 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "tests"
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Acceptance tests for docs/conventions.md: what the framework produces on its own (an
 //! extractor's 422 or plain-text 400, 413, 415, a missing extension's 500) is converted by the
 //! same error function. Written by the lead after the lead-class review; do not edit to make
@@ -83,10 +78,7 @@ async fn stalled_bad_gateway() -> (StatusCode, Body) {
 }
 
 fn router() -> Router {
-    let state = AppState {
-        probe: Arc::new(OkProbe),
-        ready_timeout: Duration::from_millis(200),
-    };
+    let state = AppState::new(Arc::new(OkProbe), Duration::from_millis(200));
     let extra = Router::new()
         .route("/items", post(create))
         .route("/items/{id}", get(by_id))
