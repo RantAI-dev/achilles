@@ -16,6 +16,6 @@ pub use crate::error::AuthError;
 pub use crate::log_only::LogOnly;
 pub use crate::model::{
     AuthSettings, ClientInfo, InviteIssued, Me, MeOrganization, MeUser, NewInvite, NewSession,
-    OrgRole, SessionContext,
+    OrgRole, PreparedInvite, PreparedPasswordReset, SessionContext,
 };
 pub use crate::service::AuthService;
