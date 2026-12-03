@@ -16,3 +16,7 @@
 ^apps/web/src/lib/__tests__/permissions\.test\.ts$
 (^|/)(biome\.json|clippy\.toml)$
 
+# W1-1 acceptance tests, written by the lead before the build.
+^crates/achilles-core/tests/config\.rs$
+^crates/achilles-db/tests/pool\.rs$
+^crates/achilles-server/tests/(http_contract|binary|boundaries)\.rs$
