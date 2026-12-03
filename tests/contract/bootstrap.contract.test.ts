@@ -46,7 +46,7 @@ afterAll(async () => {
   } finally {
     await admin.close();
   }
-});
+}, SLOW);
 
 interface Run {
   exitCode: number;
