@@ -199,6 +199,28 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     expect(within(screen.getByRole('main')).getByRole('button', { name: /AI Governance/ })).toBeTruthy();
   });
 
+  it('keeps an admin on AI Governance when an agent name is clicked and agents is hidden', async () => {
+    mountShell({ path: '/admin', config: API_ONLY, features: ['tasks', 'admin', 'admin.ai_gov'] });
+    expect(await screen.findByRole('heading', { name: /AI Governance/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Policy & Onboarding Helper' }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole('heading', { name: 'Tasks' })).toBeNull();
+    expect(screen.getByRole('heading', { name: /AI Governance/ })).toBeTruthy();
+  });
+
+  it('opens the Copilot drawer from the top bar when copilot is the only feature', async () => {
+    mountShell({ path: '/', config: API_ONLY, features: ['copilot'] });
+    expect(screen.getByText('Nothing is available here yet.')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /^Copilot/ }));
+    expect(await screen.findByPlaceholderText(/Ask Copilot/)).toBeTruthy();
+  });
+
+  it('opens the Copilot drawer with Ctrl+J when copilot is the only feature', async () => {
+    mountShell({ path: '/', config: API_ONLY, features: ['copilot'] });
+    await userEvent.keyboard('{Control>}j{/Control}');
+    expect(await screen.findByPlaceholderText(/Ask Copilot/)).toBeTruthy();
+  });
+
   it('shows Admin without tab crumb when no admin tab is accessible', async () => {
     mountShell({
       path: '/admin',
