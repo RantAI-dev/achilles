@@ -81,7 +81,7 @@ fi
 files=""
 if [ "$mode" = changed ]; then
   if base="$(git merge-base HEAD "$BASE_REF" 2>/dev/null)"; then
-    files="$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)"
+    files="$( { git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard; } | sort -u)"
   else
     echo "check: cannot find the merge base with $BASE_REF, so every part runs" >&2; mode=full
   fi
@@ -127,10 +127,9 @@ for part in "${selected[@]}"; do
   start=$SECONDS
   if "$fn" >"$log" 2>&1; then
     if grep -Eq "^check: ${part} skipped" "$log"; then
-      cat "$log"
-    else
-      echo "check: $part ok ($((SECONDS - start))s)"
+      cat "$log"; continue  # a skipped part did nothing, so it stays out of the PASS line
     fi
+    echo "check: $part ok ($((SECONDS - start))s)"
   else
     echo "check: $part FAILED ($((SECONDS - start))s) — last $TAIL_LINES lines:"
     tail -n "$TAIL_LINES" "$log"
