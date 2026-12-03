@@ -362,6 +362,21 @@ async fn cross_org_access_and_ungranted_users_are_rejected() {
         Err(BlobError::NotFound)
     ));
 
+    // The nil id is a valid UUID that no row can have: NotFound, never an internal error.
+    let owner = caller(org_a, owner_a, false);
+    assert!(matches!(
+        f.service.get(&owner, Uuid::nil()).await,
+        Err(BlobError::NotFound)
+    ));
+    assert!(matches!(
+        f.service.complete(&owner, Uuid::nil()).await,
+        Err(BlobError::NotFound)
+    ));
+    assert!(matches!(
+        f.service.download(&owner, Uuid::nil()).await,
+        Err(BlobError::NotFound)
+    ));
+
     // Same-org user without tuples (even org owner) is Denied.
     let ungranted = caller(org_a, peer_a, false);
     assert!(matches!(
