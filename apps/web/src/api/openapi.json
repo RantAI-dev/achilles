@@ -883,6 +883,393 @@
         }
       }
     },
+    "/v1/contacts/external": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the caller's external contact rows, optionally filtered by status and direction.",
+        "operationId": "list_external_contacts",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items per page (1..=200, default 50)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Pagination cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter by status: pending, accepted, or blocked",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Filter by direction: incoming or outgoing",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of external contacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalContactPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot access external contacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Sends an external contact request by email, or accepts a matching incoming pending request.",
+        "operationId": "request_external_contact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateExternalContactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Matching incoming pending request was accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalContact"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "External contact request recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalContact"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body or email address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot send external contact requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Colleague, duplicate connection, or pending limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/contacts/external/{id}": {
+      "delete": {
+        "tags": [],
+        "summary": "Removes an external contact connection in any state (cancel, decline, remove, or unblock).",
+        "operationId": "delete_external_contact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "External contact connection id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "External contact connection removed"
+          },
+          "400": {
+            "description": "Invalid connection id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot delete external contacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/contacts/external/{id}/accept": {
+      "post": {
+        "tags": [],
+        "summary": "Accepts an incoming pending external contact request.",
+        "operationId": "accept_external_contact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "External contact connection id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "External contact request accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalContact"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid connection id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot accept external contact requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Connection cannot be accepted in its current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/contacts/external/{id}/block": {
+      "post": {
+        "tags": [],
+        "summary": "Blocks an incoming pending request or an accepted external contact connection.",
+        "operationId": "block_external_contact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "External contact connection id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "External contact blocked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalContact"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid connection id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot block external contacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Connection cannot be blocked in its current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/teams": {
       "get": {
         "tags": [],
@@ -1617,6 +2004,19 @@
         },
         "additionalProperties": false
       },
+      "CreateExternalContactRequest": {
+        "type": "object",
+        "description": "Request body to initiate an external contact connection.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateTeamRequest": {
         "type": "object",
         "description": "Request body to create a team.",
@@ -1750,6 +2150,112 @@
             "$ref": "#/components/schemas/ErrorBody"
           }
         }
+      },
+      "ExternalContact": {
+        "type": "object",
+        "description": "An external contact row belonging to the signed-in caller.",
+        "required": [
+          "id",
+          "direction",
+          "status",
+          "email",
+          "contact",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "contact": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExternalContactPerson"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/ExternalContactDirection"
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExternalContactStatus"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "ExternalContactDirection": {
+        "type": "string",
+        "description": "Direction of an external contact row from the caller's perspective.",
+        "enum": [
+          "incoming",
+          "outgoing"
+        ]
+      },
+      "ExternalContactPage": {
+        "type": "object",
+        "description": "One page of external contact connections.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalContact"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ExternalContactPerson": {
+        "type": "object",
+        "description": "Identity details of the external contact, present on incoming, accepted, and blocked rows.",
+        "required": [
+          "userId",
+          "displayName",
+          "email",
+          "organizationName"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "organizationName": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        }
+      },
+      "ExternalContactStatus": {
+        "type": "string",
+        "description": "Lifecycle state of an external contact row.",
+        "enum": [
+          "pending",
+          "accepted",
+          "blocked"
+        ]
       },
       "FieldError": {
         "type": "object",
