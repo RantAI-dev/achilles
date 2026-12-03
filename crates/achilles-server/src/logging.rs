@@ -1,7 +1,8 @@
 use std::io::Write;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use achilles_core::config::LogLevel;
+pub use achilles_core::time::format_ts;
 use serde::ser::{SerializeMap, Serializer as _};
 use serde_json::{Number, Value};
 use tracing::field::{Field, Visit};
@@ -24,38 +25,6 @@ pub const fn level_filter(level: LogLevel) -> LevelFilter {
         LogLevel::Warn => LevelFilter::WARN,
         LogLevel::Error => LevelFilter::ERROR,
     }
-}
-
-/// Formats `time` as UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`, truncating sub-millisecond precision.
-#[must_use]
-pub fn format_ts(time: SystemTime) -> String {
-    let elapsed = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
-    let total_secs = elapsed.as_secs();
-    let millis = elapsed.subsec_millis();
-
-    let days = i64::try_from(total_secs / 86_400).unwrap_or(i64::MAX);
-    let secs_of_day = total_secs % 86_400;
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-
-    let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
-// Howard Hinnant's civil-from-days algorithm avoids pulling a datetime crate into core/server.
-const fn civil_from_days(days_since_unix_epoch: i64) -> (i64, i64, i64) {
-    let z = days_since_unix_epoch.saturating_add(719_468);
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    (year, m, d)
 }
 
 /// Builds a flat JSON line subscriber writing to `writer` at `level`.
@@ -258,6 +227,7 @@ impl Visit for FieldVisitor {
 #[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 mod tests {
     use std::sync::{Arc, Mutex};
+    use std::time::{Duration, UNIX_EPOCH};
 
     use tracing::instrument::WithSubscriber;
 
