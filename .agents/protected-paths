@@ -50,3 +50,8 @@
 # W1-4a acceptance tests and the fixture they read, written by the lead before the build.
 ^crates/achilles-server/tests/seed_dev_binary\.rs$
 ^apps/web/src/demo/fixtures/external\.json$
+
+# W1-6 contracts and acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
+^crates/achilles-realtime/tests/
+^crates/achilles-realtime/src/protocol\.rs$
+^crates/achilles-core/tests/ws_config\.rs$
