@@ -11,20 +11,30 @@ publish = false
 
 [workspace.dependencies]
 achilles-audit = { path = "crates/achilles-audit" }
+achilles-auth = { path = "crates/achilles-auth" }
+achilles-blobs = { path = "crates/achilles-blobs" }
+achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-db = { path = "crates/achilles-db" }
-achilles-auth = { path = "crates/achilles-auth" }
-achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-perm = { path = "crates/achilles-perm" }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 axum-core = "0.5.6"
 base64ct = { version = "1.8.3", features = ["std"] }
+bytes = "1.12.2"
+hex = "0.4.3"
+hmac = "0.13.0"
 http = "1.6.0"
 http-body-util = "0.1.5"
+hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
+hyper-rustls = { version = "0.27.9", default-features = false, features = ["http1", "ring", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+percent-encoding = "2.3.2"
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"
+sha2_011 = { package = "sha2", version = "0.11.3", default-features = false }
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring", "migrate", "macros", "uuid", "json"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
@@ -35,6 +45,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 unicode-normalization = "0.1.26"
 utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
 uuid = { version = "1.29.3", default-features = false, features = ["v7", "std"] }
+webpki-roots = "1.0.12"
 
 # The contract suite (scripts/contract.sh) builds the server in the dev profile, and each login
 # attempt burns one argon2id verify. Unoptimized argon2 is ~3x slower, which pushes the suite past
