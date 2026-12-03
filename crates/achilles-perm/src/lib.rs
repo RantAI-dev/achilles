@@ -9,6 +9,7 @@
 
 mod error;
 mod memory;
+mod policy;
 mod postgres;
 mod service;
 mod types;
