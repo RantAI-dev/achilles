@@ -6,9 +6,19 @@ type MeResponse = components['schemas']['MeResponse'];
 
 /** The demo door's in-process `/v1`: same requests and responses as the server, one session per instance. */
 export type DemoFetch = ((path: string, init?: RequestInit) => Promise<Response>) & {
-  /** Signs the default persona back in and forgets every other change. */
+  /** Signs the default persona back in and restores the store to the fixtures. */
   reset(): void;
+  /** Points the browser session (requests without a session cookie) at this fixture user. */
+  setActingUser(userId: string): void;
 };
+
+/** Options for `createDemoFetch` (W1-8b). */
+export interface DemoFetchOptions {
+  /** What `/v1/auth/me` names in `capabilities`. Default `[]`. */
+  capabilities?: readonly string[];
+  /** Whether cookieless requests use a browser session that starts signed in. Default `true`. */
+  browserSession?: boolean;
+}
 
 /**
  * What the demo door brings: the seed workspace, the in-process `/v1` fetch, the signed-in demo

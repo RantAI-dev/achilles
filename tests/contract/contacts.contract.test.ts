@@ -2,10 +2,12 @@
 // different orgs. A requester never learns whether an address exists, is eligible, or has blocked
 // them; guests get none of it. Written by the lead before the build; do not edit to make them pass.
 // Behaviour numbers refer to the W1-4 plan.
+// W1-8b: setup that has no endpoint goes through target().fixtures, so the suite also runs against the
+// demo transport (harness.ts); no assertion changed.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
-import { createOrg, createUser, exec, uniqueEmail } from "./fixtures.ts";
+import { uniqueEmail } from "./fixtures.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import { allPages, api, auditActions, deactivateInDb, invitedPerson, json, person, type Person } from "./org-fixtures.ts";
 
@@ -29,16 +31,7 @@ describeContract("contacts", (target) => {
   const request = (from: Person, email: string) => api(target(), "POST", PATH, { cookie: from.cookie, body: { email } });
   const rows = (who: Person, query = "") => allPages<ExternalContact>(target(), who.cookie, `${PATH}${query}`);
   const pair = async (): Promise<[Person, Person]> => [await person(target(), "member"), await person(target(), "member")];
-  const rowCount = async (userId: string): Promise<number> => {
-    const { SQL } = await import("bun");
-    const db = new SQL(process.env.TEST_DATABASE_URL ?? "");
-    try {
-      const [row] = (await db.unsafe("SELECT count(*)::int AS n FROM contact_connections WHERE user_id = $1", [userId])) as { n: number }[];
-      return row.n;
-    } finally {
-      await db.close();
-    }
-  };
+  const rowCount = (userId: string): Promise<number> => target().fixtures.contactRowCount(userId);
 
   test("openapi.json documents the external contact paths", () => {
     expect(Object.keys(openapi.paths)).toEqual(
@@ -61,17 +54,17 @@ describeContract("contacts", (target) => {
     expect(incoming[0].contact?.userId).toBe(a.userId);
     expect(incoming[0].contact?.email).toBe(a.email);
     expect(typeof incoming[0].contact?.organizationName).toBe("string");
-    expect(await auditActions(a.orgId)).toContain("contact.requested");
-    expect(await auditActions(b.orgId)).not.toContain("contact.requested");
+    expect(await auditActions(target(), a.orgId)).toContain("contact.requested");
+    expect(await auditActions(target(), b.orgId)).not.toContain("contact.requested");
   });
 
   test("24, 28: unknown, invited, deactivated and guest addresses look exactly like a real request", async () => {
     const [a, real] = await pair();
-    const otherOrg = await createOrg();
-    const invited = await invitedPerson(otherOrg);
-    const deactivated = await createUser({ orgId: otherOrg });
-    await deactivateInDb(otherOrg, deactivated.userId);
-    const guest = await createUser({ orgId: otherOrg, role: "guest" });
+    const otherOrg = await target().fixtures.createOrg();
+    const invited = await invitedPerson(target(), otherOrg);
+    const deactivated = await target().fixtures.createUser({ orgId: otherOrg });
+    await deactivateInDb(target(), otherOrg, deactivated.userId);
+    const guest = await target().fixtures.createUser({ orgId: otherOrg, role: "guest" });
     const shape = (row: ExternalContact) => ({ direction: row.direction, status: row.status, contact: row.contact, keys: Object.keys(row).sort() });
 
     const expected = shape(await json<ExternalContact>(await request(a, real.email), 202));
@@ -88,7 +81,7 @@ describeContract("contacts", (target) => {
   test("25: a bad address or your own is 400 at /email; an active colleague is 409; an invited colleague is 202", async () => {
     const a = await person(target(), "member");
     const colleague = await person(target(), "member", a.orgId);
-    const invitedColleague = await invitedPerson(a.orgId);
+    const invitedColleague = await invitedPerson(target(), a.orgId);
     for (const email of ["nope", a.email]) {
       const body = await expectErrorEnvelope(await request(a, email), "invalid_request");
       expect(body.error.errors?.map((e) => e.field)).toContain("/email");
@@ -102,7 +95,7 @@ describeContract("contacts", (target) => {
     const first = await json<ExternalContact>(await request(a, b.email), 202);
     const again = await json<ExternalContact>(await request(a, b.email), 202);
     expect(again.id).toBe(first.id);
-    const before = (await auditActions(a.orgId)).filter((x) => x === "contact.requested").length;
+    const before = (await auditActions(target(), a.orgId)).filter((x) => x === "contact.requested").length;
     expect(before).toBe(1);
 
     const back = await json<ExternalContact>(await request(b, a.email), 200);
@@ -114,31 +107,24 @@ describeContract("contacts", (target) => {
     expect(aSide[0].contact?.userId).toBe(b.userId);
     // Accepted is a state, not a fresh request.
     await expectErrorEnvelope(await request(a, b.email), "conflict");
-    expect(await auditActions(b.orgId)).toContain("contact.accepted");
+    expect(await auditActions(target(), b.orgId)).toContain("contact.accepted");
   });
 
   test("27: the 101st outgoing pending request is 409", async () => {
     const a = await person(target(), "member");
     for (let i = 0; i < 100; i++) {
       const email = uniqueEmail();
-      await exec(
-        `INSERT INTO contact_connections (id, org_id, user_id, contact_email, contact_email_normalized, direction, status)
-         VALUES ($1, $2, $3, $4, $4, 'outgoing', 'pending')`,
-        Bun.randomUUIDv7(),
-        a.orgId,
-        a.userId,
-        email,
-      );
+      await target().fixtures.addPendingOutgoingContact(a.orgId, a.userId, email);
     }
     await expectErrorEnvelope(await request(a, uniqueEmail()), "conflict");
   });
 
   test("30: a shadow row the recipient holds is replaced by a real incoming request, not accepted", async () => {
     const [a, b] = await pair();
-    await deactivateInDb(a.orgId, a.userId);
+    await deactivateInDb(target(), a.orgId, a.userId);
     // b asks while a is deactivated: b holds a shadow row for a's address.
     expect((await request(b, a.email)).status).toBe(202);
-    await exec("UPDATE org_members SET deactivated_at = NULL WHERE org_id = $1 AND user_id = $2", a.orgId, a.userId);
+    await target().fixtures.setMembership(a.orgId, a.userId, { deactivated: false });
     const { signIn } = await import("./org-fixtures.ts");
     const aCookie = await signIn(target(), a.email);
     const res = await api(target(), "POST", PATH, { cookie: aCookie, body: { email: b.email } });
@@ -164,7 +150,7 @@ describeContract("contacts", (target) => {
   test("31: accepting a request from someone deactivated since is 409 and changes nothing", async () => {
     const [a, b] = await pair();
     await request(a, b.email);
-    await deactivateInDb(a.orgId, a.userId);
+    await deactivateInDb(target(), a.orgId, a.userId);
     const [incoming] = await rows(b);
     await expectErrorEnvelope(await api(target(), "POST", `${PATH}/${incoming.id}/accept`, { cookie: b.cookie }), "conflict");
     expect((await rows(b))[0].status).toBe("pending");
@@ -185,7 +171,7 @@ describeContract("contacts", (target) => {
     expect(retry.contact).toBeNull();
     const bRows = await rows(b);
     expect(bRows.map((r) => r.status)).toEqual(["blocked"]);
-    expect(await auditActions(b.orgId)).toContain("contact.blocked");
+    expect(await auditActions(target(), b.orgId)).toContain("contact.blocked");
   });
 
   test("32: blocking an accepted contact removes it from the other side", async () => {
@@ -222,7 +208,7 @@ describeContract("contacts", (target) => {
     expect((await api(target(), "DELETE", `${PATH}/${inc2.id}`, { cookie: b.cookie })).status).toBe(204);
     expect(await rows(a)).toEqual([]);
     expect(await rows(b)).toEqual([]);
-    expect(await auditActions(a.orgId)).toContain("contact.removed");
+    expect(await auditActions(target(), a.orgId)).toContain("contact.removed");
   });
 
   test("34: another person's row is 404, in the same org or another", async () => {

@@ -108,3 +108,55 @@ export async function createInvite(orgId?: string): Promise<FixtureUser & { toke
 export async function createResetToken(userId: string): Promise<string> {
   return createToken(userId, "password_reset", "1 hour");
 }
+
+/** The server target's `ContractFixtures` (harness.ts): the same rows the W1-4 suites used to write by hand. */
+export const serverFixtures = {
+  createOrg,
+  createUser,
+  async setMembership(orgId: string, userId: string, change: { deactivated?: boolean; managerId?: string | null }): Promise<void> {
+    if (change.deactivated !== undefined) {
+      const at = change.deactivated ? "now()" : "NULL";
+      await exec(`UPDATE org_members SET deactivated_at = ${at} WHERE org_id = $1 AND user_id = $2`, orgId, userId);
+    }
+    if (change.managerId !== undefined) {
+      await exec("UPDATE org_members SET manager_id = $1 WHERE org_id = $2 AND user_id = $3", change.managerId, orgId, userId);
+    }
+  },
+  async addMembership(orgId: string, userId: string, role: string): Promise<void> {
+    await exec("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, $4)", Bun.randomUUIDv7(), orgId, userId, role);
+  },
+  async setAuthToken(userId: string, kind: "invite" | "password_reset", token: string): Promise<void> {
+    if (kind === "invite") {
+      // Replaces the invite the server issued, whose link only reaches the server log.
+      await exec("DELETE FROM auth_tokens WHERE user_id = $1 AND kind = 'invite'", userId);
+    }
+    const ttl = kind === "invite" ? "7 days" : "1 hour";
+    await exec(
+      `INSERT INTO auth_tokens (id, user_id, kind, token_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '${ttl}')`,
+      Bun.randomUUIDv7(),
+      userId,
+      kind,
+      digest(token),
+    );
+  },
+  async addPendingOutgoingContact(orgId: string, userId: string, email: string): Promise<void> {
+    await exec(
+      `INSERT INTO contact_connections (id, org_id, user_id, contact_email, contact_email_normalized, direction, status)
+       VALUES ($1, $2, $3, $4, $4, 'outgoing', 'pending')`,
+      Bun.randomUUIDv7(),
+      orgId,
+      userId,
+      email,
+    );
+  },
+  async auditActions(orgId: string): Promise<string[]> {
+    const rows = (await sql().unsafe("SELECT action FROM audit_logs WHERE org_id = $1 ORDER BY created_at, id", [orgId])) as {
+      action: string;
+    }[];
+    return rows.map((row) => row.action);
+  },
+  async contactRowCount(userId: string): Promise<number> {
+    const [row] = (await sql().unsafe("SELECT count(*)::int AS n FROM contact_connections WHERE user_id = $1", [userId])) as { n: number }[];
+    return row.n;
+  },
+};

@@ -1,9 +1,9 @@
-// Helpers for the W1-4 suites (org, teams, contacts). People are created straight in the test
-// database through fixtures.ts, then signed in over HTTP, so every call below goes through the real
-// session cookie and the Origin guard. Server target only, like fixtures.ts.
+// Helpers for the W1-4 suites (org, teams, contacts). People are created through the target's
+// fixtures (PostgreSQL rows for the server, the in-memory store for the demo transport), then signed
+// in over HTTP, so every call below goes through the real session cookie and the Origin guard.
 import { expect } from "bun:test";
 
-import { createOrg, createUser, exec, freshIp, PASSWORD, WEB_ORIGIN } from "./fixtures.ts";
+import { freshIp, PASSWORD, WEB_ORIGIN } from "./fixtures.ts";
 import type { ContractTarget } from "./harness.ts";
 
 const COOKIE = "achilles_session";
@@ -45,19 +45,19 @@ export async function signIn(target: ContractTarget, email: string, password = P
 
 /** An active person with `role` in `orgId` (a new org when omitted), already signed in. */
 export async function person(target: ContractTarget, role: Role, orgId?: string): Promise<Person> {
-  const user = await createUser({ orgId, role });
+  const user = await target.fixtures.createUser({ orgId, role });
   return { userId: user.userId, orgId: user.orgId, email: user.email, cookie: await signIn(target, user.email) };
 }
 
 /** An invited person (no password yet) with `role` in `orgId`. */
-export async function invitedPerson(orgId: string, role: Role = "member"): Promise<{ userId: string; email: string }> {
-  const user = await createUser({ orgId, role, status: "invited" });
+export async function invitedPerson(target: ContractTarget, orgId: string, role: Role = "member"): Promise<{ userId: string; email: string }> {
+  const user = await target.fixtures.createUser({ orgId, role, status: "invited" });
   return { userId: user.userId, email: user.email };
 }
 
 /** A fresh org with one signed-in person per role. */
 export async function orgWithRoles(target: ContractTarget): Promise<Record<Role, Person> & { orgId: string }> {
-  const orgId = await createOrg();
+  const orgId = await target.fixtures.createOrg();
   const [owner, admin, member, guest] = await Promise.all([
     person(target, "owner", orgId),
     person(target, "admin", orgId),
@@ -67,9 +67,9 @@ export async function orgWithRoles(target: ContractTarget): Promise<Record<Role,
   return { orgId, owner, admin, member, guest };
 }
 
-/** Marks a membership deactivated straight in the database, for setups that are not under test. */
-export async function deactivateInDb(orgId: string, userId: string): Promise<void> {
-  await exec("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2", orgId, userId);
+/** Marks a membership deactivated behind the API, for setups that are not under test. */
+export async function deactivateInDb(target: ContractTarget, orgId: string, userId: string): Promise<void> {
+  await target.fixtures.setMembership(orgId, userId, { deactivated: true });
 }
 
 export async function json<T = Record<string, unknown>>(res: Response, status: number): Promise<T> {
@@ -125,18 +125,7 @@ export async function allPages<T>(target: ContractTarget, cookie: string, path: 
   throw new Error(`${path} did not finish paging`);
 }
 
-/** Rows of audit_logs for one org and action, newest last. */
-export async function auditActions(orgId: string): Promise<string[]> {
-  const { SQL } = await import("bun");
-  const url = process.env.TEST_DATABASE_URL;
-  if (!url) throw new Error("TEST_DATABASE_URL is unset");
-  const db = new SQL(url);
-  try {
-    const rows = (await db.unsafe("SELECT action FROM audit_logs WHERE org_id = $1 ORDER BY created_at, id", [orgId])) as {
-      action: string;
-    }[];
-    return rows.map((row) => row.action);
-  } finally {
-    await db.close();
-  }
+/** Audit actions recorded for one org, oldest first. */
+export function auditActions(target: ContractTarget, orgId: string): Promise<string[]> {
+  return target.fixtures.auditActions(orgId);
 }

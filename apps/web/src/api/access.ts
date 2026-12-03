@@ -13,10 +13,12 @@ export type FeatureKey =
   | 'docs'
   | 'dlp'
   | 'presence'
+  // The departments directory; no server backs it yet (W1-8b).
+  | 'contacts.departments'
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */
-export const ADMIN_TABS: readonly AdminTab[] = ['dlp', 'sso', 'ai_gov', 'audit', 'teams'];
+export const ADMIN_TABS: readonly AdminTab[] = ['dlp', 'sso', 'ai_gov', 'audit', 'teams', 'users'];
 
 export type FeatureRoute = 'api' | 'demo' | 'hidden';
 
