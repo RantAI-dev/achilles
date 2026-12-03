@@ -1,0 +1,15 @@
+[Unit]
+Description=Achilles Staging Docker Firewall Rules
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/achilles-staging/bin/firewall.sh
+ExecStop=/opt/achilles-staging/bin/firewall.sh --remove
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=docker.service
