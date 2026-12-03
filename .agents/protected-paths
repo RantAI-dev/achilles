@@ -55,3 +55,6 @@
 ^crates/achilles-realtime/tests/
 ^crates/achilles-realtime/src/protocol\.rs$
 ^crates/achilles-core/tests/ws_config\.rs$
+
+# W1-10 acceptance tests, written by the lead before the build.
+^deploy/staging/tests/
