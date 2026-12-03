@@ -31,16 +31,26 @@ export function loginPathFor(location: { pathname: string; search: string }): st
   return `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
 }
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const PROBE_ORIGIN = 'http://next.invalid';
+
 /**
  * Validates the `next` query parameter so redirects stay on same-origin non-auth paths.
  */
 export function safeNextPath(search: string): string {
   const rawNext = new URLSearchParams(search).get('next');
-  if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//') || rawNext.startsWith('/\\')) {
+  if (
+    !rawNext ||
+    !rawNext.startsWith('/') ||
+    rawNext.startsWith('//') ||
+    rawNext.startsWith('/\\') ||
+    // URL parsing drops tab, LF and CR, so "/\t/evil.com" would become "//evil.com".
+    CONTROL_CHAR_RE.test(rawNext)
+  ) {
     return '/';
   }
-  const pathname = rawNext.split(/[?#]/, 1)[0];
-  if (matchAuthRoute(pathname) !== null) {
+  const resolved = new URL(rawNext, PROBE_ORIGIN);
+  if (resolved.origin !== PROBE_ORIGIN || matchAuthRoute(resolved.pathname) !== null) {
     return '/';
   }
   return rawNext;
