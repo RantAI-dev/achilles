@@ -34,3 +34,7 @@
 ^crates/achilles-server/tests/(auth_binary|logging_spans)\.rs$
 ^crates/achilles-auth/tests/postgres\.rs$
 ^crates/achilles-server/tests/postgres\.rs$
+
+# W1-5 acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
+^crates/achilles-blobs/tests/sigv4\.rs$
+^crates/achilles-core/tests/s3_config\.rs$
