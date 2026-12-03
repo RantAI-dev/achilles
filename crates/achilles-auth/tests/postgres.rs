@@ -286,11 +286,12 @@ async fn a_deactivated_invitee_cannot_accept() {
 async fn an_invite_token_is_used_once_under_concurrency() {
     let f = fixture().await;
     let (_, token) = invite(&f, &unique_email()).await;
+    // Hoisted: temporaries inside tokio::join! arguments are dropped before the futures poll.
+    let first = client(&fresh_ip());
+    let second = client(&fresh_ip());
     let (a, b) = tokio::join!(
-        f.service
-            .accept_invite(&token, PASSWORD, None, &client(&fresh_ip())),
-        f.service
-            .accept_invite(&token, PASSWORD, None, &client(&fresh_ip())),
+        f.service.accept_invite(&token, PASSWORD, None, &first),
+        f.service.accept_invite(&token, PASSWORD, None, &second),
     );
     assert_eq!(
         usize::from(a.is_ok()) + usize::from(b.is_ok()),
