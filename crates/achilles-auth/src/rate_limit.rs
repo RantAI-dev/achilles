@@ -8,6 +8,8 @@ use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use sha2::{Digest, Sha256};
+
 /// Window length for every key.
 pub const WINDOW: Duration = Duration::from_secs(15 * 60);
 
@@ -21,16 +23,39 @@ pub const EMAIL_LIMIT: u32 = 10;
 /// the entry with the oldest window start.
 pub const MAX_KEYS: usize = 100_000;
 
+/// `sha256` digest length, the fixed size of an email key.
+const EMAIL_KEY_BYTES: usize = 32;
+
+/// The rate-limit key of one normalized email: `sha256(email)`, so a request body cannot choose a
+/// key's size and every key costs the same bounded memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EmailKey([u8; EMAIL_KEY_BYTES]);
+
+impl EmailKey {
+    /// The key of one normalized address.
+    #[must_use]
+    pub fn of(normalized_email: &str) -> Self {
+        Self(Sha256::digest(normalized_email.as_bytes()).into())
+    }
+}
+
+/// One limiter bucket: a client IP or an email digest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Ip(IpAddr),
+    Email(EmailKey),
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     window_start: Instant,
     failures: u32,
 }
 
-/// Tracks failures per IP and per email in fixed 15 minute windows.
+/// Tracks failures per IP and per email digest in fixed 15 minute windows.
 #[derive(Debug)]
 pub struct LoginLimiter {
-    entries: Mutex<HashMap<String, Entry>>,
+    entries: Mutex<HashMap<Key, Entry>>,
     max_keys: usize,
 }
 
@@ -65,11 +90,11 @@ impl LoginLimiter {
     pub fn attempt_login(
         &self,
         ip: IpAddr,
-        normalized_email: &str,
+        email: &EmailKey,
         now: Instant,
     ) -> Result<(), RetryAfterSeconds> {
-        let ip_key = format!("ip:{ip}");
-        let email_key = format!("email:{normalized_email}");
+        let ip_key = Key::Ip(ip);
+        let email_key = Key::Email(*email);
         let mut entries = self.lock();
         if let Some(seconds) = blocked(&entries, &ip_key, IP_LIMIT, now) {
             return Err(seconds);
@@ -85,7 +110,7 @@ impl LoginLimiter {
     /// One one-time-token use (invite acceptance, reset confirmation) for `ip`, checked and counted
     /// under one lock like `attempt_login`. A success is refunded by `token_use_succeeded`.
     pub fn attempt_token_use(&self, ip: IpAddr, now: Instant) -> Result<(), RetryAfterSeconds> {
-        let ip_key = format!("ip:{ip}");
+        let ip_key = Key::Ip(ip);
         let mut entries = self.lock();
         if let Some(seconds) = blocked(&entries, &ip_key, IP_LIMIT, now) {
             return Err(seconds);
@@ -96,19 +121,19 @@ impl LoginLimiter {
 
     /// A successful sign-in: forgets one email's failures and gives back the one IP attempt the
     /// login took. The IP keeps the failures of its other attempts.
-    pub fn login_succeeded(&self, ip: IpAddr, normalized_email: &str) {
+    pub fn login_succeeded(&self, ip: IpAddr, email: &EmailKey) {
         let mut entries = self.lock();
-        entries.remove(&format!("email:{normalized_email}"));
-        give_back(&mut entries, &format!("ip:{ip}"));
+        entries.remove(&Key::Email(*email));
+        give_back(&mut entries, Key::Ip(ip));
     }
 
     /// A successful token use gives back the one IP attempt it took.
     pub fn token_use_succeeded(&self, ip: IpAddr) {
         let mut entries = self.lock();
-        give_back(&mut entries, &format!("ip:{ip}"));
+        give_back(&mut entries, Key::Ip(ip));
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<Key, Entry>> {
         // A panic while holding the lock must not switch rate limiting off, so poisoned locks are
         // recovered rather than dropped.
         match self.entries.lock() {
@@ -118,8 +143,8 @@ impl LoginLimiter {
     }
 
     #[cfg(test)]
-    fn failure_count(&self, key: &str, now: Instant) -> u32 {
-        match self.lock().get(key) {
+    fn failure_count(&self, key: Key, now: Instant) -> u32 {
+        match self.lock().get(&key) {
             Some(entry) if now < entry.window_start + WINDOW => entry.failures,
             _ => 0,
         }
@@ -128,8 +153,8 @@ impl LoginLimiter {
 
 /// `Some(seconds)` when `key` has used up its failures within its current window.
 fn blocked(
-    entries: &HashMap<String, Entry>,
-    key: &str,
+    entries: &HashMap<Key, Entry>,
+    key: &Key,
     limit: u32,
     now: Instant,
 ) -> Option<RetryAfterSeconds> {
@@ -142,7 +167,7 @@ fn blocked(
 }
 
 /// Counts one failure for `key`, making room for a brand-new key first if needed.
-fn count(entries: &mut HashMap<String, Entry>, key: String, now: Instant, max_keys: usize) {
+fn count(entries: &mut HashMap<Key, Entry>, key: Key, now: Instant, max_keys: usize) {
     match entries.get(&key) {
         Some(entry) if now < entry.window_start + WINDOW => {
             let mut entry = *entry;
@@ -170,19 +195,19 @@ fn count(entries: &mut HashMap<String, Entry>, key: String, now: Instant, max_ke
 
 /// Gives back one attempt for `key`: decrements, never below zero, and a key left at zero is
 /// dropped so a refunded limiter holds no residue.
-fn give_back(entries: &mut HashMap<String, Entry>, key: &str) {
-    let Some(entry) = entries.get(key) else {
+fn give_back(entries: &mut HashMap<Key, Entry>, key: Key) {
+    let Some(entry) = entries.get(&key) else {
         return;
     };
     let remaining = entry.failures.saturating_sub(1);
     if remaining == 0 {
-        entries.remove(key);
-    } else if let Some(entry) = entries.get_mut(key) {
+        entries.remove(&key);
+    } else if let Some(entry) = entries.get_mut(&key) {
         entry.failures = remaining;
     }
 }
 
-fn evict_oldest(entries: &mut HashMap<String, Entry>) {
+fn evict_oldest(entries: &mut HashMap<Key, Entry>) {
     let oldest = entries.values().map(|entry| entry.window_start).min();
     if let Some(oldest) = oldest {
         entries.retain(|_, entry| entry.window_start > oldest);
@@ -213,21 +238,22 @@ mod tests {
     fn an_attempt_lets_exactly_the_limit_through_and_blocks_the_next() {
         let limiter = LoginLimiter::new();
         let start = Instant::now();
-        let email = "ada@example.test";
+        let email = EmailKey::of("ada@example.test");
+        let other = EmailKey::of("grace@example.test");
         for i in 0..EMAIL_LIMIT {
             limiter
-                .attempt_login(addr(&format!("203.0.113.{i}")), email, start)
+                .attempt_login(addr(&format!("203.0.113.{i}")), &email, start)
                 .expect("not yet blocked");
         }
         assert!(
             limiter
-                .attempt_login(addr("203.0.113.99"), email, start)
+                .attempt_login(addr("203.0.113.99"), &email, start)
                 .is_err(),
             "blocked at the limit"
         );
         // The block is on the email key: another email passes even from the same IP.
         limiter
-            .attempt_login(addr("203.0.113.99"), "grace@example.test", start)
+            .attempt_login(addr("203.0.113.99"), &other, start)
             .expect("another email is untouched");
 
         let limiter = LoginLimiter::new();
@@ -251,14 +277,14 @@ mod tests {
     async fn concurrent_attempts_never_exceed_the_limit() {
         let limiter = Arc::new(LoginLimiter::new());
         let start = Instant::now();
-        let email = "ada@example.test";
+        let email = EmailKey::of("ada@example.test");
         let mut handles = Vec::new();
         for _ in 0..60 {
             let limiter = Arc::clone(&limiter);
             handles.push(tokio::spawn(async move {
                 // The caller's next step sits behind an await, as the database lookup does.
                 let allowed = limiter
-                    .attempt_login(addr("203.0.113.9"), email, start)
+                    .attempt_login(addr("203.0.113.9"), &email, start)
                     .is_ok();
                 tokio::task::yield_now().await;
                 allowed
@@ -282,18 +308,18 @@ mod tests {
         let start = Instant::now();
         let ip = addr("203.0.113.9");
         for i in 0..IP_LIMIT {
+            let email = EmailKey::of(&format!("user-{i}@example.test"));
             limiter
-                .attempt_login(ip, &format!("user-{i}@example.test"), start)
+                .attempt_login(ip, &email, start)
                 .expect("not yet blocked");
         }
+        let email = EmailKey::of("ada@example.test");
         assert!(
-            limiter
-                .attempt_login(ip, "ada@example.test", start)
-                .is_err(),
+            limiter.attempt_login(ip, &email, start).is_err(),
             "the ip is blocked at the limit"
         );
         limiter
-            .attempt_login(addr("203.0.113.10"), "ada@example.test", start)
+            .attempt_login(addr("203.0.113.10"), &email, start)
             .expect("another IP is untouched");
     }
 
@@ -301,20 +327,20 @@ mod tests {
     fn retry_after_counts_up_to_the_window_end() {
         let limiter = LoginLimiter::new();
         let start = Instant::now();
-        let email = "ada@example.test";
+        let email = EmailKey::of("ada@example.test");
         let ip = addr("203.0.113.9");
         for _ in 0..EMAIL_LIMIT {
             limiter
-                .attempt_login(ip, email, start)
+                .attempt_login(ip, &email, start)
                 .expect("not yet blocked");
         }
         let blocked = limiter
-            .attempt_login(ip, email, start + Duration::from_secs(600))
+            .attempt_login(ip, &email, start + Duration::from_secs(600))
             .unwrap_err();
         assert_eq!(blocked, 300);
         // Half a second left still rounds up to a whole second.
         let blocked = limiter
-            .attempt_login(ip, email, start + Duration::from_millis(899_500))
+            .attempt_login(ip, &email, start + Duration::from_millis(899_500))
             .unwrap_err();
         assert_eq!(blocked, 1);
     }
@@ -323,22 +349,44 @@ mod tests {
     fn the_window_closes_after_fifteen_minutes() {
         let limiter = LoginLimiter::new();
         let start = Instant::now();
-        let email = "ada@example.test";
+        let email = EmailKey::of("ada@example.test");
         let ip = addr("203.0.113.9");
         for _ in 0..EMAIL_LIMIT {
             limiter
-                .attempt_login(ip, email, start)
+                .attempt_login(ip, &email, start)
                 .expect("not yet blocked");
         }
-        assert!(limiter.attempt_login(ip, email, start).is_err());
+        assert!(limiter.attempt_login(ip, &email, start).is_err());
         assert!(
             limiter
-                .attempt_login(ip, email, start + WINDOW - Duration::from_secs(1))
+                .attempt_login(ip, &email, start + WINDOW - Duration::from_secs(1))
                 .is_err()
         );
         limiter
-            .attempt_login(ip, email, start + WINDOW)
+            .attempt_login(ip, &email, start + WINDOW)
             .expect("a new window starts fresh");
+    }
+
+    #[test]
+    fn email_keys_are_fixed_size_digests() {
+        assert_eq!(std::mem::size_of::<EmailKey>(), 32);
+        // A two-megabyte address keys the same bucket as its digest, never the text itself.
+        let huge = format!("{}@x.test", "a".repeat(2 * 1024 * 1024));
+        assert_eq!(EmailKey::of(&huge), EmailKey::of(&huge));
+        let different = format!("{}@x.test", "b".repeat(2 * 1024 * 1024));
+        assert_ne!(EmailKey::of(&huge), EmailKey::of(&different));
+
+        // And the limiter treats such an address exactly like any other email.
+        let limiter = LoginLimiter::new();
+        let start = Instant::now();
+        let ip = addr("203.0.113.9");
+        let huge_key = EmailKey::of(&huge);
+        for _ in 0..EMAIL_LIMIT {
+            limiter
+                .attempt_login(ip, &huge_key, start)
+                .expect("not yet blocked");
+        }
+        assert!(limiter.attempt_login(ip, &huge_key, start).is_err());
     }
 
     #[test]
@@ -353,26 +401,30 @@ mod tests {
         }
         assert!(limiter.attempt_token_use(ip, start).is_err());
         assert!(limiter.attempt_token_use(ip, start).is_err());
-        assert_eq!(limiter.failure_count(&format!("ip:{ip}"), start), IP_LIMIT);
+        assert_eq!(limiter.failure_count(Key::Ip(ip), start), IP_LIMIT);
     }
 
     #[test]
     fn a_success_clears_the_email_and_gives_back_one_ip_attempt() {
         let limiter = LoginLimiter::new();
         let start = Instant::now();
-        let email = "ada@example.test";
+        let email = EmailKey::of("ada@example.test");
         let ip = addr("203.0.113.9");
-        limiter.attempt_login(ip, email, start).expect("counted");
-        limiter.attempt_login(ip, email, start).expect("counted");
-        limiter.login_succeeded(ip, email);
-        assert_eq!(limiter.failure_count(&format!("email:{email}"), start), 0);
+        limiter.attempt_login(ip, &email, start).expect("counted");
+        limiter.attempt_login(ip, &email, start).expect("counted");
+        limiter.login_succeeded(ip, &email);
         assert_eq!(
-            limiter.failure_count(&format!("ip:{ip}"), start),
+            limiter.failure_count(Key::Email(email), start),
+            0,
+            "the email entry is gone"
+        );
+        assert_eq!(
+            limiter.failure_count(Key::Ip(ip), start),
             1,
             "two attempts counted, one refunded"
         );
         limiter
-            .attempt_login(ip, email, start)
+            .attempt_login(ip, &email, start)
             .expect("the email may sign in again");
     }
 
@@ -383,7 +435,7 @@ mod tests {
         let ip = addr("203.0.113.9");
         limiter.attempt_token_use(ip, start).expect("counted");
         limiter.token_use_succeeded(ip);
-        assert_eq!(limiter.failure_count(&format!("ip:{ip}"), start), 0);
+        assert_eq!(limiter.failure_count(Key::Ip(ip), start), 0);
         limiter
             .attempt_token_use(ip, start)
             .expect("the ip may try again");
@@ -400,14 +452,11 @@ mod tests {
             .attempt_token_use(ip, start + Duration::from_secs(60))
             .expect("counted");
         assert_eq!(
-            limiter.failure_count(&format!("ip:{ip}"), start + Duration::from_secs(60)),
+            limiter.failure_count(Key::Ip(ip), start + Duration::from_secs(60)),
             2
         );
         // 900 seconds after the first failure the window has closed; it was not moved.
-        assert_eq!(
-            limiter.failure_count(&format!("ip:{ip}"), start + WINDOW),
-            0
-        );
+        assert_eq!(limiter.failure_count(Key::Ip(ip), start + WINDOW), 0);
     }
 
     #[test]
@@ -425,9 +474,9 @@ mod tests {
         // Inserting a third key drops the expired one and keeps the fresh one.
         let newest = addr("10.0.0.3");
         limiter.attempt_token_use(newest, later).expect("counted");
-        assert_eq!(limiter.failure_count(&format!("ip:{expired_ip}"), later), 0);
-        assert_eq!(limiter.failure_count(&format!("ip:{fresh_ip}"), later), 1);
-        assert_eq!(limiter.failure_count(&format!("ip:{newest}"), later), 1);
+        assert_eq!(limiter.failure_count(Key::Ip(expired_ip), later), 0);
+        assert_eq!(limiter.failure_count(Key::Ip(fresh_ip), later), 1);
+        assert_eq!(limiter.failure_count(Key::Ip(newest), later), 1);
     }
 
     #[test]
@@ -446,8 +495,8 @@ mod tests {
             .attempt_token_use(third, start + Duration::from_secs(2))
             .expect("counted");
         // The oldest window went first, even though both could still fail.
-        assert_eq!(limiter.failure_count(&format!("ip:{first}"), start), 0);
-        assert_eq!(limiter.failure_count(&format!("ip:{second}"), start), 1);
-        assert_eq!(limiter.failure_count(&format!("ip:{third}"), start), 1);
+        assert_eq!(limiter.failure_count(Key::Ip(first), start), 0);
+        assert_eq!(limiter.failure_count(Key::Ip(second), start), 1);
+        assert_eq!(limiter.failure_count(Key::Ip(third), start), 1);
     }
 }
