@@ -119,8 +119,9 @@ pub(crate) async fn run_ready<T: Transport>(
                     break reason;
                 }
             }
-            // Timers come before inbound frames and the queue: with `biased`, a queue that is never
-            // empty would otherwise starve the ping and the idle close (behaviour 21).
+            // Order matters with `biased` (behaviour 21): the ping before everything that can stay
+            // ready, inbound frames before the idle close so a frame buffered during a slow write
+            // still counts, and the idle close before the queue so a busy queue cannot starve it.
             _ = ping_interval.tick() => {
                 let res = send_frame(
                     &mut transport,
@@ -133,17 +134,9 @@ pub(crate) async fn run_ready<T: Transport>(
                 if let Err(stop) = res {
                     break finish_write_stop(&mut transport, &queue, ctx, stop).await;
                 }
-            }
-            () = &mut idle_sleep => {
-                queue.clear_and_close();
-                close_with_error(
-                    &mut transport,
-                    ErrorCode::Timeout,
-                    CLOSE_TIMEOUT,
-                    &ctx.request_id,
-                    Instant::now() + settings.write_timeout,
-                ).await;
-                break SocketEndReason { code: "timeout", close_code: Some(CLOSE_TIMEOUT) };
+                // Count the next interval from the end of this write, so a write slower than the
+                // interval cannot leave the tick always ready.
+                ping_interval.reset();
             }
             inbound_opt = transport.recv() => {
                 let Some(inbound) = inbound_opt else {
@@ -234,6 +227,17 @@ pub(crate) async fn run_ready<T: Transport>(
                         }
                     },
                 }
+            }
+            () = &mut idle_sleep => {
+                queue.clear_and_close();
+                close_with_error(
+                    &mut transport,
+                    ErrorCode::Timeout,
+                    CLOSE_TIMEOUT,
+                    &ctx.request_id,
+                    Instant::now() + settings.write_timeout,
+                ).await;
+                break SocketEndReason { code: "timeout", close_code: Some(CLOSE_TIMEOUT) };
             }
             () = wait_queue(&queue) => {
                 if let Some(frame) = queue.pop() {
