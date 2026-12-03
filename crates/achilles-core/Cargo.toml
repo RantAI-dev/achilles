@@ -10,12 +10,14 @@ publish.workspace = true
 [features]
 # `IntoResponse` for `ApiError`. Only crates that serve HTTP enable it.
 axum = ["dep:axum-core", "dep:http"]
+openapi = ["dep:utoipa"]
 
 [dependencies]
 axum-core = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
+utoipa = { workspace = true, optional = true }
 uuid.workspace = true
 
 [lints]

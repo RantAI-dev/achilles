@@ -55,31 +55,53 @@ impl AppState {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-struct HealthBody {
+pub(crate) struct HealthBody {
     status: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-struct ReadyChecks {
+pub(crate) struct ReadyChecks {
     postgres: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-struct ReadyBody {
+pub(crate) struct ReadyBody {
     status: &'static str,
     checks: ReadyChecks,
 }
 
 /// Liveness endpoint: confirms the HTTP server is responding without hitting dependencies.
+#[utoipa::path(
+    get,
+    path = "/health",
+    responses(
+        (status = 200, description = "Server is healthy", body = HealthBody)
+    )
+)]
 pub(crate) async fn health() -> Response {
     (StatusCode::OK, Json(HealthBody { status: "ok" })).into_response()
 }
 
 /// Readiness endpoint: verifies PostgreSQL responds within `ready_timeout`.
+#[utoipa::path(
+    get,
+    path = "/ready",
+    responses(
+        (status = 200, description = "Server and dependencies are ready", body = ReadyBody),
+        (
+            status = 503,
+            description = "Dependency readiness check failed",
+            body = ReadyBody,
+            headers(
+                ("Retry-After" = String, description = "Seconds to wait before retrying")
+            )
+        )
+    )
+)]
 pub(crate) async fn ready(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
