@@ -1,6 +1,7 @@
 import type { WorkspaceDataSource, WorkspaceSnapshot } from '../data/dataSource';
 import { emptyDataSource, meToUserProfile } from '../data/emptySnapshot';
 import { type FeatureKey, type FeatureRoute, routeFeature } from './access';
+import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
 import type { DemoRuntime } from './demoRuntimeTypes';
 import { ApiError } from './errors';
@@ -211,7 +212,7 @@ export function createAppRuntime(
     ws,
     initialMe: config.mode === 'demo' ? demo!.initialMe : null,
     setCapabilities(caps: readonly string[]) {
-      capabilities = [...caps];
+      capabilities = expandCapabilities(caps);
     },
     route,
     setActingUser(userId: string) {

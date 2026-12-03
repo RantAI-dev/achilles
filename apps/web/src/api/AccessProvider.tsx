@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { VALID_MODULES } from '../lib/routing';
 import { routeFeature, type Access, type FeatureKey } from './access';
+import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
 import { MIGRATED_MODULES } from './migratedModules';
 
@@ -9,7 +10,8 @@ function buildAccess(
   capabilities: readonly string[],
   migrated: readonly string[]
 ): Access {
-  const ctx = { mode: config.mode, hybrid: config.hybrid, capabilities, migrated };
+  const expanded = expandCapabilities(capabilities);
+  const ctx = { mode: config.mode, hybrid: config.hybrid, capabilities: expanded, migrated };
   const route = (key: FeatureKey) => routeFeature(key, ctx);
   const canAccess = (key: FeatureKey) => route(key) !== 'hidden';
   return {
