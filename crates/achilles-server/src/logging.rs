@@ -91,6 +91,10 @@ where
 
         let mut visitor = FieldVisitor::default();
         event.record(&mut visitor);
+        // Library events (sqlx at debug) carry no message; the target keeps `msg` a fixed string.
+        if visitor.msg.is_empty() {
+            event.metadata().target().clone_into(&mut visitor.msg);
+        }
 
         let mut buf = Vec::with_capacity(256);
         // Serialize directly via SerializeMap so ts, level, msg always appear first without preserve_order.
@@ -261,6 +265,20 @@ mod tests {
         assert_eq!(parsed["msg"], "kept");
         assert_eq!(parsed["count"], 42);
         assert_eq!(parsed["ok"], true);
+    }
+
+    #[test]
+    fn event_without_message_uses_its_target_as_msg() {
+        let sink = Sink::default();
+        let writer = sink.0.clone();
+        let sub = subscriber(LevelFilter::DEBUG, move || SinkWriter(writer.clone()));
+        tracing::subscriber::with_default(sub, || {
+            tracing::debug!(target: "sqlx::query", summary = "SELECT 1");
+        });
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let parsed: Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(parsed["msg"], "sqlx::query");
+        assert_eq!(parsed["summary"], "SELECT 1");
     }
 
     #[tokio::test]
