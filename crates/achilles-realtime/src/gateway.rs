@@ -575,8 +575,10 @@ mod tests {
             assert_eq!(
                 next_text(&mut out_rx, Duration::from_secs(1))
                     .await
-                    .unwrap()["type"],
-                "ready"
+                    .unwrap()
+                    .get("type")
+                    .and_then(Value::as_str),
+                Some("ready")
             );
             conns.push((in_tx, out_rx, task));
         }
@@ -596,16 +598,24 @@ mod tests {
             },
         );
         assert_eq!(
-            next_text(&mut rx1, Duration::from_secs(1)).await.unwrap()["type"],
-            "event"
+            next_text(&mut rx1, Duration::from_secs(1))
+                .await
+                .unwrap()
+                .get("type")
+                .and_then(Value::as_str),
+            Some("event")
         );
         // Wait longer than ping_interval (50 ms) using timeout_at: s2 receives nothing.
         assert_eq!(next_text(&mut rx2, Duration::from_millis(150)).await, None);
 
         gw.request_resync(org, s1.user_id);
         assert_eq!(
-            next_text(&mut rx1, Duration::from_secs(1)).await.unwrap()["type"],
-            "resync"
+            next_text(&mut rx1, Duration::from_secs(1))
+                .await
+                .unwrap()
+                .get("type")
+                .and_then(Value::as_str),
+            Some("resync")
         );
 
         drop(tx1);
