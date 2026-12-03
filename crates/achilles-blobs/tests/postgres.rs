@@ -6,24 +6,31 @@
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use achilles_audit::{Actor, ActorType, AuditContext};
 use achilles_blobs::{
-    BlobError, BlobService, BlobStatus, BoxFuture, Caller, NewBlob, ObjectStore, StoreError,
-    VerifiedObject, content_disposition, staging_key,
+    BlobError, BlobService, BlobStatus, BoxFuture, Caller, NewBlob, ObjectStore, S3ObjectStore,
+    StoreError, VerifiedObject, content_disposition, staging_key,
 };
+use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
 use achilles_core::s3_config::S3Config;
 use achilles_perm::{
     ObjectRef, ObjectType, OrgId, PermissionService, PgPermissionService, PgTupleWriter, Relation,
     Subject, SubjectType, Tuple, TupleSubject, Userset,
 };
+use percent_encoding::percent_decode_str;
 use pg::TestDb;
 use sha2_011::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Barrier;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 #[derive(Clone, Debug)]
@@ -664,6 +671,421 @@ async fn timeout_returns_timeout_and_skips_best_effort_delete() {
     let err = f.service.complete(&me, created.blob.id).await.unwrap_err();
     assert!(matches!(err, BlobError::Timeout), "{err:?}");
     assert!(f.store.deletes().is_empty());
+
+    f.finish().await;
+}
+
+#[derive(Clone, Debug)]
+struct RecordedS3Request {
+    method: String,
+    path: String,
+}
+
+enum MockS3Action {
+    Raw(Vec<u8>),
+    Hang,
+}
+
+struct MockS3 {
+    addr: SocketAddr,
+    requests: Arc<Mutex<Vec<RecordedS3Request>>>,
+    handle: JoinHandle<()>,
+}
+
+impl MockS3 {
+    async fn start(actions: Vec<MockS3Action>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let queue = Arc::new(Mutex::new(VecDeque::from(actions)));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let reqs_bg = Arc::clone(&requests);
+
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let Some(req) = read_s3_request(&mut sock).await else {
+                    continue;
+                };
+                reqs_bg.lock().unwrap().push(req);
+
+                let action = queue.lock().unwrap().pop_front();
+                match action {
+                    Some(MockS3Action::Raw(bytes)) => {
+                        let _ = sock.write_all(&bytes).await;
+                        let _ = sock.flush().await;
+                        let _ = sock.shutdown().await;
+                    }
+                    Some(MockS3Action::Hang) => {
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        let _ = sock.shutdown().await;
+                    }
+                    None => {
+                        let _ = sock
+                            .write_all(
+                                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            )
+                            .await;
+                        let _ = sock.shutdown().await;
+                    }
+                }
+            }
+        });
+
+        Self {
+            addr,
+            requests,
+            handle,
+        }
+    }
+
+    fn endpoint(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    fn requests(&self) -> Vec<RecordedS3Request> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Drop for MockS3 {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
+
+async fn read_s3_request(sock: &mut TcpStream) -> Option<RecordedS3Request> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 1024];
+    loop {
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+        let n = sock.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.len() > 64 * 1024 {
+            return None;
+        }
+    }
+    let end = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let raw = std::str::from_utf8(&buf[..end]).ok()?;
+    let request_line = raw.split("\r\n").next()?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next()?.to_owned();
+    let path = parts.next()?.to_owned();
+    Some(RecordedS3Request { method, path })
+}
+
+fn s3_raw(status: &str, headers: &[(&str, &str)], body: &[u8]) -> MockS3Action {
+    let mut out = format!("HTTP/1.1 {status}\r\nConnection: close\r\n").into_bytes();
+    let mut has_len = false;
+    for &(name, value) in headers {
+        if name.eq_ignore_ascii_case("content-length") {
+            has_len = true;
+        }
+        out.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
+    }
+    if !has_len {
+        out.extend_from_slice(format!("Content-Length: {}\r\n", body.len()).as_bytes());
+    }
+    out.extend_from_slice(b"\r\n");
+    out.extend_from_slice(body);
+    MockS3Action::Raw(out)
+}
+
+async fn real_s3_fixture(endpoint: String, timeout: Duration) -> Fixture {
+    let db = TestDb::new().await;
+    let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
+    let store_placeholder = Arc::new(FakeStore::default());
+    let cfg = S3Config {
+        endpoint,
+        public_endpoint: "https://blobs.example.test".to_owned(),
+        bucket: "achilles-test".to_owned(),
+        region: "us-east-1".to_owned(),
+        access_key_id: "test-key".to_owned(),
+        secret_access_key: "test-secret".to_owned(),
+        timeout,
+        upload_ttl: Duration::from_secs(900),
+        download_ttl: Duration::from_secs(300),
+        max_size_bytes: 26_214_400,
+    };
+    let s3 = Arc::new(S3ObjectStore::new(&cfg).unwrap());
+    let service = BlobService::new(db.pool.clone(), perm.clone(), s3, cfg);
+    Fixture {
+        db,
+        perm,
+        store: store_placeholder,
+        service,
+    }
+}
+
+fn parse_query_params(url: &str) -> (&str, BTreeMap<String, String>) {
+    let (base, query) = url.split_once('?').expect("presigned URL has query");
+    let mut map = BTreeMap::new();
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').expect("query pair has =");
+        let key = percent_decode_str(k).decode_utf8().unwrap().into_owned();
+        let val = percent_decode_str(v).decode_utf8().unwrap().into_owned();
+        assert!(map.insert(key, val).is_none(), "duplicate query parameter");
+    }
+    (base, map)
+}
+
+#[tokio::test]
+async fn real_s3_create_signs_public_url_without_calling_mock() {
+    let mock = MockS3::start(vec![]).await;
+    let f = real_s3_fixture(mock.endpoint(), Duration::from_millis(500)).await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let created = f
+        .service
+        .create(&me, new_blob("notes.txt", "text/plain", b"hello"))
+        .await
+        .unwrap();
+    let expected_prefix = format!(
+        "https://blobs.example.test/achilles-test/uploads/{org_id}/{}?",
+        created.blob.id
+    );
+    assert!(
+        created.upload.url.starts_with(&expected_prefix),
+        "{}",
+        created.upload.url
+    );
+
+    let (_, params) = parse_query_params(&created.upload.url);
+    let signed_headers = params
+        .get("X-Amz-SignedHeaders")
+        .expect("X-Amz-SignedHeaders present");
+    assert!(
+        signed_headers.split(';').any(|h| h == "host"),
+        "{signed_headers}"
+    );
+    assert!(
+        mock.requests().is_empty(),
+        "create must not call S3: {:?}",
+        mock.requests()
+    );
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn real_s3_complete_head_500_maps_to_502_and_keeps_pending_without_audit() {
+    let mock = MockS3::start(vec![s3_raw(
+        "500 Internal Server Error",
+        &[("X-Mock-Leak", "MOCK_UPSTREAM_SECRET_TEXT")],
+        b"MOCK_UPSTREAM_BODY_TEXT",
+    )])
+    .await;
+    let f = real_s3_fixture(mock.endpoint(), Duration::from_millis(500)).await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let created = f
+        .service
+        .create(&me, new_blob("fail.txt", "text/plain", b"payload"))
+        .await
+        .unwrap();
+
+    let err = f.service.complete(&me, created.blob.id).await.unwrap_err();
+    assert!(matches!(err, BlobError::Upstream(_)), "{err:?}");
+
+    let api_err = ApiError::from(err);
+    assert_eq!(api_err.status(), 502);
+    assert_eq!(api_err.code(), ErrorCode::UpstreamFailed);
+    let public = api_err.public_message();
+    assert_eq!(public, ErrorCode::UpstreamFailed.message());
+    assert!(!public.contains("MOCK_UPSTREAM_BODY_TEXT"), "{public}");
+    assert!(!public.contains("MOCK_UPSTREAM_SECRET_TEXT"), "{public}");
+    assert!(!public.contains("500"), "{public}");
+
+    let status: String = sqlx::query_scalar("SELECT status FROM blobs WHERE id = $1")
+        .bind(created.blob.id)
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "pending");
+
+    let uploaded_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE object_id = $1 AND action = 'blob.uploaded'",
+    )
+    .bind(created.blob.id)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(uploaded_audits, 0);
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn real_s3_complete_hang_times_out_with_504_and_keeps_pending() {
+    let mock = MockS3::start(vec![MockS3Action::Hang]).await;
+    let timeout = Duration::from_millis(500);
+    let f = real_s3_fixture(mock.endpoint(), timeout).await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let created = f
+        .service
+        .create(&me, new_blob("hang.txt", "text/plain", b"payload"))
+        .await
+        .unwrap();
+
+    let started = Instant::now();
+    let err = f.service.complete(&me, created.blob.id).await.unwrap_err();
+    let elapsed = started.elapsed();
+    assert!(matches!(err, BlobError::Timeout), "{err:?}");
+    assert!(
+        elapsed >= Duration::from_millis(450) && elapsed < timeout + Duration::from_secs(2),
+        "elapsed {elapsed:?} outside expected range for timeout {timeout:?}"
+    );
+
+    let api_err = ApiError::from(err);
+    assert_eq!(api_err.status(), 504);
+    assert_eq!(api_err.code(), ErrorCode::Timeout);
+    assert_eq!(api_err.public_message(), ErrorCode::Timeout.message());
+
+    let status: String = sqlx::query_scalar("SELECT status FROM blobs WHERE id = $1")
+        .bind(created.blob.id)
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "pending");
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn real_s3_complete_sha256_mismatch_conflicts_and_deletes_final_key() {
+    let data = b"expected content";
+    let wrong_data = b"WRONG____CONTENT";
+    assert_eq!(data.len(), wrong_data.len());
+    let disposition = content_disposition("verify.txt");
+
+    let mock = MockS3::start(vec![
+        s3_raw("200 OK", &[("Content-Length", "16")], b""),
+        s3_raw("200 OK", &[], b""),
+        s3_raw(
+            "200 OK",
+            &[
+                ("Content-Type", "text/plain"),
+                ("Content-Disposition", &disposition),
+            ],
+            wrong_data,
+        ),
+        s3_raw("204 No Content", &[], b""),
+    ])
+    .await;
+    let f = real_s3_fixture(mock.endpoint(), Duration::from_millis(500)).await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let created = f
+        .service
+        .create(&me, new_blob("verify.txt", "text/plain", data))
+        .await
+        .unwrap();
+
+    let err = f.service.complete(&me, created.blob.id).await.unwrap_err();
+    assert!(matches!(err, BlobError::Conflict), "{err:?}");
+
+    let reqs = mock.requests();
+    assert_eq!(reqs.len(), 4, "{reqs:?}");
+    assert_eq!(reqs[0].method, "HEAD");
+    assert_eq!(reqs[1].method, "PUT");
+    assert_eq!(reqs[2].method, "GET");
+    assert_eq!(reqs[3].method, "DELETE");
+    let expected_final_prefix = format!("/achilles-test/blobs/{org_id}/{}/", created.blob.id);
+    assert!(reqs[1].path.starts_with(&expected_final_prefix), "{reqs:?}");
+    assert_eq!(
+        reqs[3].path, reqs[1].path,
+        "best-effort DELETE must target the copied final key"
+    );
+
+    let status: String = sqlx::query_scalar("SELECT status FROM blobs WHERE id = $1")
+        .bind(created.blob.id)
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "pending");
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn real_s3_complete_and_download_mints_public_url_with_response_overrides() {
+    let data = b"hello download";
+    let filename = "résumé (1).txt";
+    let disposition = content_disposition(filename);
+
+    let mock = MockS3::start(vec![
+        s3_raw("200 OK", &[("Content-Length", "14")], b""),
+        s3_raw("200 OK", &[], b""),
+        s3_raw(
+            "200 OK",
+            &[
+                ("Content-Type", "text/plain"),
+                ("Content-Disposition", &disposition),
+            ],
+            data,
+        ),
+        s3_raw("204 No Content", &[], b""),
+    ])
+    .await;
+    let f = real_s3_fixture(mock.endpoint(), Duration::from_millis(500)).await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let created = f
+        .service
+        .create(&me, new_blob(filename, "text/plain", data))
+        .await
+        .unwrap();
+
+    let ready = f.service.complete(&me, created.blob.id).await.unwrap();
+    assert_eq!(ready.status, BlobStatus::Ready);
+
+    let reqs_after_complete = mock.requests();
+    assert_eq!(reqs_after_complete.len(), 4, "{reqs_after_complete:?}");
+
+    let dl = f.service.download(&me, created.blob.id).await.unwrap();
+    let expected_prefix = format!(
+        "https://blobs.example.test/achilles-test/blobs/{org_id}/{}/",
+        created.blob.id
+    );
+    assert!(
+        dl.download.url.starts_with(&expected_prefix),
+        "{}",
+        dl.download.url
+    );
+
+    let (_, params) = parse_query_params(&dl.download.url);
+    assert_eq!(
+        params.get("response-content-type").map(String::as_str),
+        Some("text/plain")
+    );
+    assert_eq!(
+        params
+            .get("response-content-disposition")
+            .map(String::as_str),
+        Some(disposition.as_str())
+    );
+    assert_eq!(
+        mock.requests().len(),
+        4,
+        "download must not issue S3 requests"
+    );
 
     f.finish().await;
 }
