@@ -1,0 +1,99 @@
+use std::future::IntoFuture;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use achilles_core::config::Config;
+use achilles_db::{Db, DbError};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+
+use crate::ready::AppState;
+use crate::router::build_router;
+
+/// Errors returned while starting or running the HTTP server.
+#[derive(Debug, thiserror::Error)]
+pub enum ServerError {
+    #[error(transparent)]
+    Db(#[from] DbError),
+    #[error("failed to bind listener: {0}")]
+    Bind(std::io::Error),
+    #[error("server error: {0}")]
+    Serve(std::io::Error),
+    #[error("failed to initialize logger: {0}")]
+    Logging(#[from] tracing::subscriber::SetGlobalDefaultError),
+}
+
+/// Creates the lazy database pool, binds `config.host:config.port`, and serves until SIGINT or SIGTERM.
+pub async fn run(config: Config) -> Result<(), ServerError> {
+    let db = Db::connect_lazy(&config.db)?;
+    let state = AppState {
+        probe: Arc::new(db),
+        ready_timeout: config.ready_timeout,
+    };
+    let router = build_router(state);
+
+    let addr = SocketAddr::from((config.host, config.port));
+    let listener = TcpListener::bind(addr).await.map_err(ServerError::Bind)?;
+    let local_addr = listener.local_addr().map_err(ServerError::Bind)?;
+
+    tracing::info!(
+        host = %local_addr.ip(),
+        port = local_addr.port(),
+        "server started"
+    );
+
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let mut server = std::pin::pin!(
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.await;
+            })
+            .into_future()
+    );
+
+    tokio::select! {
+        result = &mut server => {
+            result.map_err(ServerError::Serve)?;
+        }
+        () = wait_for_shutdown_signal() => {
+            let _ = shutdown_tx.send(());
+            match tokio::time::timeout(config.shutdown_timeout, &mut server).await {
+                Ok(result) => result.map_err(ServerError::Serve)?,
+                Err(_) => {
+                    tracing::warn!(
+                        timeout_ms = u64::try_from(config.shutdown_timeout.as_millis()).unwrap_or(u64::MAX),
+                        "shutdown timed out waiting for in-flight requests"
+                    );
+                }
+            }
+        }
+    }
+
+    tracing::info!("server stopped");
+    Ok(())
+}
+
+async fn wait_for_shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            signal.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
+}

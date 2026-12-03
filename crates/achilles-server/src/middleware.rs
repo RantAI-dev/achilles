@@ -1,0 +1,257 @@
+use std::any::Any;
+use std::time::Instant;
+
+use achilles_core::error::{ApiError, FieldError};
+use achilles_core::error_codes::ErrorCode;
+use achilles_core::request_id::RequestId;
+use axum::extract::{MatchedPath, Request};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+
+const X_REQUEST_ID_NAME: &str = "x-request-id";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ErrorEnvelope<'a> {
+    error: ErrorBody<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ErrorBody<'a> {
+    code: &'static str,
+    message: &'a str,
+    request_id: &'a str,
+    #[serde(skip_serializing_if = "<[FieldError]>::is_empty")]
+    errors: &'a [FieldError],
+}
+
+/// The single function responsible for rendering `ApiError` into the standard JSON envelope.
+#[must_use]
+pub fn render_error(err: &ApiError, request_id: &RequestId) -> Response {
+    let status = StatusCode::from_u16(err.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let payload = ErrorEnvelope {
+        error: ErrorBody {
+            code: err.code().as_str(),
+            message: err.public_message(),
+            request_id: request_id.as_str(),
+            errors: err.field_errors(),
+        },
+    };
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if let Ok(value) = HeaderValue::from_str(request_id.as_str()) {
+        headers.insert(HeaderName::from_static(X_REQUEST_ID_NAME), value);
+    }
+    if let Some(seconds) = err.retry_after()
+        && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
+    {
+        headers.insert(header::RETRY_AFTER, value);
+    }
+    if status == StatusCode::UNAUTHORIZED {
+        headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
+
+    let body = serde_json::to_vec(&payload).unwrap_or_else(|_| {
+        br#"{"error":{"code":"internal","message":"Something went wrong on our side.","requestId":""}}"#
+            .to_vec()
+    });
+    (status, headers, body).into_response()
+}
+
+/// Converts a caught handler panic payload into an internal `ApiError` response.
+pub(crate) fn handle_panic(err: Box<dyn Any + Send + 'static>) -> Response {
+    let payload = if let Some(s) = err.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = err.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "handler panicked".to_owned()
+    };
+
+    ApiError::new(ErrorCode::Internal)
+        .with_cause(payload)
+        .into_response()
+}
+
+/// Outer middleware: attaches `RequestId`, renders `ApiError` responses, and logs completion.
+pub(crate) async fn request_layer(mut request: Request, next: Next) -> Response {
+    let started = Instant::now();
+    let request_id = RequestId::from_header(
+        request
+            .headers()
+            .get(X_REQUEST_ID_NAME)
+            .and_then(|value| value.to_str().ok()),
+    );
+    request.extensions_mut().insert(request_id.clone());
+
+    let method = request.method().clone();
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or_else(|| "unmatched".to_owned(), |path| path.as_str().to_owned());
+
+    let mut response = next.run(request).await;
+
+    if let Some(api_error) = response.extensions().get::<ApiError>().cloned() {
+        if api_error.status() >= 500 {
+            let cause = api_error
+                .cause()
+                .unwrap_or_else(|| api_error.public_message());
+            tracing::error!(
+                request_id = %request_id.as_str(),
+                code = api_error.code().as_str(),
+                error = %cause,
+                "request failed"
+            );
+        }
+
+        let mut rendered = render_error(&api_error, &request_id);
+        let protected: Vec<HeaderName> = rendered.headers().keys().cloned().collect();
+        for (name, value) in response.headers() {
+            if *name == header::CONTENT_TYPE
+                || *name == header::CONTENT_LENGTH
+                || protected.contains(name)
+            {
+                continue;
+            }
+            rendered.headers_mut().append(name.clone(), value.clone());
+        }
+        response = rendered;
+    } else if let Ok(value) = HeaderValue::from_str(request_id.as_str()) {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static(X_REQUEST_ID_NAME), value);
+    }
+
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(
+        method = %method,
+        route = %route,
+        status = response.status().as_u16(),
+        duration_ms,
+        request_id = %request_id.as_str(),
+        "request completed"
+    );
+
+    response
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::routing::get;
+    use http_body_util::BodyExt;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::ready::{AppState, ProbeError, ReadinessProbe};
+    use crate::router::build_router_with;
+
+    struct OkProbe;
+
+    impl ReadinessProbe for OkProbe {
+        fn check_postgres(
+            &self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ProbeError>> + Send + '_>>
+        {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn render_error_sets_401_and_retry_after_and_strips_5xx_details() {
+        let req_id = RequestId::from_header(Some("req-1"));
+
+        let unauth = render_error(&ApiError::new(ErrorCode::Unauthenticated), &req_id);
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            unauth.headers().get(header::WWW_AUTHENTICATE).unwrap(),
+            "Bearer"
+        );
+        assert_eq!(unauth.headers().get(X_REQUEST_ID_NAME).unwrap(), "req-1");
+
+        let upstream = render_error(
+            &ApiError::new(ErrorCode::UpstreamFailed)
+                .with_message("upstream raw 502 text")
+                .with_cause("secret-upstream-token")
+                .with_retry_after(9),
+            &req_id,
+        );
+        assert_eq!(upstream.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(upstream.headers().get(header::RETRY_AFTER).unwrap(), "9");
+        let bytes = upstream.into_body().collect().await.unwrap().to_bytes();
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["code"], "upstream_failed");
+        assert_eq!(
+            json["error"]["message"],
+            ErrorCode::UpstreamFailed.message()
+        );
+        assert_eq!(json["error"]["requestId"], "req-1");
+        assert!(json["error"].get("errors").is_none());
+    }
+
+    #[tokio::test]
+    async fn middleware_keeps_custom_headers_and_does_not_overwrite_rendered_headers() {
+        let extra = Router::new().route(
+            "/custom-headers",
+            get(|| async {
+                let mut res = ApiError::new(ErrorCode::RateLimited)
+                    .with_retry_after(30)
+                    .into_response();
+                res.headers_mut()
+                    .insert("x-custom", HeaderValue::from_static("keep-me"));
+                res.headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("999"));
+                res.headers_mut()
+                    .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+                res.headers_mut()
+                    .insert(header::CONTENT_LENGTH, HeaderValue::from_static("999"));
+                res
+            }),
+        );
+        let state = AppState {
+            probe: Arc::new(OkProbe),
+            ready_timeout: Duration::from_millis(100),
+        };
+        let app = build_router_with(state, extra);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/custom-headers")
+                    .header(X_REQUEST_ID_NAME, "keep-req-id")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(res.headers().get("x-custom").unwrap(), "keep-me");
+        assert_eq!(res.headers().get(header::RETRY_AFTER).unwrap(), "30");
+        assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/json"
+        );
+        assert_ne!(res.headers().get(header::CONTENT_LENGTH).unwrap(), "999");
+        assert_eq!(res.headers().get(X_REQUEST_ID_NAME).unwrap(), "keep-req-id");
+    }
+}
