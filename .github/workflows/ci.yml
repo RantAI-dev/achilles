@@ -73,11 +73,25 @@ jobs:
             fail=1
           fi
           exit "$fail"
+      - name: Keep AGENTS.md small and filled in
+        run: |
+          lines=$(wc -l < AGENTS.md)
+          [ "$lines" -le 200 ] || { echo "AGENTS.md is $lines lines; the budget is 200. Move detail into docs/ or a skill."; exit 1; }
+          ! grep -n 'TODO(fill)' AGENTS.md || { echo "AGENTS.md still has TODO(fill) lines."; exit 1; }
+
+  # Nobody reads the diff, so a script decides who must say yes. The auto lane merges on green.
+  # The owner lane needs the `owner-approved` label, given after reading the evidence in the
+  # pull request, not the code. Separate from `plan` so tests run before the label and only the
+  # merge waits.
+  lane:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Merge lane
-        if: github.event_name == 'pull_request'
-        # Nobody reads the diff, so a script decides who must say yes. The auto lane merges on green.
-        # The owner lane needs the `owner-approved` label, given after reading the evidence in the
-        # pull request, not the code.
         run: |
           if ! scripts/merge-lane.sh "origin/${{ github.base_ref }}"; then
             ${{ contains(github.event.pull_request.labels.*.name, 'owner-approved') }} || {
@@ -85,11 +99,6 @@ jobs:
               exit 1
             }
           fi
-      - name: Keep AGENTS.md small and filled in
-        run: |
-          lines=$(wc -l < AGENTS.md)
-          [ "$lines" -le 200 ] || { echo "AGENTS.md is $lines lines; the budget is 200. Move detail into docs/ or a skill."; exit 1; }
-          ! grep -n 'TODO(fill)' AGENTS.md || { echo "AGENTS.md still has TODO(fill) lines."; exit 1; }
 
   # One job per part, side by side. The parts are defined in the CONFIGURE block of scripts/check.sh.
   check:
@@ -203,18 +212,21 @@ jobs:
 
   # The only check branch protection requires. A part that was not selected does not run; a part
   # that was selected and failed, or was cancelled, fails this job. The contract job may be
-  # skipped (no file it covers changed) but never failed or cancelled.
+  # skipped (no file it covers changed) but never failed or cancelled; lane is required on pull
+  # requests and skipped on push, schedule, and manual runs.
   ci-required:
-    needs: [plan, check, contract]
+    needs: [plan, lane, check, contract]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - env:
+          EVENT: ${{ github.event_name }}
           PLAN: ${{ needs.plan.result }}
+          LANE: ${{ needs.lane.result }}
           CHECK: ${{ needs.check.result }}
           CONTRACT: ${{ needs.contract.result }}
         run: |
-          echo "plan: $PLAN, check: $CHECK, contract: $CONTRACT"
-          [ "$PLAN" = success ] && [ "$CHECK" = success ] && { [ "$CONTRACT" = success ] || [ "$CONTRACT" = skipped ]; }
+          echo "plan: $PLAN, lane: $LANE, check: $CHECK, contract: $CONTRACT"
+          [ "$PLAN" = success ] && [ "$CHECK" = success ] && { [ "$CONTRACT" = success ] || [ "$CONTRACT" = skipped ]; } && { [ "$EVENT" != pull_request ] || [ "$LANE" = success ]; }
 
