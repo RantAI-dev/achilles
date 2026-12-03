@@ -1,0 +1,102 @@
+# Two-door plan for the web app
+
+This page is the plan for how the web app moves from in-memory fixtures to the Rust server. The work
+items live in `BACKLOG.md`.
+
+## Two doors
+
+The web app is one app. It runs behind two doors.
+
+Door 1 is Vercel. It runs the full demo on fixtures in the browser. No server is involved.
+
+Door 2 is local, staging, and production. It runs the real product against the Rust server. A module
+is real when both the server's `capabilities` and the web's migrated-module list include it.
+
+Locally, with `VITE_HYBRID_DEMO=true`, modules the server does not back yet still run on the demo
+transport, and their writes stay in the browser. In staging and production, those modules are hidden.
+
+## How it works
+
+There is one UI. A transport router sends each module either to the Rust server or to the in-process
+demo transport in `apps/web/src/demo/`. The demo transport answers the same `/v1` routes and the same
+WebSocket frames as the server.
+
+UI components never branch on the mode. Only the transport layer does.
+
+Types come from the server's OpenAPI document, `apps/web/src/api/openapi.json`, and the generated
+`apps/web/src/api/schema.gen.ts`. The suite in `tests/contract/` runs against the server. For migrated
+modules, it also runs against the demo transport, so both sides must pass the same checks.
+
+## Data
+
+The fixtures in `apps/web/src/demo/fixtures/` are the only dummy data. Every entity in them has a
+deterministic UUID. Door 1 serves them in the browser.
+
+`achilles-server seed-dev <path>` loads the same people, org, teams, and channels into local PostgreSQL,
+through the domain services. It runs in development only.
+
+Production never runs `seed-dev`, and it never copies a development database. It starts empty. The
+owner runs `achilles-server bootstrap --org <name> --owner <email>` once, then invites everyone else.
+
+## Server commands
+
+- `achilles-server` serves the API and the WebSocket.
+- `achilles-server migrate` applies migrations. It runs as a deploy step, never on boot.
+- `achilles-server seed-dev <path>` loads the development fixtures. It refuses to run unless
+  `ACHILLES_ENV=development`.
+- `achilles-server bootstrap --org <name> --owner <email>` creates the first org and owner, and prints
+  an invite link to set the password.
+
+Subcommands log to stderr.
+
+## Environment
+
+| Variable | Set in | What it does |
+| :--- | :--- | :--- |
+| `VITE_API_MODE` | web | `demo` (the default when unset) or `api`. Chooses whether modules use the server. |
+| `VITE_HYBRID_DEMO` | web | `true` keeps unbacked modules on the demo transport, with their writes in the browser. Leave it off in staging and production. |
+| `VITE_API_BASE_URL` | web | Base URL of the API. Empty means same origin. |
+| `VITE_WS_BASE_URL` | web | Base URL of the WebSocket. Empty means derived from the API base. |
+| `ACHILLES_ENV` | server | The environment name. `seed-dev` runs only when it is `development`. |
+| `DATABASE_URL` | server | PostgreSQL connection string. This variable alone lets the server boot. |
+| `ACHILLES_CORS_ALLOWED_ORIGINS` | server | Origins allowed to call `/v1` with credentials. |
+| `ACHILLES_WS_ALLOWED_ORIGINS` | server | Origins allowed to open the WebSocket at `/v1/ws`. |
+| `ACHILLES_COOKIE_SECURE` | server | Sets the `Secure` flag on the session cookie. Defaults to true. |
+| `ACHILLES_S3_PUBLIC_ENDPOINT` | server | The host that presigned S3 URLs use in the browser. |
+
+## Local trial
+
+Run these commands in order:
+
+```bash
+docker compose up
+achilles-server migrate
+achilles-server seed-dev apps/web/src/demo/fixtures
+(cd apps/web && VITE_API_MODE=api VITE_HYBRID_DEMO=true bun run dev)
+```
+
+Vite proxies `/v1` to `localhost:8080`.
+
+## Staging and production
+
+Staging (W1-10) serves the door 2 web build and `/v1` from the same origin, behind one reverse proxy,
+on one host. It runs PostgreSQL, S3, daily PostgreSQL backups with a tested restore, and
+`achilles-server migrate` as a deploy step. It deploys from `main`.
+
+Production is a copy of staging with its own environment variables and domain. Switching to production
+needs no code change. Vercel remains door 1.
+
+## Sign-in
+
+Wave 1 uses email and password with invites only. That means `signup_mode=invite_only` and
+`email_verification=off`. Invite and reset links are printed to the server log.
+
+Open signup needs TE-1, which adds email verification. Google and other SSO arrive with W6-1.
+
+## Migrating a module
+
+A backend row ships the endpoints and the contract tests. Its web row adds the hooks, the demo handlers,
+and the fixtures. It then rewires the views, gates whatever the server does not back yet, and deletes
+the module's slice from `AchillesContext.tsx` and `seedData.ts`.
+
+Lowering the size baseline is batched into sweeps. W6-6 deletes whatever remains.
