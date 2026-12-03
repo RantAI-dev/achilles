@@ -52,6 +52,11 @@ describe('auth paths', () => {
     expect(safeNextPath('?next=https%3A%2F%2Fevil.example')).toBe('/');
     expect(safeNextPath('?next=%2F%2Fevil.example')).toBe('/');
     expect(safeNextPath('?next=%2F%5Cevil.example')).toBe('/');
+    // URL parsing drops tab, LF and CR, so these become //evil.example in the browser.
+    expect(safeNextPath('?next=%2F%09%2Fevil.example')).toBe('/');
+    expect(safeNextPath('?next=%2F%0A%2Fevil.example')).toBe('/');
+    expect(safeNextPath('?next=%2F%0D%5Cevil.example')).toBe('/');
+    expect(safeNextPath('?next=%2Flo%09gin')).toBe('/');
   });
 });
 
