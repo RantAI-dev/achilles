@@ -33,7 +33,13 @@ fake_docker() {
       local args=" $* "
       if [[ "$args" == *" pg_dump "* ]]; then
         log "dump $tag"; fails dump && exit 1; echo FAKEDUMP; exit 0
-      elif [[ "$args" == *" pg_restore "* || "$args" == *" psql "* ]]; then
+      elif [[ "$args" == *" psql "* ]]; then
+        # The live database. Every query prints $FAKE_DIR/live-psql (default 1); a row count query
+        # fails when "livecount" is in the fail file.
+        log "db $tag"
+        if [[ "$args" == *"count(*) FROM public."* ]] && fails livecount; then exit 1; fi
+        cat "$FAKE_DIR/live-psql" 2>/dev/null || echo 1; exit 0
+      elif [[ "$args" == *" pg_restore "* ]]; then
         log "db $tag"; exit 0
       elif [[ "$args" == *" migrate "* ]]; then
         log "migrate $tag"; fails migrate && exit 1; exit 0
@@ -45,6 +51,18 @@ fake_docker() {
       else
         log "compose-other $tag"; exit 0
       fi ;;
+    exec)
+      # The restore-test container. psql prints $FAKE_DIR/test-psql (default 1), and a row count
+      # query prints $FAKE_DIR/test-count when it exists.
+      local args=" $* "
+      log "exec"
+      if [[ "$args" == *" psql "* ]]; then
+        if [[ "$args" == *"count(*) FROM public."* ]] && [ -f "$FAKE_DIR/test-count" ]; then
+          cat "$FAKE_DIR/test-count"; exit 0
+        fi
+        cat "$FAKE_DIR/test-psql" 2>/dev/null || echo 1
+      fi
+      exit 0 ;;
     *)
       log "docker $*"; exit 0 ;;
   esac
