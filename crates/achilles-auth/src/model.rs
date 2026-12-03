@@ -114,7 +114,7 @@ impl fmt::Debug for NewSession {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionContext {
     pub session_id: Uuid,
     pub user_id: Uuid,
