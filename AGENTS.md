@@ -57,6 +57,7 @@ an endpoint, an error, a log line, a config variable or a table. The ones broken
   `scripts/error-codes.sh --write`. Never rename or remove a row. Its status comes from the table.
 - No internal text in a message: no exception text, SQL or upstream response. Log it instead.
 - JSON fields are `camelCase`; times are `2026-11-11T08:30:00.000Z` in fields ending `At`.
+- The tenant column is `org_id` (docs/ARCHITECTURE.md §4), not the `tenant_id` that docs/conventions.md names. Every table scoped to an organization uses `org_id`.
 - A list returns `{ "data": [...], "nextCursor": ... }`, never a bare array.
 - Tests assert on the status and the `code`, not on message text.
 - Commit subject: `type(scope): summary`, with no `Co-Authored-By` or AI attribution lines in commits
