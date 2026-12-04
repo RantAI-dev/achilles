@@ -290,12 +290,13 @@ describe('demo answers what the rust server answers', () => {
     const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
     const team = await createTeam(fetch, 'parity-uuid', 'Parity');
     const simple = team.id.replaceAll('-', '');
-    for (const spelling of [team.id, simple, `{${team.id}}`, `{${simple}}`, team.id.toUpperCase(), `urn:uuid:${team.id}`]) {
+    for (const spelling of [team.id, simple, `{${team.id}}`, team.id.toUpperCase(), `urn:uuid:${team.id}`, `URN:UUID:${team.id}`]) {
       const res = await fetch(`/v1/teams/${spelling}`);
       expect(res.status).toBe(200);
       expect(((await res.json()) as { id: string }).id).toBe(team.id);
     }
-    for (const bad of [`{${team.id}`, `${team.id}}`, `urn:uuid:not-a-uuid`, '01234']) {
+    // Braces and the urn prefix wrap only the hyphenated form (uuid parser.rs try_parse).
+    for (const bad of [`{${team.id}`, `${team.id}}`, `{${simple}}`, `urn:uuid:${simple}`, `urn:uuid:not-a-uuid`, '01234']) {
       const res = await fetch(`/v1/teams/${bad}`);
       expect(res.status).toBe(400);
       expect((await res.json()).error.code).toBe('invalid_request');
