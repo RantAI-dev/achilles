@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import chatFixture from '../../demo/fixtures/chat.json';
 import orgFixture from '../../demo/fixtures/org.json';
 import teamsFixture from '../../demo/fixtures/teams.json';
 import usersFixture from '../../demo/fixtures/users.json';
@@ -31,7 +32,7 @@ function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
   const spaceIds = new Set(snap.spaces.map((s) => s.id));
   const assetIds = new Set(snap.assets.map((a) => a.id));
   const baseAssetIds = new Set(snap.assets.filter((a) => a.type === 'base').map((a) => a.id));
-  const channelIds = new Set(snap.channels.map((c) => c.id));
+  const channelIds = new Set(chatFixture.conversations.map((c) => c.id));
   const approvalIds = new Set(snap.approvals.map((a) => a.id));
   const roomIds = new Set(snap.meetingRooms.map((r) => r.id));
   const meetingIds = new Set(snap.meetings.map((m) => m.id));
@@ -95,38 +96,6 @@ function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
     assertRef(a.backingBaseId, baseAssetIds, `asset(${a.title}).backingBaseId`);
     assertRef(a.embeddedBaseId, baseAssetIds, `asset(${a.title}).embeddedBaseId`);
     for (const p of a.projectIds ?? []) assertRef(p, projectIds, `asset(${a.title}).projectIds`);
-  }
-
-  for (const ch of snap.channels) {
-    for (const uid of Object.keys(ch.unreadByUser)) assertRef(uid, userIds, `channel(${ch.name}).unreadByUser`);
-    for (const m of ch.memberIds) assertRef(m, userIds, `channel(${ch.name}).memberIds`);
-    assertRef(ch.dmUserId, userIds, `channel(${ch.name}).dmUserId`);
-    assertRef(ch.pinnedAssetId, assetIds, `channel(${ch.name}).pinnedAssetId`);
-    for (const ag of ch.agentIds ?? []) assertRef(ag, agentIds, `channel(${ch.name}).agentIds`);
-    assertRef(ch.agentDmId, agentIds, `channel(${ch.name}).agentDmId`);
-  }
-
-  for (const msg of snap.messages) {
-    assertRef(msg.channelId, channelIds, `message(${msg.id}).channelId`);
-    assertRef(msg.senderId, userIds, `message(${msg.id}).senderId`);
-    assertRef(msg.senderAgentId, agentIds, `message(${msg.id}).senderAgentId`);
-    assertRef(msg.approvalId, approvalIds, `message(${msg.id}).approvalId`);
-    assertRef(msg.convertedTaskId, taskIds, `message(${msg.id}).convertedTaskId`);
-    if (msg.linkPreview) assertRef(msg.linkPreview.assetId, assetIds, `message(${msg.id}).linkPreview.assetId`);
-    for (const cit of msg.citations ?? []) {
-      if (cit.entityId) {
-        const set = moduleTargetIds[cit.module];
-        if (!set) throw new Error(`Unsupported citation module ${cit.module}`);
-        assertRef(cit.entityId, set, `message(${msg.id}).citation.entityId`);
-      }
-    }
-    if (msg.proposedAction?.payload) {
-      const p = msg.proposedAction.payload;
-      assertRef(p.roomId, roomIds, `message(${msg.id}).proposedAction.payload.roomId`);
-      assertRef(p.approvalId, approvalIds, `message(${msg.id}).proposedAction.payload.approvalId`);
-      assertRef(p.projectId, projectIds, `message(${msg.id}).proposedAction.payload.projectId`);
-      for (const a of p.attendeeIds ?? []) assertRef(a, userIds, `message(${msg.id}).proposedAction.payload.attendeeIds`);
-    }
   }
 
   for (const apr of snap.approvals) {
@@ -327,29 +296,6 @@ describe('seedData UUIDs and fixtures', () => {
       if (a.embeddedBaseId) assertUuid(a.embeddedBaseId, `asset ${a.title} embeddedBaseId`);
       if (a.backingBaseId) assertUuid(a.backingBaseId, `asset ${a.title} backingBaseId`);
       for (const p of a.projectIds ?? []) assertUuid(p, `asset ${a.title} projectId`);
-    }
-
-    for (const ch of snap.channels) {
-      assertUuid(ch.id, `channel ${ch.name}`);
-      for (const uid of Object.keys(ch.unreadByUser)) assertUuid(uid, `channel ${ch.name} unreadByUser key`);
-      for (const m of ch.memberIds) assertUuid(m, `channel ${ch.name} memberId`);
-      if (ch.dmUserId) assertUuid(ch.dmUserId, `channel ${ch.name} dmUserId`);
-      if (ch.pinnedAssetId) assertUuid(ch.pinnedAssetId, `channel ${ch.name} pinnedAssetId`);
-      if (ch.agentDmId) assertUuid(ch.agentDmId, `channel ${ch.name} agentDmId`);
-      for (const ag of ch.agentIds ?? []) assertUuid(ag, `channel ${ch.name} agentId`);
-    }
-
-    for (const msg of snap.messages) {
-      assertUuid(msg.id, 'message.id');
-      assertUuid(msg.channelId, 'message.channelId');
-      assertUuid(msg.senderId, 'message.senderId');
-      if (msg.senderAgentId) assertUuid(msg.senderAgentId, 'message.senderAgentId');
-      if (msg.approvalId) assertUuid(msg.approvalId, 'message.approvalId');
-      if (msg.convertedTaskId) assertUuid(msg.convertedTaskId, 'message.convertedTaskId');
-      if (msg.linkPreview) assertUuid(msg.linkPreview.assetId, 'message.linkPreview.assetId');
-      for (const cit of msg.citations ?? []) {
-        if (cit.entityId) assertUuid(cit.entityId, 'message.citation.entityId');
-      }
     }
 
     for (const apr of snap.approvals) {

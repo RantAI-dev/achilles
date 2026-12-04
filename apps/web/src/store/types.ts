@@ -23,9 +23,6 @@ import type {
   CalendarEvent,
   CalendarLayer,
   CalendarViewMode,
-  ChatChannel,
-  ChatLinkPreview,
-  ChatMessage,
   CopilotMessage,
   CopilotScope,
   CopilotSession,
@@ -69,7 +66,6 @@ export type ContactsTab = 'org' | 'teams' | 'groups' | 'external' | 'agents';
 export type ApprovalsFilter = 'pending' | 'approved' | 'rejected' | 'all';
 export type TasksFilter = 'all' | 'today' | 'upcoming' | 'overdue' | 'completed';
 export type TaskScope = 'my' | 'project' | 'triage' | 'reported';
-export type ChatFilter = 'all' | 'unread' | 'groups' | 'dms';
 export type AgentsView = 'directory' | 'my-agents' | 'team-org' | 'audit';
 export type AgentDetailTab = 'playground' | 'studio' | 'audit';
 
@@ -83,7 +79,6 @@ export interface NavSnapshot {
   appMode: AppMode;
   docsTab: DocsTab;
   activeModule: ModuleId;
-  activeChannelId: string;
   homeInConversation: boolean;
   activeAssetId: string | null;
   selectedSpaceId: string | null;
@@ -153,40 +148,6 @@ export interface AchillesContextValue {
   selectedDepartmentId: string;
   setSelectedDepartmentId: (id: string) => void;
 
-  // Chat (Messenger)
-  channels: ChatChannel[];
-  activeChannelId: string;
-  setActiveChannelId: (id: string) => void;
-  messages: ChatMessage[];
-  chatFilter: ChatFilter;
-  setChatFilter: (filter: ChatFilter) => void;
-  createGroupOpen: boolean;
-  setCreateGroupOpen: (open: boolean) => void;
-  createGroupPreselectedUserIds: string[];
-  openCreateGroupModal: (preselectedUserIds?: string[]) => void;
-  startDmOpen: boolean;
-  setStartDmOpen: (open: boolean) => void;
-  openStartDmModal: () => void;
-  addMembersOpen: boolean;
-  setAddMembersOpen: (open: boolean) => void;
-  createGroupChat: (input: {
-    name: string;
-    description?: string;
-    memberIds: string[];
-    isPrivate?: boolean;
-    deptSynced?: boolean;
-  }) => void;
-  addMembersToChannel: (channelId: string, memberIds: string[]) => void;
-  sendMessage: (
-    channelId: string,
-    content: string,
-    urgent?: boolean,
-    linkPreview?: ChatLinkPreview
-  ) => void;
-  toggleReaction: (messageId: string, emoji: string) => void;
-  convertMessageToTask: (messageId: string) => void;
-  openDmWithUser: (userId: string) => void;
-
   // Mail
   emails: EmailMessage[];
   mailFolder: MailFolder;
@@ -204,7 +165,6 @@ export interface AchillesContextValue {
   archiveEmail: (emailId: string) => void;
   markEmailRead: (emailId: string, unread?: boolean) => void;
   convertEmailToTask: (emailId: string) => void;
-  shareEmailToChat: (emailId: string, targetChannelId?: string) => void;
 
   // Calendar
   calendarLayers: Record<CalendarLayer, boolean>;
@@ -514,7 +474,6 @@ export interface AchillesContextValue {
   sendCopilotPrompt: (prompt: string, scope?: CopilotScope) => void;
   confirmCopilotAction: (messageId: string) => void;
   dismissCopilotAction: (messageId: string) => void;
-  summarizeActiveChatThread: () => void;
 
   // Agents
   agents: AgentDefinition[];
@@ -536,9 +495,6 @@ export interface AchillesContextValue {
   toggleAgentStatus: (agentId: string) => boolean;
   openAgent: (agentId: string, tab?: AgentDetailTab) => void;
   openAgentsDirectory: (view?: AgentsView) => void;
-  inviteAgentToChannel: (channelId: string, agentId: string) => { ok: boolean; message: string };
-  removeAgentFromChannel: (channelId: string, agentId: string) => void;
-  openOrCreateAgentDm: (agentId: string) => void;
   invokeAgentPrompt: (params: {
     agentId: string;
     prompt: string;
@@ -548,8 +504,6 @@ export interface AchillesContextValue {
   }) => void;
   confirmPlaygroundAgentAction: (agentId: string, messageId: string) => void;
   dismissPlaygroundAgentAction: (agentId: string, messageId: string) => void;
-  confirmChatAgentAction: (messageId: string) => void;
-  dismissChatAgentAction: (messageId: string) => void;
 
   // Navigation & Toasts
   navigateToEntity: (module: ModuleId, entityId?: string) => void;
@@ -558,6 +512,5 @@ export interface AchillesContextValue {
   // Badges
   pendingApprovalsCount: number;
   openTasksCount: number;
-  unreadChatCount: number;
   unreadMailCount: number;
 }

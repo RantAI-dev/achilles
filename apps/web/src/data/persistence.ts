@@ -28,7 +28,6 @@ function isValidSnapshot(value: unknown): value is WorkspaceSnapshot {
     s.users.length > 0 &&
     Array.isArray(s.teams) &&
     Array.isArray(s.spaces) &&
-    Array.isArray(s.channels) &&
     Array.isArray(s.calendarEvents) &&
     Array.isArray(s.meetingRooms) &&
     Array.isArray(s.tasks) &&

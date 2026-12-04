@@ -2,7 +2,6 @@ import {
   canAiRetrieveAsset,
   canTriageProject,
   canViewApproval,
-  canViewChannel,
   canViewEmail,
   canViewMeeting,
   canViewProject,
@@ -12,7 +11,6 @@ import type {
   ApprovalRequest,
   BaseRecord,
   BaseTemplateDefinition,
-  ChatChannel,
   CopilotCitation,
   CopilotMessage,
   EmailMessage,
@@ -89,7 +87,6 @@ export function snapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
     a.appMode === b.appMode &&
     a.docsTab === b.docsTab &&
     a.activeModule === b.activeModule &&
-    a.activeChannelId === b.activeChannelId &&
     a.homeInConversation === b.homeInConversation &&
     a.activeAssetId === b.activeAssetId &&
     a.selectedSpaceId === b.selectedSpaceId &&
@@ -166,7 +163,6 @@ export interface CopilotCitationContext {
   aiExcludedFolders: AiExcludedFolder[];
   tasks: TaskItem[];
   projects: TaskProject[];
-  channels: ChatChannel[];
   emails: EmailMessage[];
   approvals: ApprovalRequest[];
   meetings: MeetingRecord[];
@@ -185,7 +181,6 @@ export function filterCopilotCitations(
     aiExcludedFolders,
     tasks,
     projects,
-    channels,
     emails,
     approvals,
     meetings,
@@ -216,9 +211,7 @@ export function filterCopilotCitations(
       );
     }
     if (c.module === 'chat') {
-      if (!c.entityId) return false;
-      const channel = channels.find((ch) => ch.id === c.entityId);
-      return Boolean(channel && canViewChannel(currentUser, channel));
+      return Boolean(c.entityId);
     }
     if (c.module === 'mail') {
       if (!c.entityId) return false;
