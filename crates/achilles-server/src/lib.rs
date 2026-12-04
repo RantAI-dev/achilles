@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod blobs;
 pub mod bootstrap;
+pub mod chat;
 pub mod logging;
 mod middleware;
 pub mod openapi;
@@ -15,12 +16,13 @@ mod web_guard;
 pub mod ws;
 
 pub use auth::{AuthState, CAPABILITIES};
+pub use chat::ChatState;
 pub use middleware::render_error;
 pub use org::OrgState;
 pub use ready::{AppState, ProbeError, ReadinessProbe};
 pub use router::{
-    build_app, build_app_with_blobs, build_app_with_org, build_app_with_realtime, build_router,
-    build_router_with,
+    build_app, build_app_with_blobs, build_app_with_chat, build_app_with_org,
+    build_app_with_realtime, build_router, build_router_with,
 };
 pub use serve::{ServerError, run};
 pub use ws::WsState;

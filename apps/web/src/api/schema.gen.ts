@@ -396,6 +396,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the caller's conversations, newest activity first. */
+        get: operations["list_conversations"];
+        put?: never;
+        /** Creates a `channel`, or creates/fetches a `dm` or `ext_dm`. */
+        post: operations["create_conversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns one conversation visible to the caller. */
+        get: operations["get_conversation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/attachments/{blobId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Issues a presigned download URL for a blob attached to a message in this conversation. */
+        get: operations["download_attachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists every roster member of a conversation (including deactivated members). */
+        get: operations["list_members"];
+        put?: never;
+        /** Adds active org members to a channel. */
+        post: operations["add_members"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists messages in a conversation, always ascending by `seq`. */
+        get: operations["list_messages"];
+        put?: never;
+        /** Sends a message to a conversation with `Idempotency-Key` protection. */
+        post: operations["send_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Moves the caller's read cursor monotonically forward up to `lastSeq`. */
+        put: operations["mark_read"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/teams": {
         parameters: {
             query?: never;
@@ -498,6 +603,10 @@ export interface components {
             password: string;
             token: string;
         };
+        /** @description Request body for `POST /v1/conversations/{id}/members`. */
+        AddMembersRequest: {
+            userIds: string[];
+        };
         /** @description Request body to add a member to a team. */
         AddTeamMemberRequest: {
             userId: string;
@@ -517,6 +626,14 @@ export interface components {
         };
         /** @enum {string} */
         AdminUserStatus: "invited" | "active" | "deactivated";
+        /** @description Attachment metadata on a message. */
+        AttachmentResponse: {
+            blobId: string;
+            contentType: string;
+            filename: string;
+            /** Format: int64 */
+            sizeBytes: number;
+        };
         /** @description Wire representation of a blob record. */
         BlobResource: {
             contentType: string;
@@ -544,6 +661,36 @@ export interface components {
             password: string;
             token: string;
         };
+        /**
+         * @description Conversation kind on the wire.
+         * @enum {string}
+         */
+        ConversationKind: "channel" | "dm" | "ext_dm";
+        /** @description Page of conversations. */
+        ConversationPageResponse: {
+            data: components["schemas"]["ConversationResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description Conversation summary returned by list, get, create, and add-members endpoints. */
+        ConversationResponse: {
+            createdAt: string;
+            description: string;
+            hasExternalGuests: boolean;
+            id: string;
+            kind: components["schemas"]["ConversationKind"];
+            lastMessageAt: string | null;
+            /** Format: int64 */
+            lastReadSeq: number;
+            /** Format: int64 */
+            lastSeq: number;
+            /** Format: int64 */
+            memberCount: number;
+            name: string | null;
+            peer: null | components["schemas"]["PeerResponse"];
+            /** Format: int64 */
+            unreadCount: number;
+            updatedAt: string;
+        };
         /** @description Request body for `POST /v1/blobs`. */
         CreateBlobRequest: {
             contentType: string;
@@ -556,6 +703,22 @@ export interface components {
         CreateBlobResponse: {
             blob: components["schemas"]["BlobResource"];
             upload: components["schemas"]["UploadTarget"];
+        };
+        /** @description Request body for `POST /v1/conversations`. */
+        CreateConversationRequest: {
+            description?: string | null;
+            /** @enum {string} */
+            kind: "channel";
+            memberIds?: string[] | null;
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "dm";
+            userId: string;
+        } | {
+            /** @enum {string} */
+            kind: "ext_dm";
+            userId: string;
         };
         /** @description Request body to initiate an external contact connection. */
         CreateExternalContactRequest: {
@@ -655,6 +818,19 @@ export interface components {
             email: string;
             password: string;
         };
+        /** @description Request body for `PUT /v1/conversations/{id}/read`. */
+        MarkReadRequest: {
+            /** Format: int64 */
+            lastReadSeq: number;
+        };
+        /** @description Response body for `PUT /v1/conversations/{id}/read`. */
+        MarkReadResponse: {
+            conversationId: string;
+            /** Format: int64 */
+            lastReadSeq: number;
+            /** Format: int64 */
+            unreadCount: number;
+        };
         /** @description The session's organization with the person's role in it. */
         MeOrganization: {
             id: string;
@@ -676,6 +852,35 @@ export interface components {
             email: string;
             id: string;
         };
+        /** @description Page of conversation roster members. */
+        MemberPageResponse: {
+            data: components["schemas"]["MemberResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description Conversation roster member. */
+        MemberResponse: {
+            displayName: string;
+            isActive: boolean;
+            isExternal: boolean;
+            isGuest: boolean;
+            userId: string;
+        };
+        /** @description Page of messages. */
+        MessagePageResponse: {
+            data: components["schemas"]["MessageResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description Chat message returned by send and history endpoints. */
+        MessageResponse: {
+            attachments: components["schemas"]["AttachmentResponse"][];
+            body: string;
+            conversationId: string;
+            createdAt: string;
+            id: string;
+            senderId: string;
+            /** Format: int64 */
+            seq: number;
+        };
         /**
          * @description A person's role in one organization, spelled as stored in `org_members.role`.
          * @enum {string}
@@ -689,12 +894,22 @@ export interface components {
             leadId?: string;
             name?: string;
         };
+        /** @description The other member of a `dm` or `ext_dm` conversation. */
+        PeerResponse: {
+            displayName: string;
+            userId: string;
+        };
         ReadyBody: {
             checks: components["schemas"]["ReadyChecks"];
             status: string;
         };
         ReadyChecks: {
             postgres: string;
+        };
+        /** @description Request body for `POST /v1/conversations/{id}/messages`. */
+        SendMessageRequest: {
+            attachmentIds?: string[] | null;
+            body: string;
         };
         SetManagerRequest: {
             managerId: string | null;
@@ -2117,6 +2332,557 @@ export interface operations {
             };
             /** @description Connection cannot be blocked in its current state */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_conversations: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=200, default 50) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of conversations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationPageResponse"];
+                };
+            };
+            /** @description Invalid limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateConversationRequest"];
+            };
+        };
+        responses: {
+            /** @description Existing DM or ext_dm returned */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationResponse"];
+                };
+            };
+            /** @description Conversation created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationResponse"];
+                };
+            };
+            /** @description Invalid request body or fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is a guest (for channel/ext_dm) or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description DM/ext_dm target not found or ineligible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Conversation details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationResponse"];
+                };
+            };
+            /** @description Malformed conversation id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    download_attachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Attached blob id */
+                blobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presigned download URL */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadBlobResponse"];
+                };
+            };
+            /** @description Malformed id or blobId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation or attachment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_members: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=200, default 50) */
+                limit?: string;
+                /** @description Opaque cursor bound to this conversation */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Conversation roster page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberPageResponse"];
+                };
+            };
+            /** @description Invalid id, limit, or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMembersRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated conversation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationResponse"];
+                };
+            };
+            /** @description Invalid id or userIds */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot add members or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cannot add members to dm or ext_dm */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_messages: {
+        parameters: {
+            query?: {
+                /** @description Return messages with seq > N */
+                afterSeq?: string;
+                /** @description Return messages with seq < N */
+                beforeSeq?: string;
+                /** @description Opaque cursor bound to this conversation */
+                cursor?: string;
+                /** @description Page size (1..=100, default 50) */
+                limit?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of messages ascending by seq */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagePageResponse"];
+                };
+            };
+            /** @description Invalid id or query parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    send_message: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1-128 chars of [A-Za-z0-9._-] */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Message created or replayed */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Invalid body, attachmentIds, or Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ext_dm contact no longer active or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Idempotency-Key reused with a different request */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    mark_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkReadRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated read state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReadResponse"];
+                };
+            };
+            /** @description Invalid id or lastReadSeq */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,0 +1,309 @@
+//! Message send/history, read cursor updates, and conversation attachment downloads.
+
+use achilles_blobs::Caller as BlobCaller;
+use achilles_core::error::ApiError;
+use achilles_message::{MessageError, MessageListParams, SendMessageInput};
+use axum::Json;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, put};
+use serde_json::Value;
+
+use super::types::{
+    AttachmentResponse, MarkReadRequest, MarkReadResponse, MessagePageResponse, MessageResponse,
+    SendMessageRequest,
+};
+use super::{
+    ChatCaller, ChatState, ReadyChatBlobService, deserialize_value, parse_json_value,
+    parse_path_uuid, query_param,
+};
+use crate::blobs::handlers::DownloadBlobResponse;
+use crate::middleware::ErrorEnvelope;
+
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(send_message, list_messages, mark_read, download_attachment),
+    components(schemas(
+        AttachmentResponse,
+        MessageResponse,
+        MessagePageResponse,
+        SendMessageRequest,
+        MarkReadRequest,
+        MarkReadResponse,
+    ))
+)]
+pub(super) struct MessagesDoc;
+
+pub(super) fn router() -> Router<ChatState> {
+    Router::new()
+        .route(
+            "/v1/conversations/{id}/messages",
+            get(list_messages).post(send_message),
+        )
+        .route("/v1/conversations/{id}/read", put(mark_read))
+        .route(
+            "/v1/conversations/{id}/attachments/{blobId}/download",
+            get(download_attachment),
+        )
+}
+
+/// Sends a message to a conversation with `Idempotency-Key` protection.
+#[utoipa::path(
+    post,
+    path = "/v1/conversations/{id}/messages",
+    params(
+        ("id" = String, Path, description = "Conversation id"),
+        ("Idempotency-Key" = String, Header, description = "1-128 chars of [A-Za-z0-9._-]"),
+    ),
+    request_body = SendMessageRequest,
+    responses(
+        (status = 201, description = "Message created or replayed", body = MessageResponse),
+        (status = 400, description = "Invalid body, attachmentIds, or Idempotency-Key", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "ext_dm contact no longer active or origin disallowed", body = ErrorEnvelope),
+        (status = 404, description = "Conversation not found", body = ErrorEnvelope),
+        (status = 409, description = "Idempotency-Key reused with a different request", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn send_message(
+    State(state): State<ChatState>,
+    ChatCaller(caller): ChatCaller,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    let id = match parse_path_uuid("id", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+
+    let service = state.message_service();
+    // Decision 14: PermissionService::check and ext_dm contact rule run before body validation.
+    if let Err(err) = service.check_send_access(&caller, id).await {
+        return ApiError::from(err).into_response();
+    }
+
+    let value = match parse_json_value(&headers, &bytes) {
+        Ok(v) => v,
+        Err(err) => return err.into_response(),
+    };
+    let req: SendMessageRequest = match deserialize_value(value) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
+
+    let idempotency_key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+
+    let input = SendMessageInput {
+        body: req.body,
+        attachment_ids: req.attachment_ids.unwrap_or_default(),
+        idempotency_key,
+    };
+
+    match service.send_message(&caller, id, input).await {
+        Ok(msg) => (StatusCode::CREATED, Json(MessageResponse::from(msg))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Lists messages in a conversation, always ascending by `seq`.
+#[utoipa::path(
+    get,
+    path = "/v1/conversations/{id}/messages",
+    params(
+        ("id" = String, Path, description = "Conversation id"),
+        ("afterSeq" = Option<String>, Query, description = "Return messages with seq > N"),
+        ("beforeSeq" = Option<String>, Query, description = "Return messages with seq < N"),
+        ("cursor" = Option<String>, Query, description = "Opaque cursor bound to this conversation"),
+        ("limit" = Option<String>, Query, description = "Page size (1..=100, default 50)"),
+    ),
+    responses(
+        (status = 200, description = "Page of messages ascending by seq", body = MessagePageResponse),
+        (status = 400, description = "Invalid id or query parameters", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 404, description = "Conversation not found", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn list_messages(
+    State(state): State<ChatState>,
+    ChatCaller(caller): ChatCaller,
+    Path(raw_id): Path<String>,
+    uri: Uri,
+) -> Response {
+    let id = match parse_path_uuid("id", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let params = MessageListParams {
+        after_seq: query_param(&uri, "afterSeq"),
+        before_seq: query_param(&uri, "beforeSeq"),
+        cursor: query_param(&uri, "cursor"),
+        limit: query_param(&uri, "limit"),
+    };
+    match state
+        .message_service()
+        .list_messages(&caller, id, &params)
+        .await
+    {
+        Ok(page) => (StatusCode::OK, Json(MessagePageResponse::from(page))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Moves the caller's read cursor monotonically forward up to `lastSeq`.
+#[utoipa::path(
+    put,
+    path = "/v1/conversations/{id}/read",
+    params(("id" = String, Path, description = "Conversation id")),
+    request_body = MarkReadRequest,
+    responses(
+        (status = 200, description = "Updated read state", body = MarkReadResponse),
+        (status = 400, description = "Invalid id or lastReadSeq", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Request origin disallowed", body = ErrorEnvelope),
+        (status = 404, description = "Conversation not found", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn mark_read(
+    State(state): State<ChatState>,
+    ChatCaller(caller): ChatCaller,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    let id = match parse_path_uuid("id", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+
+    let service = state.message_service();
+    if let Err(err) = service.check_read_access(&caller, id).await {
+        return ApiError::from(err).into_response();
+    }
+
+    let value = match parse_json_value(&headers, &bytes) {
+        Ok(v) => v,
+        Err(err) => return err.into_response(),
+    };
+    let last_read_seq = match parse_last_read_seq(&value) {
+        Ok(seq) => seq,
+        Err(err) => return err.into_response(),
+    };
+
+    match service.mark_read(&caller, id, last_read_seq).await {
+        Ok(read) => (StatusCode::OK, Json(MarkReadResponse::from(read))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Issues a presigned download URL for a blob attached to a message in this conversation.
+#[utoipa::path(
+    get,
+    path = "/v1/conversations/{id}/attachments/{blobId}/download",
+    params(
+        ("id" = String, Path, description = "Conversation id"),
+        ("blobId" = String, Path, description = "Attached blob id"),
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Presigned download URL",
+            body = DownloadBlobResponse,
+            headers(("Cache-Control" = String, description = "no-store"))
+        ),
+        (status = 400, description = "Malformed id or blobId", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 404, description = "Conversation or attachment not found", body = ErrorEnvelope),
+        (
+            status = 503,
+            description = "Blob storage is not configured",
+            body = ErrorEnvelope,
+            headers(("Retry-After" = String, description = "Seconds to wait before retrying"))
+        ),
+    )
+)]
+pub(crate) async fn download_attachment(
+    ChatCaller(caller): ChatCaller,
+    ReadyChatBlobService(blobs): ReadyChatBlobService,
+    State(state): State<ChatState>,
+    Path((raw_id, raw_blob_id)): Path<(String, String)>,
+) -> Response {
+    let id = match parse_path_uuid("id", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let blob_id = match parse_path_uuid("blobId", &raw_blob_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+
+    let target = match state
+        .message_service()
+        .resolve_attachment_download(&caller, id, blob_id)
+        .await
+    {
+        Ok(target) => target,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+
+    let blob_caller = BlobCaller {
+        org_id: caller.org_id,
+        user_id: caller.user_id,
+        is_guest: caller.is_guest(),
+        request_id: caller.request_id,
+    };
+    match blobs
+        .download_attachment(&blob_caller, target.blob_org_id, target.blob_id)
+        .await
+    {
+        Ok(downloaded) => (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+            Json(DownloadBlobResponse::from(downloaded)),
+        )
+            .into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Validates `{ lastReadSeq }` by hand per decision 17 so floats, strings, nulls, negatives, or
+/// missing fields all report field `/lastReadSeq`.
+fn parse_last_read_seq(value: &Value) -> Result<i64, ApiError> {
+    let Some(obj) = value.as_object() else {
+        return Err(ApiError::from(MessageError::field(
+            "/lastReadSeq",
+            "invalid",
+            "Request body must be a JSON object.",
+        )));
+    };
+    for key in obj.keys() {
+        if key != "lastReadSeq" {
+            return Err(ApiError::from(MessageError::field(
+                &format!("/{key}"),
+                "unknown_field",
+                "Unknown request field.",
+            )));
+        }
+    }
+    match obj.get("lastReadSeq") {
+        Some(Value::Number(n)) => match n.as_i64() {
+            Some(seq) if seq >= 0 => Ok(seq),
+            _ => Err(ApiError::from(MessageError::field(
+                "/lastReadSeq",
+                "invalid",
+                "lastReadSeq must be a non-negative integer.",
+            ))),
+        },
+        _ => Err(ApiError::from(MessageError::field(
+            "/lastReadSeq",
+            "invalid",
+            "lastReadSeq must be a non-negative integer.",
+        ))),
+    }
+}
