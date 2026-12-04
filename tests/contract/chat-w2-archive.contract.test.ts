@@ -146,8 +146,10 @@ describeContract("chat", (target) => {
       expect((await getConversation(target(), lead, room.id)).archivedAt).toBe(first.data.archivedAt as string);
       expect((await unarchive(lead, room.id)).status).toBe(204);
       await nextEvent(watcher, "conversation.unarchived", room.id);
-      expect(seen(watcher, "conversation.archived", room.id)).toHaveLength(1);
-      expect(seen(watcher, "conversation.unarchived", room.id)).toHaveLength(1);
+      // nextEvent took the first copy of each off the socket; a second copy would still be buffered.
+      await Bun.sleep(300);
+      expect(seen(watcher, "conversation.archived", room.id)).toEqual([]);
+      expect(seen(watcher, "conversation.unarchived", room.id)).toEqual([]);
       expect(await archivedAudits(org.orgId)).toBe(1);
       expect((await auditActions(target(), org.orgId)).filter((a) => a === "conversation.unarchived")).toHaveLength(1);
     } finally {
