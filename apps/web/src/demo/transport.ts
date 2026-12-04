@@ -8,6 +8,7 @@ import {
   handleIssuePasswordReset,
   handleListAdminUsers,
   handleReactivateUser,
+  handleResendInvite,
   handleSetManager,
 } from './handlers/adminUsers';
 import {
@@ -99,6 +100,7 @@ const ROUTES: RouteEntry[] = [
   route('/v1/admin/users/:userId/deactivate', true, { POST: handleDeactivateUser }),
   route('/v1/admin/users/:userId/reactivate', true, { POST: handleReactivateUser }),
   route('/v1/admin/users/:userId/password-reset', true, { POST: handleIssuePasswordReset }),
+  route('/v1/admin/users/:userId/resend-invite', true, { POST: handleResendInvite }),
   route('/v1/teams', true, { GET: handleListTeams, POST: [handleCreateTeam, 'json'] }),
   route('/v1/teams/:teamId', true, {
     GET: handleGetTeam,

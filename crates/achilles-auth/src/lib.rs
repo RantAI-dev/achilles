@@ -5,6 +5,7 @@
 
 pub mod email;
 mod error;
+mod invite_resend;
 mod log_only;
 mod model;
 mod password;

@@ -22,7 +22,7 @@ use crate::rate_limit::{Attempt, EmailKey, LoginLimiter};
 use crate::token;
 
 /// Invite links stay valid for seven days.
-const INVITE_TTL_SECONDS: i64 = 7 * 24 * 3600;
+pub(crate) const INVITE_TTL_SECONDS: i64 = 7 * 24 * 3600;
 
 /// Reset links stay valid for one hour.
 const RESET_TTL_SECONDS: i64 = 3600;
@@ -37,8 +37,8 @@ const LAST_SEEN_THROTTLE_SECONDS: i64 = 60;
 pub struct AuthService {
     pool: sqlx::PgPool,
     mail: Arc<dyn MailTransport>,
-    settings: AuthSettings,
-    limiter: LoginLimiter,
+    pub(crate) settings: AuthSettings,
+    pub(crate) limiter: LoginLimiter,
     // None only if argon2 failed at construction (practically impossible); login then skips the
     // dummy verify and says so in the log.
     dummy_hash: Option<String>,
