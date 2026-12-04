@@ -101,7 +101,6 @@ pub(crate) struct UnreadCountResponse {
 /// Request body for `POST /v1/notifications/read-all`.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[allow(dead_code, reason = "used for OpenAPI schema generation")]
 pub(crate) struct ReadAllNotificationsRequest {
     #[schema(required = true)]
     pub up_to_occurred_at: Option<String>,
@@ -130,7 +129,6 @@ impl From<NotificationSettings> for NotificationSettingsResponse {
 /// Request body for `PUT /v1/notification-settings`.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[allow(dead_code, reason = "used for OpenAPI schema generation")]
 pub(crate) struct UpdateNotificationSettingsRequest {
     pub is_dnd_enabled: bool,
     #[schema(required = true)]
