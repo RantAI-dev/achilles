@@ -277,7 +277,7 @@ describeContract("notifications", (target) => {
     const messageId = Bun.randomUUIDv7();
     const row = (type: string, to: Person, payload: Record<string, unknown>) =>
       exec(
-        "INSERT INTO outbox_events (id, org_id, event_type, aggregate_type, aggregate_id, target_org_id, target_user_id, payload) VALUES ($1, $2, $3, 'conversation', $4, $5, $6, $7)",
+        "INSERT INTO outbox_events (id, org_id, event_type, aggregate_type, aggregate_id, target_org_id, target_user_id, payload) VALUES ($1, $2, $3, 'conversation', $4, $5, $6, ($7::text)::jsonb)",
         Bun.randomUUIDv7(),
         org.orgId,
         type,
