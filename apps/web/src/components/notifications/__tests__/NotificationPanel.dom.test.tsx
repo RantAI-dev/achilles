@@ -1,8 +1,21 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NotificationPanel, type NotificationPanelProps } from '../NotificationPanel';
 import type { NotificationView } from '../types';
+
+class FakeNotification {
+  static permission: NotificationPermission = 'default';
+  constructor(public title: string, public options: NotificationOptions) {}
+  close(): void {}
+}
+
+const GLOBAL = globalThis as { Notification?: unknown };
+let realNotification: unknown;
+
+afterEach(() => {
+  GLOBAL.Notification = realNotification;
+});
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
   const nowIso = new Date(2026, 11, 4, 11, 50, 0).toISOString();
@@ -132,5 +145,23 @@ describe('NotificationPanel', () => {
       isDndEnabled: true,
       dndEndsAt: new Date(2026, 11, 4, 13, 0, 0).toISOString(),
     });
+  });
+
+  it('offers desktop notifications only when a current user is given and permission is unset', () => {
+    realNotification = GLOBAL.Notification;
+    GLOBAL.Notification = FakeNotification;
+
+    const { unmount } = render(<NotificationPanel {...makeProps({ currentUserId: 'u-1' })} />);
+    expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
+    unmount();
+
+    render(<NotificationPanel {...makeProps()} />);
+    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+  });
+
+  it('shows no desktop-notification offer when permission was already granted', () => {
+    FakeNotification.permission = 'granted';
+    render(<NotificationPanel {...makeProps({ currentUserId: 'u-1' })} />);
+    expect(screen.queryByText('Enable desktop notifications')).toBeNull();
   });
 });

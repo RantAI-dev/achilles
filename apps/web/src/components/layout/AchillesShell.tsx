@@ -173,6 +173,7 @@ export const AchillesShell: React.FC = () => {
             theme={darkMode ? 'dark' : 'light'}
             richColors
             closeButton
+            visibleToasts={3}
           />
         </div>
       </NotificationSyncBridge>

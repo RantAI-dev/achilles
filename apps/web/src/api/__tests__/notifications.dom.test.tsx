@@ -7,6 +7,7 @@ import { resetAllStores } from '../../store/resetRegistry';
 import { AccessProvider } from '../AccessProvider';
 import { RuntimeProvider } from '../RuntimeProvider';
 import type { NotificationResponse } from '../clients/notifications';
+import type { IncomingNotifier } from '../queries/notificationSync';
 import { notificationKeys } from '../queries/notificationKeys';
 import { createNotificationSync } from '../queries/notificationSync';
 import {
@@ -182,7 +183,7 @@ describe('createNotificationSync realtime and toast rules', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const fakeWs = createFakeWs();
     let activeConversationId: string | null = null;
-    const toastMock = mock(() => 'toast-id');
+    const notifyMock = mock(() => {});
     const onOpen = mock(() => {});
 
     let unreadFromServer = 0;
@@ -201,7 +202,7 @@ describe('createNotificationSync realtime and toast rules', () => {
       getActiveConversationId: () => activeConversationId,
       resolveActor: () => ({ name: 'Jordan Lee', avatarUrl: null }),
       onOpenNotification: onOpen,
-      notify: toastMock as unknown as typeof import('sonner').toast,
+      notify: notifyMock as unknown as IncomingNotifier,
     });
     sync.start();
 
@@ -218,7 +219,7 @@ describe('createNotificationSync realtime and toast rules', () => {
     });
 
     expect(queryClient.getQueryData(notificationKeys.unreadCount(0))).toEqual({ unreadCount: 1 });
-    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
 
     // Silent frame updates cache without showing a toast.
     const n2Silent = makeNotification({
@@ -239,7 +240,7 @@ describe('createNotificationSync realtime and toast rules', () => {
       },
     });
     expect(queryClient.getQueryData(notificationKeys.unreadCount(0))).toEqual({ unreadCount: 2 });
-    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
 
     // Viewing the target conversation in Chat suppresses the toast on notification.updated.
     activeConversationId = 'conv-1';
@@ -254,7 +255,7 @@ describe('createNotificationSync realtime and toast rules', () => {
         data: { notification: n1Updated, unreadCount: 2 },
       },
     });
-    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
 
     // Viewing a different conversation shows the toast for a non-silent frame.
     activeConversationId = 'conv-other';
@@ -275,7 +276,7 @@ describe('createNotificationSync realtime and toast rules', () => {
         data: { notification: n3, unreadCount: 3 },
       },
     });
-    expect(toastMock).toHaveBeenCalledTimes(2);
+    expect(notifyMock).toHaveBeenCalledTimes(2);
 
     // notification.read updates unreadCount and list read state.
     fakeWs.emitFrame({
