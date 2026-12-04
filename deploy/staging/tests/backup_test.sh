@@ -112,6 +112,7 @@ has "drop-database achilles_prev_20190101t000000z"
 prev_now="$(sed -nE 's/^rename-database (achilles_prev_[0-9tz]+)$/\1/p' "$FAKE_DIR/log" | head -1)"
 [ -n "$prev_now" ] || fail "no pre-restore rename in: $(tr '\n' '|' <"$FAKE_DIR/log")"
 lacks "drop-database $prev_now"
+lacks "^drop-database achilles$"
 teardown
 
 echo "backup_test: $passed passed, $failures failed"
