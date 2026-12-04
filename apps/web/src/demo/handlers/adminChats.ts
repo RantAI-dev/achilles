@@ -238,7 +238,9 @@ export async function handleAssignOwner(ctx: RequestContext): Promise<Response> 
       message: 'This group already has an owner who can run it.',
     });
   }
-  if (membership.role === 'guest' || membership.deactivatedAt !== null || user.status !== 'active') {
+  // A roster row in a guest org (a user in both orgs who joined from there) never holds a role.
+  const externalRow = target !== undefined && target.orgId !== conv.orgId;
+  if (membership.role === 'guest' || membership.deactivatedAt !== null || user.status !== 'active' || externalRow) {
     return errorResponse('conflict', ctx.requestId, {
       message: 'Only an active internal member can be assigned owner.',
     });
