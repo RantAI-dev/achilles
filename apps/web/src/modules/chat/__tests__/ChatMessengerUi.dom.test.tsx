@@ -446,10 +446,8 @@ describe('Chat messenger UI behaviours', () => {
       expect(screen.getByLabelText('Read by 1 of 1')).toBeTruthy();
       expect(screen.getByLabelText('Read by 0 of 1')).toBeTruthy();
 
-      // Hover actions disabled by chatFeatures -> zero action buttons rendered.
-      expect(screen.queryByLabelText('Reply in thread')).toBeNull();
-      expect(screen.queryByLabelText('React')).toBeNull();
-      expect(screen.queryByLabelText('Pin message')).toBeNull();
+      // W2-1 PR2 turned the hover actions on: every bubble carries a react button.
+      expect(screen.getAllByLabelText('React')).toHaveLength(bubbles.length);
 
       // Image thumbnail rendered via presigned download flow.
       const img = (await screen.findByAltText('diagram.png')) as HTMLImageElement;
