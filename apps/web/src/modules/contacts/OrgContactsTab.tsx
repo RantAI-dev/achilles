@@ -9,6 +9,8 @@ import {
   Video,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { chatNav } from '../chat/state/chatNav';
+import { useOpenChatDm } from '../chat/useOpenChatDm';
 import { useAchilles } from '../../store/AchillesContext';
 import type { DepartmentNode, UserProfile } from '../../types/achilles';
 import { Button } from '../../components/ui/button';
@@ -29,12 +31,12 @@ export const OrgContactsTab: React.FC<OrgContactsTabProps> = ({
 }) => {
   const {
     getUserById,
-    openDmWithUser,
-    openCreateGroupModal,
     openComposeMail,
+    setAppMode,
     setActiveModule,
     showToast,
   } = useAchilles();
+  const openChatDm = useOpenChatDm();
   const { canAccess } = useAccess();
 
   const showDepartments = canAccess('contacts.departments');
@@ -143,7 +145,7 @@ export const OrgContactsTab: React.FC<OrgContactsTabProps> = ({
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => openDmWithUser(member.id)}
+                        onClick={() => void openChatDm(member.id, 'dm')}
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
                         Message
@@ -153,7 +155,11 @@ export const OrgContactsTab: React.FC<OrgContactsTabProps> = ({
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => openCreateGroupModal([member.id])}
+                        onClick={() => {
+                          setAppMode('prototype');
+                          setActiveModule('chat');
+                          chatNav.openGroupDialog([member.id]);
+                        }}
                       >
                         <UserPlus className="h-3.5 w-3.5" />
                         <span>New Group Chat</span>

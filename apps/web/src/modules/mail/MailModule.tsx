@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useExternalContacts } from '../../api/queries/useContacts';
+import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
+import { useShareEmailToChat } from '../chat/useShareEmailToChat';
 import { useAchilles } from '../../store/AchillesContext';
 import { buildMailContactSuggestions } from './contactSuggestions';
-import { canViewEmail, getCollaboratorIdsForGuest } from '../../lib/permissions';
+import { canViewEmail } from '../../lib/permissions';
 import type { MailFolder } from '../../types/achilles';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
@@ -50,16 +52,13 @@ export const MailModule: React.FC = () => {
     markEmailRead,
     convertEmailToTask,
     reportIssue,
-    shareEmailToChat,
     users,
-    channels,
-    projects,
-    spaces,
-    teams,
     setCopilotOpen,
     sendCopilotPrompt,
   } = useAchilles();
   const { canAccess } = useAccess();
+  const canChat = canAccess('chat');
+  const shareEmailToChat = useShareEmailToChat(canChat);
 
   const [listSearch, setListSearch] = useState('');
   const [replyDraft, setReplyDraft] = useState('');
@@ -110,13 +109,7 @@ export const MailModule: React.FC = () => {
     { status: 'accepted' },
     { enabled: canAccess('contacts') && !isGuest }
   );
-  const guestCollaboratorIds = useMemo(
-    () =>
-      isGuest
-        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
-        : null,
-    [isGuest, currentUser, channels, projects, spaces, teams]
-  );
+  const guestCollaboratorIds = useGuestCollaboratorIds();
 
   const contactSuggestions = useMemo(
     () =>
@@ -328,14 +321,16 @@ export const MailModule: React.FC = () => {
                     <Bug className="h-3.5 w-3.5" />
                     {reportedEmailIds[activeEmail.id] ? 'Sent to Triage' : 'Report Issue'}
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => shareEmailToChat(activeEmail.id)}
-                  >
-                    <Forward className="h-3.5 w-3.5" />
-                    Forward to Chat
-                  </Button>
+                  {canChat && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void shareEmailToChat(activeEmail)}
+                    >
+                      <Forward className="h-3.5 w-3.5" />
+                      Forward to Chat
+                    </Button>
+                  )}
                   <Button
                     variant="copilot"
                     size="sm"

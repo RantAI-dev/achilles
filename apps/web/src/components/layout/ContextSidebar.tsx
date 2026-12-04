@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Menu } from '@base-ui/react/menu';
 import NumberFlow from '@number-flow/react';
 import {
   Activity,
@@ -15,35 +14,31 @@ import {
   HardDrive,
   Inbox,
   Lock,
-  MessageSquarePlus,
   Plus,
   Send,
   Settings,
   Star,
   Table2,
   Users,
-  UsersRound,
   Video,
   XCircle,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
-import { useAchilles, type ChatFilter } from '../../store/AchillesContext';
+import { useAchilles } from '../../store/AchillesContext';
 import type { CalendarLayer, CompanyHoliday, DriveSection, MailFolder } from '../../types/achilles';
 import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
+import { ChatSidebarSection } from '../../modules/chat/ChatSidebarSection';
 import { ContactsSidebarSection } from '../../modules/contacts/ContactsSidebarSection';
 import { AdminSidebarSection } from './AdminSidebarSection';
 import { useShellModules } from './useShellModules';
 import { AgentAvatar } from '../ui/AgentAvatar';
-import { Button, buttonVariants } from '../ui/button';
+import { Button } from '../ui/button';
 import { Calendar } from '../ui/calendar';
-import { GroupAvatar } from '../ui/GroupAvatar';
 import { SearchInput } from '../ui/SearchInput';
-import { SegmentedControl } from '../ui/SegmentedControl';
 import { Select, type SelectOption } from '../ui/select';
 import { SpaceIcon } from '../ui/SpaceIcon';
 import { Switch } from '../ui/switch';
 import { Tooltip } from '../ui/tooltip';
-import { UserAvatar } from '../ui/UserAvatar';
 import {
   canCreateSpace,
   canEditAsset,
@@ -51,15 +46,12 @@ import {
   canViewAgent,
   canViewApproval,
   canViewAsset,
-  canViewChannel,
   canViewEmail,
   canViewMeeting,
   canViewProject,
   canViewSpace,
   getAllowedAgentVisibilities,
   getCalendarEventVisibility,
-  getChannelUnreadCount,
-  getDmPartnerId,
   isApprovalPendingForUser,
   isOrgAdmin,
   isTeamMember,
@@ -96,16 +88,6 @@ export const ContextSidebar: React.FC = () => {
   const {
     activeModule,
     sidebarOpen,
-    // Chat
-    channels,
-    activeChannelId,
-    setActiveChannelId,
-    messages,
-    chatFilter,
-    setChatFilter,
-    openCreateGroupModal,
-    openStartDmModal,
-    getUserById,
     // Mail
     emails,
     mailFolder,
@@ -174,7 +156,6 @@ export const ContextSidebar: React.FC = () => {
     activeAgentsView,
     openAgent,
     openAgentsDirectory,
-    openOrCreateAgentDm,
     setAgentDialogOpen,
     // Global
     openWorkspaceAsset,
@@ -182,7 +163,6 @@ export const ContextSidebar: React.FC = () => {
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
 
-  const [chatSearch, setChatSearch] = useState('');
   const [projectTeamFilter, setProjectTeamFilter] = useState<string>('all');
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const [baseTableSearch, setBaseTableSearch] = useState('');
@@ -256,75 +236,10 @@ export const ContextSidebar: React.FC = () => {
     [agents, currentUser, teams, projects]
   );
 
-  const viewablePublishedAgents = useMemo(
-    () => viewableAgents.filter((a) => a.status === 'published'),
-    [viewableAgents]
-  );
-
   const canCreateAgentHere = useMemo(
     () => getAllowedAgentVisibilities(currentUser, teams).length > 0,
     [currentUser, teams]
   );
-
-  const filteredConversations = useMemo(() => {
-    const q = chatSearch.trim().toLowerCase();
-    return channels
-      .filter((ch) => {
-        if (ch.agentDmId) return false;
-        if (!canViewChannel(currentUser, ch)) return false;
-        if (chatFilter === 'unread' && getChannelUnreadCount(ch, currentUser.id) === 0) return false;
-        if (chatFilter === 'groups' && ch.kind !== 'channel') return false;
-        if (chatFilter === 'dms' && ch.kind !== 'dm') return false;
-        if (q) {
-          const peerId = ch.kind === 'dm' ? getDmPartnerId(ch, currentUser.id) : null;
-          const peerName = peerId ? getUserById(peerId).name.toLowerCase() : '';
-          const matchName = ch.name.toLowerCase().includes(q) || peerName.includes(q);
-          const matchDesc = ch.description.toLowerCase().includes(q);
-          return matchName || matchDesc;
-        }
-        return true;
-      })
-      .map((ch) => {
-        const chMessages = messages.filter((m) => m.channelId === ch.id);
-        const lastMsg = chMessages[chMessages.length - 1];
-        return { channel: ch, lastMsg };
-      });
-  }, [channels, messages, chatFilter, chatSearch, currentUser, getUserById]);
-
-  const sidebarAgents = useMemo(() => {
-    if (chatFilter === 'groups') return [];
-    const q = chatSearch.trim().toLowerCase();
-    return viewablePublishedAgents
-      .map((ag) => {
-        const dmChannel =
-          channels.find(
-            (c) =>
-              c.kind === 'dm' &&
-              c.agentDmId === ag.id &&
-              c.memberIds.includes(currentUser.id)
-          ) ?? null;
-        const chMessages = dmChannel
-          ? messages.filter((m) => m.channelId === dmChannel.id)
-          : [];
-        const lastMsg = chMessages[chMessages.length - 1];
-        const unreadCount = dmChannel
-          ? getChannelUnreadCount(dmChannel, currentUser.id)
-          : 0;
-        return { agent: ag, dmChannel, lastMsg, unreadCount };
-      })
-      .filter(({ agent, lastMsg, unreadCount }) => {
-        if (chatFilter === 'unread' && unreadCount === 0) return false;
-        if (q) {
-          const matchName =
-            agent.name.toLowerCase().includes(q) ||
-            agent.handle.toLowerCase().includes(q) ||
-            agent.tagline.toLowerCase().includes(q);
-          const matchMsg = lastMsg?.content.toLowerCase().includes(q) ?? false;
-          return matchName || matchMsg;
-        }
-        return true;
-      });
-  }, [viewablePublishedAgents, channels, messages, currentUser.id, chatFilter, chatSearch]);
 
   if (!sidebarOpen || activeModule === 'home' || !shellModules.includes(activeModule)) return null;
 
@@ -340,217 +255,7 @@ export const ContextSidebar: React.FC = () => {
   return (
     <aside className="w-[264px] shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col overflow-hidden">
       {/* LARK MESSENGER CHAT SIDEBAR */}
-      {activeModule === 'chat' && (
-        <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Messenger</h2>
-            <Menu.Root>
-              <Tooltip content="New Conversation">
-                <Menu.Trigger
-                  aria-label="New Conversation"
-                  className={buttonVariants({ variant: 'outline', size: 'iconSm' })}
-                >
-                  <Plus className="h-4 w-4" />
-                </Menu.Trigger>
-              </Tooltip>
-              <Menu.Portal>
-                <Menu.Positioner sideOffset={6} align="end" className="z-50">
-                  <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                    {currentUser.orgRole !== 'guest' && (
-                      <Menu.Item
-                        onClick={() => openCreateGroupModal([])}
-                        className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                      >
-                        <UsersRound className="h-4 w-4 text-primary" />
-                        <span>New Group Chat</span>
-                      </Menu.Item>
-                    )}
-                    <Menu.Item
-                      onClick={() => openStartDmModal()}
-                      className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                    >
-                      <MessageSquarePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                      <span>New Direct Message</span>
-                    </Menu.Item>
-                  </Menu.Popup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.Root>
-          </div>
-
-          <div className="p-3 pb-2.5 border-b border-sidebar-border space-y-2.5 shrink-0">
-            <SearchInput
-              size="sm"
-              value={chatSearch}
-              onChange={setChatSearch}
-              placeholder="Search conversations..."
-            />
-
-            <SegmentedControl<ChatFilter>
-              size="sm"
-              fullWidth
-              value={chatFilter}
-              onValueChange={setChatFilter}
-              ariaLabel="Filter conversations"
-              options={[
-                { value: 'all', label: 'All' },
-                { value: 'unread', label: 'Unread' },
-                { value: 'groups', label: 'Groups' },
-                { value: 'dms', label: 'DMs' },
-              ]}
-            />
-          </div>
-
-          {/* Unified Lark Conversation List + Agents Quick-DM */}
-          <div className="flex-1 overflow-y-auto p-2.5 pb-20 space-y-0.5">
-            {filteredConversations.length === 0 && sidebarAgents.length === 0 ? (
-              <div className="py-8 px-3 text-center text-sm text-muted-foreground">
-                No conversations match this filter.
-              </div>
-            ) : (
-              <>
-                {filteredConversations.map(({ channel: ch, lastMsg }) => {
-                  const active = activeChannelId === ch.id;
-                  const unreadCount = getChannelUnreadCount(ch, currentUser.id);
-                  const peerId = ch.kind === 'dm' ? getDmPartnerId(ch, currentUser.id) : null;
-                  const peer = peerId ? getUserById(peerId) : null;
-                  const cleanContent = lastMsg ? lastMsg.content.replace(/\*\*/g, '') : '';
-                  const snippet = lastMsg
-                    ? lastMsg.isSystem
-                      ? cleanContent
-                      : lastMsg.senderAgentId
-                        ? `@${agents.find((a) => a.id === lastMsg.senderAgentId)?.handle ?? 'agent'}: ${cleanContent}`
-                        : `${ch.kind === 'channel' ? `${getUserById(lastMsg.senderId).name.split(' ')[0]}: ` : ''}${cleanContent}`
-                    : ch.description;
-
-                  return (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => setActiveChannelId(ch.id)}
-                      className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                        active
-                          ? 'bg-primary/10 text-foreground'
-                          : 'hover:bg-sidebar-accent text-foreground'
-                      }`}
-                    >
-                      {peer ? (
-                        <UserAvatar user={peer} size="sm" showPresence />
-                      ) : (
-                        <GroupAvatar
-                          name={ch.name}
-                          id={ch.id}
-                          isPrivate={ch.private}
-                          size="sm"
-                          active={active}
-                        />
-                      )}
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span
-                            className={`text-sm truncate ${
-                              active || unreadCount > 0 ? 'font-semibold text-foreground' : 'font-medium text-foreground'
-                            }`}
-                          >
-                            {ch.kind === 'channel' ? ch.name : peer?.name ?? ch.name}
-                          </span>
-                          <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                            {lastMsg?.timestamp ?? ''}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-1.5 mt-0.5">
-                          <p className="text-xs text-muted-foreground truncate">{snippet}</p>
-                          {unreadCount > 0 && (
-                            <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums inline-flex items-center justify-center">
-                              {unreadCount}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-
-                {/* Quick-DM Agents Section */}
-                {sidebarAgents.length > 0 && (
-                  <div
-                    className={`${
-                      filteredConversations.length > 0 ? 'pt-3 mt-2 border-t border-sidebar-border/80' : ''
-                    } space-y-1`}
-                  >
-                    <div className="px-2.5 py-1 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Agents
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => openAgentsDirectory('directory')}
-                        className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
-                      >
-                        Directory
-                      </button>
-                    </div>
-                    {sidebarAgents.map(({ agent: ag, dmChannel, lastMsg, unreadCount }) => {
-                      const active = Boolean(dmChannel && activeChannelId === dmChannel.id);
-                      const previewText = lastMsg
-                        ? lastMsg.content.replace(/\*\*/g, '')
-                        : `@${ag.handle}`;
-                      return (
-                        <button
-                          key={ag.id}
-                          type="button"
-                          onClick={() => openOrCreateAgentDm(ag.id)}
-                          className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                            active
-                              ? 'bg-primary/10 text-foreground'
-                              : 'hover:bg-sidebar-accent text-foreground'
-                          }`}
-                        >
-                          <AgentAvatar icon={ag.icon} tone={ag.accentTone} size="xs" />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span
-                                className={`text-xs truncate ${
-                                  active || unreadCount > 0
-                                    ? 'font-semibold text-foreground'
-                                    : 'font-medium text-foreground'
-                                }`}
-                              >
-                                {ag.name}
-                              </span>
-                              {lastMsg ? (
-                                <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">
-                                  {lastMsg.timestamp}
-                                </span>
-                              ) : (
-                                <span className="rounded border border-border bg-background px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground shrink-0">
-                                  AI
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center justify-between gap-1.5 mt-0.5">
-                              <p className="text-[11px] text-muted-foreground truncate">
-                                {previewText}
-                              </p>
-                              {unreadCount > 0 && (
-                                <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums inline-flex items-center justify-center">
-                                  {unreadCount}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      )}
+      {activeModule === 'chat' && <ChatSidebarSection />}
 
       {/* MAIL SIDEBAR */}
       {activeModule === 'mail' && (

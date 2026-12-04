@@ -36,6 +36,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 import { useAchilles } from '../../store/AchillesContext';
 import { DatePicker } from '../../components/ui/date-picker';
 import { Button } from '../../components/ui/button';
@@ -49,7 +50,6 @@ import {
   canManageProject,
   canTriageProject,
   canViewProject,
-  getCollaboratorIdsForGuest,
 } from '../../lib/permissions';
 import {
   WORKSPACE_TODAY_ISO,
@@ -330,8 +330,6 @@ export const TasksModule: React.FC = () => {
     createIssueModalOpen,
     setCreateIssueModalOpen,
     teams,
-    channels,
-    spaces,
     tasks,
     projects,
     sprints,
@@ -439,13 +437,7 @@ export const TasksModule: React.FC = () => {
     [projects, currentUser, teams]
   );
 
-  const guestCollaboratorIds = useMemo(
-    () =>
-      isGuest
-        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
-        : null,
-    [isGuest, currentUser, channels, projects, spaces, teams]
-  );
+  const guestCollaboratorIds = useGuestCollaboratorIds();
 
   const scopedUsers = useMemo(
     () =>

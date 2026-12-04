@@ -17,6 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { CHAT_FEATURES } from '../chat/chatFeatures';
 import { useAchilles } from '../../store/AchillesContext';
 import type {
   AgentAccentTone,
@@ -150,7 +151,6 @@ export const AgentsModule: React.FC = () => {
     updateAgent,
     deleteAgent,
     toggleAgentStatus,
-    openOrCreateAgentDm,
     invokeAgentPrompt,
     confirmPlaygroundAgentAction,
     dismissPlaygroundAgentAction,
@@ -746,14 +746,9 @@ export const AgentsModule: React.FC = () => {
               size="sm"
               ariaLabel="Agent sections"
             />
-            {activeAgent.status === 'published' && (
+            {CHAT_FEATURES.agentDms && activeAgent.status === 'published' && (
               <Tooltip content="Open direct message in Chat" side="bottom">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => openOrCreateAgentDm(activeAgent.id)}
-                  className="h-8 text-xs"
-                >
+                <Button variant="outline" size="sm" onClick={() => {}} className="h-8 text-xs">
                   <MessageSquare className="h-3.5 w-3.5" />
                   <span>DM</span>
                 </Button>
@@ -1681,14 +1676,9 @@ export const AgentsModule: React.FC = () => {
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="inline-flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150">
-                            {agent.status === 'published' && (
+                            {CHAT_FEATURES.agentDms && agent.status === 'published' && (
                               <Tooltip content="Message in Chat">
-                                <button
-                                  type="button"
-                                  aria-label={`Message ${agent.name} in Chat`}
-                                  onClick={() => openOrCreateAgentDm(agent.id)}
-                                  className={hoverActionBtnClass}
-                                >
+                                <button type="button" aria-label={`Message ${agent.name} in Chat`} onClick={() => {}} className={hoverActionBtnClass}>
                                   <MessageSquare className="h-3.5 w-3.5" />
                                 </button>
                               </Tooltip>
@@ -1765,14 +1755,9 @@ export const AgentsModule: React.FC = () => {
                           onClick={(e) => e.stopPropagation()}
                           className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150"
                         >
-                          {agent.status === 'published' && (
+                          {CHAT_FEATURES.agentDms && agent.status === 'published' && (
                             <Tooltip content="Message in Chat" side="top">
-                              <button
-                                type="button"
-                                aria-label={`Message ${agent.name} in Chat`}
-                                onClick={() => openOrCreateAgentDm(agent.id)}
-                                className={hoverActionBtnClass}
-                              >
+                              <button type="button" aria-label={`Message ${agent.name} in Chat`} onClick={() => {}} className={hoverActionBtnClass}>
                                 <MessageSquare className="h-3.5 w-3.5" />
                               </button>
                             </Tooltip>
