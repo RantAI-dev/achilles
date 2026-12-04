@@ -270,8 +270,14 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
             const catchUps: Promise<void>[] = [];
             for (const conv of convs) {
               const log = getLog(conv.id);
-              if (log && conv.lastSeq > log.loadedSeq) {
-                catchUps.push(ensureCatchUp(conv.id));
+              if (log) {
+                if (conv.lastSeq > log.loadedSeq) {
+                  catchUps.push(ensureCatchUp(conv.id));
+                }
+              } else if (loadLatestLocks.has(conv.id) && conv.lastSeq > 0) {
+                // The initial load is still in flight; marking it dirty makes the load drain the
+                // tail through the shared per-conversation lock (decision 22).
+                latestDirty.add(conv.id);
               }
             }
             if (catchUps.length > 0) {
