@@ -13,6 +13,7 @@ export type FeatureKey =
   | 'docs'
   | 'dlp'
   | 'presence'
+  | 'notifications'
   // The departments directory; no server backs it yet (W1-8b).
   | 'contacts.departments'
   | `admin.${AdminTab}`;

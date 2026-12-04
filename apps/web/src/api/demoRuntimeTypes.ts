@@ -20,6 +20,19 @@ export interface DemoFetchOptions {
   browserSession?: boolean;
 }
 
+export interface DemoNotifyDraft {
+  recipientId: string;
+  kind: string;
+  source?: string;
+  actorId?: string | null;
+  target: {
+    type: string;
+    id: string;
+    parentId?: string | null;
+  };
+  preview?: string | null;
+}
+
 /**
  * What the demo door brings: the seed workspace, the in-process `/v1` fetch, the signed-in demo
  * session and the in-process socket. Only `src/api/demoRuntime.ts` builds one.
@@ -29,4 +42,5 @@ export interface DemoRuntime {
   fetch: DemoFetch;
   initialMe: MeResponse;
   ws: WsTransport;
+  notify?: (draft: DemoNotifyDraft) => void;
 }

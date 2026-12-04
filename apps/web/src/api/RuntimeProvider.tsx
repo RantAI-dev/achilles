@@ -6,11 +6,11 @@ import { createFetchTransport, type Transport } from './http';
 import type { AppRuntime } from './runtime';
 
 /**
- * What views need from the runtime: the per-feature transports, the demo persona hooks and, for chat,
- * the socket. A handle without `ws` gets the no-op socket.
+ * What views need from the runtime: the per-feature transports, the demo persona hooks and, for chat
+ * and notifications, the socket. A handle without `ws` gets the no-op socket.
  */
 export type RuntimeHandle = Pick<AppRuntime, 'router' | 'setActingUser' | 'resetDemo'> &
-  Partial<Pick<AppRuntime, 'ws'>>;
+  Partial<Pick<AppRuntime, 'ws' | 'notifyDemo'>>;
 
 export interface RuntimeActions {
   setActingUser(userId: string): void;
@@ -47,6 +47,7 @@ function fallbackRuntime(): RuntimeHandle {
             : () => Promise.reject(new ApiError({ status: 404, code: 'not_found', message: 'Not found.' })),
       },
       ws: demo?.ws,
+      notifyDemo: (draft) => demo?.notify?.(draft),
       setActingUser: (userId) => demo?.fetch.setActingUser(userId),
       resetDemo: () => demo?.fetch.reset(),
     };
