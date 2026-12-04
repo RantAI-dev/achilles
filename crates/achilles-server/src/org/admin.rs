@@ -452,7 +452,8 @@ fn parse_manager_id(raw: Option<Option<String>>) -> Result<Option<Uuid>, ApiErro
     }
 }
 
-fn deserialize_present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+/// Preserves the difference between an omitted field (`None`) and an explicit `null` (`Some(None)`).
+pub(super) fn deserialize_present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     T: Deserialize<'de>,
     D: Deserializer<'de>,

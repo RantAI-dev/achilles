@@ -76,6 +76,7 @@ CREATE TABLE user_group_members (
     group_id uuid NOT NULL,
     user_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT uq_user_group_members_group_id_user_id UNIQUE (group_id, user_id),
     CONSTRAINT fk_user_group_members_group
         FOREIGN KEY (org_id, group_id) REFERENCES user_groups (org_id, id) ON DELETE CASCADE,
