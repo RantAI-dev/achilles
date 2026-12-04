@@ -3,6 +3,7 @@ import type { ActorView, NotificationView } from '../../components/notifications
 import { showDesktopNotification } from './desktopNotify';
 import { isDesktopNotifyEnabled } from './desktopOptIn';
 import { showNotificationToast } from './notificationToast';
+import type { OsAlertLeader } from './osAlertLeader';
 import type { TabPresence } from './tabPresence';
 
 export interface IncomingNotifyOptions {
@@ -17,17 +18,20 @@ export interface IncomingNotifyOptions {
   notify?: typeof toast;
   /** Sibling-tab presence. Without it this tab decides alone. */
   tabs?: Pick<TabPresence, 'siblingFocused'> | null;
+  /** Elects one background tab to create OS notifications. Without it every tab may. */
+  leader?: Pick<OsAlertLeader, 'isLeader'> | null;
 }
 
 /**
  * Show a live alert for one incoming notification, and return the OS notification if one was
  * shown (null for a toast or a silent alert).
  *
- * The OS notification needs all of: this tab is not the one the user is looking at (hidden or
- * unfocused), no sibling tab is visible and focused, the browser permission is granted, and the
- * recipient opted in. Otherwise the in-app toast is shown. If the browser refuses to construct
- * the OS notification, the toast is shown instead. The stacked message count is the server's
- * `count`, so this module keeps no state between alerts.
+ * A hidden tab with a visible, focused sibling shows nothing: the sibling already shows the
+ * alert. Otherwise the OS notification needs all of: this tab is not the one the user is looking
+ * at (hidden or unfocused), the browser permission is granted, the recipient opted in, and this
+ * tab is the elected leader. Anything else shows the in-app toast. If the browser refuses to
+ * construct the OS notification, the toast is shown instead. The stacked message count is the
+ * server's `count`, so this module keeps no state between alerts.
  */
 export function notifyIncoming(
   n: NotificationView,
@@ -46,9 +50,14 @@ export function notifyIncoming(
     ? opts.hasFocus()
     : typeof document !== 'undefined' && document.hasFocus();
   const userIsHere = isVisible && hasFocus;
-  const siblingHasFocus = opts.tabs?.siblingFocused() ?? false;
+  const siblingHasFocus = opts.tabs?.siblingFocused(n.recipientId) ?? false;
 
-  if (!userIsHere && !siblingHasFocus) {
+  if (!userIsHere && siblingHasFocus) {
+    return null;
+  }
+
+  const leads = opts.leader?.isLeader(n.recipientId) ?? true;
+  if (!userIsHere && leads) {
     const Ctor =
       opts.NotificationCtor !== undefined
         ? opts.NotificationCtor

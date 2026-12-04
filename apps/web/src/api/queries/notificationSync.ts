@@ -3,6 +3,7 @@ import type { ActorView } from '../../components/notifications/types';
 import { notifyIncoming } from '../../lib/notifications/incomingNotify';
 import { notificationStackKey } from '../../lib/notifications/notificationKeys';
 import { shouldToastNotification } from '../../lib/notifications/targetNav';
+import { createOsAlertLeader, type OsAlertLeader } from '../../lib/notifications/osAlertLeader';
 import { createTabPresence, type TabPresence } from '../../lib/notifications/tabPresence';
 import { parseNotificationWsFrame } from '../../lib/notifications/wsFrame';
 import type {
@@ -150,12 +151,13 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
     resolveConversationLabel,
   } = deps;
   let tabs: TabPresence | null = null;
+  let leader: OsAlertLeader | null = null;
   /** Keyed by the OS notification tag, so a newer alert for the same conversation replaces it. */
   const osAlerts = new Map<string, OsAlert>();
   const showIncoming: IncomingNotifier =
     notify ??
     ((n, actor, onOpen) =>
-      notifyIncoming(n, actor, onOpen, { resolveConversationLabel, tabs }));
+      notifyIncoming(n, actor, onOpen, { resolveConversationLabel, tabs, leader }));
 
   let stopped = false;
   let unsubFrame: (() => void) | null = null;
@@ -177,6 +179,9 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
         (prev) => upsertNotificationInPages(prev, notification, unreadOnly)
       );
     }
+
+    tabs?.setUserId(notification.recipientId);
+    leader?.claim(notification.recipientId);
 
     if (shouldToastNotification(notification, getActiveConversationId())) {
       const actor =
@@ -247,7 +252,11 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
   function start(): void {
     stopped = false;
     if (tabs === null) {
-      tabs = createTabPresence({ getViewedConversationId: getActiveConversationId });
+      tabs = createTabPresence();
+      leader = createOsAlertLeader({
+        tabId: tabs.tabId,
+        siblings: () => tabs?.siblings() ?? [],
+      });
     }
     if (unsubFrame === null) {
       unsubFrame = ws.onFrame(handleFrame);
@@ -265,6 +274,8 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
       alert.notification.close();
     }
     osAlerts.clear();
+    leader?.stop();
+    leader = null;
     tabs?.stop();
     tabs = null;
     unsubFrame?.();

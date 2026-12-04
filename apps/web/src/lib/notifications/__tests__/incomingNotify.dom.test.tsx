@@ -343,17 +343,17 @@ describe('notifyIncoming opt-in and sibling tabs', () => {
       const bus = new FakeBroadcastBus();
       const clock = { now: 1000 };
       const tabA = createTabPresence({
-        tabId: 'A', now: () => clock.now, getLocal: () => aLocal,
+        tabId: 'A', userId: 'user-1', now: () => clock.now, getLocal: () => aLocal,
         createChannel: (name) => bus.open(name), heartbeatMs: 0,
       });
       const tabB = createTabPresence({
-        tabId: 'B', now: () => clock.now, getLocal: () => bLocal,
+        tabId: 'B', userId: 'user-1', now: () => clock.now, getLocal: () => bLocal,
         createChannel: (name) => bus.open(name), heartbeatMs: 0,
       });
       return { tabA, tabB, clock, aLocal, bLocal };
     }
 
-    function alertInTabB(tabs: { siblingFocused(): boolean }) {
+    function alertInTabB(tabs: { siblingFocused(userId: string): boolean }) {
       FakeNotification.permission = 'granted';
       const toastB = { custom: mock(() => 'id'), dismiss: mock(() => {}) } as unknown as typeof import('sonner').toast;
       notifyIncoming(makeNotification(), ACTOR, mock(() => {}), {
@@ -366,12 +366,13 @@ describe('notifyIncoming opt-in and sibling tabs', () => {
       return toastB.custom as unknown as ReturnType<typeof mock>;
     }
 
-    it('a hidden tab stays quiet while another tab is visible and focused on the same user', () => {
+    it('a hidden tab shows nothing while another tab is visible and focused on the same user', () => {
       const { tabA, tabB } = setup({ visible: true, focused: true }, { visible: false, focused: false });
       const toastB = alertInTabB(tabB);
 
       expect(FakeNotification.instances).toHaveLength(0);
-      expect(toastB).toHaveBeenCalledTimes(1);
+      // The visible tab shows the alert; a stale toast here would appear on the user's return.
+      expect(toastB).not.toHaveBeenCalled();
       tabA.stop();
       tabB.stop();
     });
