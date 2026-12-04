@@ -1,6 +1,5 @@
 import React from 'react';
-import { Bot, MessageSquare, Settings2 } from 'lucide-react';
-import { CHAT_FEATURES } from '../chat/chatFeatures';
+import { Bot, Settings2 } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { AgentDefinition, AgentVisibility } from '../../types/achilles';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
@@ -113,12 +112,6 @@ export const ContactsAgentsTab: React.FC<ContactsAgentsTabProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                  {CHAT_FEATURES.agentDms && (
-                    <Button variant="outline" size="sm" onClick={() => {}}>
-                      <MessageSquare className="h-3.5 w-3.5" />
-                      Message
-                    </Button>
-                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -188,12 +181,6 @@ export const InlineAgentsSearch: React.FC<{ agents: AgentDefinition[] }> = ({ ag
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              {CHAT_FEATURES.agentDms && (
-                <Button variant="outline" size="sm" onClick={() => {}}>
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  Message
-                </Button>
-              )}
               <Button variant="outline" size="sm" onClick={() => openAgent(agent.id, 'playground')}>
                 Open
               </Button>
