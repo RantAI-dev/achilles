@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { NotificationView } from '../../../components/notifications/types';
 import { setDesktopNotifyEnabled } from '../desktopOptIn';
 import { notifyIncoming, type IncomingNotifyOptions } from '../incomingNotify';
-import { createOsAlertLeader, type OsAlertLeader } from '../osAlertLeader';
+import { createOsAlertLeader, OS_ALERT_LOCK_PREFIX, type OsAlertLeader } from '../osAlertLeader';
 import { createTabPresence } from '../tabPresence';
 import { FakeLockManager } from './fakeLocks';
 import { FakeBroadcastBus } from './tabBus';
@@ -139,21 +139,25 @@ describe('OS alert leader', () => {
 
   it('hands the alert to another background tab when the user focuses the one holding the lock', async () => {
     const locks = new FakeLockManager();
+    const clock = { now: 1000 };
     const local = { a: { visible: false, focused: false }, b: { visible: false, focused: false } };
-    const leaderA = createOsAlertLeader({ tabId: 'tab-a', getLocal: () => local.a, locks });
-    const leaderB = createOsAlertLeader({ tabId: 'tab-b', getLocal: () => local.b, locks });
+    const leaderA = createOsAlertLeader({ tabId: 'tab-a', getLocal: () => local.a, locks, now: () => clock.now, retryMs: 2000 });
+    const leaderB = createOsAlertLeader({ tabId: 'tab-b', getLocal: () => local.b, locks, now: () => clock.now, retryMs: 2000 });
     leaderA.claim('user-1');
     leaderB.claim('user-1');
     await flush();
-    expect(leaderA.isLeader('user-1')).toBe(true);
-    expect(leaderB.isLeader('user-1')).toBe(false);
+    expect(leaderA.role('user-1')).toBe('leader');
+    expect(leaderB.role('user-1')).toBe('other');
 
-    // The user comes back to tab A: it releases the lock, and B takes it.
+    // The user comes back to tab A: it releases the lock. B retries once its wait is over.
     local.a = { visible: true, focused: true };
     window.dispatchEvent(new Event('focus'));
     await flush();
-    expect(leaderA.isLeader('user-1')).toBe(false);
-    expect(leaderB.isLeader('user-1')).toBe(true);
+    expect(leaderA.role('user-1')).toBe('other');
+    clock.now += 2000;
+    expect(leaderB.role('user-1')).toBe('pending');
+    await flush();
+    expect(leaderB.role('user-1')).toBe('leader');
 
     leaderA.stop();
     leaderB.stop();
@@ -166,9 +170,11 @@ describe('OS alert leader', () => {
     const tabB = createTabPresence({ tabId: 'tab-b', userId: 'user-1', getLocal: hidden, createChannel: (n) => bus.open(n), heartbeatMs: 0 });
     const leaderA = createOsAlertLeader({ tabId: 'tab-a', getLocal: hidden, locks: null, siblings: () => tabA.siblings() });
     const leaderB = createOsAlertLeader({ tabId: 'tab-b', getLocal: hidden, locks: null, siblings: () => tabB.siblings() });
+    leaderA.claim('user-1');
+    leaderB.claim('user-1');
 
-    expect(leaderA.isLeader('user-1')).toBe(true);
-    expect(leaderB.isLeader('user-1')).toBe(false);
+    expect(leaderA.role('user-1')).toBe('leader');
+    expect(leaderB.role('user-1')).toBe('other');
 
     alertFrom(leaderA, { tabs: tabA });
     alertFrom(leaderB, { tabs: tabB });
@@ -177,6 +183,98 @@ describe('OS alert leader', () => {
     tabA.stop();
     tabB.stop();
     leaderA.stop();
+    leaderB.stop();
+  });
+
+  it('a frame that arrives before the lock grant produces a toast, not silence', () => {
+    const locks = new FakeLockManager();
+    const hidden = () => ({ visible: false, focused: false });
+    const leader = createOsAlertLeader({ tabId: 'tab-a', getLocal: hidden, locks });
+    leader.claim('user-1');
+    // No flush: the grant has not arrived yet.
+    const notify = toastSpy();
+    notifyIncoming(makeNotification(), ACTOR, mock(() => {}), {
+      NotificationCtor: FakeNotification as unknown as typeof Notification,
+      notify,
+      isVisible: () => false,
+      hasFocus: () => false,
+      leader,
+    });
+    expect(FakeNotification.instances).toHaveLength(0);
+    expect((notify.custom as unknown as ReturnType<typeof mock>).mock.calls).toHaveLength(1);
+    leader.stop();
+  });
+
+  it('a request that fails without an abort is retried by the next alert', async () => {
+    const real = new FakeLockManager();
+    let calls = 0;
+    const flaky = {
+      request: (name: string, options: { ifAvailable?: boolean }, callback: (lock: unknown) => Promise<void> | void) => {
+        calls += 1;
+        if (calls === 1) return Promise.reject(new Error('lock service unavailable'));
+        return real.request(name, options, callback);
+      },
+    };
+    const leader = createOsAlertLeader({ tabId: 'tab-a', getLocal: () => ({ visible: false, focused: false }), locks: flaky });
+    leader.claim('user-1');
+    await flush();
+    expect(calls).toBe(1);
+
+    expect(leader.role('user-1')).toBe('pending');
+    expect(calls).toBe(2);
+    await flush();
+    expect(leader.role('user-1')).toBe('leader');
+    leader.stop();
+  });
+
+  it('releases the lock on pagehide and takes it again on a persisted pageshow', async () => {
+    const locks = new FakeLockManager();
+    const name = `${OS_ALERT_LOCK_PREFIX}:user-1`;
+    const leader = createOsAlertLeader({ tabId: 'tab-a', getLocal: () => ({ visible: false, focused: false }), locks });
+    leader.claim('user-1');
+    await flush();
+    expect(locks.isHeld(name)).toBe(true);
+
+    window.dispatchEvent(new Event('pagehide'));
+    await flush();
+    expect(locks.isHeld(name)).toBe(false);
+
+    const restored = new Event('pageshow');
+    Object.defineProperty(restored, 'persisted', { value: true });
+    window.dispatchEvent(restored);
+    await flush();
+    expect(locks.isHeld(name)).toBe(true);
+
+    leader.stop();
+    await flush();
+    expect(locks.isHeld(name)).toBe(false);
+  });
+
+  it('does not alert for a user other than the one it claimed', async () => {
+    const locks = new FakeLockManager();
+    const leader = createOsAlertLeader({ tabId: 'tab-a', getLocal: () => ({ visible: false, focused: false }), locks });
+    leader.claim('user-2');
+    await flush();
+    expect(leader.role('user-1')).toBe('other');
+    leader.stop();
+  });
+
+  it('without navigator.locks, a lower tab id that has been silent for over one heartbeat does not block', () => {
+    const bus = new FakeBroadcastBus();
+    const clock = { now: 1000 };
+    const hidden = () => ({ visible: false, focused: false });
+    const tabA = createTabPresence({ tabId: 'tab-a', userId: 'user-1', now: () => clock.now, getLocal: hidden, createChannel: (n) => bus.open(n), heartbeatMs: 0 });
+    const tabB = createTabPresence({ tabId: 'tab-b', userId: 'user-1', now: () => clock.now, getLocal: hidden, createChannel: (n) => bus.open(n), heartbeatMs: 0 });
+    // tab-a was heard at t=1000 and then went quiet; at t=4000 it is past one heartbeat (2 s)
+    // but still inside the 6 s presence window.
+    clock.now = 4000;
+    expect(tabB.siblings().map((p) => p.tabId)).toEqual(['tab-a']);
+    const leaderB = createOsAlertLeader({ tabId: 'tab-b', getLocal: hidden, locks: null, now: () => clock.now, siblings: () => tabB.siblings() });
+    leaderB.claim('user-1');
+    expect(leaderB.role('user-1')).toBe('leader');
+
+    tabA.stop();
+    tabB.stop();
     leaderB.stop();
   });
 });

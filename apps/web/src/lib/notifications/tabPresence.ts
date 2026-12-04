@@ -102,13 +102,14 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
   const getLocal = options.getLocal ?? defaultLocalState;
   const staleMs = options.staleMs ?? TAB_PRESENCE_STALE_MS;
   const heartbeatMs = options.heartbeatMs ?? TAB_PRESENCE_HEARTBEAT_MS;
-  const channel = (options.createChannel ?? defaultCreateChannel)(
-    options.channelName ?? TAB_PRESENCE_CHANNEL
-  );
+  const createChannel = options.createChannel ?? defaultCreateChannel;
+  const channelName = options.channelName ?? TAB_PRESENCE_CHANNEL;
   const peers = new Map<string, TabPresenceState>();
   let userId: string | null = options.userId ?? null;
-  let stopped = false;
+  let channel: BroadcastChannelLike | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  /** Set by an explicit stop(): a restored bfcache page must not reopen a stopped tab. */
+  let disposed = false;
 
   function send(message: TabMessage): void {
     try {
@@ -119,13 +120,13 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
   }
 
   function announce(): void {
-    if (stopped || userId === null) return;
+    if (channel === null || userId === null) return;
     const local = getLocal();
     send({ type: 'state', tabId, userId, visible: local.visible, focused: local.focused });
   }
 
   function onMessage(data: unknown): void {
-    if (stopped || !isTabMessage(data) || data.tabId === tabId) return;
+    if (channel === null || !isTabMessage(data) || data.tabId === tabId) return;
     // Only tabs of the same user are siblings; anything else on the channel is ignored.
     if (userId === null || data.userId !== userId) return;
     if (data.type === 'ping') {
@@ -157,32 +158,34 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
   }
 
   const onWindowEvent = () => announce();
-  const onPageHide = () => stop();
 
-  function stop(): void {
-    if (stopped) return;
+  /** Leaves the bus: the sibling tabs forget this one until it opens again. */
+  function closeChannel(): void {
+    if (channel === null) return;
     if (userId !== null) send({ type: 'bye', tabId, userId });
-    stopped = true;
     if (timer !== null) clearInterval(timer);
     timer = null;
     if (typeof window !== 'undefined') {
       window.removeEventListener('focus', onWindowEvent);
       window.removeEventListener('blur', onWindowEvent);
-      window.removeEventListener('pagehide', onPageHide);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onWindowEvent);
     }
-    channel?.close();
+    channel.close();
+    channel = null;
     peers.clear();
   }
 
-  if (channel) {
+  /** Joins the bus, announces, and starts the heartbeat. Does nothing without BroadcastChannel. */
+  function openChannel(): void {
+    if (disposed || channel !== null) return;
+    channel = createChannel(channelName);
+    if (channel === null) return;
     channel.addEventListener('message', (event) => onMessage(event.data));
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onWindowEvent);
       window.addEventListener('blur', onWindowEvent);
-      window.addEventListener('pagehide', onPageHide);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onWindowEvent);
@@ -197,14 +200,26 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
     }
   }
 
+  // A page frozen into the back/forward cache leaves the bus; a restored one rejoins it.
+  const onPageHide = () => closeChannel();
+  const onPageShow = (event: Event) => {
+    if ((event as Event & { persisted?: boolean }).persisted) openChannel();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+  }
+
+  openChannel();
+
   return {
     tabId,
     setUserId(next) {
-      if (stopped || next === userId) return;
+      if (disposed || next === userId) return;
       if (userId !== null) send({ type: 'bye', tabId, userId });
       userId = next;
       peers.clear();
-      if (channel) {
+      if (channel !== null) {
         send({ type: 'ping', tabId, userId });
         announce();
       }
@@ -213,6 +228,14 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
     siblings,
     siblingFocused: (forUser) =>
       userId === forUser && siblings().some((peer) => peer.visible && peer.focused),
-    stop,
+    stop() {
+      if (disposed) return;
+      closeChannel();
+      disposed = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('pageshow', onPageShow);
+      }
+    },
   };
 }
