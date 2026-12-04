@@ -393,9 +393,9 @@ describeContract("admin", (target) => {
     expect((await api(target(), "GET", `/v1/contacts/directory/${org.guest.userId}`, { cookie: org.guest.cookie })).status).toBe(200);
   });
 
-  test("39: capabilities name admin and contacts", async () => {
+  test("39: capabilities name admin, chat and contacts", async () => {
     const org = await orgWithRoles(target());
     const me = await json<{ capabilities: string[] }>(await api(target(), "GET", "/v1/auth/me", { cookie: org.member.cookie }), 200);
-    expect([...me.capabilities].sort()).toEqual(["admin", "contacts"]);
+    expect([...me.capabilities].sort()).toEqual(["admin", "chat", "contacts"]);
   });
 });

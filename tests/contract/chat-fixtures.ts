@@ -1,0 +1,267 @@
+// Helpers for the W1-7 chat suites. People come from org-fixtures.ts (created in the test database,
+// signed in over HTTP); every chat call below goes through the real session cookie and Origin guard.
+import { expect } from "bun:test";
+
+import { createOrg, exec, freshIp, WEB_ORIGIN } from "./fixtures.ts";
+import { type ContractTarget, expectErrorEnvelope } from "./harness.ts";
+import { api, json, person, type Person } from "./org-fixtures.ts";
+
+export const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+export interface Peer {
+  userId: string;
+  displayName: string;
+}
+
+export interface Conversation {
+  id: string;
+  kind: "channel" | "dm" | "ext_dm";
+  name: string | null;
+  description: string;
+  peer: Peer | null;
+  hasExternalGuests: boolean;
+  memberCount: number;
+  lastSeq: number;
+  lastReadSeq: number;
+  unreadCount: number;
+  lastMessageAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const CONVERSATION_KEYS = [
+  "createdAt",
+  "description",
+  "hasExternalGuests",
+  "id",
+  "kind",
+  "lastMessageAt",
+  "lastReadSeq",
+  "lastSeq",
+  "memberCount",
+  "name",
+  "peer",
+  "unreadCount",
+  "updatedAt",
+];
+
+export interface Attachment {
+  blobId: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+export interface Message {
+  id: string;
+  conversationId: string;
+  seq: number;
+  senderId: string;
+  body: string;
+  attachments: Attachment[];
+  createdAt: string;
+}
+
+export const MESSAGE_KEYS = ["attachments", "body", "conversationId", "createdAt", "id", "senderId", "seq"];
+
+export interface Member {
+  userId: string;
+  displayName: string;
+  isGuest: boolean;
+  isExternal: boolean;
+  isActive: boolean;
+}
+
+export interface Page<T> {
+  data: T[];
+  nextCursor: string | null;
+}
+
+/** A fresh Idempotency-Key. */
+export function key(): string {
+  return `k-${Bun.randomUUIDv7()}`;
+}
+
+/** POST /v1/conversations/{id}/messages with an Idempotency-Key (a fresh one unless given). */
+export function send(
+  target: ContractTarget,
+  who: Person,
+  conversationId: string,
+  body: unknown,
+  idempotencyKey: string | null = key(),
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    "x-forwarded-for": freshIp(),
+    origin: WEB_ORIGIN,
+    cookie: `achilles_session=${who.cookie}`,
+    "content-type": "application/json",
+  };
+  if (idempotencyKey !== null) headers["idempotency-key"] = idempotencyKey;
+  return target.fetch(`/v1/conversations/${conversationId}/messages`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+}
+
+/** Sends `text` and returns the created message. */
+export async function say(target: ContractTarget, who: Person, conversationId: string, text: string): Promise<Message> {
+  return json<Message>(await send(target, who, conversationId, { body: text }), 201);
+}
+
+export async function createChannel(
+  target: ContractTarget,
+  who: Person,
+  memberIds: string[],
+  name = `room ${Bun.randomUUIDv7().slice(-8)}`,
+): Promise<Conversation> {
+  const res = await api(target, "POST", "/v1/conversations", { cookie: who.cookie, body: { kind: "channel", name, memberIds } });
+  return json<Conversation>(res, 201);
+}
+
+export function openDm(target: ContractTarget, who: Person, kind: "dm" | "ext_dm", userId: string): Promise<Response> {
+  return api(target, "POST", "/v1/conversations", { cookie: who.cookie, body: { kind, userId } });
+}
+
+export async function getConversation(target: ContractTarget, who: Person, id: string): Promise<Conversation> {
+  return json<Conversation>(await api(target, "GET", `/v1/conversations/${id}`, { cookie: who.cookie }), 200);
+}
+
+/** Every conversation the caller can list, following nextCursor. */
+export async function listAll(target: ContractTarget, who: Person, limit = 200): Promise<Conversation[]> {
+  const out: Conversation[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < 100; i++) {
+    const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const page = await json<Page<Conversation>>(await api(target, "GET", `/v1/conversations?${query}`, { cookie: who.cookie }), 200);
+    out.push(...page.data);
+    if (page.nextCursor === null) return out;
+    cursor = page.nextCursor;
+  }
+  throw new Error("/v1/conversations did not finish paging");
+}
+
+export function messagesPage(target: ContractTarget, who: Person, id: string, query = ""): Promise<Response> {
+  return api(target, "GET", `/v1/conversations/${id}/messages${query ? `?${query}` : ""}`, { cookie: who.cookie });
+}
+
+/** Follows nextCursor from `query` until the end and returns every message in the order received. */
+export async function walk(target: ContractTarget, who: Person, id: string, query: string, limit: number): Promise<Message[][]> {
+  const pages: Message[][] = [];
+  let next = `${query}${query ? "&" : ""}limit=${limit}`;
+  for (let i = 0; i < 200; i++) {
+    const page = await json<Page<Message>>(await messagesPage(target, who, id, next), 200);
+    pages.push(page.data);
+    if (page.nextCursor === null) return pages;
+    next = `cursor=${encodeURIComponent(page.nextCursor)}&limit=${limit}`;
+  }
+  throw new Error("messages did not finish paging");
+}
+
+export function markRead(target: ContractTarget, who: Person, id: string, lastReadSeq: unknown): Promise<Response> {
+  return api(target, "PUT", `/v1/conversations/${id}/read`, { cookie: who.cookie, body: { lastReadSeq } });
+}
+
+/** Two members of two different orgs with an accepted external contact between them. */
+export async function externalPair(target: ContractTarget): Promise<[Person, Person]> {
+  const a = await person(target, "member", await createOrg());
+  const b = await person(target, "member", await createOrg());
+  const requested = await api(target, "POST", "/v1/contacts/external", { cookie: a.cookie, body: { email: b.email } });
+  expect(requested.status).toBe(202);
+  const incoming = await json<Page<{ id: string; direction: string }>>(
+    await api(target, "GET", "/v1/contacts/external?limit=200", { cookie: b.cookie }),
+    200,
+  );
+  const row = incoming.data.find((r) => r.direction === "incoming");
+  if (!row) throw new Error("no incoming contact request");
+  const accepted = await api(target, "POST", `/v1/contacts/external/${row.id}/accept`, { cookie: b.cookie });
+  expect(accepted.status).toBe(200);
+  return [a, b];
+}
+
+/** Writes one tuple straight into permission_tuples, for setups the API cannot make. */
+export async function tuple(
+  orgId: string,
+  objectId: string,
+  subjectType: string,
+  subjectId: string,
+  subjectRelation: string | null = null,
+): Promise<void> {
+  await exec(
+    "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) VALUES ($1, $2, 'conversation', $3, 'member', $4, $5, $6)",
+    Bun.randomUUIDv7(),
+    orgId,
+    objectId,
+    subjectType,
+    subjectId,
+    subjectRelation,
+  );
+}
+
+/** The `errors[].field` values of a 400 invalid_request answer. */
+export async function fields(res: Response): Promise<string[]> {
+  const body = await expectErrorEnvelope(res, "invalid_request");
+  return body.error.errors?.map((e) => e.field) ?? [];
+}
+
+export interface ReadyBlob {
+  id: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  bytes: Uint8Array;
+}
+
+/** A blob uploaded by `who` and completed, so it is `ready` in `who`'s org (W1-5 flow). */
+export async function readyBlob(target: ContractTarget, who: Person, filename = "notes.txt"): Promise<ReadyBlob> {
+  const bytes = new TextEncoder().encode(`chat ${crypto.randomUUID()}`);
+  const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+  const created = await json<{ blob: { id: string }; upload: { url: string; headers: { name: string; value: string }[] } }>(
+    await api(target, "POST", "/v1/blobs", {
+      cookie: who.cookie,
+      body: { filename, contentType: "text/plain", sizeBytes: bytes.length, sha256 },
+    }),
+    201,
+  );
+  const headers: Record<string, string> = {};
+  for (const h of created.upload.headers) headers[h.name] = h.value;
+  expect((await fetch(created.upload.url, { method: "PUT", headers, body: bytes })).status).toBe(200);
+  await json(await api(target, "POST", `/v1/blobs/${created.blob.id}/complete`, { cookie: who.cookie }), 200);
+  return { id: created.blob.id, filename, contentType: "text/plain", sizeBytes: bytes.length, bytes };
+}
+
+/** A blob created by `who` but never uploaded, so it stays `pending`. */
+export async function pendingBlob(target: ContractTarget, who: Person): Promise<string> {
+  const created = await json<{ blob: { id: string } }>(
+    await api(target, "POST", "/v1/blobs", {
+      cookie: who.cookie,
+      body: { filename: "later.txt", contentType: "text/plain", sizeBytes: 3, sha256: "a".repeat(64) },
+    }),
+    201,
+  );
+  return created.blob.id;
+}
+
+/** The caller's own external contact row id for `peer` (for block and remove). */
+export async function contactRowId(target: ContractTarget, who: Person, peer: Person): Promise<string> {
+  const page = await json<Page<{ id: string; contact: { userId: string } | null }>>(
+    await api(target, "GET", "/v1/contacts/external?limit=200", { cookie: who.cookie }),
+    200,
+  );
+  const row = page.data.find((r) => r.contact?.userId === peer.userId);
+  if (!row) throw new Error("no contact row for that peer");
+  return row.id;
+}
+
+/** Rows read straight from the test database. */
+export async function rows<T>(query: string, ...params: unknown[]): Promise<T[]> {
+  const { SQL } = await import("bun");
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) throw new Error("TEST_DATABASE_URL is unset");
+  const db = new SQL(url);
+  try {
+    return (await db.unsafe(query, params)) as T[];
+  } finally {
+    await db.close();
+  }
+}
