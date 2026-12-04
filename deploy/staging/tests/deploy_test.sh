@@ -22,7 +22,7 @@ setup() {
   export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
   mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/.git" "$T/home/repo/deploy/staging" "$T/home/state"
   : >"$FAKE_DIR/log"; : >"$FAKE_DIR/ancestors"
-  for n in docker git curl; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
+  for n in docker git curl id iptables; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
   printf 'ACHILLES_STAGING_HOST=10.9.8.7\nACHILLES_APP_PORT=8443\nACHILLES_S3_PORT=8444\n' >"$T/etc/staging.env"
   : >"$T/home/repo/deploy/staging/compose.yaml"
 }
@@ -142,6 +142,49 @@ run deploy.sh --retry; : >"$FAKE_DIR/fail"; run deploy.sh
 expect_rc 0; expect_state current-sha "$C"
 for f in $first; do [ -f "$T/backups/$f" ] || fail "first pre-deploy dump $f was removed"; done
 [ "$(ls "$T/backups" | grep -c "pre-deploy-")" -ge 2 ] || fail "retry overwrote the first pre-deploy dump"
+teardown
+
+# --- firewall.sh -----------------------------------------------------------------------------
+
+fw_env() { # the settings an existing host has in staging.env, iface included
+  printf 'ACHILLES_LAN_IFACE=eth0\nACHILLES_LAN_CIDR=192.168.18.0/24\n' >>"$T/etc/staging.env"
+}
+fw_jump_lines() { grep -E -- '^-A DOCKER-USER .*-j ACHILLES-STAGING$' "$FAKE_DIR/iptables" || true; }
+
+setup "the firewall jump covers every interface, not only the LAN NIC"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
+fw_env; run firewall.sh
+expect_rc 0
+j="$(fw_jump_lines)"
+[ "$(printf '%s\n' "$j" | wc -l)" -eq 1 ] || fail "want exactly one jump rule, got: $(printf '%s' "$j" | tr '\n' '|')"
+printf '%s\n' "$j" | grep -q -- '-i eth0' && fail "the jump is scoped to the LAN interface: $j"
+printf '%s\n' "$j" | grep -q -- '-d 10.203.71.10' || fail "the jump does not target caddy: $j"
+printf '%s\n' "$j" | grep -q -- '--dports 8443,8444' || fail "the jump does not target only the published ports: $j"
+grep -qF -- '-A ACHILLES-STAGING -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN' "$FAKE_DIR/iptables" \
+  || fail "established/related traffic is not returned: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
+grep -qF -- '-A ACHILLES-STAGING -s 192.168.18.0/24 -j RETURN' "$FAKE_DIR/iptables" \
+  || fail "the LAN CIDR is not returned: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
+grep -qF -- '-A ACHILLES-STAGING -s 10.203.71.0/24 -j RETURN' "$FAKE_DIR/iptables" \
+  || fail "the compose network subnet is not returned: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
+grep -qF -- '-A ACHILLES-STAGING -j DROP' "$FAKE_DIR/iptables" \
+  || fail "everything else is not dropped: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
+teardown
+
+setup "the firewall replaces a jump scoped to the LAN interface"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -i eth0 -d 10.203.71.10 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
+fw_env; run firewall.sh
+expect_rc 0
+j="$(fw_jump_lines)"
+[ "$(printf '%s\n' "$j" | wc -l)" -eq 1 ] || fail "want exactly one jump rule, got: $(printf '%s' "$j" | tr '\n' '|')"
+printf '%s\n' "$j" | grep -q -- '-i eth0' && fail "the scoped jump survived: $j"
+teardown
+
+setup "--check rejects the scoped jump until apply reconciles it"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -i eth0 -d 10.203.71.10 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING\n-A DOCKER-USER -j RETURN\n-N ACHILLES-STAGING\n-A ACHILLES-STAGING -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n-A ACHILLES-STAGING -s 192.168.18.0/24 -j RETURN\n-A ACHILLES-STAGING -j DROP\n' >"$FAKE_DIR/iptables"
+fw_env
+run firewall.sh --check; expect_rc_nonzero
+run firewall.sh; expect_rc 0
+run firewall.sh --check; expect_rc 0
 teardown
 
 # --- rollback.sh -----------------------------------------------------------------------------
