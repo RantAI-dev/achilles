@@ -467,6 +467,7 @@ async fn capabilities_name_the_backed_modules_and_are_reexported_from_the_crate_
             "contacts.groups",
             "admin.departments",
             "admin.groups",
+            "admin.chats",
         ]
     );
 }

@@ -112,7 +112,7 @@ pub(crate) async fn unarchive_conversation(
 
 /// An empty body is fine. Otherwise the body must be a JSON object with no keys. serde would
 /// read `[]` as an empty struct, so the object check comes first.
-fn parse_no_fields(headers: &HeaderMap, bytes: &Bytes) -> Result<(), ApiError> {
+pub(super) fn parse_no_fields(headers: &HeaderMap, bytes: &Bytes) -> Result<(), ApiError> {
     if bytes.is_empty() {
         return Ok(());
     }
