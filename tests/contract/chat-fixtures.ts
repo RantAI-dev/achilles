@@ -104,6 +104,8 @@ export interface Message {
   reactions: Reaction[];
   pinnedAt: string | null;
   pinnedBy: string | null;
+  /** W2-12: user group ids this message mentioned, in request order. */
+  mentionGroupIds: string[];
   mentionUserIds: string[];
   hasMentionAll: boolean;
   buzzedAt: string | null;
@@ -162,6 +164,7 @@ export const MESSAGE_KEYS = [
   "id",
   "kind",
   "lastReplyAt",
+  "mentionGroupIds",
   "mentionUserIds",
   "pinnedAt",
   "pinnedBy",
