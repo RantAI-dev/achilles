@@ -15,7 +15,8 @@ import {
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { buildPeerUserProfile, conversationDisplayName } from '../../modules/chat/chatHelpers';
-import { useChatPeerIds, useConversations } from '../../modules/chat/state/useChat';
+import { useConversations } from '../../modules/chat/state/useChat';
+import { useGuestCollaboratorIds } from '../../modules/chat/useGuestCollaboratorIds';
 import { useOpenChatDm } from '../../modules/chat/useOpenChatDm';
 import { useAchilles } from '../../store/AchillesContext';
 import {
@@ -27,7 +28,6 @@ import {
   canViewProject,
   getAllowedAgentVisibilities,
   getCalendarEventVisibility,
-  getCollaboratorIdsForGuest,
   isOrgAdmin,
 } from '../../lib/permissions';
 import { formatHour, formatShortDate } from '../../lib/schedule';
@@ -79,7 +79,6 @@ export const CommandPalette: React.FC = () => {
   const isGuest = currentUser.orgRole === 'guest';
   const canChat = canAccess('chat');
   const { data: conversations = [] } = useConversations({ enabled: canChat });
-  const chatPeerIds = useChatPeerIds({ enabled: isGuest && canChat });
   const openChatDm = useOpenChatDm();
 
   const usersById = useMemo(() => {
@@ -128,12 +127,7 @@ export const CommandPalette: React.FC = () => {
     [emails, currentUser]
   );
 
-  const guestCollaboratorIds = useMemo(() => {
-    if (!isGuest) return null;
-    const ids = getCollaboratorIdsForGuest(currentUser, [], projects, spaces, teams);
-    for (const id of chatPeerIds) ids.add(id);
-    return ids;
-  }, [isGuest, currentUser, projects, spaces, teams, chatPeerIds]);
+  const guestCollaboratorIds = useGuestCollaboratorIds();
 
   const visibleCalendarEvents = useMemo(
     () =>
