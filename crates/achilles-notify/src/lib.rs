@@ -16,6 +16,7 @@ mod types;
 pub use consumer::{poll_once, run_consumer};
 pub use error::NotifyError;
 pub use registry::{NotificationRegistry, RegistryError};
+pub use retry::is_retry;
 pub use service::NotificationService;
 pub use settings::is_dnd_active;
 pub use source::{
