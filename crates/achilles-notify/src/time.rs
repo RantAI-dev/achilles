@@ -4,6 +4,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use achilles_core::time::{civil_from_days, days_from_civil};
 
+/// A rejected RFC 3339 instant. Deliberately carries no detail: callers and tests treat every
+/// rejection the same, as "not a valid instant".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstantError;
+
 /// A validated RFC 3339 instant normalized to UTC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedInstant {
@@ -18,13 +23,9 @@ pub struct ParsedInstant {
 impl ParsedInstant {
     /// Parses a strict RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS(.frac)?(Z|[+-]HH:MM)`),
     /// rejecting leap second `:60` and out-of-PostgreSQL-range years outside `0001..=9999`.
-    #[allow(
-        clippy::result_unit_err,
-        reason = "unit error signals invalid input at the call site"
-    )]
-    pub fn parse_rfc3339(raw: &str) -> Result<Self, ()> {
+    pub fn parse_rfc3339(raw: &str) -> Result<Self, InstantError> {
         if !raw.is_ascii() {
-            return Err(());
+            return Err(InstantError);
         }
         let b = raw.as_bytes();
         if b.len() < 20
@@ -34,15 +35,15 @@ impl ParsedInstant {
             || b.get(13) != Some(&b':')
             || b.get(16) != Some(&b':')
         {
-            return Err(());
+            return Err(InstantError);
         }
 
-        let year = parse_digits(b.get(0..4).ok_or(())?)?;
-        let month = parse_digits(b.get(5..7).ok_or(())?)?;
-        let day = parse_digits(b.get(8..10).ok_or(())?)?;
-        let hour = parse_digits(b.get(11..13).ok_or(())?)?;
-        let minute = parse_digits(b.get(14..16).ok_or(())?)?;
-        let second = parse_digits(b.get(17..19).ok_or(())?)?;
+        let year = parse_digits(b.get(0..4).ok_or(InstantError)?)?;
+        let month = parse_digits(b.get(5..7).ok_or(InstantError)?)?;
+        let day = parse_digits(b.get(8..10).ok_or(InstantError)?)?;
+        let hour = parse_digits(b.get(11..13).ok_or(InstantError)?)?;
+        let minute = parse_digits(b.get(14..16).ok_or(InstantError)?)?;
+        let second = parse_digits(b.get(17..19).ok_or(InstantError)?)?;
 
         if year == 0
             || !(1..=12).contains(&month)
@@ -52,7 +53,7 @@ impl ParsedInstant {
             || minute > 59
             || second > 59
         {
-            return Err(());
+            return Err(InstantError);
         }
 
         let mut pos = 19;
@@ -63,9 +64,9 @@ impl ParsedInstant {
                 pos += 1;
             }
             if pos == start {
-                return Err(());
+                return Err(InstantError);
             }
-            let frac_slice = b.get(start..pos).ok_or(())?;
+            let frac_slice = b.get(start..pos).ok_or(InstantError)?;
             (scale_fraction(frac_slice, 6), scale_fraction(frac_slice, 9))
         } else {
             (0, 0)
@@ -74,15 +75,15 @@ impl ParsedInstant {
         let offset_secs: i64 = match b.get(pos) {
             Some(b'Z' | b'z') if pos + 1 == b.len() => 0,
             Some(&sign @ (b'+' | b'-')) if pos + 6 == b.len() && b.get(pos + 3) == Some(&b':') => {
-                let off_h = parse_digits(b.get(pos + 1..pos + 3).ok_or(())?)?;
-                let off_m = parse_digits(b.get(pos + 4..pos + 6).ok_or(())?)?;
+                let off_h = parse_digits(b.get(pos + 1..pos + 3).ok_or(InstantError)?)?;
+                let off_m = parse_digits(b.get(pos + 4..pos + 6).ok_or(InstantError)?)?;
                 if off_h > 23 || off_m > 59 {
-                    return Err(());
+                    return Err(InstantError);
                 }
                 let total = i64::from(off_h) * 3_600 + i64::from(off_m) * 60;
                 if sign == b'-' { -total } else { total }
             }
-            _ => return Err(()),
+            _ => return Err(InstantError),
         };
 
         let days = days_from_civil(i64::from(year), i64::from(month), i64::from(day));
@@ -94,7 +95,7 @@ impl ParsedInstant {
         let secs_of_day = utc_secs.rem_euclid(86_400);
         let (utc_y, utc_mo, utc_d) = civil_from_days(utc_days);
         if !(1..=9999).contains(&utc_y) {
-            return Err(());
+            return Err(InstantError);
         }
 
         let utc_h = secs_of_day / 3_600;
@@ -155,15 +156,11 @@ pub(crate) const fn max_day_in_month(year: u32, month: u32) -> u32 {
     }
 }
 
-#[allow(
-    clippy::result_unit_err,
-    reason = "unit error signals invalid input at the call site"
-)]
-pub(crate) fn parse_digits(slice: &[u8]) -> Result<u32, ()> {
+pub(crate) fn parse_digits(slice: &[u8]) -> Result<u32, InstantError> {
     let mut value = 0_u32;
     for &b in slice {
         if !b.is_ascii_digit() {
-            return Err(());
+            return Err(InstantError);
         }
         value = value * 10 + u32::from(b - b'0');
     }

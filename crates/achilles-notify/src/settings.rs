@@ -6,7 +6,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::error::NotifyError;
-use crate::time::ParsedInstant;
+use crate::time::{InstantError, ParsedInstant};
 use crate::types::NotificationSettings;
 
 /// Pure DND active rule: active iff `is_dnd_enabled` and (`dnd_ends_at` is absent or strictly after `now`).
@@ -35,7 +35,7 @@ pub(crate) fn validate_settings_update(
             "dndEndsAt must be null when DND is disabled.",
         ));
     }
-    let parsed = ParsedInstant::parse_rfc3339(raw).map_err(|()| {
+    let parsed = ParsedInstant::parse_rfc3339(raw).map_err(|InstantError| {
         NotifyError::field(
             "/dndEndsAt",
             "invalid",
