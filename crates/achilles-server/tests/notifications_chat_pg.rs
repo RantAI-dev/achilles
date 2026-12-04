@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use achilles_auth::OrgRole;
 use achilles_core::request_id::RequestId;
-use achilles_message::{Caller as ChatCaller, CreateChannelInput, MessageService};
+use achilles_message::{
+    Caller as ChatCaller, CreateChannelInput, MessageService, SendMessageInput,
+};
 use achilles_notify::{
     Caller, ListParams, NotificationEvent, NotificationPublisher, NotificationRegistry,
     NotificationService, poll_once,
@@ -18,13 +20,19 @@ use achilles_notify::{
 use achilles_perm::PgPermissionService;
 use achilles_server::notifications::chat_source_for_test;
 use pg::TestDb;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 #[derive(Default, Clone)]
 struct RecordingPublisher {
     events: Arc<Mutex<Vec<(Uuid, Uuid, NotificationEvent)>>>,
+}
+
+impl RecordingPublisher {
+    fn take(&self) -> Vec<(Uuid, Uuid, NotificationEvent)> {
+        std::mem::take(&mut *self.events.lock().unwrap())
+    }
 }
 
 impl NotificationPublisher for RecordingPublisher {
@@ -272,6 +280,217 @@ async fn targeted_chat_reply_reaction_mention_and_buzz_events_become_notificatio
         .await
         .unwrap();
     assert_eq!(failures, 1);
+
+    db.finish().await;
+}
+
+/// A `message.created` whose first ingest fails, followed by a `conversation.read` that already
+/// covers its seq, must not produce an unread notification when the retry succeeds: no later
+/// read event would ever close it.
+#[tokio::test]
+async fn retry_after_read_leaves_no_unread_dm_notification() {
+    let db = TestDb::new().await;
+    let org_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Notify Retry Org')")
+        .bind(org_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let mut user_ids = Vec::new();
+    for (role, name) in [("member", "Sender"), ("member", "Reader")] {
+        let uid = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO users (id, display_name, password_hash, status) \
+             VALUES ($1, $2, '$argon2id$v=19$m=19456,t=2,p=1$fake$fake', 'active')",
+        )
+        .bind(uid)
+        .bind(name)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, $4)")
+            .bind(Uuid::now_v7())
+            .bind(org_id)
+            .bind(uid)
+            .bind(role)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        user_ids.push(uid);
+    }
+    let sender_id = user_ids[0];
+    let reader_id = user_ids[1];
+
+    let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
+    let msg_svc = MessageService::new(db.pool.clone(), perm.clone(), Arc::new(Notify::new()));
+    let mk_caller = |user_id: Uuid| ChatCaller {
+        user_id,
+        org_id,
+        role: OrgRole::Member,
+        request_id: Some(RequestId::from_header(Some("req-notify-retry-test"))),
+    };
+
+    let dm = match msg_svc
+        .create_or_get_dm(&mk_caller(sender_id), Some(&reader_id.to_string()))
+        .await
+        .unwrap()
+    {
+        achilles_message::ConversationOutcome::Created(conversation) => conversation,
+        achilles_message::ConversationOutcome::Existing(conversation) => conversation,
+    };
+
+    let registry = Arc::new(
+        NotificationRegistry::new()
+            .register(chat_source_for_test(perm))
+            .unwrap(),
+    );
+    let publisher = RecordingPublisher::default();
+    let notify_svc = NotificationService::new(
+        db.pool.clone(),
+        Arc::clone(&registry),
+        Arc::new(publisher.clone()),
+    );
+
+    // A real DM message so `last_seq` matches the event; then corrupt its outbox payload so the
+    // first ingest fails deterministically (body must be a string). Repairing the payload before
+    // the retry stands in for any transient failure going away.
+    let msg = msg_svc
+        .send_message(
+            &mk_caller(sender_id),
+            dm.id,
+            SendMessageInput {
+                body: "hello".to_owned(),
+                attachment_ids: Vec::new(),
+                idempotency_key: Some("notify-retry-test-1".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+    let (event_id, original_payload): (Uuid, Value) = sqlx::query_as(
+        "SELECT id, payload FROM outbox_events \
+         WHERE event_type = 'message.created' AND aggregate_id = $1",
+    )
+    .bind(dm.id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let broken_payload = json!({
+        "conversationId": dm.id,
+        "message": {
+            "id": msg.id,
+            "seq": msg.seq,
+            "senderId": sender_id,
+            "body": serde_json::Value::Null,
+        },
+    });
+    sqlx::query("UPDATE outbox_events SET payload = $2 WHERE id = $1")
+        .bind(event_id)
+        .bind(&broken_payload)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    // Poll until the event has failed into a retry row.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        poll_once(&db.pool, &registry, &publisher).await.unwrap();
+        let failures: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM notification_ingest_failures WHERE event_id = $1",
+        )
+        .bind(event_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        if failures == 1 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "waited for the message.created failure row"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(publisher.take().is_empty());
+
+    // The reader catches up while the event is still failed: cursor and read event are committed.
+    msg_svc
+        .mark_read(&mk_caller(reader_id), dm.id, msg.seq)
+        .await
+        .unwrap();
+
+    // Poll until the conversation.read event sits below the notify cursor.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        poll_once(&db.pool, &registry, &publisher).await.unwrap();
+        let unscanned: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM outbox_events oe \
+             JOIN outbox_consumers c ON c.name = 'notify' \
+             WHERE oe.event_type = 'conversation.read' AND oe.aggregate_id = $1 \
+               AND (oe.tx_id, oe.id) > (c.last_tx_id, c.last_id)",
+        )
+        .bind(dm.id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        if unscanned == 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "waited for the conversation.read event to be consumed"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let last_read_seq: i64 =
+        sqlx::query_scalar("SELECT last_read_seq FROM conversation_members WHERE conversation_id = $1 AND user_id = $2")
+            .bind(dm.id)
+            .bind(reader_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(last_read_seq, msg.seq);
+
+    // Now the retry succeeds: repair the payload and make the failure due.
+    sqlx::query("UPDATE outbox_events SET payload = $2 WHERE id = $1")
+        .bind(event_id)
+        .bind(&original_payload)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE notification_ingest_failures SET next_attempt_at = now() WHERE event_id = $1",
+    )
+    .bind(event_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    poll_once(&db.pool, &registry, &publisher).await.unwrap();
+
+    // The retry must have run (failure row deleted) and must not have created an unread row.
+    let failures: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM notification_ingest_failures WHERE event_id = $1")
+            .bind(event_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(failures, 0, "retry did not run; test is inconclusive");
+
+    let reader_caller = Caller {
+        org_id,
+        user_id: reader_id,
+        is_guest: false,
+    };
+    assert_eq!(notify_svc.unread_count(&reader_caller).await.unwrap(), 0);
+    assert!(
+        notify_svc
+            .list(&reader_caller, &ListParams::default())
+            .await
+            .unwrap()
+            .data
+            .is_empty()
+    );
+    assert!(publisher.take().is_empty());
 
     db.finish().await;
 }
