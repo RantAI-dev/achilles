@@ -9,6 +9,7 @@ mod membership;
 mod outbox;
 mod queries;
 pub mod reactions;
+pub mod roster;
 mod service;
 mod types;
 mod validation;
