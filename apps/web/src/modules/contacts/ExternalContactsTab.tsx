@@ -9,7 +9,7 @@ import {
   useRequestExternalContact,
 } from '../../api/queries/useContacts';
 import { Button } from '../../components/ui/button';
-import { formatMutationError } from './contactsAccess';
+import { formatMutationError } from '../../api/errors';
 
 export function filterExternalContacts(
   contacts: readonly ExternalContact[],
