@@ -34,20 +34,38 @@ fake_docker() {
       if [[ "$args" == *" pg_dump "* ]]; then
         log "dump $tag"; fails dump && exit 1; echo FAKEDUMP; exit 0
       elif [[ "$args" == *" psql "* ]]; then
-        # The live database. Every query prints $FAKE_DIR/live-psql (default 1); a row count query
-        # fails when "livecount" is in the fail file.
+        # The live database. DROP/CREATE/RENAME log the database they name, so tests can tell the
+        # scratch and pre-restore databases from the live one. The pg_database listing prints
+        # $FAKE_DIR/prev-dbs; a row count query fails when "livecount" is in the fail file; every
+        # other query prints $FAKE_DIR/live-psql (default 1).
         log "db $tag"
-        if [[ "$args" == *"DROP DATABASE"* ]]; then log "drop-database"
-        elif [[ "$args" == *"CREATE DATABASE"* ]]; then log "create-database"; fi
+        if [[ "$args" == *"FROM pg_database"* ]]; then
+          cat "$FAKE_DIR/prev-dbs" 2>/dev/null; exit 0
+        elif [[ "$args" == *"DROP DATABASE"* ]]; then
+          if [[ "$args" =~ DROP\ DATABASE\ (IF\ EXISTS\ )?([A-Za-z0-9_]+) ]]; then log "drop-database ${BASH_REMATCH[2]}"; else log "drop-database"; fi
+        elif [[ "$args" == *"CREATE DATABASE"* ]]; then
+          if [[ "$args" =~ CREATE\ DATABASE\ ([A-Za-z0-9_]+) ]]; then log "create-database ${BASH_REMATCH[1]}"; else log "create-database"; fi
+        elif [[ "$args" == *"RENAME TO"* ]]; then
+          if [[ "$args" =~ RENAME\ TO\ ([A-Za-z0-9_]+) ]]; then log "rename-database ${BASH_REMATCH[1]}"; else log "rename-database"; fi
+        fi
         if [[ "$args" == *"count(*) FROM public."* ]] && fails livecount; then exit 1; fi
         cat "$FAKE_DIR/live-psql" 2>/dev/null || echo 1; exit 0
       elif [[ "$args" == *" pg_restore "* ]]; then
-        # `pg_restore --list` is restore.sh's dump validation; it fails when "validate" is in the
-        # fail file. The real restore reads the dump on stdin.
+        # `pg_restore --list` is restore.sh's fast dump validation; it fails when "validate" is in
+        # the fail file. The real restore reads the dump on stdin; it fails when "restore" is in
+        # the fail file, i.e. a dump that passes --list but not the restore.
         if [[ "$args" == *" --list "* ]]; then
           log "validate $tag"; fails validate && exit 1; exit 0
         fi
-        log "restore $tag"; exit 0
+        log "restore $tag"; fails restore && exit 1; exit 0
+      elif [[ "$args" == *" ps "* ]]; then
+        # A service's containers. Ids are printed only while $FAKE_DIR/server-running exists, so a
+        # test chooses whether the server was running before a restore.
+        log "ps ${*: -1}"
+        [ -f "$FAKE_DIR/server-running" ] && echo fakecontainerid
+        exit 0
+      elif [[ "$args" == *" stop "* ]]; then
+        log "stop ${*: -1}"; exit 0
       elif [[ "$args" == *" migrate "* ]]; then
         log "migrate $tag"; fails migrate && exit 1; exit 0
       elif [[ "$args" == *" up "* ]]; then

@@ -71,17 +71,45 @@ teardown
 
 # --- restore.sh ------------------------------------------------------------------------------
 
-setup "restore validates the dump before dropping the database"
+setup "restore validates the dump before creating the scratch database"
 run_restore "$T/dump"; expect_pass
 has "validate sha-$B"
-before "validate sha-$B" "drop-database"
-before "drop-database" "restore sha-$B"
-before "create-database" "restore sha-$B"
+before "validate sha-$B" "create-database achilles_restore"
+before "create-database achilles_restore" "restore sha-$B"
 teardown
 
 setup "a dump that fails validation leaves the database untouched"
 echo validate >"$FAKE_DIR/fail"; run_restore "$T/dump"; expect_fail
-lacks "drop-database"; lacks "create-database"; lacks "restore sha-$B"
+lacks "stop server"; lacks "drop-database"; lacks "create-database"; lacks "restore sha-$B"; lacks "rename-database"
+teardown
+
+setup "a dump that passes validation but fails the restore leaves the live database and the server as they were"
+echo running >"$FAKE_DIR/server-running"
+echo restore >"$FAKE_DIR/fail"
+run_restore "$T/dump"; expect_fail
+has "stop server"; has "up sha-$B"
+before "stop server" "restore sha-$B"; before "restore sha-$B" "up sha-$B"
+lacks "rename-database"
+lacks "drop-database achilles$"; lacks "create-database achilles$"
+teardown
+
+setup "a successful restore renames the scratch database in and starts the server"
+echo running >"$FAKE_DIR/server-running"
+run_restore "$T/dump"; expect_pass
+has "rename-database achilles_prev_[0-9TZ][0-9TZ]*"; has "rename-database achilles"
+before "restore sha-$B" "rename-database achilles_prev_[0-9TZ][0-9TZ]*"
+before "rename-database achilles_prev_[0-9TZ][0-9TZ]*" "rename-database achilles"
+before "rename-database achilles" "up sha-$B"
+teardown
+
+setup "pre-restore databases from earlier runs are dropped and this run's is kept"
+printf 'achilles_prev_20200101T000000Z\nachilles_prev_20190101T000000Z\n' >"$FAKE_DIR/prev-dbs"
+run_restore "$T/dump"; expect_pass
+has "drop-database achilles_prev_20200101T000000Z"
+has "drop-database achilles_prev_20190101T000000Z"
+prev_now="$(sed -nE 's/^rename-database (achilles_prev_[0-9TZ]+)$/\1/p' "$FAKE_DIR/log" | head -1)"
+[ -n "$prev_now" ] || fail "no pre-restore rename in: $(tr '\n' '|' <"$FAKE_DIR/log")"
+lacks "drop-database $prev_now"
 teardown
 
 echo "backup_test: $passed passed, $failures failed"
