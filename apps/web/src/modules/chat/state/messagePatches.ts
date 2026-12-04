@@ -74,6 +74,7 @@ export function defaultIdempotencyKey(): string {
 
 export function isRetryableSendError(err: unknown): boolean {
   if (err instanceof Error && err.name === 'AbortError') return false;
+  if (isApiError(err, 'conversation_archived')) return false;
   if (!isApiError(err)) return true;
   return err.status === 0 || err.status === 429 || err.status >= 500;
 }

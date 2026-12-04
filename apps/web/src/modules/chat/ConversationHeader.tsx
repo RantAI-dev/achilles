@@ -45,7 +45,8 @@ interface ConversationHeaderProps {
   onTogglePins?: () => void;
   /** The caller may archive or unarchive this group: its owner or admin, or an org admin. */
   canArchive?: boolean;
-  onArchive?: () => void;
+  /** Resolves to `false` when the archive request failed, which keeps the confirm dialog open. */
+  onArchive?: () => Promise<boolean> | void;
   onUnarchive?: () => void;
 }
 
@@ -70,6 +71,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const [archivePending, setArchivePending] = useState(false);
 
   const title = conversationDisplayName(conversation);
   const peerProfile =
@@ -191,8 +193,9 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
                 <Menu.Popup className="w-44 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
                   {showArchiveItem && (
                     <Menu.Item
+                      disabled={!membersLoaded}
                       onClick={() => (archived ? onUnarchive?.() : setArchiveConfirmOpen(true))}
-                      className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                      className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50"
                     >
                       {archived ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
                       <span>{archived ? 'Unarchive group' : 'Archive group'}</span>
@@ -219,10 +222,15 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
         <ArchiveConfirmDialog
           open={archiveConfirmOpen}
           groupName={title}
+          pending={archivePending}
           onOpenChange={setArchiveConfirmOpen}
           onConfirm={() => {
-            setArchiveConfirmOpen(false);
-            onArchive?.();
+            setArchivePending(true);
+            void Promise.resolve(onArchive?.())
+              .then((ok) => {
+                if (ok !== false) setArchiveConfirmOpen(false);
+              })
+              .finally(() => setArchivePending(false));
           }}
         />
       )}
