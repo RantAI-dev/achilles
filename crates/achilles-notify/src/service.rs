@@ -13,7 +13,7 @@ use crate::registry::NotificationRegistry;
 use crate::settings;
 use crate::source::TargetRef;
 use crate::store::{self, NotificationRow};
-use crate::time::ParsedInstant;
+use crate::time::{InstantError, ParsedInstant};
 use crate::types::{
     Caller, ListParams, Notification, NotificationEvent, NotificationPublisher,
     NotificationReadEventData, NotificationSettings, Page,
@@ -132,7 +132,7 @@ impl NotificationService {
     ) -> Result<i64, NotifyError> {
         let parsed_up_to = match up_to_occurred_at_raw {
             None => None,
-            Some(raw) => Some(ParsedInstant::parse_rfc3339(raw).map_err(|()| {
+            Some(raw) => Some(ParsedInstant::parse_rfc3339(raw).map_err(|InstantError| {
                 NotifyError::field(
                     "/upToOccurredAt",
                     "invalid",
