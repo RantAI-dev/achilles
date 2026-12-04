@@ -14,6 +14,7 @@ import {
   parseRawQuery,
   parseUuid,
   readJsonObject,
+  trimWhitespace,
 } from '../http';
 import {
   computeMembershipStatus,
@@ -146,7 +147,7 @@ export async function handleInviteUser(ctx: RequestContext): Promise<Response> {
   if (!nameResult.ok) {
     domainErrors.push(nameResult.error);
   }
-  const trimmedEmail = (obj.email as string).trim();
+  const trimmedEmail = trimWhitespace(obj.email as string);
   const normalizedEmail = normalizeEmail(trimmedEmail);
   if (!isValidEmail(normalizedEmail)) {
     domainErrors.push(fieldError('/email', 'invalid', 'Use a valid email address.'));

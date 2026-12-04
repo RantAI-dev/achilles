@@ -5,6 +5,7 @@ import {
   fieldError,
   hasControlChars,
   parseUuid,
+  trimWhitespace,
 } from '../http';
 import { computeMembershipStatus, type DemoStore } from '../store';
 
@@ -23,7 +24,7 @@ export function isEligibleTeamMember(store: DemoStore, orgId: string, userId: st
 }
 
 export function validateTeamName(raw: string): { ok: true; value: string } | { ok: false; error: FieldError } {
-  const trimmed = raw.trim();
+  const trimmed = trimWhitespace(raw);
   if (trimmed.length === 0 || charLength(trimmed) > MAX_NAME_LEN || hasControlChars(trimmed)) {
     return { ok: false, error: fieldError('/name', 'invalid', 'Use 1 to 120 characters without control characters.') };
   }
@@ -31,7 +32,7 @@ export function validateTeamName(raw: string): { ok: true; value: string } | { o
 }
 
 export function validateTeamDescription(raw: string): { ok: true; value: string } | { ok: false; error: FieldError } {
-  const trimmed = raw.trim();
+  const trimmed = trimWhitespace(raw);
   if (charLength(trimmed) > MAX_DESCRIPTION_LEN || hasControlChars(trimmed)) {
     return {
       ok: false,
@@ -130,8 +131,21 @@ export function validateCreateTeamDomain(
   };
 }
 
-export function validatePatchTeamUnknowns(obj: Record<string, unknown>): FieldError[] {
-  return collectUnknownFields(obj, PATCH_TEAM_KEYS);
+/**
+ * What serde rejects on `PatchTeamRequest` before the handler runs (`teams.rs:76`): unknown
+ * fields and wrong types. Explicit nulls deserialize fine and fail later in the domain.
+ */
+export function validatePatchTeamShape(obj: Record<string, unknown>): FieldError[] {
+  const errors = collectUnknownFields(obj, PATCH_TEAM_KEYS);
+  for (const key of ['handle', 'name', 'description', 'leadId'] as const) {
+    if (key in obj && obj[key] !== null && typeof obj[key] !== 'string') {
+      errors.push(fieldError(`/${key}`, 'invalid_type', `${key} must be a string.`));
+    }
+  }
+  if ('autoSpace' in obj && obj.autoSpace !== null && typeof obj.autoSpace !== 'boolean') {
+    errors.push(fieldError('/autoSpace', 'invalid_type', 'autoSpace must be a boolean.'));
+  }
+  return errors;
 }
 
 export function validatePatchTeamFields(

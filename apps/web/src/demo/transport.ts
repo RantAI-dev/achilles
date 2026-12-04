@@ -18,6 +18,7 @@ import {
   handleLogout,
   handleMe,
   type RequestContext,
+  resolveCaller,
 } from './handlers/auth';
 import {
   handleAcceptExternalContact,
@@ -47,39 +48,60 @@ type MeResponse = components['schemas']['MeResponse'];
 type OrgRole = components['schemas']['OrgRole'];
 type FixtureUser = (typeof usersFixture)[number];
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
+/** `[handler, 'json']` marks a method whose route carries axum's `Json` extractor. */
+type MethodSpec = RouteHandler | [RouteHandler, 'json'];
+
+interface ResolvedMethod {
+  handler: RouteHandler;
+  /** The method's route has a `Json` extractor, so the body checks run before the handler. */
+  json: boolean;
+}
 
 interface RouteEntry {
   pattern: string;
   segments: string[];
-  methods: Record<string, RouteHandler>;
+  /** The route has the `OrgCaller` extractor, which rejects before any body extractor. */
+  caller: boolean;
+  methods: Record<string, ResolvedMethod>;
 }
 
 const ROUTES: RouteEntry[] = [
-  route('/v1/auth/me', { GET: handleMe }),
-  route('/v1/auth/login', { POST: handleLogin }),
-  route('/v1/auth/logout', { POST: handleLogout }),
-  route('/v1/auth/invites/accept', { POST: handleAcceptInvite }),
-  route('/v1/auth/password-resets/confirm', { POST: handleConfirmPasswordReset }),
-  route('/v1/admin/users', { GET: handleListAdminUsers }),
-  route('/v1/admin/users/invites', { POST: handleInviteUser }),
-  route('/v1/admin/users/:userId', { PATCH: handleSetManager }),
-  route('/v1/admin/users/:userId/deactivate', { POST: handleDeactivateUser }),
-  route('/v1/admin/users/:userId/reactivate', { POST: handleReactivateUser }),
-  route('/v1/admin/users/:userId/password-reset', { POST: handleIssuePasswordReset }),
-  route('/v1/teams', { GET: handleListTeams, POST: handleCreateTeam }),
-  route('/v1/teams/:teamId', { GET: handleGetTeam, PATCH: handleUpdateTeam, DELETE: handleDeleteTeam }),
-  route('/v1/teams/:teamId/members', { GET: handleListTeamMembers, POST: handleAddTeamMember }),
-  route('/v1/teams/:teamId/members/:userId', { DELETE: handleRemoveTeamMember }),
-  route('/v1/contacts/directory', { GET: handleListDirectory }),
-  route('/v1/contacts/directory/:userId', { GET: handleGetDirectoryEntry }),
-  route('/v1/contacts/external', { GET: handleListExternalContacts, POST: handleRequestExternalContact }),
-  route('/v1/contacts/external/:id', { DELETE: handleDeleteExternalContact }),
-  route('/v1/contacts/external/:id/accept', { POST: handleAcceptExternalContact }),
-  route('/v1/contacts/external/:id/block', { POST: handleBlockExternalContact }),
+  route('/v1/auth/me', false, { GET: handleMe }),
+  route('/v1/auth/login', false, { POST: [handleLogin, 'json'] }),
+  route('/v1/auth/logout', false, { POST: handleLogout }),
+  route('/v1/auth/invites/accept', false, { POST: [handleAcceptInvite, 'json'] }),
+  route('/v1/auth/password-resets/confirm', false, { POST: [handleConfirmPasswordReset, 'json'] }),
+  route('/v1/admin/users', true, { GET: handleListAdminUsers }),
+  route('/v1/admin/users/invites', true, { POST: [handleInviteUser, 'json'] }),
+  route('/v1/admin/users/:userId', true, { PATCH: [handleSetManager, 'json'] }),
+  route('/v1/admin/users/:userId/deactivate', true, { POST: handleDeactivateUser }),
+  route('/v1/admin/users/:userId/reactivate', true, { POST: handleReactivateUser }),
+  route('/v1/admin/users/:userId/password-reset', true, { POST: handleIssuePasswordReset }),
+  route('/v1/teams', true, { GET: handleListTeams, POST: [handleCreateTeam, 'json'] }),
+  route('/v1/teams/:teamId', true, {
+    GET: handleGetTeam,
+    PATCH: [handleUpdateTeam, 'json'],
+    DELETE: handleDeleteTeam,
+  }),
+  route('/v1/teams/:teamId/members', true, { GET: handleListTeamMembers, POST: [handleAddTeamMember, 'json'] }),
+  route('/v1/teams/:teamId/members/:userId', true, { DELETE: handleRemoveTeamMember }),
+  route('/v1/contacts/directory', true, { GET: handleListDirectory }),
+  route('/v1/contacts/directory/:userId', true, { GET: handleGetDirectoryEntry }),
+  route('/v1/contacts/external', true, {
+    GET: handleListExternalContacts,
+    POST: [handleRequestExternalContact, 'json'],
+  }),
+  route('/v1/contacts/external/:id', true, { DELETE: handleDeleteExternalContact }),
+  route('/v1/contacts/external/:id/accept', true, { POST: handleAcceptExternalContact }),
+  route('/v1/contacts/external/:id/block', true, { POST: handleBlockExternalContact }),
 ];
 
-function route(pattern: string, methods: Record<string, RouteHandler>): RouteEntry {
-  return { pattern, segments: pattern.split('/'), methods };
+function route(pattern: string, caller: boolean, methods: Record<string, MethodSpec>): RouteEntry {
+  const resolved: Record<string, ResolvedMethod> = {};
+  for (const [method, spec] of Object.entries(methods)) {
+    resolved[method] = Array.isArray(spec) ? { handler: spec[0], json: true } : { handler: spec, json: false };
+  }
+  return { pattern, segments: pattern.split('/'), caller, methods: resolved };
 }
 
 function matchRoute(
@@ -149,6 +171,8 @@ function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOptions = 
     current: browserSessionEnabled ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id } : null,
   };
 
+  const env = { store, browserSession, capabilities };
+
   const demoFetch = async (path: string, init: RequestInit = {}): Promise<Response> => {
     const requestId = resolveRequestId(init.headers);
     const { pathname, rawQuery } = splitUrl(path);
@@ -159,17 +183,26 @@ function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOptions = 
       return errorResponse('not_found', requestId);
     }
 
-    const handler = matched.entry.methods[method];
-    if (!handler) {
+    const target = matched.entry.methods[method];
+    if (!target) {
       return errorResponse('method_not_allowed', requestId, {
         allow: Object.keys(matched.entry.methods),
       });
     }
 
-    const rejected = rejectBody(init, requestId);
-    if (rejected) return rejected;
+    // Axum runs the `OrgCaller` extractor before `Json`, so the session is checked before the
+    // body (crates/achilles-server/src/org/teams.rs:223-226) and a route without a `Json`
+    // extractor ignores the body entirely (org/external.rs:258-262).
+    if (matched.entry.caller) {
+      const auth = resolveCaller(env, init.headers, requestId);
+      if (!auth.ok) return auth.response;
+    }
+    if (target.json) {
+      const rejected = rejectBody(init, requestId);
+      if (rejected) return rejected;
+    }
 
-    return handler({
+    return target.handler({
       store,
       browserSession,
       capabilities,

@@ -18,7 +18,7 @@ import {
   validateCreateTeamDomain,
   validateCreateTeamShape,
   validatePatchTeamFields,
-  validatePatchTeamUnknowns,
+  validatePatchTeamShape,
 } from './teamsValidate';
 
 type TeamResponse = components['schemas']['TeamResponse'];
@@ -96,15 +96,16 @@ export function handleListTeams(ctx: RequestContext): Response {
 export function handleGetTeam(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const denied = requireNotGuest(auth.caller, ctx.requestId);
-  if (denied) return denied;
-
+  // The server parses the path id in the handler, before the service's guest check (teams.rs:260).
   const teamId = parseUuid(ctx.params.teamId ?? '');
   if (!teamId) {
     return errorResponse('invalid_request', ctx.requestId, {
       errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
     });
   }
+
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
 
   const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
   if (!team) {
@@ -186,20 +187,23 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
 
-  const teamId = parseUuid(ctx.params.teamId ?? '');
   const obj = await readJsonObject(ctx.init.body);
   if (!obj) {
     return errorResponse('invalid_request', ctx.requestId);
   }
+
+  // Serde rejects unknown fields and wrong types before the handler runs; the null and value
+  // checks stay behind the permission and existence checks, like `TeamService::update`.
+  const shapeErrors = validatePatchTeamShape(obj);
+  if (shapeErrors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: shapeErrors });
+  }
+
+  const teamId = parseUuid(ctx.params.teamId ?? '');
   if (!teamId) {
     return errorResponse('invalid_request', ctx.requestId, {
       errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
     });
-  }
-
-  const unknownErrors = validatePatchTeamUnknowns(obj);
-  if (unknownErrors.length > 0) {
-    return errorResponse('invalid_request', ctx.requestId, { errors: unknownErrors });
   }
 
   const denied = requireNotGuest(auth.caller, ctx.requestId);
@@ -279,15 +283,15 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
 export function handleDeleteTeam(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const denied = requireNotGuest(auth.caller, ctx.requestId);
-  if (denied) return denied;
-
   const teamId = parseUuid(ctx.params.teamId ?? '');
   if (!teamId) {
     return errorResponse('invalid_request', ctx.requestId, {
       errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
     });
   }
+
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
 
   const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
   if (!team) {
@@ -308,15 +312,15 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
 export function handleListTeamMembers(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const denied = requireNotGuest(auth.caller, ctx.requestId);
-  if (denied) return denied;
-
   const teamId = parseUuid(ctx.params.teamId ?? '');
   if (!teamId) {
     return errorResponse('invalid_request', ctx.requestId, {
       errors: [fieldError('teamId', 'invalid', 'Use a valid UUID.')],
     });
   }
+
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
 
   const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
   if (!team) {
@@ -406,9 +410,7 @@ export async function handleAddTeamMember(ctx: RequestContext): Promise<Response
 export function handleRemoveTeamMember(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const denied = requireNotGuest(auth.caller, ctx.requestId);
-  if (denied) return denied;
-
+  // Both path ids are parsed in the handler, before the service's guest check (teams.rs:440-447).
   const teamId = parseUuid(ctx.params.teamId ?? '');
   if (!teamId) {
     return errorResponse('invalid_request', ctx.requestId, {
@@ -421,6 +423,9 @@ export function handleRemoveTeamMember(ctx: RequestContext): Response {
       errors: [fieldError('userId', 'invalid', 'Use a valid UUID.')],
     });
   }
+
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
 
   const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
   if (!team) {
