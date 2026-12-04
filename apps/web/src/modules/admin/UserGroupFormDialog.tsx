@@ -6,6 +6,7 @@ import { formatMutationError, isApiError, type ApiError } from '../../api/errors
 import { useCreateUserGroup, useUpdateUserGroup } from '../../api/queries/useUserGroups';
 import { mapFieldErrors } from '../../auth/authErrors';
 import { Button } from '../../components/ui/button';
+import { Checkbox } from '../../components/ui/checkbox';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
 import { DIALOG_CLASS, FIELD_ERROR_CLASS, INPUT_CLASS, LABEL_CLASS } from './adminFormStyles';
 import { slugifyHandle } from './CreateTeamDialog';
@@ -182,11 +183,10 @@ export const UserGroupFormDialog: React.FC<UserGroupFormDialogProps> = ({ onOpen
                   )}
                   {members.map((m) => (
                     <label key={m.id} className="flex items-center gap-2.5 px-3 py-2 text-sm cursor-pointer hover:bg-muted/40">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={pickedIds.has(m.id)}
-                        onChange={() => togglePicked(m.id)}
-                        className="h-3.5 w-3.5 accent-primary"
+                        onCheckedChange={() => togglePicked(m.id)}
+                        aria-label={m.displayName}
                       />
                       <span className="truncate text-foreground">{m.displayName}</span>
                       <span className="ml-auto text-[11px] text-muted-foreground truncate">{m.email}</span>

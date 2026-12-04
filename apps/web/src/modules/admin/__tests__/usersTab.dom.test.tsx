@@ -84,7 +84,8 @@ describe('Admin Users tab', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Invite user' });
     await userEvent.type(within(dialog).getByLabelText('Email'), 'katherine@example.test');
     await userEvent.type(within(dialog).getByLabelText('Display name'), 'Katherine Johnson');
-    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'member');
+    await userEvent.click(within(dialog).getByLabelText('Role'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Member' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
     expect(calls.find((c) => c.key === 'POST /v1/admin/users/invites')?.body).toEqual({
       email: 'katherine@example.test',
@@ -111,8 +112,9 @@ describe('Admin Users tab', () => {
     await row('Grace Hopper');
     await userEvent.click(screen.getByRole('button', { name: 'Invite user' }));
     const dialog = await screen.findByRole('dialog', { name: 'Invite user' });
-    const options = within(within(dialog).getByLabelText('Role')).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
-    expect(options.sort()).toEqual(['admin', 'guest', 'member']);
+    await userEvent.click(within(dialog).getByLabelText('Role'));
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent?.trim() ?? '');
+    expect(options.sort()).toEqual(['Admin', 'Guest', 'Member']);
   });
 
   it('deactivates and reactivates a user, and never offers Deactivate on your own row', async () => {
@@ -158,13 +160,13 @@ describe('Admin Users tab', () => {
           envelope(400, 'invalid_request', { message: 'The request is not valid.', errors: [{ field: '/managerId', code: 'cycle', message: 'That would make a reporting loop.' }] }),
       },
     });
-    const graceManager = within(await row('Grace Hopper')).getByLabelText('Manager for Grace Hopper') as HTMLSelectElement;
-    await userEvent.selectOptions(graceManager, ALAN.id);
+    await userEvent.click(within(await row('Grace Hopper')).getByLabelText('Manager for Grace Hopper'));
+    await userEvent.click(await screen.findByRole('option', { name: ALAN.displayName }));
     expect(calls.find((c) => c.key === `PATCH /v1/admin/users/${GRACE.id}`)?.body).toEqual({ managerId: ALAN.id });
 
-    const alanManager = within(await row('Alan Turing')).getByLabelText('Manager for Alan Turing') as HTMLSelectElement;
-    await userEvent.selectOptions(alanManager, GRACE.id);
+    await userEvent.click(within(await row('Alan Turing')).getByLabelText('Manager for Alan Turing'));
+    await userEvent.click(await screen.findByRole('option', { name: GRACE.displayName }));
     expect((await within(await row('Alan Turing')).findByRole('alert', {}, { timeout: 4000 })).textContent).toContain('That would make a reporting loop.');
-    expect(alanManager.value).toBe('');
+    expect(within(await row('Alan Turing')).getByLabelText('Manager for Alan Turing').textContent).toContain('No manager');
   });
 });

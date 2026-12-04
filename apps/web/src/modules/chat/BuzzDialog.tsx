@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Globe, Loader2, Users, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { Checkbox } from '../../components/ui/checkbox';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { syntheticUserProfile } from './chatHelpers';
@@ -152,11 +153,10 @@ export const BuzzDialog: React.FC<BuzzDialogProps> = ({
                         className="flex items-center justify-between gap-2.5 px-3 py-2 cursor-pointer [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent/40 transition-colors duration-100"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={checked}
-                            onChange={() => toggleCandidate(c.userId)}
-                            className="h-4 w-4 rounded border-input accent-primary cursor-pointer shrink-0"
+                            onCheckedChange={() => toggleCandidate(c.userId)}
+                            aria-label={c.displayName}
                           />
                           <UserAvatar
                             user={syntheticUserProfile(c.userId, c.displayName)}

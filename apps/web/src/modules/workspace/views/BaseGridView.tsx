@@ -31,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
+import { Checkbox } from '../../../components/ui/checkbox';
 import { DatePicker } from '../../../components/ui/date-picker';
 import type {
   BaseAccount,
@@ -1116,14 +1117,11 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               {rowIndex + 1}
             </span>
             {canEdit && (
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={isChecked}
-                onChange={() => toggleSelectRow(rec.id)}
+                onCheckedChange={() => toggleSelectRow(rec.id)}
                 aria-label={`Select ${rec.title}`}
-                className={`h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer ${
-                  isChecked ? 'block' : 'hidden group-hover:block group-focus-within:block'
-                }`}
+                className={isChecked ? 'block' : 'hidden group-hover:block group-focus-within:block'}
               />
             )}
           </div>
@@ -2259,12 +2257,10 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
                 <th className="sticky left-0 z-30 w-12 min-w-[48px] max-w-[48px] bg-muted border-r border-b border-border/80 p-0 text-center align-middle">
                   <div className="w-12 flex items-center justify-center">
                     {canEdit ? (
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={allVisibleSelected}
-                        onChange={toggleSelectAll}
+                        onCheckedChange={() => toggleSelectAll()}
                         aria-label="Select all visible records"
-                        className="h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer align-middle"
                       />
                     ) : (
                       '#'

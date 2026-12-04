@@ -36,6 +36,7 @@ import type {
   WorkspaceAsset,
 } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
+import { Checkbox } from '../../../components/ui/checkbox';
 import { Select, type SelectOption } from '../../../components/ui/select';
 import { Switch } from '../../../components/ui/switch';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
@@ -829,12 +830,11 @@ export const BaseAppStudio: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean 
                           }`}
                         >
                           <span className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
+                            <Checkbox
                               disabled={!canEdit}
                               checked={checked}
-                              onChange={() => handleToggleTableBinding(tbl)}
-                              className="h-4 w-4 rounded border-border accent-primary cursor-pointer disabled:cursor-default"
+                              onCheckedChange={() => handleToggleTableBinding(tbl)}
+                              aria-label={TABLE_LABELS[tbl]}
                             />
                             <span className="font-medium text-foreground">{TABLE_LABELS[tbl]}</span>
                           </span>

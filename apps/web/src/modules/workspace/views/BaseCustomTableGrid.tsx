@@ -14,6 +14,7 @@ import {
 import { useAchilles } from '../../../store/AchillesContext';
 import type { BaseCustomTable, BaseCustomTableColumn } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
+import { Checkbox } from '../../../components/ui/checkbox';
 import { Select, type SelectOption } from '../../../components/ui/select';
 import { Tooltip } from '../../../components/ui/tooltip';
 
@@ -295,12 +296,10 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable; canEdit?: b
               <th className="sticky left-0 z-30 w-12 bg-muted border-r border-b border-border/80 p-0 text-center align-middle">
                 <div className="w-12 flex items-center justify-center">
                   {canEdit ? (
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={allSelected}
-                      onChange={toggleSelectAll}
+                      onCheckedChange={() => toggleSelectAll()}
                       aria-label="Select all records"
-                      className="h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer"
                     />
                   ) : (
                     <span className="text-[11px] font-mono text-muted-foreground">#</span>
@@ -431,14 +430,11 @@ export const BaseCustomTableGrid: React.FC<{ table: BaseCustomTable; canEdit?: b
                         {idx + 1}
                       </span>
                       {canEdit && (
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={checked}
-                          onChange={() => toggleSelectRow(row.id)}
+                          onCheckedChange={() => toggleSelectRow(row.id)}
                           aria-label={`Select row ${idx + 1}`}
-                          className={`h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer ${
-                            checked ? 'inline-block' : 'hidden group-hover:inline-block'
-                          }`}
+                          className={checked ? 'inline-flex' : 'hidden group-hover:inline-flex'}
                         />
                       )}
                     </div>

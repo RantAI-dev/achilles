@@ -1,6 +1,11 @@
-import { useId } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { Popover } from '@base-ui/react/popover';
+import { Command } from 'cmdk';
+import { Check, ChevronDown } from 'lucide-react';
+import { cn } from '../../lib/cn';
 import { TIME_ZONES } from './memberProfile';
-import { FIELD_ERROR_CLASS, INPUT_CLASS, LABEL_CLASS } from './adminFormStyles';
+import { FIELD_ERROR_CLASS, LABEL_CLASS } from './adminFormStyles';
+import { buildTimeZoneRow, rowLabel, sortTimeZoneRows, type TimeZoneRow } from './timeZoneOptions';
 
 interface TimeZoneFieldProps {
   value: string | null;
@@ -8,13 +13,47 @@ interface TimeZoneFieldProps {
   error?: string;
 }
 
-/** Type to filter the committed zone list; the server accepts only exact names from it. */
+const NONE_VALUE = '__no_time_zone__';
+
+function detectedZone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Searchable time zone picker: a Base UI popover holds a cmdk list. Rows read "(UTC+07:00) Jakarta",
+ * sorted by offset, with the IANA id as muted text. Search matches the city, the id, an abbreviation
+ * (WIB, PST) or the offset ("+7"). The detected zone is pinned first.
+ */
 export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
-  const listId = useId();
+  const id = useId();
+  const triggerId = `${id}-trigger`;
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  // Offsets come from Intl and cost a formatter per zone, so build the rows only while the list is open.
+  const rows = useMemo<TimeZoneRow[]>(() => {
+    if (!open) return [];
+    const now = new Date();
+    return sortTimeZoneRows(TIME_ZONES.map((zone) => buildTimeZoneRow(zone, now)));
+  }, [open]);
+
+  const selected = value ? buildTimeZoneRow(value, new Date()) : null;
+  const detected = detectedZone();
+  const detectedRow = open && detected ? rows.find((row) => row.zone === detected) : undefined;
+
+  const choose = (zone: string | null) => {
+    onChange(zone);
+    setOpen(false);
+  };
+
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={`${listId}-input`} className={LABEL_CLASS}>
+        <label htmlFor={triggerId} className={LABEL_CLASS}>
           Time zone
         </label>
         {value !== null && (
@@ -27,23 +66,114 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
           </button>
         )}
       </div>
-      <input
-        id={`${listId}-input`}
-        type="text"
-        list={listId}
-        autoComplete="off"
-        placeholder="Start typing, e.g. Asia/Jakarta"
-        value={value ?? ''}
-        aria-invalid={Boolean(error)}
-        onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
-        className={INPUT_CLASS}
-      />
-      <datalist id={listId}>
-        {TIME_ZONES.map((zone) => (
-          <option key={zone} value={zone} />
-        ))}
-      </datalist>
+
+      <Popover.Root
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setSearch('');
+        }}
+      >
+        <Popover.Trigger
+          id={triggerId}
+          aria-invalid={Boolean(error)}
+          className={cn(
+            'w-full h-9 inline-flex items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm text-foreground text-left cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 aria-invalid:border-destructive disabled:opacity-60',
+          )}
+        >
+          <span className={cn('truncate flex-1 min-w-0', !selected && 'text-muted-foreground')}>
+            {selected ? rowLabel(selected) : 'No time zone'}
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </Popover.Trigger>
+
+        <Popover.Portal>
+          {/* Open below the trigger and shrink the list to the space left, so the popup never jumps sides. */}
+          <Popover.Positioner
+            side="bottom"
+            align="start"
+            sideOffset={6}
+            collisionAvoidance={{ side: 'none', align: 'shift' }}
+            className="z-50"
+          >
+            <Popover.Popup
+              className={cn(
+                'w-[var(--anchor-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none',
+                'origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                'data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]',
+              )}
+            >
+              <Command label="Time zones" loop>
+                <Command.Input
+                  autoFocus
+                  value={search}
+                  onValueChange={setSearch}
+                  placeholder="Search city, zone, WIB or +7"
+                  aria-label="Search time zones"
+                  className="w-full h-9 border-b border-border bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
+                />
+                <Command.List className="max-h-[min(320px,var(--available-height))] overflow-y-auto p-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
+                  <Command.Empty className="px-2.5 py-2 text-sm text-muted-foreground">No time zone matches.</Command.Empty>
+                  <Command.Item
+                    value={NONE_VALUE}
+                    keywords={['no time zone', 'none']}
+                    onSelect={() => choose(null)}
+                    className={rowClass}
+                  >
+                    <span className="flex-1 min-w-0 truncate text-muted-foreground">No time zone</span>
+                    {value === null && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
+                  </Command.Item>
+                  {detectedRow && (
+                    <Command.Group heading="Detected" className="px-0">
+                      <TimeZoneItem row={detectedRow} value={value} itemValue={`detected:${detectedRow.zone}`} onChoose={choose} prefix="Detected: " />
+                    </Command.Group>
+                  )}
+                  <Command.Group heading="All time zones">
+                    {rows.map((row) => (
+                      <TimeZoneItem key={row.zone} row={row} value={value} itemValue={row.zone} onChoose={choose} />
+                    ))}
+                  </Command.Group>
+                </Command.List>
+              </Command>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+
       {error && <p role="alert" className={FIELD_ERROR_CLASS}>{error}</p>}
     </div>
+  );
+}
+
+const rowClass =
+  'flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm text-foreground cursor-pointer outline-none select-none data-[selected=true]:bg-accent';
+
+function TimeZoneItem({
+  row,
+  value,
+  itemValue,
+  onChoose,
+  prefix = '',
+}: {
+  row: TimeZoneRow;
+  value: string | null;
+  itemValue: string;
+  onChoose: (zone: string) => void;
+  prefix?: string;
+}) {
+  return (
+    <Command.Item
+      value={itemValue}
+      keywords={row.keywords}
+      onSelect={() => onChoose(row.zone)}
+      className={rowClass}
+    >
+      <span className="flex-1 min-w-0 truncate">
+        {prefix}
+        {rowLabel(row)}
+        <span className="ml-2 text-xs text-muted-foreground">{row.zone}</span>
+      </span>
+      {value === row.zone && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
+    </Command.Item>
   );
 }
