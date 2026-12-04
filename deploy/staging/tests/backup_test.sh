@@ -50,5 +50,14 @@ ls "$T/backups" | grep -Eq '^achilles-[0-9TZ]+\.dump$' || fail "no daily dump in
 grep -q '^result=ok$' "$T/home/state/last-backup" 2>/dev/null || fail "last-backup is not ok"
 teardown
 
+setup "the restore-test container is removed together with its volumes"
+run --test-only "$T/dump"; expect_pass
+grep -qx 'docker rm -fv achilles-staging-restore-test' "$FAKE_DIR/log" \
+  || fail "no 'docker rm -fv' of the restore-test container in: $(tr '\n' '|' <"$FAKE_DIR/log")"
+if grep -E '^docker rm ' "$FAKE_DIR/log" | grep -qvE -- '^docker rm -[a-z]*v[a-z]* achilles-staging-restore-test$'; then
+  fail "a docker rm without -v in: $(grep -E '^docker rm ' "$FAKE_DIR/log" | tr '\n' '|')"
+fi
+teardown
+
 echo "backup_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
