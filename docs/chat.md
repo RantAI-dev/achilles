@@ -251,12 +251,161 @@ counter row, the message row (the root for a reply), the caller's roster row, th
 ### Client rules
 
 - Apply `message.updated` only when `message.rev` is greater than the cached copy's; every merge of
-  pages and events keeps the copy with the higher `rev`. An event for a message that is not loaded
-  marks that conversation's log for reload.
+  pages and events keeps the copy with the higher `rev`. An event for a message older than the
+  loaded window is ignored; the page that later loads it carries its current state.
 - The main timeline hides replies; they still advance `loadedSeq`. Group bubbles after hiding them.
 - On `ready` or `resync`, refetch the open conversation's newest page, the open thread and the open
   pin list, and mark every other loaded conversation for reload. Reactions, pins and reply stats never
   arrive through `afterSeq`.
+
+## W2-1 additions (PR3a): mentions, Urgent/Buzz with receipts, `system` rules
+
+### Shapes
+
+- `Message` gains:
+  - `kind: "text" | "system" | "card"`. Clients send only `text`. The server writes `system` and
+    `card` (PR3b).
+  - `mentionUserIds: string[]`: the mentioned members. They keep request order, with duplicates and
+    the sender removed, limited to active members with a direct tuple at send time. At most 50.
+  - `hasMentionAll: boolean`.
+  - `buzzedAt: string | null`: the time of the latest buzz on the message. Each buzz raises `rev`.
+  - No field depends on the caller.
+- `MessagePreview` gains `kind`.
+- `Buzz`: `{ id, conversationId, messageId, senderId, isAll, createdAt, recipients: [{ userId, isRead,
+  acknowledgedAt }] }`.
+  - Recipients are sorted by `userId`.
+  - `isRead` is `true` when the recipient's roster `lastReadSeq` reaches the message's `seq`. It is
+    `false` when the recipient has no roster row.
+- `PendingBuzz`: `{ buzzId, conversationId, messageId, senderId, preview, createdAt }`.
+- `BuzzAck`: `{ messageId, acknowledgedAt }`.
+
+### Mentions
+
+8. (changed) `POST /v1/conversations/{id}/messages` accepts `mentionUserIds?: string[]` (at most 50)
+   and `hasMentionAll?: boolean`.
+   - These answers are `400`:
+     - a wrong JSON type, on `/mentionUserIds` or `/hasMentionAll`;
+     - more than 50 entries, on `/mentionUserIds`;
+     - an entry that is not a UUID, on `/mentionUserIds/<i>`.
+     They join the request's other field errors in one `400`, and tests compare the set of fields.
+   - A guest sending `hasMentionAll: true` gets `403 permission_denied`. Only the JSON value `true`
+     triggers it. The check runs after the body parses and before field validation.
+   - The server stores the requested ids in request order, with duplicates and the sender's own id
+     removed, intersected with the active direct members read inside the send transaction. A
+     non-member is dropped, never `400`.
+   - The request hash gains a mentions part only when `mentionUserIds` is non-empty or
+     `hasMentionAll` is `true` (see "Idempotency normalization"). Otherwise the hash is unchanged.
+
+### Urgent / Buzz
+
+Only the author of a message can buzz it. Recipients see an urgent signal and acknowledge it. The
+author sees who has read the message and who has acknowledged. A message may be buzzed at most 5
+times.
+
+21. `POST /v1/conversations/{id}/messages/{messageId}/buzzes` with `Idempotency-Key` and
+    `{ recipientIds?: string[], isAll?: boolean }` -> `201 Buzz`.
+    - The server checks in this order:
+      1. `{id}` malformed: `400`.
+      2. Not a member: `404`.
+      3. `{messageId}` malformed: `400`.
+      4. Message unknown, or in another conversation: `404`.
+      5. The caller is a guest: `403`.
+      6. An `ext_dm` whose contact pair or either membership is inactive: `403`.
+      7. The caller is not the message's sender: `403`.
+      8. A `system` message: `409`.
+      9. Body and key: `400`. The body holds exactly one of `recipientIds` (1 to 499 UUIDs) or
+         `isAll: true`. A duplicate id is `400` on `/recipientIds/<i>`. `Idempotency-Key` follows
+         route 8.
+      10. Replay: the same key and hash return `201` with the buzz's current state and no event.
+          Another hash is `409`.
+      11. A recipient who is not an active direct member, or who is the sender: `400` on
+          `/recipientIds/<i>`.
+      12. `isAll` with nobody to buzz, or more than 499 recipients: `409`.
+      13. A sixth buzz on the message: `409`.
+    - On success it writes one recipient row per recipient, sets `buzzedAt` and raises `rev`.
+22. `GET /v1/conversations/{id}/messages/{messageId}/buzzes` ->
+    `200 { data: Buzz[], nextCursor: null }`, ascending by `id`.
+    - The message's sender and the buzzes' recipients can read it. Any other member gets `404` on
+      the message.
+    - A buzz lists only recipient rows newer than the recipient's current roster row.
+23. `PUT /v1/conversations/{id}/messages/{messageId}/buzzes/ack` -> `200 BuzzAck`.
+    - The server checks in this order:
+      1. `{id}` malformed: `400`.
+      2. Not a member: `404`.
+      3. `{messageId}` malformed: `400`.
+      4. Message unknown: `404`.
+      5. The caller has no recipient row on this message: `404`.
+    - It sets `acknowledgedAt` on every pending row of the caller on this message.
+    - With nothing pending, it returns `200` with the latest `acknowledgedAt` and writes nothing.
+      No event follows.
+    - Guests may acknowledge. So may a member of an `ext_dm` whose contact pair is inactive.
+    - Acknowledging does not change `rev`.
+24. `GET /v1/buzzes?limit&cursor` -> `200 { data: PendingBuzz[], nextCursor }`, newest first.
+    - It lists the caller's unacknowledged recipient rows.
+    - Only conversations where the caller holds a direct tuple and a roster row older than the
+      recipient row count.
+    - `limit` defaults to `50`. Its maximum is `100`, and a larger value is lowered to `100`. The
+      cursor is opaque.
+
+### `system` messages
+
+Only the server writes them. On a `system` message:
+- a reaction or a pin is `409 conflict`, checked where "pinning a reply" is checked;
+- a reply naming it as `threadRootId` is `400` on `/threadRootId`;
+- a buzz is `409` for its actor and `403` for everyone else, following route 21's order.
+
+Database CHECKs back these rules. A `system` or `card` message cannot be a reply. A `system`
+message cannot be buzzed and carries no mentions.
+
+### Idempotency normalization (both doors)
+
+- Ids are compared in lower-case hyphenated form.
+- Route 8: the hash input is `(body, attachmentIds)`.
+  - It adds `threadRootId` when one is set (PR2).
+  - It adds `(mentionUserIds, hasMentionAll)` when mentions are present. Here `mentionUserIds` is
+    deduplicated and sorted, and keeps the sender's id and non-member ids. The hash covers the
+    request, not the stored set.
+- Route 21: the hash input is `(isAll, recipientIds sorted)`.
+- Routes 8 and 21 keep separate key spaces. A key starting with `sys.` is `400` on
+  `Idempotency-Key` on both routes.
+
+### Events
+
+- `message.mentioned`: `{ conversationId, messageId, senderId, recipientId, preview }`.
+  - The send transaction writes one row per recipient, each with a target.
+  - The recipients are the stored `mentionUserIds`. With `hasMentionAll` they are every active
+    direct member. The sender is never one.
+  - A reply that mentions the root's author writes both `message.replied` and `message.mentioned`.
+- `message.buzzed`: `{ conversationId, messageId, senderId, buzzId, recipientId, preview }`. The
+  buzz transaction writes one row per recipient, each with a target.
+- `message.buzz_acknowledged`: `{ conversationId, messageId, buzzId, userId, acknowledgedAt }`. Each
+  acknowledged buzz writes one row to its sender, when the sender is still an active direct member,
+  and one row to the acknowledger.
+- `message.updated` follows every buzz. `preview` follows the PR2 rule.
+
+### Rules for targeted rows
+
+- The tenant of a targeted outbox row is its `target_org_id`. `org_id` keeps its existing meaning.
+- Every path that removes a roster row (leave, and PR3b's remove) takes the conversation's counter
+  row `FOR UPDATE` first. So a targeted row written by a send or a buzz never names someone whose
+  leave committed before it.
+- A consumer (W2-2) still re-checks that the target is an active direct member when it consumes the
+  row. That covers deactivation.
+- The lock order becomes: counter row, message row, the caller's roster row, the conversation, then
+  buzz recipient rows.
+- Acknowledging takes the caller's roster row `FOR SHARE`, then its recipient rows. It never locks the
+  message row.
+
+### Client rules
+
+- The composer records the ids picked from the `@` list. Before sending, it drops an id whose
+  `@Display Name` is no longer in the text. A retry sends the same mentions.
+- `MessageText` highlights `@Display Name` only for ids in `mentionUserIds`. It highlights `@all`
+  when `hasMentionAll` is `true`.
+- Pending buzzes load once per session from route 24.
+  - They follow `message.buzzed` and `message.buzz_acknowledged` for the viewer.
+  - `ready` and `resync` reload them.
+- Receipts (route 22) load when the receipt popover opens, never for each rendered message.
 
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 
