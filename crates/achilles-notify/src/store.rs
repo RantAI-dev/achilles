@@ -79,7 +79,12 @@ impl NotificationRow {
 
 pub(crate) enum UpsertOutcome {
     Created(NotificationRow),
-    Updated(NotificationRow),
+    /// A group bump. `replaced_preview` is false when the bump's `group_seq` did not beat the
+    /// stored one, so preview, actor and `group_seq` all stayed as they were.
+    Updated {
+        row: NotificationRow,
+        replaced_preview: bool,
+    },
 }
 
 macro_rules! notification_returning_sql {
@@ -400,7 +405,10 @@ pub(crate) async fn upsert_notification_in_tx(
                 .await?
         };
 
-        return Ok(Some(UpsertOutcome::Updated(parse_notification_row(&row)?)));
+        return Ok(Some(UpsertOutcome::Updated {
+            row: parse_notification_row(&row)?,
+            replaced_preview: should_replace,
+        }));
     }
 
     let sql = concat!(

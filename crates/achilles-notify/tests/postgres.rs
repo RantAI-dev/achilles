@@ -521,9 +521,13 @@ async fn group_bump_with_lower_seq_preserves_preview_and_partial_mark_read_stays
     .await;
     tx.commit().await.unwrap();
     assert_eq!(f.poll_until(1).await, 1);
-    assert_eq!(f.publisher.take().len(), 1);
+    let created = f.publisher.take();
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0].2.event_type, "notification.created");
+    assert_eq!(created[0].2.data["notification"]["isSilent"], false);
 
-    // Out-of-order bump with lower seq 3 does not replace preview, actorId, or stored group_seq.
+    // Out-of-order bump with lower seq 3 does not replace preview, actorId, or stored group_seq,
+    // and its frame is forced silent so the client cannot toast the stale preview again.
     let mut tx = f.db.pool.begin().await.unwrap();
     f.insert_outbox(
         &mut tx,
@@ -539,12 +543,31 @@ async fn group_bump_with_lower_seq_preserves_preview_and_partial_mark_read_stays
     assert_eq!(bumped[0].2.event_type, "notification.updated");
     assert_eq!(bumped[0].2.data["notification"]["count"], 2);
     assert_eq!(bumped[0].2.data["notification"]["preview"], "msg 5");
+    assert_eq!(bumped[0].2.data["notification"]["isSilent"], true);
     assert_eq!(
         bumped[0].2.data["notification"]["actorId"],
         f.actor_id.to_string()
     );
 
-    // MarkRead with up_to_seq = 4 (< stored group_seq 5) leaves the group unread.
+    // A higher seq 6 replaces the preview and frames normally (DND off, so not silent).
+    let mut tx = f.db.pool.begin().await.unwrap();
+    f.insert_outbox(
+        &mut tx,
+        Uuid::now_v7(),
+        "test.dm",
+        json!({ "actorId": second_actor, "targetId": conv_id, "seq": 6, "preview": "msg 6" }),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert_eq!(f.poll_until(1).await, 1);
+    let replaced = f.publisher.take();
+    assert_eq!(replaced.len(), 1);
+    assert_eq!(replaced[0].2.event_type, "notification.updated");
+    assert_eq!(replaced[0].2.data["notification"]["count"], 3);
+    assert_eq!(replaced[0].2.data["notification"]["preview"], "msg 6");
+    assert_eq!(replaced[0].2.data["notification"]["isSilent"], false);
+
+    // MarkRead with up_to_seq = 4 (< stored group_seq 6) leaves the group unread.
     let mut tx = f.db.pool.begin().await.unwrap();
     f.insert_outbox(
         &mut tx,
@@ -569,16 +592,18 @@ async fn group_bump_with_lower_seq_preserves_preview_and_partial_mark_read_stays
         .unwrap();
     assert_eq!(page.data.len(), 1);
     assert!(!page.data[0].is_read);
-    assert_eq!(page.data[0].preview.as_deref(), Some("msg 5"));
-    assert_eq!(page.data[0].count, 2);
+    assert_eq!(page.data[0].preview.as_deref(), Some("msg 6"));
+    assert_eq!(page.data[0].count, 3);
+    // The forced silence applies to the frame only; the stored row keeps the DND answer.
+    assert!(!page.data[0].is_silent);
 
-    // MarkRead with up_to_seq = 5 closes the group and publishes notification.read.
+    // MarkRead with up_to_seq = 6 closes the group and publishes notification.read.
     let mut tx = f.db.pool.begin().await.unwrap();
     f.insert_outbox(
         &mut tx,
         Uuid::now_v7(),
         "test.read",
-        json!({ "groupId": conv_id, "upToSeq": 5 }),
+        json!({ "groupId": conv_id, "upToSeq": 6 }),
     )
     .await;
     tx.commit().await.unwrap();
