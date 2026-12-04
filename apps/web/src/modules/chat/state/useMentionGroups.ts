@@ -33,3 +33,22 @@ export function useMentionGroups(enabled: boolean): MentionGroup[] {
 
   return useMemo(() => (enabled ? (query.data ?? NO_GROUPS) : NO_GROUPS), [enabled, query.data]);
 }
+
+/**
+ * The `groupId` to name lookup for the group chips in `messages` (W2-12). The list is fetched only
+ * when a message mentions a group, and never for a guest, who sees `@GroupName` as text.
+ */
+export function useGroupNameLookup(
+  messages: readonly { mentionGroupIds?: readonly string[] }[],
+  isGuest: boolean
+): (groupId: string) => string | null {
+  const hasGroupMentions = useMemo(
+    () => messages.some((m) => (m.mentionGroupIds?.length ?? 0) > 0),
+    [messages]
+  );
+  const groups = useMentionGroups(!isGuest && hasGroupMentions);
+  return useMemo(() => {
+    const names = new Map(groups.map((g) => [g.groupId, g.name] as const));
+    return (groupId: string): string | null => names.get(groupId) ?? null;
+  }, [groups]);
+}

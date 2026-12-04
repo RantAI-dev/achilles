@@ -25,10 +25,15 @@ export interface ParsedSendMentions {
   hasMentionAll: boolean;
 }
 
-/** A mentioned group the sender can see, with its active non-guest members (W2-12). */
+/**
+ * A mentioned group the sender can see (W2-12). `memberIds` are its active non-guest members who
+ * are in the conversation, minus the sender. `outsideCount` counts the active non-guest members
+ * outside the conversation, minus the sender. Both come from one pass over the group, as on the server.
+ */
 export interface ResolvedMentionGroup {
   groupId: string;
   memberIds: string[];
+  outsideCount: number;
 }
 
 export function parseSendMentions(
@@ -113,24 +118,30 @@ export function normalizeMentionsForHash(
 }
 
 /**
- * The groups the sender can see, each with its active non-guest members. A guest sees none. A group
- * that is deleted or lies outside the organization is dropped, so it stays plain text.
+ * The groups the sender can see (W2-12). A guest sees none. A group that is deleted or lies outside
+ * the organization is dropped, so it stays plain text and notifies nobody.
  */
 export function resolveVisibleMentionGroups(
   store: DemoStore,
-  caller: { orgId: string; role: string },
+  caller: { userId: string; orgId: string; role: string },
+  conv: ConversationRecord,
   rawGroupIds: readonly string[]
 ): ResolvedMentionGroup[] {
   if (caller.role === 'guest') return [];
+  const inConversation = new Set(activeEligibleMembers(store, conv).map((m) => m.userId));
   const groups: ResolvedMentionGroup[] = [];
   for (const groupId of rawGroupIds) {
     if (!store.directory.findOrgUserGroup(caller.orgId, groupId)) continue;
-    const memberIds = store.directory.userGroupMembers
+    const eligible = store.directory.userGroupMembers
       .filter((gm) => gm.orgId === caller.orgId && gm.groupId === groupId)
       .map((gm) => gm.userId)
-      .filter((userId) => isActiveNonGuest(store, caller.orgId, userId))
+      .filter((userId) => userId !== caller.userId && isActiveNonGuest(store, caller.orgId, userId))
       .sort();
-    groups.push({ groupId, memberIds });
+    groups.push({
+      groupId,
+      memberIds: eligible.filter((userId) => inConversation.has(userId)),
+      outsideCount: eligible.filter((userId) => !inConversation.has(userId)).length,
+    });
   }
   return groups;
 }
@@ -152,22 +163,11 @@ function isActiveNonGuest(store: DemoStore, orgId: string, userId: string): bool
  * Groups with no such member produce no notice.
  */
 export function groupMentionNoticesFor(
-  store: DemoStore,
-  conv: ConversationRecord,
-  senderUserId: string,
   groups: readonly ResolvedMentionGroup[]
 ): GroupMentionNoticeResponse[] {
-  const inConversation = new Set(activeEligibleMembers(store, conv).map((m) => m.userId));
-  const notices: GroupMentionNoticeResponse[] = [];
-  for (const group of groups) {
-    const outside = group.memberIds.filter(
-      (userId) => userId !== senderUserId && !inConversation.has(userId)
-    ).length;
-    if (outside > 0) {
-      notices.push({ groupId: group.groupId, notInConversation: outside });
-    }
-  }
-  return notices;
+  return groups
+    .filter((group) => group.outsideCount > 0)
+    .map((group) => ({ groupId: group.groupId, notInConversation: group.outsideCount }));
 }
 
 export function sameMentionsHash(a: MentionHashInput | null, b: MentionHashInput | null): boolean {

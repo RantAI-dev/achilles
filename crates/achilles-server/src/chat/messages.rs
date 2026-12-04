@@ -142,9 +142,20 @@ pub(crate) async fn send_message(
     };
     let mention_user_ids = parse_raw_mention_ids(req.mention_user_ids, &mut pre_errors);
     let mention_group_ids = parse_raw_mention_group_ids(req.mention_group_ids, &mut pre_errors);
-    let mention_groups = match resolve_mention_groups(&state, &caller, &mention_group_ids).await {
-        Ok(groups) => groups,
-        Err(err) => return err.into_response(),
+    // One query resolves every named group, bounded by the conversation size (W2-12).
+    let mention_groups = if mention_group_ids.is_empty() {
+        Vec::new()
+    } else {
+        let conversation_members = match service.conversation_member_user_ids(&caller, id).await {
+            Ok(members) => members,
+            Err(err) => return ApiError::from(err).into_response(),
+        };
+        match resolve_mention_groups(&state, &caller, &mention_group_ids, &conversation_members)
+            .await
+        {
+            Ok(groups) => groups,
+            Err(err) => return err.into_response(),
+        }
     };
 
     let idempotency_key = headers
@@ -219,36 +230,49 @@ fn parse_raw_mention_group_ids(raw: Option<Value>, errors: &mut Vec<FieldError>)
     }
 }
 
-/// Resolves each mentioned group the sender can see, to its active non-guest members. A group
-/// that is deleted, lies outside the organization, or is invisible to a guest sender is dropped,
-/// so it stays plain text and notifies nobody.
+/// Resolves each group the client named (W2-12). Returns one entry per requested id, in request
+/// order. A group the sender cannot see, or that was deleted, has `visible: false` and no members,
+/// so it stays plain text and notifies nobody. A guest sender sees no group.
 async fn resolve_mention_groups(
     state: &ChatState,
     caller: &MessageCaller,
     group_ids: &[Uuid],
+    conversation_member_ids: &[Uuid],
 ) -> Result<Vec<ResolvedMentionGroup>, ApiError> {
-    if group_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let service = state.user_group_service();
     let contacts_caller = achilles_contacts::Caller {
         user_id: caller.user_id,
         org_id: caller.org_id,
         role: caller.role,
         request_id: caller.request_id.clone(),
     };
-    let mut groups = Vec::with_capacity(group_ids.len());
-    for &group_id in group_ids {
-        match service.resolve_member_ids(&contacts_caller, group_id).await {
-            Ok(member_ids) => groups.push(ResolvedMentionGroup {
-                group_id,
-                member_ids,
-            }),
-            Err(ContactsError::NotFound | ContactsError::PermissionDenied) => {}
-            Err(err) => return Err(ApiError::from(err)),
-        }
-    }
-    Ok(groups)
+    let visible = match state
+        .user_group_service()
+        .resolve_mention_groups(&contacts_caller, group_ids, conversation_member_ids)
+        .await
+    {
+        Ok(groups) => groups,
+        Err(ContactsError::NotFound | ContactsError::PermissionDenied) => Vec::new(),
+        Err(err) => return Err(ApiError::from(err)),
+    };
+    Ok(group_ids
+        .iter()
+        .map(
+            |&group_id| match visible.iter().find(|v| v.group_id == group_id) {
+                Some(v) => ResolvedMentionGroup {
+                    group_id,
+                    visible: true,
+                    member_ids: v.member_ids.clone(),
+                    outside_count: v.outside_count,
+                },
+                None => ResolvedMentionGroup {
+                    group_id,
+                    visible: false,
+                    member_ids: Vec::new(),
+                    outside_count: 0,
+                },
+            },
+        )
+        .collect())
 }
 
 fn parse_raw_mention_ids(raw: Option<Value>, errors: &mut Vec<FieldError>) -> Vec<String> {

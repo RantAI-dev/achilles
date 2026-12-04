@@ -435,8 +435,8 @@ export const Composer: React.FC<ComposerProps> = ({
       )}
       {groupHints.length > 0 && (
         <div role="status" data-chat-hint="group-mention" className="mt-1.5 space-y-0.5">
-          {groupHints.map((line) => (
-            <p key={line} className="text-xs text-muted-foreground">
+          {groupHints.map((line, index) => (
+            <p key={index} className="text-xs text-muted-foreground">
               {line}
             </p>
           ))}
