@@ -199,7 +199,7 @@ describe("chat realtime (server)", () => {
       const id = Bun.randomUUIDv7();
       await rows(
         "INSERT INTO outbox_events (id, org_id, event_type, aggregate_type, aggregate_id, target_org_id, target_user_id, payload) \
-         VALUES ($1, $2, 'conversation.read', 'conversation', $3, $2, $4, $5::jsonb)",
+         VALUES ($1, $2, 'conversation.read', 'conversation', $3, $2, $4, ($5::text)::jsonb)",
         id,
         org.orgId,
         room.id,
