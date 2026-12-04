@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::conversations::MembersAddedPayload;
 use super::system_messages::{SystemMessage, insert_system_message, lock_channel_counter};
 use super::{MessageService, conversation_object_ref, member_relation};
-use crate::archive::ensure_not_archived;
+use crate::archive::ensure_writable;
 use crate::caller::{Caller, subject_for};
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
@@ -195,8 +195,9 @@ impl MessageService {
         if caller_row.is_none() {
             return Err(MessageError::NotFound);
         }
-        // An archived group refuses new members (W2-10), after the 400s and the 404 above.
-        ensure_not_archived(&mut tx, conversation_id).await?;
+        // An archived (W2-10) or dissolved (W2-11) group refuses new members, after the 400s and
+        // the 404 above.
+        ensure_writable(&mut tx, conversation_id).await?;
         // Resolution ran before the transaction; re-read each membership under it, as the
         // internal path does, so a user deactivated or made a guest in between is refused. A
         // member resolved through the contact path re-runs the whole contact resolution under the
