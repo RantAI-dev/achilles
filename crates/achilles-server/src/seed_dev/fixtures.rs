@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use achilles_auth::{OrgRole, email};
+use achilles_contacts::profile::WorkingHours;
 use serde::Deserialize;
 use sqlx::types::Uuid;
 
@@ -16,12 +17,18 @@ mod validate;
 
 pub(super) use chat::{ChatMessageSpec, ConversationSpec};
 use chat::{RawChat, validate_chat};
-use validate::{validate_contacts, validate_managers, validate_owner_counts, validate_teams};
+use validate::{
+    resolve_profile_departments, validate_contacts, validate_departments, validate_groups,
+    validate_managers, validate_owner_counts, validate_profile, validate_teams,
+};
 
 const MAX_ORG_NAME_CHARS: usize = 200;
 const MAX_DISPLAY_NAME_CHARS: usize = 200;
 const MAX_TEAM_NAME_CHARS: usize = 120;
 const MAX_TEAM_DESCRIPTION_CHARS: usize = 500;
+const MAX_DEPARTMENT_NAME_CHARS: usize = 120;
+const MAX_GROUP_NAME_CHARS: usize = 120;
+const MAX_GROUP_DESCRIPTION_CHARS: usize = 500;
 
 #[derive(Debug, Clone)]
 pub(super) struct FixtureError(String);
@@ -59,6 +66,38 @@ pub(super) struct UserSpec {
     pub email_normalized: String,
     pub role: OrgRole,
     pub manager_id: Option<Uuid>,
+    /// Directory profile from `users.json`; `None` for guests and external users (W2-7).
+    pub profile: Option<ProfileSpec>,
+}
+
+/// One fixture user's directory profile (`users.json` keys `role`, `departmentId`, `timeZone`,
+/// `workHours`). The legacy `timezone` and `workingHours` keys are ignored.
+#[derive(Debug, Clone)]
+pub(super) struct ProfileSpec {
+    pub department_id: Option<Uuid>,
+    pub job_title: String,
+    pub time_zone: Option<String>,
+    pub work_hours: Option<WorkingHours>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct DepartmentSpec {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub name: String,
+    pub parent_id: Option<Uuid>,
+    pub head_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct GroupSpec {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub handle: String,
+    pub name: String,
+    pub description: String,
+    pub member_ids: Vec<Uuid>,
+    pub roster: BTreeSet<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +133,8 @@ pub(super) struct ValidatedFixtures {
     pub users: Vec<UserSpec>,
     pub teams: Vec<TeamSpec>,
     pub contacts: Vec<ContactSpec>,
+    pub departments: Vec<DepartmentSpec>,
+    pub groups: Vec<GroupSpec>,
     pub conversations: Vec<ConversationSpec>,
     pub messages: Vec<ChatMessageSpec>,
 }
@@ -113,6 +154,23 @@ struct RawUser {
     email: String,
     org_role: String,
     manager_id: Option<String>,
+    /// The job title (W2-7). Absent means an empty job title.
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    department_id: Option<String>,
+    #[serde(default)]
+    time_zone: Option<String>,
+    #[serde(default)]
+    work_hours: Option<RawWorkingHours>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct RawWorkingHours {
+    days: Vec<u8>,
+    start: String,
+    end: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -124,6 +182,29 @@ struct RawTeam {
     #[serde(default)]
     description: String,
     lead_id: String,
+    #[serde(default)]
+    member_ids: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawDepartment {
+    id: String,
+    name: String,
+    #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
+    head_id: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawGroup {
+    id: String,
+    handle: String,
+    name: String,
+    #[serde(default)]
+    description: String,
     #[serde(default)]
     member_ids: Vec<String>,
 }
@@ -169,15 +250,25 @@ struct UserSource {
     pointer_prefix: String,
 }
 
-/// Reads and validates `org.json`, `users.json`, `teams.json`, `external.json`, and `chat.json`
-/// in `dir`.
+/// Reads and validates `org.json`, `users.json`, `teams.json`, `external.json`, `chat.json`,
+/// `departments.json` and `user-groups.json` in `dir`.
 pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
     let raw_org: RawOrg = read_json(dir, "org.json")?;
     let raw_users: Vec<RawUser> = read_json(dir, "users.json")?;
     let raw_teams: Vec<RawTeam> = read_json(dir, "teams.json")?;
     let raw_external: RawExternal = read_json(dir, "external.json")?;
     let raw_chat: RawChat = read_json(dir, "chat.json")?;
-    validate_raw(raw_org, raw_users, raw_teams, raw_external, raw_chat)
+    let raw_departments: Vec<RawDepartment> = read_json(dir, "departments.json")?;
+    let raw_groups: Vec<RawGroup> = read_json(dir, "user-groups.json")?;
+    validate_all(
+        raw_org,
+        raw_users,
+        raw_teams,
+        raw_external,
+        raw_chat,
+        raw_departments,
+        raw_groups,
+    )
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(dir: &Path, file: &str) -> Result<T, FixtureError> {
@@ -187,12 +278,35 @@ fn read_json<T: serde::de::DeserializeOwned>(dir: &Path, file: &str) -> Result<T
         .map_err(|err| FixtureError(format!("{file}: invalid JSON: {err}")))
 }
 
+/// Validates the base fixtures without the W2-7 directory files. The unit tests use this to keep
+/// covering the pre-directory behaviour unchanged.
+#[cfg(test)]
 fn validate_raw(
     raw_org: RawOrg,
     raw_users: Vec<RawUser>,
     raw_teams: Vec<RawTeam>,
     raw_external: RawExternal,
     raw_chat: RawChat,
+) -> Result<ValidatedFixtures, FixtureError> {
+    validate_all(
+        raw_org,
+        raw_users,
+        raw_teams,
+        raw_external,
+        raw_chat,
+        Vec::new(),
+        Vec::new(),
+    )
+}
+
+fn validate_all(
+    raw_org: RawOrg,
+    raw_users: Vec<RawUser>,
+    raw_teams: Vec<RawTeam>,
+    raw_external: RawExternal,
+    raw_chat: RawChat,
+    raw_departments: Vec<RawDepartment>,
+    raw_groups: Vec<RawGroup>,
 ) -> Result<ValidatedFixtures, FixtureError> {
     let mut seen_ids = HashSet::new();
     let orgs = validate_orgs(&raw_org, &raw_external.organizations, &mut seen_ids)?;
@@ -216,12 +330,18 @@ fn validate_raw(
     let teams = validate_teams(primary_org_id, &raw_teams, &user_map, &mut seen_ids)?;
     let contacts = validate_contacts(&raw_external.contacts, &user_map, &mut seen_ids)?;
     let (conversations, messages) = validate_chat(&raw_chat, &user_map, &contacts, &mut seen_ids)?;
+    let departments =
+        validate_departments(primary_org_id, &raw_departments, &user_map, &mut seen_ids)?;
+    resolve_profile_departments(&users, &sources, &departments)?;
+    let groups = validate_groups(primary_org_id, &raw_groups, &user_map, &mut seen_ids)?;
 
     Ok(ValidatedFixtures {
         orgs,
         users,
         teams,
         contacts,
+        departments,
+        groups,
         conversations,
         messages,
     })
@@ -292,6 +412,12 @@ fn validate_users(
                 &u.org_role,
                 u.manager_id.as_deref(),
             ),
+            RawProfileFields {
+                job_title: u.role.as_deref(),
+                department_id: u.department_id.as_deref(),
+                time_zone: u.time_zone.as_deref(),
+                work_hours: u.work_hours.as_ref(),
+            },
             seen_ids,
             &mut seen_emails,
         )?;
@@ -323,6 +449,7 @@ fn validate_users(
                 &u.org_role,
                 u.manager_id.as_deref(),
             ),
+            RawProfileFields::default(),
             seen_ids,
             &mut seen_emails,
         )?;
@@ -336,11 +463,21 @@ fn validate_users(
     Ok((users, sources))
 }
 
+/// The `users.json` profile keys of one raw user; all `None` for external users.
+#[derive(Clone, Copy, Default)]
+pub(super) struct RawProfileFields<'a> {
+    pub job_title: Option<&'a str>,
+    pub department_id: Option<&'a str>,
+    pub time_zone: Option<&'a str>,
+    pub work_hours: Option<&'a RawWorkingHours>,
+}
+
 fn validate_one_user(
     file: &str,
     prefix: &str,
     org_id: Uuid,
     fields: (&str, &str, &str, &str, Option<&str>),
+    profile_fields: RawProfileFields<'_>,
     seen_ids: &mut HashSet<Uuid>,
     seen_emails: &mut HashSet<String>,
 ) -> Result<UserSpec, FixtureError> {
@@ -386,6 +523,12 @@ fn validate_one_user(
             "a user cannot be their own manager",
         );
     }
+    // Profiles come from `users.json` only; guests never get one, whatever keys they carry.
+    let profile = if role == OrgRole::Guest || file != "users.json" {
+        None
+    } else {
+        Some(validate_profile(file, prefix, profile_fields)?)
+    };
     Ok(UserSpec {
         id,
         org_id,
@@ -394,6 +537,7 @@ fn validate_one_user(
         email_normalized: normalized,
         role,
         manager_id,
+        profile,
     })
 }
 
