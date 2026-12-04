@@ -37,7 +37,7 @@ describe('describeNotification', () => {
     });
   });
 
-  it('describes chat_mention, chat_buzz, chat_thread_reply, chat_reaction, and fallback kinds', () => {
+  it('describes chat_mention, chat_buzz, and unknown kinds generically', () => {
     expect(
       describeNotification(makeNotification({ kind: 'chat_mention' }), ALICE).title
     ).toBe('Alice Chen mentioned you');
@@ -47,16 +47,19 @@ describe('describeNotification', () => {
     ).toBe('Alice Chen buzzed you');
 
     expect(
-      describeNotification(makeNotification({ kind: 'chat_thread_reply' }), ALICE).title
-    ).toBe('Alice Chen replied in a thread');
-
-    expect(
-      describeNotification(makeNotification({ kind: 'chat_reaction' }), ALICE).title
-    ).toBe('Alice Chen reacted to your message');
-
-    expect(
       describeNotification(makeNotification({ kind: 'task_assigned' }), ALICE).title
     ).toBe('Alice Chen sent you a notification');
+
+    expect(
+      describeNotification(makeNotification({ kind: 'chat_thread_reply' }), ALICE).title
+    ).toBe('Alice Chen sent you a notification');
+
+    expect(
+      describeNotification(makeNotification({ kind: 'something_new' }), ALICE)
+    ).toEqual({
+      title: 'Alice Chen sent you a notification',
+      body: 'Meet at 10?',
+    });
   });
 
   it('falls back to Someone when actor is null or has blank name', () => {
@@ -67,10 +70,10 @@ describe('describeNotification', () => {
 
     expect(
       describeNotification(
-        makeNotification({ kind: 'chat_thread_reply' }),
+        makeNotification({ kind: 'chat_buzz' }),
         { name: '   ', avatarUrl: null }
       ).title
-    ).toBe('Someone replied in a thread');
+    ).toBe('Someone buzzed you');
   });
 
   it('masks title and body when isRestricted is true regardless of kind', () => {
@@ -86,7 +89,7 @@ describe('describeNotification', () => {
 
     expect(
       describeNotification(
-        makeNotification({ kind: 'chat_reaction', isRestricted: true, preview: 'Hidden' }),
+        makeNotification({ kind: 'kind_from_the_future', isRestricted: true, preview: 'Hidden' }),
         ALICE
       )
     ).toEqual({

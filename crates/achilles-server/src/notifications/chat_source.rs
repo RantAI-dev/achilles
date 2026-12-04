@@ -1,8 +1,8 @@
 //! Chat `NotificationSource` implementation (`key = "chat"`).
 //!
-//! Converts `message.created`, `message.mentioned`, `message.buzzed`, `message.replied`,
-//! `message.reacted`, and `conversation.read` outbox events into notification drafts and
-//! read-closures, and checks conversation visibility via `PermissionService`.
+//! Converts `message.created`, `message.mentioned`, `message.buzzed`, and `conversation.read`
+//! outbox events into notification drafts and read-closures, and checks conversation visibility
+//! via `PermissionService`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,8 +23,6 @@ const CHAT_EVENT_TYPES: &[&str] = &[
     "message.created",
     "message.mentioned",
     "message.buzzed",
-    "message.replied",
-    "message.reacted",
     "conversation.read",
 ];
 
@@ -96,8 +94,6 @@ impl NotificationSource for ChatNotificationSource {
                 "message.created" => on_message_created(conn, event).await,
                 "message.mentioned" => on_targeted_message(event, "chat_mention"),
                 "message.buzzed" => on_targeted_message(event, "chat_buzz"),
-                "message.replied" => on_targeted_message(event, "chat_thread_reply"),
-                "message.reacted" => on_targeted_message(event, "chat_reaction"),
                 "conversation.read" => on_conversation_read(event),
                 _ => Ok(Vec::new()),
             }
