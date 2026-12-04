@@ -34,6 +34,7 @@ async fn the_admin_orphaned_filter_and_the_unarchive_check_agree_on_the_same_row
                 name: "fine".to_owned(),
                 description: String::new(),
                 member_ids: vec![member.to_string()],
+                is_external: false,
             },
         )
         .await
@@ -46,6 +47,7 @@ async fn the_admin_orphaned_filter_and_the_unarchive_check_agree_on_the_same_row
                 name: "orphan".to_owned(),
                 description: String::new(),
                 member_ids: vec![member.to_string()],
+                is_external: false,
             },
         )
         .await
@@ -132,6 +134,7 @@ async fn the_admin_list_pages_by_keyset_and_walks_every_archived_row_once() {
                     name: name.to_owned(),
                     description: String::new(),
                     member_ids: Vec::new(),
+                    is_external: false,
                 },
             )
             .await
