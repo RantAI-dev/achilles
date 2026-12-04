@@ -7,6 +7,9 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 BIN="$here/../bin"
+# The real grep, captured before any fakebin PATH: the fake grep records its argv, then execs this,
+# so the test can see what lands on a command line without changing grep's behaviour.
+REAL_GREP="$(command -v grep)"
 A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 C=cccccccccccccccccccccccccccccccccccccccc
@@ -23,7 +26,8 @@ setup() {
   export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
   mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/.git" "$T/home/repo/deploy/staging" "$T/home/state"
   : >"$FAKE_DIR/log"; : >"$FAKE_DIR/ancestors"
-  for n in docker git curl id iptables; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
+  for n in docker git curl id iptables grep; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
+  export FAKE_REAL_GREP="$REAL_GREP"
   printf 'ACHILLES_STAGING_HOST=10.9.8.7\nACHILLES_APP_PORT=8443\nACHILLES_S3_PORT=8444\n' >"$T/etc/staging.env"
   : >"$T/home/repo/deploy/staging/compose.yaml"
 }
@@ -175,6 +179,16 @@ grep -q "warning: could not save mail links" "$T/out" \
 grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
 teardown
 
+setup "a first deploy does not warn about the mail-link save"
+revision "$C"
+mail_line "$(recent_ts)" "invite/$M" >>"$FAKE_DIR/server-log"
+failing logs # no server container exists yet, so a failing logs is the normal first-deploy case
+run deploy.sh
+expect_rc 0; expect_state current-sha "$C"
+grep -q "warning: could not save mail links" "$T/out" \
+  && fail "a first deploy warned about the mail-link save: $(tail -3 "$T/out")"
+teardown
+
 setup "a save keeps fresh lines, drops lines older than the invite TTL and never duplicates"
 ts="$(recent_ts)"
 deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
@@ -191,6 +205,24 @@ diff -u "$T/want" "$T/home/state/mail-links.log" \
 [ "$(stat -c %a "$T/home/state/mail-links.log")" = 600 ] \
   || fail "saved file mode is $(stat -c %a "$T/home/state/mail-links.log"), want 600"
 grep -qF "old$M" "$T/home/state/mail-links.log" && fail "a line older than the invite TTL survived"
+teardown
+
+setup "a save keeps the mail line out of every command argv the fake records"
+ts="$(recent_ts)"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+mail_line "$ts" "invite/$M" >>"$FAKE_DIR/server-log"
+# The harness check: one planted call proves the fake grep really records argv, so the assertion
+# below cannot pass because recording silently broke.
+PATH="$T/fakebin:$PATH" grep -qF argv-probe "$FAKE_DIR/server-log" || :
+grep -qF "argv-probe" "$FAKE_DIR/argv" || fail "the fake grep recorded no argv"
+run deploy.sh
+expect_rc 0
+[ "$(saved)" = "$(mail_line "$ts" "invite/$M")" ] || fail "the mail line was not saved: $(saved)"
+for f in "$FAKE_DIR/argv" "$FAKE_DIR/log" "$FAKE_DIR/psql-argv"; do
+  [ -e "$f" ] || continue
+  grep -qF "$M" "$f" && fail "a mail link reached a command argv in $f: $(grep -F "$M" "$f")"
+done
+grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
 teardown
 
 # --- firewall.sh -----------------------------------------------------------------------------

@@ -75,28 +75,37 @@ stg_compose() {
 # Appends the server log's mail-delivery lines to $STG_MAIL_LINKS: whole lines, deduplicated
 # against what is already kept and pruned past the invite TTL, so the file cannot grow forever.
 # Called before every `up` that can recreate the server container. It never fails the caller and
-# never prints a link: log content reaches only the file, compose's stderr is discarded, and any
-# failure becomes one warning line that carries no log content.
+# never prints a link: log content reaches only stdin and files, never a command's argv (an argv
+# sits on the process, readable by any local user from /proc/<pid>/cmdline), compose's stderr is
+# discarded, and any failure becomes one warning line that carries no log content.
 stg_save_mail_links() {
   local tmp="$STG_STATE/.mail-links.tmp" new="$STG_STATE/.mail-links.new"
   local cutoff line ts age
   (
     umask 077
     mkdir -p "$STG_STATE" || exit 1
-    stg_compose logs server 2>/dev/null | sed -n '/"msg":"mail delivered to log"/p' >"$tmp" || exit 1
+    if ! stg_compose logs server 2>/dev/null | sed -n '/"msg":"mail delivered to log"/p' >"$tmp"; then
+      # A host that has never deployed has no server container, so a failing logs there is the
+      # normal first-deploy case with nothing to save; anywhere else it still warns.
+      [ -f "$STG_STATE/current-sha" ] || exit 0
+      exit 1
+    fi
     [ -s "$tmp" ] || exit 0
     cutoff=$(( $(date -u +%s) - STG_MAIL_LINKS_TTL_DAYS * 86400 ))
-    : >"$new"
-    # The kept file feeds in first, so a delivery still in the live log dedupes against it.
-    while IFS= read -r line; do
-      [ -n "$line" ] || continue
-      grep -Fxq -- "$line" "$new" && continue
-      ts="$(sed -n 's/.*"ts":"\([^"]*\)".*/\1/p' <<<"$line")"
-      [ -n "$ts" ] || continue
-      age="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
-      [ "$age" -ge "$cutoff" ] || continue
-      printf '%s\n' "$line" >>"$new"
-    done < <(cat "$STG_MAIL_LINKS" 2>/dev/null || :; cat "$tmp")
+    # The kept file feeds in first, so a delivery still in the live log dedupes against it. The
+    # dedupe runs over the whole merged stream: a line's fate in the loop depends only on the line
+    # itself, so dropping a duplicate before the loop cannot change which lines survive. Lines ride
+    # stdin and files only: a line handed to grep as a pattern would sit on its argv.
+    { cat "$STG_MAIL_LINKS" 2>/dev/null || :; cat "$tmp"; } |
+      awk '!seen[$0]++' |
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        ts="$(sed -n 's/.*"ts":"\([^"]*\)".*/\1/p' <<<"$line")"
+        [ -n "$ts" ] || continue
+        age="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
+        [ "$age" -ge "$cutoff" ] || continue
+        printf '%s\n' "$line"
+      done >"$new"
     mv -f "$new" "$STG_MAIL_LINKS"
   ) || { rm -f "$tmp" "$new"; stg_log "warning: could not save mail links before the server was recreated"; return 0; }
   rm -f "$tmp"
