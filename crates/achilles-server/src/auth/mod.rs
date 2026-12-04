@@ -20,7 +20,7 @@ pub use extract::{Session, SessionCookie};
 
 /// The module names this server backs, returned as `capabilities` by `/me`, sign-in and invite
 /// acceptance. Module tickets append to it; W1-4 added `admin` and `contacts`.
-pub const CAPABILITIES: &[&str] = &["admin", "contacts"];
+pub const CAPABILITIES: &[&str] = &["admin", "chat", "contacts"];
 
 /// Everything the auth endpoints and their middleware need.
 #[derive(Clone)]
