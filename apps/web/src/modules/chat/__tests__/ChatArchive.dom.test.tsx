@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Conversation, Member } from '../../../api/clients/chat';
 import { createAppRuntime } from '../../../api/runtime';
@@ -15,9 +15,12 @@ import { ArchivedComposerNotice, ArchivedRoomBanner, RoomArchivedProvider } from
 import { ChatModule } from '../ChatModule';
 import { ChatSidebarSection } from '../ChatSidebarSection';
 import { ConversationHeader } from '../ConversationHeader';
+import { PendingMessageBubble } from '../PendingMessageBubble';
 import { canArchiveGroup } from '../groupPermissions';
 import { MessageHoverToolbar } from '../MessageHoverToolbar';
 import { ReactionBar } from '../ReactionBar';
+import { chatNav } from '../state/chatNav';
+import type { PendingMessage } from '../state/messageLog';
 import { ChatSyncProvider } from '../state/useChat';
 
 const ALEX_ID = usersFixture[0].id;
@@ -70,7 +73,12 @@ function person(userId: string, displayName: string, over: Partial<Member> = {})
 
 const USERS_BY_ID = new Map<string, UserProfile>();
 
-function renderHeader(conv: Conversation, canArchive: boolean, handlers: { onArchive?: () => void; onUnarchive?: () => void } = {}) {
+function renderHeader(
+  conv: Conversation,
+  canArchive: boolean,
+  handlers: { onArchive?: () => Promise<boolean> | void; onUnarchive?: () => void } = {},
+  membersLoaded = true
+) {
   return render(
     <TooltipProvider>
       <ConversationHeader
@@ -80,6 +88,7 @@ function renderHeader(conv: Conversation, canArchive: boolean, handlers: { onArc
         onBack={() => {}}
         onOpenGroupInfo={() => {}}
         members={[]}
+        membersLoaded={membersLoaded}
         currentUserId={ALEX_ID}
         onLeave={() => {}}
         canArchive={canArchive}
@@ -139,7 +148,11 @@ describe('Archive group menu', () => {
   it('asks before archiving and archives only on confirm', async () => {
     const user = userEvent.setup();
     let archived = 0;
-    renderHeader(makeConv(), true, { onArchive: () => (archived += 1) });
+    renderHeader(makeConv(), true, {
+      onArchive: () => {
+        archived += 1;
+      },
+    });
 
     await user.click(screen.getByRole('button', { name: 'Conversation options' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Archive group' }));
@@ -159,6 +172,62 @@ describe('Archive group menu', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Archive group' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Archive group' }));
     expect(archived).toBe(1);
+  });
+
+  it('keeps Archive disabled until the roster has loaded', async () => {
+    const user = userEvent.setup();
+    let archived = 0;
+    renderHeader(makeConv(), true, {
+      onArchive: () => {
+        archived += 1;
+      },
+    }, false);
+
+    await user.click(screen.getByRole('button', { name: 'Conversation options' }));
+    const item = await screen.findByRole('menuitem', { name: 'Archive group' });
+    expect(item.getAttribute('aria-disabled') ?? item.getAttribute('data-disabled')).not.toBeNull();
+    await user.click(item);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(archived).toBe(0);
+  });
+
+  it('keeps the confirm dialog open with its buttons disabled until the archive request settles', async () => {
+    const user = userEvent.setup();
+    let finish!: (ok: boolean) => void;
+    renderHeader(makeConv(), true, {
+      onArchive: () => new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Conversation options' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive group' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Archive group' }));
+
+    expect((within(dialog).getByRole('button', { name: 'Archive group' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      finish(true);
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps the confirm dialog open and usable after a failed archive', async () => {
+    const user = userEvent.setup();
+    renderHeader(makeConv(), true, { onArchive: async () => false });
+
+    await user.click(screen.getByRole('button', { name: 'Conversation options' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive group' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Archive group' }));
+
+    await waitFor(() =>
+      expect((within(dialog).getByRole('button', { name: 'Archive group' }) as HTMLButtonElement).disabled).toBe(false)
+    );
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('shows Unarchive on an archived group and runs it without a confirm dialog', async () => {
@@ -373,6 +442,35 @@ async function openRoom(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: new RegExp(GROUP_NAME) }));
 }
 
+describe('Pending message in an archived room', () => {
+  const failed: PendingMessage = {
+    key: 'pending-1',
+    body: 'Sent just before the archive',
+    attachmentIds: [],
+    status: 'failed',
+    retryable: true,
+  };
+
+  it('offers Retry for a failed message in an active room', () => {
+    render(
+      <RoomArchivedProvider archived={false}>
+        <PendingMessageBubble pending={failed} onRetry={() => {}} />
+      </RoomArchivedProvider>
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  it('hides Retry for a failed message in an archived room and keeps the failure label', () => {
+    render(
+      <RoomArchivedProvider archived={true}>
+        <PendingMessageBubble pending={failed} onRetry={() => {}} />
+      </RoomArchivedProvider>
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByText('Failed to send')).toBeTruthy();
+  });
+});
+
 describe('Archived room in the chat module', () => {
   it('shows the banner and no composer for an archived group', async () => {
     const user = userEvent.setup();
@@ -441,5 +539,22 @@ describe('Archived room in the chat module', () => {
     expect(screen.getByTestId('archived-composer-notice')).toBeTruthy();
     const listFetches = calls.filter((c) => c.method === 'GET' && c.path === '/v1/conversations');
     expect(listFetches.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('hides Add members in an archived group, and the members dialog cannot open', async () => {
+    const user = userEvent.setup();
+    mountRoom(
+      { conv: makeConv({ archivedAt: ARCHIVED_AT, archivedBy: CHRIS_ID }), members: roster() },
+      () => jsonResponse({}, 201)
+    );
+    await openRoom(user);
+    await user.click(await screen.findByRole('button', { name: 'Group info' }));
+    expect(await screen.findByRole('list', { name: 'Members' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add members' })).toBeNull();
+
+    act(() => chatNav.openMembersDialog());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => chatNav.reset());
   });
 });

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { ApiError } from '../../../api/errors';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import type { Conversation } from '../../../api/clients/chat';
 import { canArchiveGroup } from '../groupPermissions';
 import { refreshIfArchived } from '../state/archivedRefresh';
+import { mergeServerConversations } from '../state/conversationList';
 import { createChatEventHandler } from '../state/chatEvents';
+import { isRetryableSendError } from '../state/messagePatches';
 import { parseChatWsFrame } from '../state/wsFrame';
 
 const EPOCH = 0;
@@ -117,6 +119,49 @@ describe('chat event reducer: archive events patch the cached list', () => {
     expect(fetched).toEqual([]);
   });
 
+  it('a list fetch that started before the archive event cannot flip the group back to writable', async () => {
+    const qc = new QueryClient();
+    const key = chatKeys.conversations(EPOCH);
+    qc.setQueryData<Conversation[]>(key, [conv()]);
+    const handler = handlerFor(qc, []);
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+
+    // The first list request is answered only after the archive event. The second one sees the archive.
+    let serverCalls = 0;
+    let answerFirst!: (list: Conversation[]) => void;
+    const serverList = (): Promise<Conversation[]> => {
+      serverCalls += 1;
+      if (serverCalls === 1) {
+        return new Promise<Conversation[]>((resolve) => {
+          answerFirst = resolve;
+        });
+      }
+      return Promise.resolve([conv({ archivedAt: AT, archivedBy: ACTOR })]);
+    };
+    // Mirrors fetchConversations in useChat.ts: the merge runs when the response lands.
+    const queryFn = async (): Promise<Conversation[]> => {
+      const startSnapshot = qc.getQueryData<Conversation[]>(key);
+      const fresh = await serverList();
+      return mergeServerConversations(startSnapshot, qc.getQueryData<Conversation[]>(key), fresh);
+    };
+
+    const observer = new QueryObserver(qc, { queryKey: key, queryFn });
+    const unsubscribe = observer.subscribe(() => {});
+    await tick();
+    expect(serverCalls).toBe(1);
+
+    handler.handleFrame(eventFrame('conversation.archived', { conversationId: CONV_ID, archivedAt: AT, archivedBy: ACTOR }));
+    await tick();
+    answerFirst([conv()]);
+    await tick();
+    await tick();
+    unsubscribe();
+
+    const list = qc.getQueryData<Conversation[]>(key);
+    expect(list?.[0]?.archivedAt).toBe(AT);
+    expect(list?.[0]?.archivedBy).toBe(ACTOR);
+  });
+
   it('fetches a group that is not in the cached list yet', () => {
     const qc = new QueryClient();
     qc.setQueryData<Conversation[]>(chatKeys.conversations(EPOCH), []);
@@ -152,5 +197,13 @@ describe('refreshIfArchived', () => {
     refreshIfArchived(new ApiError({ status: 409, code: 'conflict', message: 'x' }), client.qc, EPOCH);
     refreshIfArchived(new Error('network down'), client.qc, EPOCH);
     expect(client.refetches).toBe(0);
+  });
+});
+
+describe('send retries: an archived room is not retried', () => {
+  it('treats conversation_archived as not retryable, with or without a retryable status', () => {
+    expect(isRetryableSendError(new ApiError({ status: 409, code: 'conversation_archived', message: 'x' }))).toBe(false);
+    expect(isRetryableSendError(new ApiError({ status: 503, code: 'conversation_archived', message: 'x' }))).toBe(false);
+    expect(isRetryableSendError(new ApiError({ status: 0, code: 'unavailable', message: 'x' }))).toBe(true);
   });
 });
