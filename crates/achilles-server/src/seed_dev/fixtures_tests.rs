@@ -650,3 +650,33 @@ fn rejects_invalid_chat_conversations_and_messages() {
         "/messages/0/body",
     );
 }
+
+#[test]
+fn rejects_a_guest_as_the_creator_of_a_dm() {
+    // The guest DM rule needs a conversation the guest already shares; seed-dev prepares every
+    // conversation before its one transaction, so a channel from the same run is not visible yet.
+    let mut chat = base_chat();
+    chat.conversations[0]
+        .member_ids
+        .push(base_users()[2].id.clone());
+    chat.conversations.push(RawConversation {
+        id: "77777777-7777-4777-8777-777777777773".to_owned(),
+        kind: "dm".to_owned(),
+        name: None,
+        description: String::new(),
+        created_by: base_users()[2].id.clone(),
+        member_ids: vec![base_users()[2].id.clone(), base_users()[1].id.clone()],
+        unread_by_user: std::collections::HashMap::new(),
+    });
+    assert_err_contains(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            chat,
+        ),
+        "chat.json",
+        "/conversations/2/createdBy",
+    );
+}
