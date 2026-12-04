@@ -11,6 +11,7 @@ use crate::auth;
 use crate::blobs;
 use crate::chat::{self, ChatState};
 use crate::middleware;
+use crate::notifications::{self, NotificationsState};
 use crate::org::{self, OrgState};
 use crate::ready::{self, AppState};
 use crate::web_guard;
@@ -90,6 +91,25 @@ pub fn build_app_with_chat(
         .merge(org::router().with_state(org))
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat));
+    layered(state, auth, blobs, extra)
+}
+
+/// The full application including W2-2 notification routes under `/v1/notifications*` and
+/// `/v1/notification-settings`.
+pub fn build_app_with_notifications(
+    state: AppState,
+    org: OrgState,
+    blobs: Option<Arc<BlobService>>,
+    ws: WsState,
+    chat: ChatState,
+    notifications: NotificationsState,
+) -> Router {
+    let auth = org.auth.clone();
+    let extra = Router::new()
+        .merge(org::router().with_state(org))
+        .merge(ws::router().with_state(ws))
+        .merge(chat::router().with_state(chat))
+        .merge(notifications::router().with_state(notifications));
     layered(state, auth, blobs, extra)
 }
 
