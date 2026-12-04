@@ -10,7 +10,7 @@ the first owner account. The design is in W1-10's pull request.
 | S3 for presigned uploads and downloads | `https://192.168.18.171:8444` (its own origin, see `ACHILLES_S3_PUBLIC_ENDPOINT` in `docs/cutover.md`) |
 | Scripts | `/opt/achilles-staging/bin/` |
 | Deployed checkout of this repository | `/opt/achilles-staging/repo/` |
-| Deploy state (`current-sha`, `previous-sha`, `failed-sha`, `pinned`, `release.env`, `last-deploy`, `last-backup`) | `/opt/achilles-staging/state/` |
+| Deploy state (`current-sha`, `previous-sha`, `failed-sha`, `pinned`, `release.env`, `last-deploy`, `last-backup`, `mail-links.log`) | `/opt/achilles-staging/state/` |
 | Secrets (`staging.env`, `seaweedfs-s3.json`) | `/etc/achilles-staging/`, root only |
 | Database dumps | `/var/backups/achilles-staging/`, root only |
 | Compose project | `achilles-staging` |
@@ -117,6 +117,13 @@ It prints one line per unused link: the time the token was created, its kind (in
 reset), the email the link belongs to, and the link itself, oldest first. A link whose token is
 already used or expired does not appear. The script reads the container logs and the database the
 same way the other scripts do, and it prints to your terminal only, never to the journal.
+
+Links survive a deploy, rollback or restore. Before one of those scripts brings the stack up, it
+first copies the mail-delivery lines from the server container's log to
+`/opt/achilles-staging/state/mail-links.log` (root only, like the rest of `state/`; saved lines
+older than an invite's seven-day validity are dropped). A failed copy only logs a warning — it
+never fails the deploy and never prints a link to the journal. `invite-links.sh` reads that file
+together with the live container log, so a link made before a merge still prints after the deploy.
 
 ## Day to day
 
