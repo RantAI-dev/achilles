@@ -70,7 +70,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
       </div>
 
       {currentUserId != null && currentUserId !== '' && (
-        <DesktopNotifyBanner userId={currentUserId} />
+        <DesktopNotifyBanner key={currentUserId} userId={currentUserId} />
       )}
 
       {isLoading ? (

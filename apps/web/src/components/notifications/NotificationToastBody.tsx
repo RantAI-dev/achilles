@@ -17,7 +17,7 @@ export interface NotificationToastBodyProps {
   occurredAt: string;
   actorId: string | null;
   avatarUrl: string | null;
-  /** Clicking anywhere on the toast opens the conversation and dismisses the toast. */
+  /** Activating the row opens the conversation and dismisses the toast. */
   onOpen: () => void;
   /** The close control dismisses without opening. */
   onDismiss: () => void;
@@ -40,89 +40,84 @@ export const NotificationToastBody: React.FC<NotificationToastBodyProps> = ({
 }) => {
   const relativeTime = formatRelative(occurredAt, new Date());
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      onOpen();
-    }
-  };
-
   return (
     <div
-      role="button"
-      tabIndex={0}
       data-testid="notification-toast"
-      onClick={onOpen}
-      onKeyDown={handleKeyDown}
       className={cn(
-        'flex w-[356px] cursor-pointer items-start gap-3 rounded-xl border border-border bg-popover p-3.5 text-left text-popover-foreground shadow-lg outline-none',
-        'transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98]',
-        'motion-reduce:transition-none motion-reduce:active:scale-100',
-        '[@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent/60',
-        'focus-visible:ring-2 focus-visible:ring-ring/40'
+        'flex w-[356px] items-start gap-1 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-lg',
+        'transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]'
       )}
     >
-      <span className="mt-0.5 shrink-0">
-        {avatarUrl ? (
-          <img
-            src={avatarUrl}
-            alt=""
-            className="h-9 w-9 rounded-full object-cover"
-          />
-        ) : (
-          <UserAvatar user={syntheticUserProfile(actorId ?? name, name)} size="md" />
+      <button
+        type="button"
+        onClick={onOpen}
+        className={cn(
+          'flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-lg p-1.5 text-left outline-none',
+          'transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98]',
+          'motion-reduce:transition-none motion-reduce:active:scale-100',
+          '[@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent/60',
+          'focus-visible:ring-2 focus-visible:ring-ring/40'
         )}
-      </span>
-
-      <span className="min-w-0 flex-1">
-        <span className="flex items-baseline justify-between gap-2">
-          <span className="flex min-w-0 items-baseline gap-1.5">
-            <span
-              data-testid="notification-toast-name"
-              className="truncate text-sm font-semibold text-foreground"
-            >
-              {name}
-            </span>
-            {channelLabel && (
-              <span className="truncate text-xs font-normal text-muted-foreground">
-                {channelLabel}
-              </span>
-            )}
-          </span>
-          {relativeTime && (
-            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-              {relativeTime}
-            </span>
+      >
+        <span className="mt-0.5 shrink-0">
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt=""
+              className="h-9 w-9 rounded-full object-cover"
+            />
+          ) : (
+            <UserAvatar user={syntheticUserProfile(actorId ?? name, name)} size="md" />
           )}
         </span>
 
-        {count > 1 && (
-          <span
-            data-testid="notification-toast-count"
-            className="mt-0.5 block text-[11px] font-medium text-primary"
-          >
-            {count} new messages
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span
+                data-testid="notification-toast-name"
+                className="truncate text-sm font-semibold text-foreground"
+              >
+                {name}
+              </span>
+              {channelLabel && (
+                <span className="truncate text-xs font-normal text-muted-foreground">
+                  {channelLabel}
+                </span>
+              )}
+            </span>
+            {relativeTime && (
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                {relativeTime}
+              </span>
+            )}
           </span>
-        )}
 
-        {snippet && (
-          <span
-            data-testid="notification-toast-snippet"
-            className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground"
-          >
-            {snippet}
-          </span>
-        )}
-      </span>
+          {count > 1 && (
+            <span
+              data-testid="notification-toast-count"
+              className="mt-0.5 block text-[11px] font-medium text-primary"
+            >
+              {count} new messages
+            </span>
+          )}
+
+          {snippet && (
+            <span
+              data-testid="notification-toast-snippet"
+              className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground"
+            >
+              {snippet}
+            </span>
+          )}
+        </span>
+      </button>
 
       <button
         type="button"
         aria-label="Dismiss notification"
-        onClick={(event) => {
-          event.stopPropagation();
-          onDismiss();
-        }}
-        className="-mr-1 -mt-1 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        onClick={onDismiss}
+        className="-mr-0.5 -mt-0.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <X className="h-3.5 w-3.5" aria-hidden="true" />
       </button>

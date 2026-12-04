@@ -59,17 +59,31 @@ describe('DesktopNotifyBanner', () => {
     expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
   });
 
-  it('shows nothing once permission is granted, denied, or the API is missing', () => {
+  it('shows nothing once permission is granted', () => {
     FakeNotification.permission = 'granted';
-    const { rerender } = render(<DesktopNotifyBanner userId="u-1" />);
+    const { unmount } = render(<DesktopNotifyBanner userId="u-1" />);
     expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    unmount();
+  });
 
+  it('shows nothing once permission is denied', () => {
     FakeNotification.permission = 'denied';
-    rerender(<DesktopNotifyBanner userId="u-1" />);
+    const { unmount } = render(<DesktopNotifyBanner userId="u-1" />);
     expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    unmount();
+  });
 
+  it('shows nothing when the Notification API is missing', () => {
     GLOBAL.Notification = undefined;
-    rerender(<DesktopNotifyBanner userId="u-1" />);
+    const { unmount } = render(<DesktopNotifyBanner userId="u-1" />);
     expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    unmount();
+  });
+
+  it('still shows the prompt for permission default, so the hidden cases above are not vacuous', () => {
+    FakeNotification.permission = 'default';
+    const { unmount } = render(<DesktopNotifyBanner userId="u-1" />);
+    expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
+    unmount();
   });
 });

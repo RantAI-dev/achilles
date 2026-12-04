@@ -2,7 +2,6 @@ import type { toast } from 'sonner';
 import type { ActorView, NotificationView } from '../../components/notifications/types';
 import { showDesktopNotification } from './desktopNotify';
 import { showNotificationToast } from './notificationToast';
-import { targetConversationId } from './targetNav';
 
 export interface IncomingNotifyOptions {
   resolveConversationLabel?: (conversationId: string) => string | null;
@@ -15,17 +14,11 @@ export interface IncomingNotifyOptions {
 }
 
 /**
- * One live alert per conversation: chat alerts are keyed by conversation id, and the
- * per-conversation count resets when its toast or OS notification is dismissed, clicked,
- * or auto-closed. A hidden tab with granted permission gets the OS notification instead of
- * the toast — never both for the same event.
+ * Show a live alert for one incoming notification. A hidden tab with granted permission gets
+ * the OS notification instead of the toast, never both for the same event. If the browser
+ * refuses to construct that OS notification, the in-app toast is shown instead. The stacked
+ * message count is the server's `count`, so this module keeps no state between alerts.
  */
-const chatStackCounts = new Map<string, number>();
-
-export function resetIncomingNotifyCounts(): void {
-  chatStackCounts.clear();
-}
-
 export function notifyIncoming(
   n: NotificationView,
   actor: ActorView | null,
@@ -35,19 +28,6 @@ export function notifyIncoming(
   if (n.isSilent || n.isRestricted) {
     return;
   }
-
-  const isChat = n.kind.startsWith('chat_');
-  const stackKey = isChat ? (targetConversationId(n) ?? n.id) : n.id;
-  // Only chat alerts count stacked messages; a repeated non-chat id must not grow a counter.
-  const count = isChat ? (chatStackCounts.get(stackKey) ?? 0) + 1 : 1;
-  if (isChat) {
-    chatStackCounts.set(stackKey, count);
-  }
-  const onStackEnd = isChat
-    ? () => {
-        chatStackCounts.delete(stackKey);
-      }
-    : undefined;
 
   const isVisible = opts.isVisible
     ? opts.isVisible()
@@ -60,19 +40,13 @@ export function notifyIncoming(
           ? null
           : Notification;
     if (Ctor && Ctor.permission === 'granted') {
-      showDesktopNotification(n, actor, onOpen, {
-        NotificationCtor: Ctor,
-        chatCount: count,
-        onStackEnd,
-      });
-      return;
+      const shown = showDesktopNotification(n, actor, onOpen, { NotificationCtor: Ctor });
+      if (shown) return;
     }
   }
 
   showNotificationToast(n, actor, onOpen, {
     notify: opts.notify,
     resolveConversationLabel: opts.resolveConversationLabel,
-    chatCount: count,
-    onStackEnd,
   });
 }

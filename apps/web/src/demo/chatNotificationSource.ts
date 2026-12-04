@@ -1,3 +1,4 @@
+import { attachmentCountLabel } from '../modules/chat/chatHelpers';
 import {
   activeEligibleMembers,
   type ConversationRecord,
@@ -24,7 +25,7 @@ export function onDemoMessageCreated(
     trimmedBody !== ''
       ? trimmedBody
       : message.attachments.length > 0
-        ? `📎 ${message.attachments.length} attachment(s)`
+        ? attachmentCountLabel(message.attachments.length)
         : null;
   for (const member of recipients) {
     if (member.userId === message.senderId) continue;

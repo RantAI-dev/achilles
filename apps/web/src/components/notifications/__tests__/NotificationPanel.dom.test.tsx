@@ -15,6 +15,7 @@ let realNotification: unknown;
 
 afterEach(() => {
   GLOBAL.Notification = realNotification;
+  FakeNotification.permission = 'default';
 });
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
@@ -160,8 +161,12 @@ describe('NotificationPanel', () => {
   });
 
   it('shows no desktop-notification offer when permission was already granted', () => {
+    realNotification = GLOBAL.Notification;
+    GLOBAL.Notification = FakeNotification;
     FakeNotification.permission = 'granted';
-    render(<NotificationPanel {...makeProps({ currentUserId: 'u-1' })} />);
+
+    const { unmount } = render(<NotificationPanel {...makeProps({ currentUserId: 'u-1' })} />);
     expect(screen.queryByText('Enable desktop notifications')).toBeNull();
+    unmount();
   });
 });
