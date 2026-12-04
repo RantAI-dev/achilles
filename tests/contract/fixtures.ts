@@ -159,4 +159,11 @@ export const serverFixtures = {
     const [row] = (await sql().unsafe("SELECT count(*)::int AS n FROM contact_connections WHERE user_id = $1", [userId])) as { n: number }[];
     return row.n;
   },
+  async conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }> {
+    const [row] = (await sql().unsafe("SELECT archived_at, archived_by FROM conversations WHERE id = $1", [conversationId])) as {
+      archived_at: Date | null;
+      archived_by: string | null;
+    }[];
+    return { archivedAt: row.archived_at === null ? null : row.archived_at.toISOString(), archivedBy: row.archived_by };
+  },
 };
