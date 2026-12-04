@@ -12,6 +12,7 @@ import {
 } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
 import { issueDemoBlobDownload } from './blobs';
+import { publishMessageCreated, publishReadEvents } from './chatEvents';
 import {
   checkBodyLimit,
   decodeJsonCursor,
@@ -22,7 +23,6 @@ import {
   NIL_UUID,
   parseChatJsonBody,
   parseChatLimit,
-  publishConversationEvent,
   requireConversationMember,
 } from './chatShared';
 
@@ -266,10 +266,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   conv.lastMessageOrder = ctx.store.chat.nextOrder();
   conv.updatedAt = now;
 
-  publishConversationEvent(ctx.store, conv, 'message.created', {
-    conversationId: convId,
-    message: wireMsg,
-  });
+  publishMessageCreated(ctx.store, conv, wireMsg);
 
   return jsonResponse(wireMsg, 201, ctx.requestId);
 }
@@ -433,22 +430,17 @@ export async function handleMarkRead(ctx: RequestContext): Promise<Response> {
 
   const target = Math.min(rawSeq, conv.lastSeq);
   const nextSeq = Math.max(member.lastReadSeq, target);
+  const unreadCount = Math.max(0, conv.lastSeq - nextSeq);
   if (nextSeq > member.lastReadSeq) {
     member.lastReadSeq = nextSeq;
-    ctx.store.eventBus.publishToUser(caller.orgId, caller.userId, {
-      id: crypto.randomUUID(),
-      type: 'conversation.read',
-      occurredAt: ctx.store.nowIso(),
-      tenantId: caller.orgId,
-      data: { conversationId: convId, lastReadSeq: nextSeq },
-    });
+    publishReadEvents(ctx.store, conv, caller.orgId, caller.userId, nextSeq, unreadCount);
   }
 
   return jsonResponse(
     {
       conversationId: convId,
       lastReadSeq: nextSeq,
-      unreadCount: Math.max(0, conv.lastSeq - nextSeq),
+      unreadCount,
     },
     200,
     ctx.requestId

@@ -11,11 +11,11 @@ import { Composer } from '../Composer';
 
 const AT = '2026-12-04T08:30:00.000Z';
 
-function makeConv(): Conversation {
+function makeConv(id = 'c1'): Conversation {
   return {
-    id: 'c1',
+    id,
     kind: 'channel',
-    name: 'General',
+    name: `Room ${id}`,
     description: '',
     peer: null,
     hasExternalGuests: false,
@@ -24,6 +24,7 @@ function makeConv(): Conversation {
     lastReadSeq: 0,
     unreadCount: 0,
     lastMessageAt: AT,
+    lastMessage: null,
     createdAt: AT,
     updatedAt: AT,
   };
@@ -220,5 +221,128 @@ describe('Composer attachments', () => {
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
 
     releasePut?.();
+  });
+
+  it('aborts PUT and calls DELETE /v1/blobs/{id} when removing an uploading or failed attachment, but not a ready one', async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ method: string; path: string }> = [];
+    const putAborted: boolean[] = [];
+    let releasePut: (() => void) | null = null;
+    let putShouldFail = false;
+    let nextBlobNum = 0;
+
+    const handler = (req: TransportRequest): unknown => {
+      calls.push({ method: req.method, path: req.path });
+      if (req.method === 'POST' && req.path === '/v1/blobs') {
+        nextBlobNum += 1;
+        const id = `b-${nextBlobNum}`;
+        return {
+          blob: { id, filename: `${id}.txt`, contentType: 'text/plain', sizeBytes: 5, status: 'pending' },
+          upload: {
+            method: 'PUT',
+            url: `https://blobs.example/up/${id}`,
+            expiresAt: AT,
+            headers: [{ name: 'Content-Type', value: 'text/plain' }],
+          },
+        };
+      }
+      if (req.method === 'POST' && req.path.endsWith('/complete')) {
+        const id = req.path.split('/')[3];
+        return {
+          blob: { id, filename: `${id}.txt`, contentType: 'text/plain', sizeBytes: 5, status: 'ready' },
+        };
+      }
+      if (req.method === 'DELETE' && req.path === '/v1/blobs/b-1') {
+        return undefined;
+      }
+      if (req.method === 'DELETE' && req.path === '/v1/blobs/b-2') {
+        return undefined;
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    };
+
+    const external: FetchLike = (_url, init) => {
+      if (init?.method === 'PUT') {
+        if (putShouldFail) return Promise.resolve(new Response(null, { status: 500 }));
+        if (releasePut === null) {
+          return new Promise<Response>((resolve, reject) => {
+            init.signal?.addEventListener(
+              'abort',
+              () => {
+                putAborted.push(true);
+                reject(new DOMException('Aborted', 'AbortError'));
+              },
+              { once: true }
+            );
+            releasePut = () => resolve(new Response(null, { status: 200 }));
+          });
+        }
+        return Promise.resolve(new Response(null, { status: 200 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    };
+
+    mountComposer(handler, external);
+    const fileInput = screen.getByLabelText('Attach files') as HTMLInputElement;
+
+    // 1. Uploading attachment: removing aborts its PUT and calls DELETE /v1/blobs/b-1.
+    await user.upload(fileInput, new File(['hello'], 'uploading.txt', { type: 'text/plain' }));
+    await waitFor(() => expect(screen.getByLabelText('Remove uploading.txt')).toBeTruthy());
+    await waitFor(() => expect(releasePut).not.toBeNull());
+    await user.click(screen.getByLabelText('Remove uploading.txt'));
+    await waitFor(() => {
+      expect(putAborted).toEqual([true]);
+      expect(calls).toContainEqual({ method: 'DELETE', path: '/v1/blobs/b-1' });
+    });
+
+    // 2. Failed attachment: removing calls DELETE /v1/blobs/b-2.
+    putShouldFail = true;
+    await user.upload(fileInput, new File(['hello'], 'failed.txt', { type: 'text/plain' }));
+    await waitFor(() => expect(screen.getByLabelText('Retry upload failed.txt')).toBeTruthy());
+    await user.click(screen.getByLabelText('Remove failed.txt'));
+    await waitFor(() => {
+      expect(calls).toContainEqual({ method: 'DELETE', path: '/v1/blobs/b-2' });
+    });
+
+    // 3. Ready attachment: removing does NOT call DELETE /v1/blobs/b-3.
+    putShouldFail = false;
+    await user.upload(fileInput, new File(['hello'], 'ready.txt', { type: 'text/plain' }));
+    await waitFor(() => {
+      expect(calls).toContainEqual({ method: 'POST', path: '/v1/blobs/b-3/complete' });
+    });
+    await user.click(screen.getByLabelText('Remove ready.txt'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/v1/blobs/b-3')).toBe(false);
+  });
+
+  it('preserves draft text and attachments when switching away from and returning to a conversation', async () => {
+    const user = userEvent.setup();
+    const { handler, external } = blobHandlers(() => true);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrap = (conv: Conversation) => (
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={makeRuntime(handler, external)}>
+          <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
+            <Composer conversation={conv} onSend={() => Promise.resolve(null)} />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+
+    const view = render(wrap(makeConv('c1')));
+    await user.type(screen.getByLabelText('Message input'), 'unsent draft');
+    await user.upload(
+      screen.getByLabelText('Attach files') as HTMLInputElement,
+      new File(['hello'], 'a.txt', { type: 'text/plain' })
+    );
+    await waitFor(() => expect(screen.getByText('a.txt')).toBeTruthy());
+
+    view.rerender(wrap(makeConv('c2')));
+    expect((screen.getByLabelText('Message input') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText('a.txt')).toBeNull();
+
+    view.rerender(wrap(makeConv('c1')));
+    expect((screen.getByLabelText('Message input') as HTMLInputElement).value).toBe('unsent draft');
+    expect(screen.getByText('a.txt')).toBeTruthy();
   });
 });

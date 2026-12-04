@@ -1,113 +1,50 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, Paperclip, RotateCcw, Send, X } from 'lucide-react';
 import type { BlobResource } from '../../api/clients/blobs';
 import type { Conversation } from '../../api/clients/chat';
-import { formatMutationError } from '../../api/errors';
+import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { conversationDisplayName, formatFileSize } from './chatHelpers';
-import { useUploadAttachment } from './state/useChat';
-
-const MAX_ATTACHMENTS = 10;
-
-interface DraftAttachment {
-  localId: string;
-  file: File;
-  status: 'uploading' | 'ready' | 'failed';
-  blob?: BlobResource;
-  error?: string;
-}
+import {
+  clearDraft,
+  type DraftAttachment,
+  MAX_COMPOSER_ATTACHMENTS,
+  removeDraftAttachment,
+  retryDraftAttachment,
+  setDraftText,
+  stageFiles,
+  useConversationDraft,
+} from './state/composerDrafts';
 
 interface ComposerProps {
   conversation: Conversation;
   onSend: (body: string, attachmentIds: string[]) => Promise<unknown>;
 }
 
-let attachmentSeq = 0;
-
 export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
-  const [draft, setDraft] = useState('');
-  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
-  const [limitNote, setLimitNote] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const convIdRef = useRef(conversation.id);
-  const uploadAttachment = useUploadAttachment();
+  const transport = useFeatureTransport('chat');
+  const runtime = useRuntime();
+  const uploadDeps = useMemo(
+    () => ({ transport, external: runtime.router.external('chat') }),
+    [transport, runtime]
+  );
 
-  useEffect(() => {
-    convIdRef.current = conversation.id;
-    setDraft('');
-    setAttachments([]);
-    setLimitNote(null);
-  }, [conversation.id]);
-
-  const startUpload = async (localId: string, file: File, targetConvId: string) => {
-    try {
-      const blob = await uploadAttachment.mutateAsync(file);
-      if (convIdRef.current !== targetConvId) return;
-      setAttachments((prev) =>
-        prev.map((item) =>
-          item.localId === localId ? { ...item, status: 'ready', blob, error: undefined } : item
-        )
-      );
-    } catch (err) {
-      if (convIdRef.current !== targetConvId) return;
-      setAttachments((prev) =>
-        prev.map((item) =>
-          item.localId === localId
-            ? { ...item, status: 'failed', error: formatMutationError(err) }
-            : item
-        )
-      );
-    }
-  };
+  const { text: draft, attachments, limitNote } = useConversationDraft(conversation.id);
 
   const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (picked.length === 0) return;
-
-    const remaining = MAX_ATTACHMENTS - attachments.length;
-    if (remaining <= 0) {
-      setLimitNote(`You can attach up to ${MAX_ATTACHMENTS} files per message.`);
-      return;
-    }
-
-    const accepted = picked.slice(0, remaining);
-    if (picked.length > remaining) {
-      setLimitNote(`Only the first ${remaining} file(s) were added (max ${MAX_ATTACHMENTS}).`);
-    } else {
-      setLimitNote(null);
-    }
-
-    const targetConvId = conversation.id;
-    const added: DraftAttachment[] = accepted.map((file) => {
-      attachmentSeq += 1;
-      return {
-        localId: `att-${attachmentSeq}`,
-        file,
-        status: 'uploading',
-      };
-    });
-
-    setAttachments((prev) => [...prev, ...added]);
-    for (const item of added) {
-      void startUpload(item.localId, item.file, targetConvId);
-    }
+    stageFiles(conversation.id, picked, uploadDeps);
   };
 
   const handleRetryUpload = (localId: string) => {
-    const target = attachments.find((a) => a.localId === localId);
-    if (!target) return;
-    setAttachments((prev) =>
-      prev.map((a) =>
-        a.localId === localId ? { ...a, status: 'uploading', error: undefined } : a
-      )
-    );
-    void startUpload(localId, target.file, conversation.id);
+    retryDraftAttachment(conversation.id, localId, uploadDeps);
   };
 
   const handleRemoveAttachment = (localId: string) => {
-    setAttachments((prev) => prev.filter((a) => a.localId !== localId));
-    setLimitNote(null);
+    removeDraftAttachment(conversation.id, localId, uploadDeps);
   };
 
   const isUploading = attachments.some((a) => a.status === 'uploading');
@@ -124,9 +61,7 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
     if (!canSend) return;
     const bodyToSend = trimmed;
     const idsToSend = [...readyIds];
-    setDraft('');
-    setAttachments([]);
-    setLimitNote(null);
+    clearDraft(conversation.id);
     void onSend(bodyToSend, idsToSend);
   };
 
@@ -192,7 +127,7 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
         <input
           type="text"
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => setDraftText(conversation.id, e.target.value)}
           placeholder={placeholder}
           aria-label="Message input"
           className="w-full h-9 px-2 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
@@ -211,7 +146,7 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={attachments.length >= MAX_ATTACHMENTS}
+              disabled={attachments.length >= MAX_COMPOSER_ATTACHMENTS}
               className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
             >
               <Paperclip className="h-3.5 w-3.5" />
