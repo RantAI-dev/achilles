@@ -203,21 +203,31 @@ describe('notifyIncoming', () => {
     FakeNotification.permission = 'granted';
     setVisibility('hidden');
     const onOpen = mock(() => {});
+    const opts = {
+      NotificationCtor: FakeNotification as unknown as typeof Notification,
+      notify: toastSpy,
+      isVisible: () => document.visibilityState === 'visible',
+    };
 
     notifyIncoming(
       makeNotification({ kind: 'task_assigned', target: { type: 'item', id: 'task-1', parentId: null }, preview: 'Spec review' }),
       ACTOR,
       onOpen,
-      {
-        NotificationCtor: FakeNotification as unknown as typeof Notification,
-        notify: toastSpy,
-        isVisible: () => document.visibilityState === 'visible',
-      }
+      opts
+    );
+    // A repeated non-chat id is an update of the same notification, not a second message.
+    notifyIncoming(
+      makeNotification({ kind: 'task_assigned', target: { type: 'item', id: 'task-1', parentId: null }, preview: 'Spec review' }),
+      ACTOR,
+      onOpen,
+      opts
     );
 
+    expect(FakeNotification.instances).toHaveLength(2);
     const instance = FakeNotification.instances[0];
     expect(instance.title).toBe('Jordan Lee sent you a notification');
     expect(instance.options.tag).toBe('n-1');
     expect(instance.options.body).toBe('Spec review');
+    expect(FakeNotification.instances[1].options.body).toBe('Spec review');
   });
 });
