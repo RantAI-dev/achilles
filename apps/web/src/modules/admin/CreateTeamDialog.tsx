@@ -22,7 +22,7 @@ interface CreateTeamDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-function slugifyHandle(input: string): string {
+export function slugifyHandle(input: string): string {
   return input
     .toLowerCase()
     .trim()
