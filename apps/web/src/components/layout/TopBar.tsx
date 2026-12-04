@@ -296,18 +296,15 @@ export const TopBar: React.FC = () => {
     }
 
     if (activeModule === 'contacts') {
-      const tabLabel =
-        contactsTab === 'agents'
-          ? 'AI Agents'
-          : currentUser.orgRole === 'guest'
-            ? contactsTab === 'external'
-              ? 'My Organization'
-              : 'Collaborators'
-            : CONTACTS_TAB_LABELS[contactsTab];
-      return [
-        { label: 'Contacts', onClick: () => setContactsTab('org') },
-        { label: tabLabel },
-      ];
+      const isGuest = currentUser.orgRole === 'guest';
+      const effectiveTab: ContactsTab =
+        (isGuest && (contactsTab === 'teams' || contactsTab === 'external' || contactsTab === 'groups')) ||
+        (contactsTab === 'groups' && !canAccess('chat')) ||
+        (contactsTab === 'agents' && !canAccess('agents'))
+          ? 'org'
+          : contactsTab;
+      const tabLabel = isGuest && effectiveTab === 'org' ? 'Collaborators' : CONTACTS_TAB_LABELS[effectiveTab];
+      return [{ label: 'Contacts', onClick: () => setContactsTab('org') }, { label: tabLabel }];
     }
 
     return [{ label: MODULE_TITLES[activeModule] }];
