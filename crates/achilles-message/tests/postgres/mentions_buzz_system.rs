@@ -638,8 +638,28 @@ async fn p3_ack_racing_second_buzz_leaves_second_buzz_pending() {
     let svc_ack = f.service.clone();
     let cp = c_peer.clone();
     let ack_handle = tokio::spawn(async move { svc_ack.ack_buzz(&cp, room.id, msg.id).await });
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    lock_tx.commit().await.unwrap();
+    // Wait until the ack's SELECT is blocked on the row lock, so its snapshot predates the second
+    // buzz; a fixed sleep let the SELECT start late under load and see both rows.
+    let mut waited = 0;
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock' \
+               AND query LIKE '%FOR UPDATE OF mbr%'",
+        )
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+        if blocked > 0 {
+            break;
+        }
+        waited += 1;
+        assert!(
+            waited < 500,
+            "the ack never blocked on the recipient row lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     let second_buzz = f
         .service
         .buzz_message(
@@ -652,6 +672,7 @@ async fn p3_ack_racing_second_buzz_leaves_second_buzz_pending() {
         )
         .await
         .unwrap();
+    lock_tx.commit().await.unwrap();
     ack_handle.await.unwrap().unwrap();
 
     let second_ack: Option<String> = sqlx::query_scalar(
