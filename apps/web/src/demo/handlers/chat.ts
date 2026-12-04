@@ -1,4 +1,5 @@
 import {
+  type ConversationMemberRecord,
   type ConversationRecord,
   extDmKey,
   orgDmKey,
@@ -240,10 +241,11 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
-    members: roster.map((userId) => ({
+    members: roster.map((userId): ConversationMemberRecord => ({
       orgId: caller.orgId,
       userId,
       lastReadSeq: 0,
+      role: userId === caller.userId ? 'owner' : 'member',
       joinedOrder: ctx.store.chat.nextOrder(),
     })),
   };
@@ -313,11 +315,12 @@ function handleCreateDm(ctx: RequestContext, caller: CallerContext, obj: Record<
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
-    members: pair.map((userId) => ({
+    members: pair.map((userId): ConversationMemberRecord => ({
       orgId: caller.orgId,
       userId,
       lastReadSeq: 0,
       joinedOrder: ctx.store.chat.nextOrder(),
+      role: 'member',
     })),
   };
 
@@ -381,11 +384,12 @@ function handleCreateExtDm(ctx: RequestContext, caller: CallerContext, obj: Reco
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
-    members: pair.map((p) => ({
+    members: pair.map((p): ConversationMemberRecord => ({
       orgId: p.orgId,
       userId: p.userId,
       lastReadSeq: 0,
       joinedOrder: ctx.store.chat.nextOrder(),
+      role: 'member',
     })),
   };
 

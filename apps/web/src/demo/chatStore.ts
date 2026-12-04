@@ -12,7 +12,8 @@ export type ConversationKind = components['schemas']['ConversationKind'];
 export type ConversationResponse = components['schemas']['ConversationResponse'];
 export type MessageResponse = components['schemas']['MessageResponse'];
 export type AttachmentResponse = components['schemas']['AttachmentResponse'];
-export type MemberResponse = components['schemas']['MemberResponse'];
+export type GroupRole = 'owner' | 'admin' | 'member';
+export type MemberResponse = components['schemas']['MemberResponse'] & { role: GroupRole };
 export type BlobResource = components['schemas']['BlobResource'];
 export type BlobStatus = components['schemas']['BlobStatus'];
 
@@ -21,6 +22,7 @@ export interface ConversationMemberRecord {
   userId: string;
   lastReadSeq: number;
   joinedOrder: number;
+  role: GroupRole;
 }
 
 export interface ConversationRecord {
@@ -166,7 +168,7 @@ export class ChatStore {
         const memOrgId =
           kind === 'ext_dm' ? store.oldestActiveMembership(uid)?.orgId : convOrgId;
         if (!memOrgId) continue;
-        members.push({ orgId: memOrgId, userId: uid, lastReadSeq: 0, joinedOrder: this.nextOrder() });
+        members.push({ orgId: memOrgId, userId: uid, lastReadSeq: 0, joinedOrder: this.nextOrder(), role: 'member' });
       }
 
       let dmKey: string | null = null;
@@ -197,6 +199,9 @@ export class ChatStore {
         updatedAt: now,
         members,
       };
+      if (kind === 'channel') {
+        assignBackfillOwner(store, conv);
+      }
       this.conversations.set(conv.id, conv);
       if (dmKey) {
         this.conversationsByDmKey.set(dmKey, conv.id);
@@ -408,4 +413,51 @@ export function activeEligibleMembers(
     const membership = store.findMembership(m.orgId, m.userId);
     return user !== undefined && membership !== undefined && user.status === 'active' && membership.deactivatedAt === null;
   });
+}
+
+/** Eligible to hold owner or admin: internal to the conversation, not a guest, and active. */
+export function isEligibleGroupMember(
+  store: DemoStore,
+  conv: ConversationRecord,
+  member: ConversationMemberRecord
+): boolean {
+  if (conv.orgId === null || member.orgId !== conv.orgId) return false;
+  const user = store.users.get(member.userId);
+  const membership = store.findMembership(member.orgId, member.userId);
+  return (
+    user !== undefined &&
+    membership !== undefined &&
+    membership.role !== 'guest' &&
+    membership.deactivatedAt === null &&
+    user.status === 'active'
+  );
+}
+
+/** The fixture backfill: the creator if eligible, else the first eligible member in roster order. */
+function assignBackfillOwner(store: DemoStore, conv: ConversationRecord): void {
+  const creator = conv.members.find(
+    (m) => m.userId === conv.createdBy && isEligibleGroupMember(store, conv, m)
+  );
+  const owner = creator ?? conv.members.find((m) => isEligibleGroupMember(store, conv, m));
+  if (owner) owner.role = 'owner';
+}
+
+/** One roster row as the member list returns it, or null when the user or membership is missing. */
+export function renderMember(
+  store: DemoStore,
+  member: ConversationMemberRecord,
+  viewerOrgId: string
+): MemberResponse | null {
+  const user = store.users.get(member.userId);
+  const membership = store.findMembership(member.orgId, member.userId);
+  if (!user || !membership) return null;
+  return {
+    userId: user.id,
+    displayName: user.displayName,
+    isGuest: membership.role === 'guest',
+    isExternal: member.orgId !== viewerOrgId,
+    isActive: membership.deactivatedAt === null && user.status === 'active',
+    lastReadSeq: member.lastReadSeq,
+    role: member.role,
+  };
 }
