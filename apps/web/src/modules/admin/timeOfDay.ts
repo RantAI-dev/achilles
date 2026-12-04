@@ -42,6 +42,8 @@ export function filterTimeSteps(query: string, steps: readonly string[], allowMi
   const parsed = parseTimeOfDay(query, allowMidnight);
   if (parsed !== null) return steps.includes(parsed) ? [parsed] : [];
   const digits = query.replace(/\D/g, '');
-  if (digits === '') return [...steps];
+  if (query.trim() === '') return [...steps];
+  // Text with no digits and no time (such as "soon") matches no step.
+  if (digits === '') return [];
   return steps.filter((step) => step.replace(/\D/g, '').includes(digits));
 }
