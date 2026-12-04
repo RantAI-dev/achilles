@@ -1,5 +1,6 @@
-//! Archive state of a group chat (W2-10): the refusal every content writer shares, the orphaned
-//! rule, and the automatic archive when the last member leaves. Routes live in `service/archive.rs`.
+//! Archive and dissolve state of a group chat (W2-10, W2-11): the refusal every content writer shares,
+//! the eligible-member rule behind the orphaned state, and the automatic archive when the last member
+//! leaves. Routes live in `service/archive.rs`, `service/dissolve.rs` and `service/admin_chats.rs`.
 
 use achilles_audit::{Actor, AuditEvent, Outcome};
 use achilles_core::request_id::RequestId;
@@ -8,55 +9,66 @@ use uuid::Uuid;
 
 use crate::error::MessageError;
 
-/// Refuses with [`MessageError::ConversationArchived`] when the conversation is archived.
+/// Refuses a write to a conversation that is archived or dissolved (docs/chat.md, "W2-10 additions"
+/// and "W2-11 additions"). A dissolved group answers `NotFound` before `ConversationArchived`, since
+/// it no longer exists for its former members.
 ///
 /// Every writer that changes content calls this inside its transaction, after the locks it already
-/// takes (docs/chat.md, "W2-10 additions"). The `FOR SHARE` read waits for a concurrent archive or
-/// unarchive that holds the conversation row, and a missing row is `NotFound`.
-pub(crate) async fn ensure_not_archived(
+/// takes. The `FOR SHARE` read waits for a concurrent archive, unarchive, dissolve or restore that
+/// holds the conversation row, and a missing row is `NotFound`.
+pub(crate) async fn ensure_writable(
     conn: &mut PgConnection,
     conversation_id: Uuid,
 ) -> Result<(), MessageError> {
-    let archived = sqlx::query_scalar::<_, bool>(
-        "SELECT archived_at IS NOT NULL FROM conversations WHERE id = $1 FOR SHARE",
+    let (archived, dissolved) = sqlx::query_as::<_, (bool, bool)>(
+        "SELECT archived_at IS NOT NULL, dissolved_at IS NOT NULL \
+         FROM conversations WHERE id = $1 FOR SHARE",
     )
     .bind(conversation_id)
     .fetch_optional(&mut *conn)
     .await?
     .ok_or(MessageError::NotFound)?;
-    if archived {
+    if dissolved {
+        Err(MessageError::NotFound)
+    } else if archived {
         Err(MessageError::ConversationArchived)
     } else {
         Ok(())
     }
 }
 
-/// The orphaned rule: whether the roster holds at least one eligible member. Eligible means the
-/// row's org is the channel's org, the member's org role is not `guest`, the org membership is not
-/// deactivated, and the account is `active`. This is the SQL form of [`crate::roles::RosterEntry::is_eligible`].
+/// The eligible-member rule as one SQL `EXISTS` over the conversation named by `conversation_id_sql`
+/// (a bind parameter or a column). Eligible means the row's org is the channel's org, the member's
+/// org role is not `guest`, the org membership is not deactivated, and the account is `active`. This is
+/// the SQL form of [`crate::roles::RosterEntry::is_eligible`].
 ///
-/// A plain read: it takes no lock, so unarchive can call it while holding the roster without
-/// waiting on a deactivation that holds an org membership row.
-pub(crate) const ELIGIBLE_MEMBER_EXISTS_SQL: &str = "\
-    SELECT EXISTS ( \
-        SELECT 1 \
-        FROM conversation_members cm \
-        JOIN conversations c ON c.id = cm.conversation_id \
-        JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
-        JOIN users u ON u.id = cm.user_id \
-        WHERE cm.conversation_id = $1 \
-          AND cm.org_id = c.org_id \
-          AND om.role <> 'guest' \
-          AND om.deactivated_at IS NULL \
-          AND u.status = 'active' \
-    )";
+/// Both the unarchive check and the admin list's orphaned filter build from this one fragment, so the
+/// two rules cannot drift. It is a plain read and takes no lock, so it can run while the caller holds
+/// the roster without waiting on a deactivation that holds an org membership row.
+pub(crate) fn eligible_member_exists_sql(conversation_id_sql: &str) -> String {
+    format!(
+        "EXISTS ( \
+            SELECT 1 \
+            FROM conversation_members cm \
+            JOIN conversations ec ON ec.id = cm.conversation_id \
+            JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
+            JOIN users u ON u.id = cm.user_id \
+            WHERE cm.conversation_id = {conversation_id_sql} \
+              AND cm.org_id = ec.org_id \
+              AND om.role <> 'guest' \
+              AND om.deactivated_at IS NULL \
+              AND u.status = 'active' \
+        )"
+    )
+}
 
-/// Whether `conversation_id` has at least one eligible roster member (see [`ELIGIBLE_MEMBER_EXISTS_SQL`]).
+/// Whether `conversation_id` has at least one eligible roster member (see [`eligible_member_exists_sql`]).
 pub(crate) async fn has_eligible_member(
     conn: &mut PgConnection,
     conversation_id: Uuid,
 ) -> Result<bool, MessageError> {
-    Ok(sqlx::query_scalar::<_, bool>(ELIGIBLE_MEMBER_EXISTS_SQL)
+    let sql = format!("SELECT {}", eligible_member_exists_sql("$1"));
+    Ok(sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql))
         .bind(conversation_id)
         .fetch_one(&mut *conn)
         .await?)

@@ -1,6 +1,7 @@
 //! Chat domain service: conversations, rosters, contiguous message sequences, attachments,
 //! and the transactional outbox dispatcher (W1-7).
 
+mod admin_query;
 mod archive;
 mod buzz_queries;
 mod caller;
@@ -20,6 +21,7 @@ mod service;
 mod types;
 mod validation;
 
+pub use admin_query::{AdminChatPageRequest, AdminChatRow, AdminChatState, parse_admin_chat_query};
 pub use caller::Caller;
 pub use cards::{
     CardActionContext, CardActionInput, CardCreateContext, CardCreated, CardError, CardHandler,

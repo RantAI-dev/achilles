@@ -3,7 +3,6 @@
 //! access, role and state rules, then writes the row, the audit and the event in one transaction.
 
 use achilles_audit::{AuditEvent, Outcome};
-use achilles_auth::OrgRole;
 use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -71,7 +70,7 @@ impl MessageService {
         let kind = ConversationKind::parse(&kind)
             .ok_or_else(|| MessageError::Internal(format!("unknown kind: {kind}")))?;
         // An org admin reaches a channel of their own org without being on its roster.
-        let org_admin = is_org_admin(caller)
+        let org_admin = caller.is_org_admin()
             && kind == ConversationKind::Channel
             && conv_org_id == Some(caller.org_id);
         if !is_member && !org_admin {
@@ -108,12 +107,16 @@ impl MessageService {
             return Err(MessageError::PermissionDenied);
         }
 
-        let is_archived = sqlx::query_scalar::<_, bool>(
-            "SELECT archived_at IS NOT NULL FROM conversations WHERE id = $1",
+        // Read under the counter lock: an org admin's archive that waited behind a dissolve is `404`.
+        let (is_archived, is_dissolved) = sqlx::query_as::<_, (bool, bool)>(
+            "SELECT archived_at IS NOT NULL, dissolved_at IS NOT NULL FROM conversations WHERE id = $1",
         )
         .bind(conversation_id)
         .fetch_one(&mut *tx)
         .await?;
+        if is_dissolved {
+            return Err(MessageError::NotFound);
+        }
         if is_archived == archive {
             // Nothing to change: no row write, no audit, no event.
             tx.commit().await?;
@@ -140,7 +143,7 @@ impl MessageService {
 
     /// Whether the caller holds the conversation's member tuple and a roster row. A caller without
     /// either is not a member; a database failure is still an error.
-    async fn is_roster_member(
+    pub(super) async fn is_roster_member(
         &self,
         caller: &Caller,
         conversation_id: Uuid,
@@ -270,8 +273,4 @@ impl MessageService {
         )
         .await
     }
-}
-
-fn is_org_admin(caller: &Caller) -> bool {
-    matches!(caller.role, OrgRole::Owner | OrgRole::Admin)
 }

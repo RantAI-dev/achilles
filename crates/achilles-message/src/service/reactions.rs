@@ -5,7 +5,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::MessageService;
-use crate::archive::ensure_not_archived;
+use crate::archive::ensure_writable;
 use crate::caller::Caller;
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_message_updated_event, insert_outbox_event};
@@ -119,7 +119,7 @@ impl MessageService {
         if !member_still_present {
             return Err(MessageError::NotFound);
         }
-        ensure_not_archived(&mut tx, conversation_id).await?;
+        ensure_writable(&mut tx, conversation_id).await?;
 
         if kind == "system" {
             return Err(MessageError::Conflict(
@@ -294,7 +294,7 @@ impl MessageService {
         if !member_still_present {
             return Err(MessageError::NotFound);
         }
-        ensure_not_archived(&mut tx, conversation_id).await?;
+        ensure_writable(&mut tx, conversation_id).await?;
 
         if kind == "system" {
             return Err(MessageError::Conflict(

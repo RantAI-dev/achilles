@@ -587,7 +587,7 @@ Auto-archive sends no event.
   member status after the roster would deadlock with it. A deactivation that commits after the unarchive
   is the same as one that comes later.
 - Every refused writer reads `archived_at` with `SELECT ... FROM conversations WHERE id = $1 FOR SHARE`
-  after the counter, message or roster lock it already holds. The helper is `ensure_not_archived`. Send,
+  after the counter, message or roster lock it already holds. The helper is `ensure_writable`, which also answers `404` for a dissolved group. Send,
   pin, unpin and buzz hold the counter row; reactions hold their roster row `FOR SHARE`, which the roster
   lock of archive waits for.
 - Add members locks the caller's roster row `FOR SHARE` first (a missing row is `404`), then calls the
@@ -779,6 +779,125 @@ conversation, buzz recipient rows), then a card handler's own rows:
 - An external group uses the W2-9 Group info panel. Members from the other side carry an "External"
   tag. A viewer whose session role is `owner` or `admin` in a guest org also gets "Remove from group"
   on the members of their own org.
+
+## W2-11 additions: dissolve and admin Chats
+
+A channel can be dissolved. Dissolving is a soft delete at the conversation level: its roster and tuples go, and
+the conversation row is marked. Messages, threads, pins, reactions, attachments and buzz rows stay as they are, and
+nobody can read them because every chat read goes through the roster. A restore brings the group back as it was.
+The ticket says "soft-deleting its messages"; this is the group-level reading. A dissolve writes the roster
+rows, their tuples and one conversation row, never one row per message. W6-3's purge hard-deletes groups whose `dissolved_at` is older than its
+retention period, and keys on `dissolved_at`.
+
+### Shapes
+
+- `conversations.dissolved_at` and `dissolved_by` are set together (migration `20261207090000_chat_dissolve.sql`).
+  A dissolved channel is always archived too, so every writer that checks the archive refuses it as well.
+- `Conversation` does not change. Former members cannot see a dissolved group at all, so only the admin list
+  reads these fields.
+- Orphaned is still computed, never stored. A dissolved group has no roster, so it is also orphaned.
+
+### Routes
+
+27. `POST /v1/conversations/{id}/dissolve` -> `204`, empty body. Takes an empty body or `{}`.
+28. `GET /v1/admin/conversations?state=orphaned|archived|dissolved&limit&cursor` -> `200 { "data", "nextCursor" }`.
+29. `POST /v1/admin/conversations/{id}/restore` -> `204`, empty body. Takes an empty body or `{}`.
+30. `POST /v1/admin/conversations/{id}/assign-owner` with `{ "userId" }` -> `204`, empty body.
+
+Check order, dissolve:
+
+1. `{id}` is not a UUID: `400 invalid_request`. The nil UUID is `404`.
+2. The body is not empty and is not `{}`: `400 invalid_request`.
+3. Access: the caller is a member (member tuple and roster row), or an org admin of the channel's own org. Anyone
+   else is `404 not_found`, including an org admin against a DM they are not in.
+4. The conversation is a `dm` or `ext_dm`: `409 conflict`.
+5. Under the counter lock: dissolved already, or the caller is no longer on the roster and is not an org admin:
+   `404 not_found`. The caller is not the channel owner and not an org admin (channel admins, members and guests):
+   `403 permission_denied`.
+
+Dissolve is allowed on an archived group. An org admin who is not a member may dissolve, and the owner may too.
+
+Check order, restore and assign-owner: `400` for the path and body (`400` before the role, as on
+`/v1/admin/users`), then `403` unless the caller is an org `owner` or `admin`, then `404` unless the channel is a
+channel of the caller's own org. A DM, another org's channel and an unknown id all answer `404`.
+
+Restore, under the counter lock: a channel that is not dissolved is a `204` no-op with no audit and no event. A
+dissolved channel comes back archived with no members, so it is also orphaned, and nobody becomes a member.
+
+Assign-owner, after the counter lock and the target's membership lock, in this order:
+
+1. The channel is dissolved: `409 conflict`.
+2. The target has no membership in the channel's org: `404 not_found`.
+3. The target already owns the channel: `204`, no write, no audit, no event.
+4. The channel has an eligible owner (the owner is not a guest, not deactivated, and active): `409 conflict`.
+5. The target is a guest, deactivated, or not `active`: `409 conflict`.
+
+The previous owner, if any, becomes a member first, because the owner index allows one owner at a time. A target
+already on the roster becomes owner. A target not on the roster joins as owner with `last_read_seq` set to the
+counter's `last_seq`, so the new owner starts with nothing unread.
+
+Admin list. `state` is required. `limit` defaults to 50, is capped at 200, and a negative value is `400`. A
+cursor is bound to its state: a cursor from another state, or one that does not parse, is `400`. Rows are the
+channels of the caller's org only, never DMs, and each state's newest-first order uses the state's time and `id`
+as the tie-break:
+
+- `orphaned`: live channels with no eligible member, by `createdAt`.
+- `archived`: archived channels that are not dissolved, by `archivedAt`.
+- `dissolved`: dissolved channels, by `dissolvedAt`.
+
+A row has exactly these keys: `id`, `name`, `state`, `memberCount`, `ownerId`, `isOrphaned`, `createdBy`,
+`createdAt`, `archivedAt`, `archivedBy`, `dissolvedAt`, `dissolvedBy`. It never carries a message body, a preview or
+a description. `state` is the filter the row was fetched under. `memberCount` is the current roster count, zero
+once dissolved. `ownerId` is the roster's owner, eligible or not. The eligible-member rule is one SQL fragment
+(`eligible_member_exists_sql`) that both the unarchive check and this list's orphaned filter use. The list is a read
+and is not audited, as `/v1/admin/users` is not.
+
+### What a dissolve leaves readable, and why
+
+- Every chat route answers `404` for former members and for org admins alike. The archive and unarchive org-admin
+  bypass reads `dissolved_at` under the counter lock and answers `404`, so an org admin's archive that waited
+  behind a dissolve is `404`, not a `204` no-op. Writers answer `404` rather than the `409 conversation_archived`
+  of W2-10, because a dissolved group no longer exists for them.
+- Idempotent replay is unchanged: a send with an idempotency key that committed before the dissolve still returns
+  its message, because the replay check runs before the writable check, as in W2-10.
+- Notifications stay. A former member's notification row comes back restricted (`isRestricted: true`, `preview`
+  and `target` null), and the unread count still counts it, as it counts every restricted row. Changing that is a
+  notify change outside W2-11.
+- The uploader keeps the owner and viewer tuples of their own blob, so the blob download route still serves
+  the uploader's own file. That is not someone else's content.
+- Pending buzzes for the group leave `GET /v1/buzzes`.
+
+### Events
+
+- `conversation.left`: `{ conversationId, reason: "dissolved" }`, one per removed roster row, to that user's
+  `(orgId, userId)` only. Nobody else hears about a dissolve, and no `conversation.members_removed` is sent.
+- `conversation.members_added`: `{ conversationId, userIds }`, only when assign-owner adds a target who was not on the roster.
+- `conversation.owner_transferred`: `{ conversationId, fromUserId, toUserId, reason }`. `fromUserId` is `null` when
+  the channel had no owner. Assign-owner sends `reason: "assigned"`.
+
+### Audit
+
+- `conversation.dissolved`, actor the caller, in the caller's org: metadata `{ conversationId, reason: "manual",
+  memberCount, userIds, wasArchived }`. `userIds` lets an admin re-add people after a restore. Nothing reads it yet.
+- `conversation.restored`, actor the caller: metadata `{ conversationId }`. Written only when a dissolved group comes back.
+- `conversation.owner_assigned`, actor the caller: metadata `{ conversationId, fromUserId, toUserId, addedToRoster }`.
+
+The audit trail is the control on assign-owner. The scope rule (step 4 above) is friction, not a guarantee: an org
+admin can still dissolve, restore and assign themselves, because each step is allowed on its own. Each of the three
+audits names the actor.
+
+### Lock rules for dissolve, restore and assign-owner
+
+- Dissolve: the counter row `FOR UPDATE`, then the whole roster `FOR UPDATE` in `id` order, then the roster rows are
+  deleted, then the conversation row is updated, then tuples, audit and outbox. It never takes `org_members`, and
+  it does not hold the conversation row while it waits on the roster, so a reaction that holds its roster row
+  `FOR SHARE` and wants the conversation row `FOR SHARE` cannot form a cycle. A row an add committed after the
+  roster lock is removed by the delete, which runs after the lock.
+- Restore: the counter row `FOR UPDATE`, then the conversation row `FOR UPDATE`.
+- Assign-owner: the counter row `FOR UPDATE`, then the target's `org_members` and `users` rows `FOR SHARE`
+  (`lock_member_status`), then the whole roster `FOR UPDATE`. It writes no conversation row.
+- The deactivation hand-over finds no roster row for a dissolved channel and skips it, so a deactivation that
+  waits behind a dissolve writes no `owner_transferred`.
 
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 
