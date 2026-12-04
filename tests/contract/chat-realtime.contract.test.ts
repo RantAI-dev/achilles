@@ -210,8 +210,14 @@ describe("chat realtime (server)", () => {
       const event = await nextEvent(a, "conversation.read");
       expect(event.id).toBe(id);
       expect(event.data).toEqual({ conversationId: room.id, lastReadSeq: 1 });
-      const [row] = await rows<{ status: string }>("SELECT status FROM outbox_events WHERE id = $1", id);
-      expect(row.status).toBe("published");
+      // The dispatcher fans out before it commits `published`, so the frame can arrive first.
+      let status = "";
+      for (let i = 0; i < 50 && status !== "published"; i++) {
+        if (i > 0) await Bun.sleep(100);
+        const [row] = await rows<{ status: string }>("SELECT status FROM outbox_events WHERE id = $1", id);
+        status = row.status;
+      }
+      expect(status).toBe("published");
     });
   });
 });
