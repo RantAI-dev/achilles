@@ -4,7 +4,6 @@ import { type FeatureKey, type FeatureRoute, routeFeature } from './access';
 import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
 import type { DemoRuntime } from './demoRuntimeTypes';
-import { ApiError } from './errors';
 import { createFetchTransport, type FetchLike } from './http';
 import { MIGRATED_MODULES } from './migratedModules';
 import { createTransportRouter, type TransportRouter } from './router';
@@ -12,6 +11,7 @@ import type { components } from './schema.gen';
 import { createBrowserWs, noopWs, type WsState, type WsTransport } from './ws';
 
 type MeResponse = components['schemas']['MeResponse'];
+type WsTicketResponse = components['schemas']['WsTicketResponse'];
 
 export interface AppRuntimeDeps {
   fetch?: FetchLike;
@@ -63,10 +63,12 @@ function createRoutedWs(options: {
     bindTarget(demoWs);
   }
 
+  // The socket carries chat events and presence. The server names `chat` in its capabilities and no
+  // `presence`, so routing on `presence` alone would leave api mode without a socket.
   function resolveWs(): WsTransport {
-    const target = route('presence');
-    if (target === 'api') return browserWs;
-    if (target === 'demo') return demoWs ?? noopWs;
+    const targets = [route('chat'), route('presence')];
+    if (targets.includes('api')) return browserWs;
+    if (targets.includes('demo')) return demoWs ?? noopWs;
     return noopWs;
   }
 
@@ -101,7 +103,7 @@ function createRoutedWs(options: {
       if (activeWs !== null) {
         return activeWs.state();
       }
-      return route('presence') === 'hidden' ? 'closed' : 'idle';
+      return resolveWs() === noopWs ? 'closed' : 'idle';
     },
   };
 }
@@ -185,18 +187,16 @@ export function createAppRuntime(
     auth: config.mode === 'api' ? apiTransport : demoTransport!,
     api: apiTransport,
     demo: demoTransport,
+    demoExternal: demo?.fetch ?? null,
     route,
   });
 
+  // A ticket lives 30 seconds and works once (docs/realtime.md), so every connect attempt asks again.
   const browserWs = createBrowserWs({
     url: `${config.wsBaseUrl}/v1/ws`,
-    // W1-9 points this at POST /v1/ws-ticket once the ticket endpoint exists.
     fetchTicket: async () => {
-      throw new ApiError({
-        status: 404,
-        code: 'not_found',
-        message: 'Not found.',
-      });
+      const res = await apiTransport.request<WsTicketResponse>({ method: 'POST', path: '/v1/ws-ticket' });
+      return res.ticket;
     },
   });
 
@@ -216,7 +216,13 @@ export function createAppRuntime(
     },
     route,
     setActingUser(userId: string) {
-      if (config.mode === 'demo') demo!.fetch.setActingUser(userId);
+      if (config.mode !== 'demo') return;
+      demo!.fetch.setActingUser(userId);
+      // The demo socket authenticates as the acting user, so a persona switch reconnects it.
+      if (ws.state() === 'open' || ws.state() === 'connecting') {
+        ws.disconnect();
+        ws.connect();
+      }
     },
     resetDemo() {
       demo?.fetch.reset();
