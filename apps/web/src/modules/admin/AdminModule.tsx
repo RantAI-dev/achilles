@@ -17,7 +17,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  UserCog,
   Users,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
@@ -40,6 +39,9 @@ import type { AiProviderMode, SpaceCreationPolicy } from '../../types/achilles';
 import { CalendarSettingsCard } from './CalendarSettingsCard';
 import { CreateTeamDialog } from './CreateTeamDialog';
 import { UsersTab } from './UsersTab';
+import { AdminSectionHeader } from './AdminSectionHeader';
+import { DepartmentsTab } from './DepartmentsTab';
+import { UserGroupsTab } from './UserGroupsTab';
 
 const AUDIT_CATEGORY_OPTIONS = [
   { value: 'ALL', label: 'All Events' },
@@ -210,15 +212,7 @@ export const AdminModule: React.FC = () => {
           </>
         )}
 
-        {activeTab === 'users' && (
-          <div className="flex items-center gap-2.5 min-w-0">
-            <UserCog className="h-5 w-5 text-primary shrink-0" />
-            <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-              Users
-            </h1>
-          </div>
-        )}
-
+        {(activeTab === 'users' || activeTab === 'departments' || activeTab === 'groups') && <AdminSectionHeader tab={activeTab} />}
         {activeTab === 'dlp' && (
           <>
             <div className="flex items-center gap-2.5 min-w-0">
@@ -618,6 +612,8 @@ export const AdminModule: React.FC = () => {
 
           {/* USERS */}
           {activeTab === 'users' && <UsersTab />}
+          {activeTab === 'departments' && <DepartmentsTab />}
+          {activeTab === 'groups' && <UserGroupsTab />}
 
           {/* SECURITY & DLP */}
           {activeTab === 'dlp' && (
