@@ -1,4 +1,3 @@
-import type { FeatureRoute } from '../api/access';
 import type { DemoNotifyDraft } from '../api/demoRuntimeTypes';
 import type { DemoStore } from './store';
 
@@ -10,15 +9,12 @@ export function setDemoNotifyStore(store: DemoStore | null): void {
 
 /**
  * Bridge for un-migrated modules (task triage, Base automations, approvals) to write to the demo
- * notification store when `notifications` routes to `demo`. Does nothing in any other route.
+ * notification store. Callers gate the write on the `notifications` route (api/runtime.ts).
  */
 export function demoNotify(
   draft: DemoNotifyDraft,
-  options?: { store?: DemoStore; route?: FeatureRoute }
+  options?: { store?: DemoStore }
 ): void {
-  if (options?.route !== undefined && options.route !== 'demo') {
-    return;
-  }
   const store = options?.store ?? activeStore;
   if (!store) return;
 

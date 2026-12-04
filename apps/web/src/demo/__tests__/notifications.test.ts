@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
-import { demoNotify } from '../notifyBridge';
+import { demoNotify, setDemoNotifyStore } from '../notifyBridge';
 import { DemoStore } from '../store';
 import { contractFetch, contractFixtures, contractSocket } from '../transport';
 
@@ -223,28 +223,14 @@ describe('demo notifications routes and chat source', () => {
     expect(created!.event.data.unreadCount).toBe(1);
   });
 
-  it('demoNotify writes to the demo notification store only when route is demo', () => {
+  it('demoNotify writes to the given store, or to the registered active store', () => {
     const store = new DemoStore();
+    const otherStore = new DemoStore();
     const actorId = usersFixture[0].id;
     const recipientId = usersFixture[1].id;
     const target = { type: 'task', id: 'task-1', parentId: null };
 
-    demoNotify(
-      { recipientId, kind: 'task_triage', actorId, target, preview: 'Ignored in api route' },
-      { store, route: 'api' }
-    );
-    expect(store.notifications.rows).toHaveLength(0);
-
-    demoNotify(
-      { recipientId, kind: 'task_triage', actorId, target, preview: 'Ignored in hidden route' },
-      { store, route: 'hidden' }
-    );
-    expect(store.notifications.rows).toHaveLength(0);
-
-    demoNotify(
-      { recipientId, kind: 'task_triage', actorId, target, preview: '  Triaged issue  ' },
-      { store, route: 'demo' }
-    );
+    demoNotify({ recipientId, kind: 'task_triage', actorId, target, preview: '  Triaged issue  ' }, { store });
     expect(store.notifications.rows).toHaveLength(1);
     expect(store.notifications.rows[0]).toMatchObject({
       recipientId,
@@ -254,5 +240,15 @@ describe('demo notifications routes and chat source', () => {
       preview: 'Triaged issue',
       isRead: false,
     });
+    expect(otherStore.notifications.rows).toHaveLength(0);
+
+    setDemoNotifyStore(otherStore);
+    try {
+      demoNotify({ recipientId, kind: 'task_triage', actorId, target, preview: 'Via active store' });
+      expect(otherStore.notifications.rows).toHaveLength(1);
+      expect(store.notifications.rows).toHaveLength(1);
+    } finally {
+      setDemoNotifyStore(null);
+    }
   });
 });
