@@ -1,14 +1,17 @@
-import React, { useMemo } from 'react';
-import { Pin } from 'lucide-react';
-import type { ConversationKind, Member, Message } from '../../api/clients/chat';
+import React, { useMemo, useState } from 'react';
+import { Pin, Zap } from 'lucide-react';
+import type { ConversationKind, Member } from '../../api/clients/chat';
 import { BubbleAttachment } from './BubbleAttachment';
+import { BuzzReceipts } from './BuzzReceipts';
 import { chatFeatures } from './chatFeatures';
 import { formatFullDateTime, formatMessageTime } from './chatHelpers';
 import { MessageHoverToolbar } from './MessageHoverToolbar';
 import { MessageText } from './MessageText';
+import type { Buzz, ChatMessage } from './pr3aTypes';
 import { ReactionBar } from './ReactionBar';
 import { ReadIndicator } from './ReadIndicator';
 import { readState } from './state/messageGroups';
+import { SystemMessageRow } from './SystemMessageRow';
 import { ThreadSummary } from './ThreadSummary';
 
 export type BubblePosition = 'single' | 'first' | 'middle' | 'last';
@@ -30,7 +33,7 @@ const OTHER_RADIUS: Record<BubblePosition, string> = {
 interface MessageBubbleProps {
   conversationId: string;
   conversationKind: ConversationKind;
-  message: Message;
+  message: ChatMessage;
   isSelf: boolean;
   position: BubblePosition;
   members: readonly Member[];
@@ -39,11 +42,17 @@ interface MessageBubbleProps {
   selfUserId?: string;
   canReply?: boolean;
   canPin?: boolean;
+  canBuzz?: boolean;
   nameOf?: (userId: string) => string;
   isHighlighted?: boolean;
   onOpenThread?: (messageId: string) => void;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
+  onBuzz?: (messageId: string) => void;
+  buzzes?: readonly Buzz[];
+  buzzesLoading?: boolean;
+  buzzReceiptsOpen?: boolean;
+  onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -58,16 +67,26 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   selfUserId = '',
   canReply,
   canPin = true,
+  canBuzz = true,
   nameOf,
   isHighlighted = false,
   onOpenThread,
   onToggleReaction,
   onTogglePin,
+  onBuzz,
+  buzzes = [],
+  buzzesLoading = false,
+  buzzReceiptsOpen: controlledReceiptsOpen,
+  onBuzzReceiptsOpenChange,
 }) => {
+  const [uncontrolledReceiptsOpen, setUncontrolledReceiptsOpen] = useState(false);
+
+  const messageKind = message.kind ?? 'text';
   const reactions = message.reactions ?? [];
   const replyCount = message.replyCount ?? 0;
   const isTopLevel = (message.threadRootId ?? null) === null;
   const isPinned = Boolean(message.pinnedAt);
+  const isBuzzed = Boolean(message.buzzedAt);
 
   const selectedEmojis = useMemo(() => {
     const set = new Set<string>();
@@ -78,15 +97,30 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     return set;
   }, [reactions, selfUserId]);
 
+  if (messageKind === 'system') {
+    return <SystemMessageRow message={message} isHighlighted={isHighlighted} />;
+  }
+
+  const receiptsOpen =
+    controlledReceiptsOpen !== undefined ? controlledReceiptsOpen : uncontrolledReceiptsOpen;
+  const handleReceiptsOpenChange = (next: boolean) => {
+    if (controlledReceiptsOpen === undefined) {
+      setUncontrolledReceiptsOpen(next);
+    }
+    onBuzzReceiptsOpenChange?.(message.id, next);
+  };
+
   const radiusClass = isSelf ? OWN_RADIUS[position] : OTHER_RADIUS[position];
   const toneClass = isSelf
     ? 'bg-primary/12 border border-primary/15 dark:bg-primary/20 dark:border-primary/25'
     : 'bg-muted border border-border/60';
   const ringClass = isHighlighted
     ? 'ring-2 ring-primary/60'
-    : isPinned
-      ? 'ring-1 ring-amber-500/25'
-      : '';
+    : isBuzzed
+      ? 'ring-1 ring-amber-500/35'
+      : isPinned
+        ? 'ring-1 ring-amber-500/25'
+        : '';
 
   const receipt = isSelf
     ? readState({ seq: message.seq, senderId: message.senderId }, conversationKind, members)
@@ -108,6 +142,38 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   const allowReply = canReply ?? (isTopLevel && Boolean(onOpenThread));
   const allowPin = canPin && isTopLevel;
+  const allowBuzz = canBuzz && isSelf;
+
+  const urgentMarker = isBuzzed ? (
+    isSelf ? (
+      <BuzzReceipts
+        open={receiptsOpen}
+        onOpenChange={handleReceiptsOpenChange}
+        buzzes={buzzes}
+        loading={buzzesLoading}
+        nameOf={nameOf}
+        align="end"
+        trigger={
+          <button
+            type="button"
+            aria-label="Urgent buzz receipts"
+            className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200 cursor-pointer transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-amber-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <Zap className="h-3 w-3 shrink-0" />
+            <span>Urgent</span>
+          </button>
+        }
+      />
+    ) : (
+      <span
+        data-testid="urgent-marker"
+        className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200"
+      >
+        <Zap className="h-3 w-3 shrink-0" />
+        <span>Urgent</span>
+      </span>
+    )
+  ) : null;
 
   const bubbleNode = (
     <div
@@ -115,27 +181,44 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       data-position={position}
       data-self={isSelf ? 'true' : 'false'}
       data-pinned={isPinned ? 'true' : 'false'}
+      data-buzzed={isBuzzed ? 'true' : 'false'}
       className={`group/bubble relative max-w-[85%] md:max-w-[min(72%,36rem)] px-3.5 py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}`}
     >
       <MessageHoverToolbar
         isSelf={isSelf}
+        messageKind={messageKind}
         canReply={allowReply}
         canPin={allowPin}
+        canBuzz={allowBuzz}
         isPinned={isPinned}
         selectedEmojis={selectedEmojis}
         onReply={allowReply ? () => onOpenThread?.(message.id) : undefined}
         onSelectEmoji={(emoji) => onToggleReaction?.(message.id, emoji, selectedEmojis.has(emoji))}
         onPin={allowPin ? () => onTogglePin?.(message.id, isPinned) : undefined}
+        onBuzz={allowBuzz ? () => onBuzz?.(message.id) : undefined}
       />
 
-      {isPinned && (
-        <div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-          <Pin className="h-3 w-3 shrink-0" />
-          <span>Pinned by {pinnedByName}</span>
+      {(isPinned || urgentMarker) && (
+        <div className="mb-1 flex flex-wrap items-center gap-2">
+          {urgentMarker}
+          {isPinned && (
+            <div className="flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+              <Pin className="h-3 w-3 shrink-0" />
+              <span>Pinned by {pinnedByName}</span>
+            </div>
+          )}
         </div>
       )}
 
-      {message.body && <MessageText body={message.body} />}
+      {message.body && (
+        <MessageText
+          body={message.body}
+          mentionUserIds={message.mentionUserIds}
+          hasMentionAll={message.hasMentionAll}
+          selfUserId={selfUserId}
+          nameOf={nameOf}
+        />
+      )}
 
       {message.attachments.length > 0 && (
         <div className={`${message.body ? 'mt-2' : ''} flex flex-col items-start gap-2`}>

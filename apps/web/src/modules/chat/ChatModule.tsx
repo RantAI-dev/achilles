@@ -10,6 +10,7 @@ import { ConversationHeader } from './ConversationHeader';
 import { EmptyRoomPane } from './EmptyRoomPane';
 import { MessageList } from './MessageList';
 import { NewChannelDialog } from './NewChannelDialog';
+import type { MentionCandidate } from './pr3aTypes';
 import { RoomSidePanel } from './RoomSidePanel';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
@@ -81,6 +82,18 @@ export const ChatModule: React.FC = () => {
   );
 
   const logMessages = messageLogQuery.data?.messages ?? [];
+
+  const mentionCandidates = useMemo<MentionCandidate[]>(
+    () =>
+      members
+        .filter((m) => m.isActive && m.userId !== currentUser.id)
+        .map((m) => ({
+          userId: m.userId,
+          displayName: m.displayName,
+          isExternal: m.isExternal,
+        })),
+    [members, currentUser.id]
+  );
 
   // The header count comes from the loaded log; the pinned panel pages the full list.
   const pinnedCount = useMemo(
@@ -253,7 +266,12 @@ export const ChatModule: React.FC = () => {
                 onTogglePin={handleTogglePin}
               />
 
-              <Composer conversation={activeConversation} onSend={handleSend} />
+              <Composer
+                conversation={activeConversation}
+                mentionCandidates={mentionCandidates}
+                canMentionAll={!isGuest}
+                onSend={handleSend}
+              />
             </div>
 
             <RoomSidePanel
@@ -265,6 +283,7 @@ export const ChatModule: React.FC = () => {
               currentUser={currentUser}
               isGuest={isGuest}
               timeZone={timeZone}
+              mentionCandidates={mentionCandidates}
               onJump={(messageId) => void handleJumpToMessage(messageId)}
               onToggleReaction={handleToggleReaction}
               onTogglePin={handleTogglePin}

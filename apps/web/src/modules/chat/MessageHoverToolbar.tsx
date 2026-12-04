@@ -1,37 +1,46 @@
 import React, { useState } from 'react';
-import { MessageSquare, Pin, Smile } from 'lucide-react';
+import { MessageSquare, Pin, Smile, Zap } from 'lucide-react';
 import { Tooltip } from '../../components/ui/tooltip';
 import { chatFeatures } from './chatFeatures';
+import type { MessageKind } from './pr3aTypes';
 import { ReactionPicker } from './ReactionPicker';
 
 export interface MessageHoverToolbarProps {
   isSelf: boolean;
+  messageKind?: MessageKind;
   canReply?: boolean;
   canPin?: boolean;
+  canBuzz?: boolean;
   isPinned?: boolean;
   selectedEmojis?: ReadonlySet<string>;
   onReply?: () => void;
   onSelectEmoji?: (emoji: string) => void;
   onPin?: () => void;
+  onBuzz?: () => void;
 }
 
 export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
   isSelf,
+  messageKind = 'text',
   canReply = true,
   canPin = true,
+  canBuzz = false,
   isPinned = false,
   selectedEmojis,
   onReply,
   onSelectEmoji,
   onPin,
+  onBuzz,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const showReactions = chatFeatures.reactions;
-  const showThreads = chatFeatures.threads && canReply;
-  const showPins = chatFeatures.pins && canPin;
+  const isSystem = messageKind === 'system';
+  const showReactions = chatFeatures.reactions && !isSystem;
+  const showThreads = chatFeatures.threads && canReply && !isSystem;
+  const showPins = chatFeatures.pins && canPin && !isSystem;
+  const showBuzz = Boolean(canBuzz && isSelf && !isSystem);
 
-  if (!showReactions && !showThreads && !showPins) {
+  if (!showReactions && !showThreads && !showPins && !showBuzz) {
     return null;
   }
 
@@ -91,6 +100,18 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
             }`}
           >
             <Pin className="h-3.5 w-3.5" />
+          </button>
+        </Tooltip>
+      )}
+      {showBuzz && (
+        <Tooltip content="Buzz" side="top">
+          <button
+            type="button"
+            onClick={onBuzz}
+            aria-label="Buzz"
+            className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-amber-500/15 [@media(hover:hover)_and_(pointer:fine)]:hover:text-amber-700 dark:[@media(hover:hover)_and_(pointer:fine)]:hover:text-amber-300 transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <Zap className="h-3.5 w-3.5" />
           </button>
         </Tooltip>
       )}
