@@ -1,13 +1,18 @@
 // W2-11: the room "..." menu offers Dissolve to the channel owner and to an org owner or admin of the
 // channel's org, never on a DM, and never to a channel admin, member or guest. Confirm keeps the dialog open on failure.
 import { afterEach, describe, expect, it, mock } from 'bun:test';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Toaster } from 'sonner';
+import { chatKeys } from '../../../api/queries/chatKeys';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import type { UserProfile } from '../../../types/achilles';
 import { ConversationHeader } from '../ConversationHeader';
 import { canDissolveGroup, type GroupOperatorInput } from '../groupPermissions';
+import { createChatEventHandler } from '../state/chatEvents';
+import { markSelfDissolving } from '../state/selfDissolved';
 
 const ALEX = '0193b2c4-0000-7000-8000-00000000a001';
 const GROUP_NAME = 'Product Team';
@@ -110,5 +115,44 @@ describe('Dissolve group confirm flow', () => {
     const dialog = await screen.findByRole('dialog', { name: `Dissolve ${GROUP_NAME}?` });
     await user.click(within(dialog).getByRole('button', { name: 'Dissolve group' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: `Dissolve ${GROUP_NAME}?` })).toBeNull());
+  });
+});
+
+describe('Dissolved event toast', () => {
+  function handlerWith(conversations: Conversation[]) {
+    const qc = new QueryClient();
+    qc.setQueryData<Conversation[]>(chatKeys.conversations(0), conversations);
+    return createChatEventHandler({
+      queryClient: qc,
+      epoch: 0,
+      selfUserId: ALEX,
+      isStopped: () => false,
+      track: <T,>(p: Promise<T>) => p,
+      fetchAndUpsertConversation: async () => null,
+      ensureCatchUp: async () => {},
+      refreshAndCatchUp: async () => {},
+      hasLoadLatestInFlight: () => false,
+      markLatestDirty: () => {},
+      clearMarkReadTimer: () => {},
+    } as Parameters<typeof createChatEventHandler>[0]);
+  }
+  const left = (conversationId: string) => ({
+    type: 'event',
+    event: { type: 'conversation.left', data: { conversationId, reason: 'dissolved' } },
+  });
+
+  it('tells a member whose group was dissolved, but not the caller who dissolved it', async () => {
+    render(<Toaster />);
+    const handler = handlerWith([
+      conv({ id: 'c-mine', name: 'Dissolved By Me' }),
+      conv({ id: 'c-theirs', name: 'Dissolved By Someone Else' }),
+    ]);
+
+    markSelfDissolving('c-mine');
+    act(() => handler.handleFrame(left('c-mine')));
+    act(() => handler.handleFrame(left('c-theirs')));
+
+    expect(await screen.findByText(/Dissolved By Someone Else was dissolved/)).toBeTruthy();
+    expect(screen.queryByText(/Dissolved By Me was dissolved/)).toBeNull();
   });
 });

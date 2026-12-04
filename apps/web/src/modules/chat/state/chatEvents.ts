@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { takeSelfDissolved } from './selfDissolved';
 import type { Conversation, Member, Message } from '../../../api/clients/chat';
 import type { PendingBuzz } from '../../../api/clients/chatBuzz';
 import { chatKeys } from '../../../api/queries/chatKeys';
@@ -370,6 +371,7 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
 
   /** A dissolve removes the room for everyone in it; the toast names the group before the room is evicted. */
   function notifyDissolved(conversationId: string): void {
+    if (takeSelfDissolved(conversationId)) return;
     const conv = getConversations()?.find((c) => c.id === conversationId);
     const name = conv ? conversationDisplayName(conv) : 'A group';
     toast(`${name} was dissolved. You no longer have access to it.`);
