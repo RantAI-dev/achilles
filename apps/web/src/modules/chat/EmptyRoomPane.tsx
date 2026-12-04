@@ -117,7 +117,7 @@ export const EmptyRoomPane: React.FC<EmptyRoomPaneProps> = ({
           )}
 
           <button type="button" onClick={handleSendDocumentClick} className={actionCardClass}>
-            <span className="h-9 w-9 rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+            <span className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
               <FileUp className="h-4 w-4" />
             </span>
             <span className="min-w-0 flex-1">
@@ -130,7 +130,7 @@ export const EmptyRoomPane: React.FC<EmptyRoomPaneProps> = ({
 
           {!isGuest && canAccessContacts && (
             <button type="button" onClick={onAddContact} className={actionCardClass}>
-              <span className="h-9 w-9 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <span className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
                 <UserPlus className="h-4 w-4" />
               </span>
               <span className="min-w-0 flex-1">
