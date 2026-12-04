@@ -19,9 +19,16 @@ import {
 interface ComposerProps {
   conversation: Conversation;
   onSend: (body: string, attachmentIds: string[]) => Promise<unknown>;
+  threadRootId?: string | null;
+  placeholder?: string;
 }
 
-export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
+export const Composer: React.FC<ComposerProps> = ({
+  conversation,
+  onSend,
+  threadRootId = null,
+  placeholder: placeholderOverride,
+}) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const transport = useFeatureTransport('chat');
   const runtime = useRuntime();
@@ -30,21 +37,22 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
     [transport, runtime]
   );
 
-  const { text: draft, attachments, limitNote } = useConversationDraft(conversation.id);
+  const draftKey = threadRootId ? `${conversation.id}:thread:${threadRootId}` : conversation.id;
+  const { text: draft, attachments, limitNote } = useConversationDraft(draftKey);
 
   const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (picked.length === 0) return;
-    stageFiles(conversation.id, picked, uploadDeps);
+    stageFiles(draftKey, picked, uploadDeps);
   };
 
   const handleRetryUpload = (localId: string) => {
-    retryDraftAttachment(conversation.id, localId, uploadDeps);
+    retryDraftAttachment(draftKey, localId, uploadDeps);
   };
 
   const handleRemoveAttachment = (localId: string) => {
-    removeDraftAttachment(conversation.id, localId, uploadDeps);
+    removeDraftAttachment(draftKey, localId, uploadDeps);
   };
 
   const isUploading = attachments.some((a) => a.status === 'uploading');
@@ -61,13 +69,18 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
     if (!canSend) return;
     const bodyToSend = trimmed;
     const idsToSend = [...readyIds];
-    clearDraft(conversation.id);
+    clearDraft(draftKey);
     void onSend(bodyToSend, idsToSend);
   };
 
   const label = conversationDisplayName(conversation);
   const placeholder =
-    conversation.kind === 'channel' ? `Message #${label}...` : `Message ${label}...`;
+    placeholderOverride ??
+    (threadRootId
+      ? 'Reply in thread...'
+      : conversation.kind === 'channel'
+        ? `Message #${label}...`
+        : `Message ${label}...`);
 
   return (
     <form onSubmit={handleSubmit} className="p-4 border-t border-border bg-card">
@@ -127,9 +140,9 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
         <input
           type="text"
           value={draft}
-          onChange={(e) => setDraftText(conversation.id, e.target.value)}
+          onChange={(e) => setDraftText(draftKey, e.target.value)}
           placeholder={placeholder}
-          aria-label="Message input"
+          aria-label={threadRootId ? 'Thread reply input' : 'Message input'}
           className="w-full h-9 px-2 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
         />
 

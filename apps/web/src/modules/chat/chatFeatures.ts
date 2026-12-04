@@ -1,4 +1,4 @@
-/** Feature flags for PR2 message actions; disabled in PR1 so the hover toolbar renders nothing. */
+/** Feature flags for PR2 message actions (threads, reactions, pins). */
 export interface ChatFeatures {
   threads: boolean;
   reactions: boolean;
@@ -6,7 +6,7 @@ export interface ChatFeatures {
 }
 
 export const chatFeatures: ChatFeatures = {
-  threads: false,
-  reactions: false,
-  pins: false,
+  threads: true,
+  reactions: true,
+  pins: true,
 };
