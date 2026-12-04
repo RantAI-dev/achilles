@@ -1,7 +1,8 @@
 -- W2-1 PR3a: mentions and Urgent/Buzz with receipts on messages, and the rules for non-text kinds
 -- (docs/chat.md "W2-1 additions (PR3a)"). Every statement is additive; existing rows satisfy every
--- new constraint. CHECKs on messages are added NOT VALID and validated separately so the full scan
--- does not run under the ACCESS EXCLUSIVE lock of ADD CONSTRAINT.
+-- new constraint. sqlx runs this whole file in one transaction, so the VALIDATE scans below still
+-- hold the ACCESS EXCLUSIVE lock that ADD CONSTRAINT took on messages until the file commits; that
+-- is acceptable at today's table size. A large table would need the VALIDATEs in a later file.
 
 ALTER TABLE messages
     ADD COLUMN mention_user_ids uuid[] NOT NULL DEFAULT '{}',
