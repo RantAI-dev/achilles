@@ -1,4 +1,4 @@
-import { canViewAsset, canViewChannel } from '../lib/permissions';
+import { canViewAsset } from '../lib/permissions';
 import type {
   AgentAuditEntry,
   AgentDefinition,
@@ -14,8 +14,6 @@ import type {
   BaseRecord,
   BaseTemplateDefinition,
   CalendarEvent,
-  ChatChannel,
-  ChatMessage,
   CopilotSession,
   DepartmentNode,
   EmailMessage,
@@ -50,8 +48,6 @@ export interface WorkspaceSnapshot {
   baseApps: BaseCustomApp[];
   baseAutomations: BaseAutomationRule[];
   baseTemplates: BaseTemplateDefinition[];
-  channels: ChatChannel[];
-  messages: ChatMessage[];
   emails: EmailMessage[];
   calendarEvents: CalendarEvent[];
   meetingRooms: MeetingRoom[];
@@ -86,11 +82,10 @@ export function resolveApprovalRoute(params: {
   category: ApprovalRequest['category'];
   users: UserProfile[];
   teams: Team[];
-  channels: ChatChannel[];
   assets: WorkspaceAsset[];
   spaces: WorkspaceSpace[];
 }): ResolvedApprovalRoute {
-  const { requester, category, users, teams, channels, assets, spaces } = params;
+  const { requester, category, users, teams, assets, spaces } = params;
 
   const needsFinanceReview =
     category === 'Expense' ||
@@ -160,24 +155,6 @@ export function resolveApprovalRoute(params: {
     });
   }
 
-  const viewableGroupChannels = channels.filter(
-    (c) => c.kind === 'channel' && canViewChannel(requester, c)
-  );
-  const financeChannel = viewableGroupChannels.find(
-    (c) => /finance/i.test(c.name) || /finance|budget|procurement/i.test(c.description)
-  );
-  const deptChannel = viewableGroupChannels.find((c) =>
-    c.name.toLowerCase().includes(requester.departmentName.toLowerCase())
-  );
-  const teamChannel = viewableGroupChannels.find((c) => !/general/i.test(c.name));
-  const destChannel =
-    (needsFinanceReview ? financeChannel : undefined) ??
-    deptChannel ??
-    teamChannel ??
-    viewableGroupChannels[0] ??
-    channels.find((c) => canViewChannel(requester, c)) ??
-    channels[0];
-
   const viewableBases = assets.filter(
     (a) => a.type === 'base' && canViewAsset(requester, a, spaces, teams)
   );
@@ -192,7 +169,7 @@ export function resolveApprovalRoute(params: {
     chain,
     firstApprover,
     secondApprover,
-    chatChannelId: destChannel?.id ?? '',
+    chatChannelId: '',
     archiveBaseId: archiveBase?.id,
   };
 }
