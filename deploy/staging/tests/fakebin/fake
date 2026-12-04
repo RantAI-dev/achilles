@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# Stands in for docker, git, curl, id, iptables, grep, date, sed, awk and cat in deploy_test.sh
+# Stands in for docker, git, curl, id, iptables, grep, date, sed, awk, cat and mv in deploy_test.sh
 # (dispatch on the name it is called by). Every call appends one event line to $FAKE_DIR/log. A
 # step fails when its name is a word in $FAKE_DIR/fail (for example "migrate" or "pull").
 set -uo pipefail
 : "${FAKE_DIR:?}"
 log() { printf '%s\n' "$*" >>"$FAKE_DIR/log"; }
-fails() { [ -f "$FAKE_DIR/fail" ] && grep -qw "$1" "$FAKE_DIR/fail"; }
+# Whole-word match in pure bash: the grep here would resolve to the fake grep and record the check
+# itself in the argv log.
+fails() {
+  [ -f "$FAKE_DIR/fail" ] || return 1
+  local line
+  while IFS= read -r line; do
+    case " $line " in *" $1 "*) return 0 ;; esac
+  done <"$FAKE_DIR/fail"
+  return 1
+}
 # Raw argv, one line per psql call, so tests can hold the line that a secret never rides a command
 # line.
 record_psql_args() { printf '%s\n' "$*" >>"$FAKE_DIR/psql-argv"; }
@@ -271,5 +280,11 @@ case "$(basename "$0")" in
   # test can break the merge halfway without touching the kept file or the compose log.
   awk) fails awk && exit 1; fake_record awk "$@" ;;
   cat) fake_record cat "$@" ;;
+  mv)
+    # The rename in stg_save_mail_links (lib.sh): fails when "mv-mail-links" is in the fail file
+    # and the destination is the kept mail-links file, so a test breaks exactly that rename and
+    # not every state write's rename. Not recorded: no test needs mv's argv.
+    case "${*: -1}" in */mail-links.log) fails mv-mail-links && exit 1 ;; esac
+    exec "${FAKE_REAL_MV:?FAKE_REAL_MV must name the real mv}" "$@" ;;
   *) echo "fake: unknown name $0" >&2; exit 2 ;;
 esac
