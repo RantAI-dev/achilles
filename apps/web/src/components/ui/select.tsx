@@ -21,6 +21,7 @@ export interface SelectProps<T extends string = string> {
   className?: string;
   popupClassName?: string;
   disabled?: boolean;
+  id?: string;
   'aria-label'?: string;
 }
 
@@ -37,6 +38,7 @@ export function Select<T extends string = string>({
   className,
   popupClassName,
   disabled,
+  id,
   'aria-label': ariaLabel,
 }: SelectProps<T>) {
   return (
@@ -51,6 +53,7 @@ export function Select<T extends string = string>({
       }}
     >
       <BaseSelect.Trigger
+        id={id}
         aria-label={ariaLabel}
         className={cn(
           variant === 'cell'

@@ -391,11 +391,11 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     key={layer.id}
                     className="h-8 flex items-center gap-2.5 rounded-md px-2 text-sm text-foreground hover:bg-sidebar-accent cursor-pointer"
                   >
-                    <input
-                      type="checkbox"
+                    <Switch
                       checked={calendarLayers[layer.id]}
-                      onChange={() => toggleCalendarLayer(layer.id)}
-                      className="h-4 w-4 rounded border-input accent-primary cursor-pointer"
+                      onCheckedChange={() => toggleCalendarLayer(layer.id)}
+                      aria-label={layer.label}
+                      className="shrink-0"
                     />
                     <span className={`h-2 w-2 rounded-full shrink-0 ${layer.dot}`} />
                     <span className="truncate">{layer.label}</span>

@@ -678,7 +678,7 @@ describe('useBuzz hooks', () => {
     expect(toasts.length).toBeGreaterThan(0);
     // The dialog stays open and keeps the selection so it can be retried.
     expect(screen.getByText('Send Urgent Buzz')).toBeTruthy();
-    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('checkbox').getAttribute('aria-checked')).toBe('true');
 
     buzzShouldFail = false;
     await user.click(screen.getByRole('button', { name: 'Send Buzz' }));

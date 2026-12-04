@@ -1,5 +1,7 @@
 import type { WorkingHours } from '../../api/clients/contacts';
-import { FIELD_ERROR_CLASS, INPUT_CLASS, LABEL_CLASS } from './adminFormStyles';
+import { Checkbox } from '../../components/ui/checkbox';
+import { FIELD_ERROR_CLASS, LABEL_CLASS } from './adminFormStyles';
+import { TimeOfDayField } from './TimeOfDayField';
 
 const DAY_LABELS: ReadonlyArray<{ day: number; label: string }> = [
   { day: 1, label: 'Mon' },
@@ -36,11 +38,9 @@ export function WorkingHoursField({ value, onChange, errors }: WorkingHoursField
   return (
     <div className="space-y-2">
       <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={value !== null}
-          onChange={(e) => onChange(e.target.checked ? DEFAULT_HOURS : null)}
-          className="h-3.5 w-3.5 accent-primary"
+          onCheckedChange={(next) => onChange(next ? DEFAULT_HOURS : null)}
         />
         Set working hours
       </label>
@@ -77,16 +77,12 @@ export function WorkingHoursField({ value, onChange, errors }: WorkingHoursField
               <label htmlFor="working-hours-start" className={LABEL_CLASS}>
                 Start
               </label>
-              <input
+              <TimeOfDayField
                 id="working-hours-start"
-                type="text"
-                inputMode="numeric"
-                maxLength={5}
                 placeholder="09:00"
                 value={value.start}
-                aria-invalid={Boolean(errors.start)}
-                onChange={(e) => onChange({ ...value, start: e.target.value })}
-                className={`${INPUT_CLASS} font-mono`}
+                invalid={Boolean(errors.start)}
+                onChange={(next) => onChange({ ...value, start: next })}
               />
               {errors.start && <p role="alert" className={FIELD_ERROR_CLASS}>{errors.start}</p>}
             </div>
@@ -94,16 +90,13 @@ export function WorkingHoursField({ value, onChange, errors }: WorkingHoursField
               <label htmlFor="working-hours-end" className={LABEL_CLASS}>
                 End
               </label>
-              <input
+              <TimeOfDayField
                 id="working-hours-end"
-                type="text"
-                inputMode="numeric"
-                maxLength={5}
                 placeholder="18:00"
                 value={value.end}
-                aria-invalid={Boolean(errors.end)}
-                onChange={(e) => onChange({ ...value, end: e.target.value })}
-                className={`${INPUT_CLASS} font-mono`}
+                invalid={Boolean(errors.end)}
+                allowMidnight
+                onChange={(next) => onChange({ ...value, end: next })}
               />
               {errors.end && <p role="alert" className={FIELD_ERROR_CLASS}>{errors.end}</p>}
             </div>
