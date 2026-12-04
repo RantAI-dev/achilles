@@ -16,6 +16,7 @@ import type { Transport } from '../../../api/http';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import type { WsTransport } from '../../../api/ws';
 import { createChatEventHandler } from './chatEvents';
+import { clearMessageLive } from './liveMessages';
 import { chatNav, hasChatNavigated } from './chatNav';
 import { mergeServerConversations, upsertConversation } from './conversationList';
 import {
@@ -29,6 +30,7 @@ import {
 } from './messageLog';
 import { defaultIdempotencyKey, isRetryableSendError, mainTimeline } from './messagePatches';
 import { createPendingBuzzReloadScope } from './pendingBuzzes';
+import { handOffPendingEnter } from './pendingEnter';
 import { catchUpLoadedConversations, executeResyncPlan, runAfterSeqCatchUp } from './resyncPlan';
 import {
   applyThreadCreated,
@@ -319,6 +321,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         try {
           const page = await listMessages(transport, id, { limit: PAGE_LIMIT });
           const dirty = latestDirty.delete(id);
+          clearMessageLive(queryClient, epoch, id);
           let merged = updateLog(id, (prev) => mergeLatest(prev, page.data, page.nextCursor));
           if (merged.messages.some((m) => m.threadRootId !== null)) {
             for (let extra = 0; extra < 3; extra += 1) {
@@ -420,6 +423,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         const hadLoadedLog = beforeLog?.loaded === true;
         const prevLoadedSeq = beforeLog?.loadedSeq ?? 0;
 
+        handOffPendingEnter(id, key, msg.id);
         updateLog(id, (prev) => resolvePending(prev, key, msg));
         if (msg.threadRootId !== null) {
           const tKey = threadQueryKey(epoch, id, msg.threadRootId);

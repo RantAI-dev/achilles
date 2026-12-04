@@ -17,6 +17,12 @@ mod mentions_buzz_system;
 #[path = "postgres/archive.rs"]
 mod archive;
 
+#[path = "postgres/ext_groups_cards.rs"]
+mod ext_groups_cards;
+
+#[path = "postgres/ext_groups_races.rs"]
+mod ext_groups_races;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};
@@ -202,6 +208,7 @@ async fn concurrent_sends_preserve_contiguous_seq_and_outbox_id_order() {
         .create_channel(
             &c1,
             CreateChannelInput {
+                is_external: false,
                 name: "concurrent".to_owned(),
                 description: String::new(),
                 member_ids: vec![u2.to_string()],
@@ -269,6 +276,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
         .create_channel(
             &c1,
             CreateChannelInput {
+                is_external: false,
                 name: "idem".to_owned(),
                 description: String::new(),
                 member_ids: vec![u2.to_string()],
@@ -401,6 +409,7 @@ async fn dispatcher_retries_failing_row_with_backoff_without_blocking_other_rows
         .create_channel(
             &c1,
             CreateChannelInput {
+                is_external: false,
                 name: "dispatch".to_owned(),
                 description: String::new(),
                 member_ids: Vec::new(),
@@ -524,6 +533,7 @@ async fn fanout_is_called_while_the_outbox_row_is_still_pending() {
         .create_channel(
             &c1,
             CreateChannelInput {
+                is_external: false,
                 name: "publish-order".to_owned(),
                 description: String::new(),
                 member_ids: Vec::new(),
@@ -720,6 +730,7 @@ async fn ext_dm_between_same_two_users_in_different_org_pair_is_separate_and_ten
         .create_channel(
             &caller_b1,
             CreateChannelInput {
+                is_external: false,
                 name: "b-only".to_owned(),
                 description: String::new(),
                 member_ids: Vec::new(),
@@ -778,6 +789,7 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
             &c1,
             channel_id,
             CreateChannelInput {
+                is_external: false,
                 name: "seeded".to_owned(),
                 description: "desc".to_owned(),
                 member_ids: vec![u2.to_string()],
@@ -880,6 +892,7 @@ async fn seed_marks_only_the_outbox_rows_it_produced() {
             &c1,
             channel_id,
             CreateChannelInput {
+                is_external: false,
                 name: "seeded".to_owned(),
                 description: String::new(),
                 member_ids: Vec::new(),
@@ -975,6 +988,7 @@ async fn seed_transaction_rolls_back_every_chat_row() {
             &c1,
             channel_id,
             CreateChannelInput {
+                is_external: false,
                 name: "seeded".to_owned(),
                 description: String::new(),
                 member_ids: vec![u2.to_string()],
@@ -1061,6 +1075,7 @@ async fn leave_channel_removes_roster_and_tuples_audits_and_fans_out_left_and_re
         .create_channel(
             &c_owner,
             CreateChannelInput {
+                is_external: false,
                 name: "general".to_owned(),
                 description: String::new(),
                 member_ids: vec![member.to_string(), guest.to_string()],
@@ -1226,6 +1241,7 @@ async fn send_fails_with_not_found_and_rolls_back_when_member_row_is_deleted_mid
         .create_channel(
             &c1,
             CreateChannelInput {
+                is_external: false,
                 name: "race".to_owned(),
                 description: String::new(),
                 member_ids: vec![u2.to_string()],
@@ -1414,6 +1430,7 @@ async fn chat_membership_hook_emits_member_updated_without_locking_counters() {
         .create_channel(
             &ca,
             CreateChannelInput {
+                is_external: false,
                 name: "shared".to_owned(),
                 description: String::new(),
                 member_ids: vec![u_peer.to_string()],
@@ -1434,6 +1451,7 @@ async fn chat_membership_hook_emits_member_updated_without_locking_counters() {
         .create_channel(
             &c_unrelated,
             CreateChannelInput {
+                is_external: false,
                 name: "unrelated".to_owned(),
                 description: String::new(),
                 member_ids: Vec::new(),

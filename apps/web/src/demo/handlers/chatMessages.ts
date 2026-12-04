@@ -274,7 +274,9 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   const attachmentIds = attachments.map((a) => a.blobId);
   const existing = ctx.store.chat.getIdempotency(convId, caller.userId, idempotencyKey);
   if (existing) {
+    // Routes 8 and 26 share one key space and one request hash: a card record never matches a text send.
     if (
+      existing.cardHash !== null ||
       existing.storedBody !== storedBody ||
       !sameStringArray(existing.attachmentIds, attachmentIds) ||
       existing.threadRootId !== threadRootId ||
@@ -310,6 +312,8 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     body: storedBody,
     attachments,
     createdAt: now,
+    card: null,
+    system: null,
   };
 
   let list = ctx.store.chat.messagesByConversation.get(convId);
@@ -332,6 +336,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     attachmentIds,
     threadRootId,
     mentionsHash,
+    cardHash: null,
     messageId: record.id,
     message: wireMsg,
   });

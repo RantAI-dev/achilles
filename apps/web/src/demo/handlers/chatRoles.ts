@@ -14,6 +14,7 @@ import {
   noContentResponse,
   parseUuid,
 } from '../http';
+import { appendSystemMessage } from '../chatSystemMessages';
 import type { DemoStore } from '../store';
 import { type RequestContext, resolveCaller } from './auth';
 import { publishLeaveEvents, publishMemberRoleChanged, publishOwnerTransferred } from './chatEvents';
@@ -91,7 +92,12 @@ export function handleRemoveMember(ctx: RequestContext): Response {
   }
 
   const me = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
-  if (!me || (me.role !== 'owner' && me.role !== 'admin')) {
+  if (!me) return errorResponse('not_found', ctx.requestId);
+  // Guest-org members never hold a group role, so their own org's owner or admin, acting from a
+  // session in that org, may take them out of a group another org hosts (docs/chat.md).
+  const guestOrgAdmin =
+    conv.isExternal && conv.orgId !== caller.orgId && (caller.role === 'owner' || caller.role === 'admin');
+  if (me.role !== 'owner' && me.role !== 'admin' && !guestOrgAdmin) {
     return errorResponse('permission_denied', ctx.requestId);
   }
 
@@ -100,12 +106,20 @@ export function handleRemoveMember(ctx: RequestContext): Response {
   if (target.userId === caller.userId) {
     return errorResponse('conflict', ctx.requestId, { message: 'Use leave to remove yourself.' });
   }
-  if (me.role === 'admin' && target.role !== 'member') {
+  const byRole = me.role === 'owner' || (me.role === 'admin' && target.role === 'member');
+  if (!byRole && !(guestOrgAdmin && target.orgId === caller.orgId)) {
     return errorResponse('permission_denied', ctx.requestId);
   }
 
   conv.members = conv.members.filter((m) => m !== target);
   conv.updatedAt = ctx.store.nowIso();
+  if (conv.isExternal) {
+    appendSystemMessage(ctx.store, conv, {
+      type: 'member_removed',
+      actorId: caller.userId,
+      userIds: [target.userId],
+    });
+  }
   ctx.store.audit(caller.orgId, 'conversation.member_removed', 'conversation', conv.id);
   publishLeaveEvents(ctx.store, conv, target.orgId, target.userId, 'removed');
 

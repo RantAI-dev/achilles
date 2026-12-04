@@ -1,21 +1,28 @@
-//! Removing another member from a channel (`DELETE /v1/conversations/{id}/members/{userId}`).
+//! Removing another member from a channel (`DELETE /v1/conversations/{id}/members/{userId}`),
+//! internal or external (docs/chat.md "W2-9 additions" and "W2-1 additions (PR3b)").
 
 use achilles_audit::{AuditEvent, Outcome};
+use achilles_auth::OrgRole;
 use achilles_perm::{OrgId, PgTupleWriter, Subject, SubjectType, Tuple, TupleSubject};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::leave::record_departure_events;
 use super::roles::caller_roster_entry;
+use super::system_messages::{SystemMessage, insert_system_message};
 use super::{MessageService, conversation_object_ref, member_relation};
 use crate::caller::Caller;
 use crate::error::MessageError;
 use crate::role_queries::{fetch_roster_entry, lock_roster};
 use crate::roles::may_remove;
+use crate::types::SystemMessageType;
 
 impl MessageService {
     /// Removes `target_user_id` from a channel. The owner removes anyone else; an admin removes
-    /// members only. The removed user loses access at commit and receives `conversation.left`.
+    /// members only. In an external group, an owner or admin of a guest org, acting from a session
+    /// in that org, also removes the members who joined in it, and the removal writes a
+    /// `member_removed` system message. The removed user loses access at commit and receives
+    /// `conversation.left`.
     pub async fn remove_member(
         &self,
         caller: &Caller,
@@ -33,7 +40,18 @@ impl MessageService {
             .await?;
         lock_roster(&mut tx, conversation_id).await?;
         let caller_entry = caller_roster_entry(&mut tx, caller, conversation_id).await?;
-        if !caller_entry.role.can_remove_members() {
+        let is_external =
+            sqlx::query_scalar::<_, bool>("SELECT is_external FROM conversations WHERE id = $1")
+                .bind(conversation_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        // Guest-org members can never hold a group role, so without this their own org could not
+        // take them out of a group another org hosts. A role held in another org never counts.
+        let guest_org_admin = is_external
+            && conv_org_id != Some(caller.org_id)
+            && caller_entry.org_id == caller.org_id
+            && matches!(caller.role, OrgRole::Owner | OrgRole::Admin);
+        if !caller_entry.role.can_remove_members() && !guest_org_admin {
             return Err(MessageError::PermissionDenied);
         }
         let target = fetch_roster_entry(&mut tx, conversation_id, target_user_id)
@@ -42,7 +60,8 @@ impl MessageService {
         if target.user_id == caller.user_id {
             return Err(MessageError::Conflict("Use leave to remove yourself."));
         }
-        if !may_remove(caller_entry.role, target.role) {
+        let removes_own_org_member = guest_org_admin && target.org_id == caller.org_id;
+        if !may_remove(caller_entry.role, target.role) && !removes_own_org_member {
             return Err(MessageError::PermissionDenied);
         }
 
@@ -77,6 +96,21 @@ impl MessageService {
             &tuples,
         )
         .await?;
+
+        if is_external {
+            insert_system_message(
+                &mut tx,
+                SystemMessage {
+                    conversation_id,
+                    conv_org_id,
+                    kind: SystemMessageType::MemberRemoved,
+                    actor_org_id: caller.org_id,
+                    actor_id: caller.user_id,
+                    user_ids: &[target.user_id],
+                },
+            )
+            .await?;
+        }
 
         achilles_audit::record(
             &mut tx,

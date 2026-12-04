@@ -606,6 +606,180 @@ Auto-archive sends no event.
   conversation list and the open room. A `409 conversation_archived` answer means the local state is
   stale: refetch the conversation.
 
+## W2-1 additions (PR3b): external groups, cards, `system` producers
+
+### External groups
+
+An external group is a `channel` with `conversations.is_external = true`. The creator's org is the
+host: `conversations.org_id` is the host org, and the host owns the group. Each member's roster row
+and `permission_tuples` row live in that member's own org, as in `ext_dm`. The flag is set at
+creation and never changes.
+
+### Shapes
+
+- `Conversation` gains:
+  - `isExternal: boolean`: `true` for `ext_dm` and for an external group.
+  - `createdBy: string`: the creator's user id. It records who created the group and grants no
+    permission; what the creator may do comes from their group role (W2-9).
+  - `hasExternalGuests` is also `true` for an external group with a roster row in an org other than
+    the host. `ext_dm` keeps `false`.
+- `Message` gains two fields. Neither depends on the caller.
+  - `card: CardView | null`: set only when `kind` is `card`.
+  - `system: { type, actorId, userIds } | null`: set only when `kind` is `system`. `type` is
+    `members_added`, `member_removed` or `member_left`.
+- `CardView`: `{ cardType, title, text, status, fields, actions }`.
+  - `title` is 1 to 200 characters. `text` is `null` or at most 2,000. `status` is `null` or at most 40.
+  - `fields`: at most 20 `{ label, value }`, label at most 80 and value at most 200 characters.
+  - `actions`: at most 12 `{ id, label, style, value, isDisabled, allowedUserIds, selectedUserIds }`.
+    `style` is `primary`, `default` or `danger`. `value` is an object or `null`.
+    `allowedUserIds` is `null` (anyone may try) or a list, which is a hint for the UI only.
+    `selectedUserIds` lists at most 50 users, so the UI can mark "your choice".
+  - The view is the same for every viewer. The card's handler decides who may act.
+- For a `card`, `body` is the view's `title`. For a `system` message, `body` is its sentence.
+
+### Routes
+
+The route numbers 25 to 27 below are this section's own. W2-10 numbers its archive routes 25 and 26
+separately; here 25 is member removal, 26 card creation and 27 a card action.
+
+2. (changed) `POST /v1/conversations` with `{ kind: "channel", name, description?, memberIds?,
+   isExternal? }` -> `201 Conversation`.
+   - `isExternal` must be a JSON boolean, otherwise `400` on `/isExternal`. `null` counts as absent
+     (`false`), like the route's other optional fields.
+   - With `isExternal: true`, each entry of `memberIds` is resolved in this order:
+     1. An active non-guest member of the caller's org joins in the caller's org.
+     2. Otherwise, a mutually accepted external contact of the caller, with both memberships
+        active and non-guest, joins in the contact's org.
+     3. Anything else, a guest of the caller's org included, is `400` on `/memberIds/<i>`.
+   - Without `isExternal`, or with `false`, route 2 is unchanged.
+7. (changed) `POST /v1/conversations/{id}/members` in an external group.
+   - Any non-guest member may add, whichever org they joined in.
+   - Each entry of `userIds` is resolved in this order:
+     1. An active non-guest member of the caller's org joins in the caller's org.
+     2. Otherwise, the caller's accepted contact joins in the contact's org, but only when the
+        caller's roster row is in the host org, or the contact's org already has a roster row in the
+        group.
+     3. Anything else, a guest included, is `400` on `/userIds/<i>`.
+   - Internal channels are unchanged.
+   - When at least one user is added, the same transaction writes one `members_added` system message
+     naming only the users actually inserted.
+   - An archived group refuses the add with `409 conversation_archived` (W2-10), after the `400`s and
+     the caller's `404`, as on an internal channel.
+12. (changed) `POST /v1/conversations/{id}/leave` in an external group also writes a `member_left`
+    system message in the same transaction, after the roster row and tuples are deleted and before
+    the W2-9 owner hand-over, if any. A hand-over writes no system message; it is announced only by
+    `conversation.owner_transferred`. Role changes and transfers write none either.
+25. `DELETE /v1/conversations/{id}/members/{userId}` -> `204` is the W2-9 route, which works on
+    every channel. An external group is a channel, so the W2-9 roles apply to it unchanged: the
+    creator starts as `owner`, and only host-org members can be owner or admin, so members who
+    joined in another org are always `member`. External groups add:
+    - Step 5 also passes for a caller whose session role is `owner` or `admin` in a guest org (the
+      session org is not the host org, and the caller's roster row is in that org).
+    - Step 7 lets such a caller remove only a member who joined in the caller's session org. A role
+      the caller holds in another org never counts, and host-org admins get no bypass.
+    - The same transaction writes a `member_removed` system message after the tuples, then the audit
+      row and the events, as for any channel. The audit metadata is W2-9's
+      `{ conversationId, userId, removedBy }`.
+26. `POST /v1/conversations/{id}/cards` with `Idempotency-Key` and `{ cardType, input }` ->
+    `201 Message`.
+    - The server checks in this order:
+      1. `{id}` malformed: `400`.
+      2. Not a member: `404`.
+      3. The caller is a guest: `403`.
+      4. An `ext_dm` whose contact pair or either membership is inactive: `403`.
+      5. Body, key and type: `400`. These are reported together: the JSON shape, the
+         `Idempotency-Key` (as route 8), and a `cardType` that is unknown or that clients may not
+         create (on `/cardType`).
+      6. The handler rejects `input`: `400` on `/input/...`.
+      7. Replay: the same key and hash return `201` with the message's current state and no event.
+         Another hash is `409`.
+      8. The group is archived (W2-10): `409 conversation_archived`. A replay above still answers.
+    - Routes 8 and 26 share one key space per conversation and sender.
+    - The hash input is `("card", cardType, the handler's normalized input)`, with object keys sorted.
+27. `POST /v1/conversations/{id}/messages/{messageId}/card-actions` with `{ actionId, value? }` ->
+    `200 Message`.
+    - The server checks in this order:
+      1. `{id}` malformed: `400`.
+      2. Not a member: `404`.
+      3. `{messageId}` malformed: `400`.
+      4. Message unknown, or in another conversation: `404`.
+      5. An `ext_dm` whose contact pair or either membership is inactive: `403`.
+      6. Not a `card`: `409`.
+      7. Body: `400`.
+      8. `actionId` not among the actions of the card's current view, read under the message lock:
+         `400` on `/actionId`.
+      9. No handler for the card's type: `409`.
+      10. The group is archived (W2-10): `409 conversation_archived`, before the handler runs.
+      11. The handler refuses: `403` (not allowed), `400` on `/value...` (bad value), or `409` (wrong
+          state, for example a closed poll).
+    - When the action changes nothing, the answer is `200` with the current message. Nothing is
+      written and no event follows.
+    - When it changes the card, `rev` rises by one and `message.updated` follows.
+
+### `chat.poll`
+
+The built-in card type. Clients may create it.
+- `input`: `{ question, options }`. `question` is 1 to 200 characters after trimming. `options` has
+  2 to 10 entries, each 1 to 80 characters after trimming, with no two equal.
+- The view's title is the question. Option `i` (from 0, in input order) has the id `o<i>`, one field
+  `{ label: <option>, value: "<vote count>" }` and one action `{ id: "vote", label: <option>,
+  value: { optionId: "o<i>" } }` whose `selectedUserIds` lists its first 50 voters by user id. The
+  vote actions share the id `vote`; `value.optionId` tells them apart. A last action
+  `{ id: "close", label: "Close poll", style: "danger" }` lists only the author in `allowedUserIds`.
+- `vote`: any member may vote, guests included.
+  - The same option again changes nothing.
+  - Another option moves the vote.
+  - An unknown option is `400` on `/value/optionId`.
+  - After close, a vote is `409`.
+- `close`: only the author, otherwise `403`. Closing a closed poll changes nothing. After close
+  every action is disabled and `status` is `"Closed"`.
+- Votes live in `chat_poll_votes`, one row per voter.
+
+### `system` messages (producers)
+
+- Written only in external groups: `members_added` (route 7), `member_removed` (route 25) and
+  `member_left` (route 12). The roster change comes first, and the message names only the users it
+  actually changed. `actorId` is the user who acted; for `member_left` it is the leaver, and
+  `userIds` is `[leaver]`.
+- `body` is built the same way in both doors: the actor's display name, the verb, then up to three
+  target display names sorted by lower-case display name and then user id, then "and N others"
+  ("and 1 other" when one is left). Names are joined as "A", "A and B", or "A, B and C"; with more
+  than three targets the rest is appended to the list: "A, B, C and 1 other", "A, B, C and 2 others".
+  For example "Alex Morgan added Sam Rivera and Kim Lee.", "Alex Morgan removed Sam Rivera.",
+  "Sam Rivera left."
+- A `system` message takes a `seq`, counts in `unreadCount` for everyone but its actor, can be
+  `lastMessage`, and arrives as `message.created`. The actor's read cursor moves to it when the
+  actor is still a member.
+- Its key is `sys.` followed by the message id, which clients cannot send.
+
+### Lock order
+
+PR3b adds these writes to the PR3a order (counter row, message row, the caller's roster row, the
+conversation, buzz recipient rows), then a card handler's own rows:
+- Add to an external group: counter row, the caller's roster row (`FOR SHARE`), the conversation
+  (`FOR SHARE`, the W2-10 archive check), roster inserts, the system message, the adder's cursor,
+  the conversation.
+- Remove (route 25): counter row, every roster row of the channel in `id` order (W2-9), then the
+  checks, the target's roster row and tuples, the system message, the remover's cursor, the
+  conversation.
+- Leave an external group: counter row, a named successor's membership rows, every roster row in
+  `id` order (W2-9), then the leaver's roster row and tuples, the system message, the conversation,
+  and the hand-over.
+- Card action: message row, the caller's roster row, the handler's own rows, then the message
+  update.
+
+### Client rules
+
+- A bubble animates in only when its message arrives live: the viewer's own send, or a
+  `message.created` from the socket. History on first load, pagination and a conversation switch do
+  not animate. The pending bubble and the sent message share one animation, so the switch from
+  pending to sent does not replay it. Reduced motion turns it off.
+- The header shows "External" for an external group, "External Contact" for an `ext_dm`, and
+  "External Guest" for a channel with a guest.
+- An external group uses the W2-9 Group info panel. Members from the other side carry an "External"
+  tag. A viewer whose session role is `owner` or `admin` in a guest org also gets "Remove from group"
+  on the members of their own org.
+
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 
 - `ext_dm` `dm_key` encodes both `(org_id, user_id)` pairs (`ext:{orgA}/{userA}:{orgB}/{userB}`) so
@@ -616,3 +790,8 @@ Auto-archive sends no event.
 - Event types are `message.created` and `conversation.read` (matching W1-6's `<noun>.<past_tense>`
   convention) instead of `message.new` and `read.cursor`.
 - Query parameters are `camelCase` (`afterSeq`, `beforeSeq`) rather than `snake_case`.
+- An external group is a `channel` with an `is_external` flag rather than a new kind. §4.3 asks for
+  no schema migration; one boolean column is the smallest change that makes "external" a fixed
+  property chosen at creation.
+- A contact may join an external group only through a member of the host org, or when the contact's
+  org already has a member in the group. A third org cannot join without the host.

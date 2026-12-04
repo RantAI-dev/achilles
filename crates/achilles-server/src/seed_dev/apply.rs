@@ -296,6 +296,7 @@ async fn apply_chat(
                             &caller,
                             conv.id,
                             CreateChannelInput {
+                                is_external: false,
                                 name: conv.name.clone().unwrap_or_default(),
                                 description: conv.description.clone(),
                                 member_ids,

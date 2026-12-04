@@ -10,7 +10,12 @@ import { useRoomArchived } from './ArchivedRoom';
 import { buildMemberDisplayProfile, conversationDisplayName } from './chatHelpers';
 import { GroupMemberRow } from './GroupMemberRow';
 import { MemberConfirmDialog, type MemberConfirmRequest } from './MemberConfirmDialog';
-import { memberActionsFor, sortGroupMembers, type GroupMemberAction } from './groupPermissions';
+import {
+  guestOrgActionsFor,
+  memberActionsFor,
+  sortGroupMembers,
+  type GroupMemberAction,
+} from './groupPermissions';
 import {
   useRemoveMember,
   useSetMemberRole,
@@ -22,6 +27,8 @@ export interface GroupInfoPanelProps {
   members: readonly Member[];
   usersById: Map<string, UserProfile>;
   currentUserId: string;
+  /** The viewer's role in the org of their session. */
+  currentOrgRole?: string;
   isGuest: boolean;
   onAddMembers: () => void;
   onClose: () => void;
@@ -36,6 +43,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   members,
   usersById,
   currentUserId,
+  currentOrgRole = 'member',
   isGuest,
   onAddMembers,
   onClose,
@@ -46,6 +54,11 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const callerIsGuest = caller?.isGuest ?? isGuest;
   // Adding members is a write the archived room refuses; removal and role changes stay allowed.
   const archived = useRoomArchived();
+  const actionsFor = (member: Member): GroupMemberAction[] => {
+    const byRole = memberActionsFor(caller, member);
+    if (byRole.length > 0) return byRole;
+    return guestOrgActionsFor(conversation.isExternal, conversation.createdBy, currentOrgRole, members, caller, member);
+  };
 
   const [confirm, setConfirm] = useState<MemberConfirmRequest | null>(null);
   const [confirmPending, setConfirmPending] = useState(false);
@@ -158,7 +171,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
                 displayName={displayName}
                 profile={profile}
                 isSelf={member.userId === currentUserId}
-                actions={memberActionsFor(caller, member)}
+                actions={actionsFor(member)}
                 onAction={(action) => handleAction(member, action)}
               />
             );

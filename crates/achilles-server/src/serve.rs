@@ -102,13 +102,15 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .with_gateway(Arc::clone(&gateway))
         .with_membership_hook(Arc::new(achilles_message::ChatMembershipHook));
     let notify = Arc::new(Notify::new());
+    let cards = Arc::new(achilles_message::CardRegistry::with_builtins());
     let chat = ChatState::new(
         auth.clone(),
         db.pool().clone(),
         Arc::clone(&perm),
         Arc::clone(&notify),
         blobs.clone(),
-    );
+    )
+    .with_card_registry(cards);
     let registry = Arc::new(
         NotificationRegistry::new().register(Arc::new(ChatNotificationSource::new(perm)))?,
     );

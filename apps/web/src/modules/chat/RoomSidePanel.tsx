@@ -87,6 +87,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
               threadRootId={rootId}
               mentionCandidates={mentionCandidates}
               canMentionAll={!isGuest}
+              isGuest={isGuest}
               onSend={(body, ids, mentions) => thread.send(body, ids, mentions)}
             />
           )
@@ -102,6 +103,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
         members={members}
         usersById={usersById}
         currentUserId={currentUser.id}
+        currentOrgRole={currentUser.orgRole}
         isGuest={isGuest}
         onAddMembers={onAddMembers}
         onClose={() => chatNav.setGroupInfoOpen(false)}

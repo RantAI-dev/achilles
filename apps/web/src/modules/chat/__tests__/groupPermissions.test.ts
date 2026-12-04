@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Member } from '../../../api/clients/chat';
 import {
   eligibleSuccessors,
+  guestOrgActionsFor,
   isEligibleGroupMember,
   memberActionsFor,
   sortGroupMembers,
@@ -88,5 +89,35 @@ describe('sortGroupMembers', () => {
       person('ann', { displayName: 'Ann' }),
     ];
     expect(sortGroupMembers(roster).map((m) => m.displayName)).toEqual(['Own', 'Amy', 'Ann', 'bob', 'Zed']);
+  });
+});
+
+describe('guestOrgActionsFor', () => {
+  // Seen from a guest org: the host's owner is external, the viewer's colleague is not.
+  const HOST_OWNER = person('host-owner', { role: 'owner', isExternal: true });
+  const VIEWER = person('viewer');
+  const COLLEAGUE = person('colleague');
+  const roster = [HOST_OWNER, VIEWER, COLLEAGUE];
+
+  it('lets a guest org admin remove a member of their own org', () => {
+    expect(guestOrgActionsFor(true, 'nobody', 'admin', roster, VIEWER, COLLEAGUE)).toEqual(['remove_from_group']);
+  });
+
+  it('offers nothing on host members, on yourself, to a plain org member, or in an internal group', () => {
+    expect(guestOrgActionsFor(true, 'nobody', 'admin', roster, VIEWER, HOST_OWNER)).toEqual([]);
+    expect(guestOrgActionsFor(true, 'nobody', 'admin', roster, VIEWER, VIEWER)).toEqual([]);
+    expect(guestOrgActionsFor(true, 'nobody', 'member', roster, VIEWER, COLLEAGUE)).toEqual([]);
+    expect(guestOrgActionsFor(false, 'nobody', 'admin', roster, VIEWER, COLLEAGUE)).toEqual([]);
+  });
+
+  it('offers nothing to a host org admin, whose group owner is not external', () => {
+    const hostRoster = [person('owner', { role: 'owner' }), VIEWER, COLLEAGUE];
+    expect(guestOrgActionsFor(true, 'nobody', 'admin', hostRoster, VIEWER, COLLEAGUE)).toEqual([]);
+  });
+
+  it('still finds the host side through the creator when no owner or admin is left', () => {
+    const creator = person('creator', { isExternal: true });
+    const noRoles = [creator, VIEWER, COLLEAGUE];
+    expect(guestOrgActionsFor(true, 'creator', 'admin', noRoles, VIEWER, COLLEAGUE)).toEqual(['remove_from_group']);
   });
 });

@@ -20,6 +20,10 @@ import {
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { publishConversationCreated } from './chatEvents';
 import {
+  resolveExternalCreatorIds,
+  type ExternalMemberAddition,
+} from './chatExternal';
+import {
   decodeJsonCursor,
   encodeJsonCursor,
   findAcceptedExternalPeerOrg,
@@ -37,7 +41,7 @@ const MAX_CHANNEL_NAME_LEN = 80;
 const MAX_DESCRIPTION_LEN = 500;
 const MAX_CHANNEL_MEMBERS_INPUT = 499;
 
-const CHANNEL_KEYS = new Set(['kind', 'name', 'description', 'memberIds']);
+const CHANNEL_KEYS = new Set(['kind', 'name', 'description', 'memberIds', 'isExternal']);
 const DM_KEYS = new Set(['kind', 'userId']);
 const CONV_CURSOR_KEYS = new Set(['v', 'lmo', 'co', 'id']);
 
@@ -189,6 +193,14 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
       shapeErrors.push(fieldError('/memberIds', 'invalid_type', 'memberIds must be an array of strings.'));
     }
   }
+  let isExternal = false;
+  if ('isExternal' in obj && obj.isExternal !== null && obj.isExternal !== undefined) {
+    if (typeof obj.isExternal !== 'boolean') {
+      shapeErrors.push(fieldError('/isExternal', 'invalid_type', 'isExternal must be a boolean.'));
+    } else {
+      isExternal = obj.isExternal;
+    }
+  }
   if (shapeErrors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors: shapeErrors });
   }
@@ -207,8 +219,19 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
 
   const rawMemberIds = (obj.memberIds as string[] | null | undefined) ?? [];
   let resolvedMembers: string[] = [];
+  let externalMembers: ExternalMemberAddition[] = [];
   if (rawMemberIds.length > MAX_CHANNEL_MEMBERS_INPUT) {
     errors.push(fieldError('/memberIds', 'too_many', 'Provide at most 499 memberIds.'));
+  } else if (isExternal) {
+    // PR3b route 2: colleagues join in the caller's org, accepted contacts in their own org.
+    externalMembers = resolveExternalCreatorIds(
+      ctx.store,
+      caller.orgId,
+      caller.userId,
+      rawMemberIds,
+      '/memberIds',
+      errors
+    );
   } else {
     resolvedMembers = resolveActiveOrgMemberIds(
       ctx.store,
@@ -225,12 +248,33 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
-  const roster = [caller.userId, ...resolvedMembers].sort();
   const now = ctx.store.nowIso();
+  const roster: Array<Omit<ConversationMemberRecord, 'role'>> = isExternal
+    ? [
+        {
+          orgId: caller.orgId,
+          userId: caller.userId,
+          lastReadSeq: 0,
+          joinedOrder: ctx.store.chat.nextOrder(),
+        },
+        ...externalMembers.map((addition) => ({
+          orgId: addition.orgId,
+          userId: addition.userId,
+          lastReadSeq: 0,
+          joinedOrder: ctx.store.chat.nextOrder(),
+        })),
+      ]
+    : [caller.userId, ...resolvedMembers].sort().map((userId) => ({
+        orgId: caller.orgId,
+        userId,
+        lastReadSeq: 0,
+        joinedOrder: ctx.store.chat.nextOrder(),
+      }));
   const conv: ConversationRecord = {
     id: crypto.randomUUID(),
     orgId: caller.orgId,
     kind: 'channel',
+    isExternal,
     name,
     description,
     dmKey: null,
@@ -243,12 +287,9 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     updatedAt: now,
     archivedAt: null,
     archivedBy: null,
-    members: roster.map((userId): ConversationMemberRecord => ({
-      orgId: caller.orgId,
-      userId,
-      lastReadSeq: 0,
-      role: userId === caller.userId ? 'owner' : 'member',
-      joinedOrder: ctx.store.chat.nextOrder(),
+    members: roster.map((m): ConversationMemberRecord => ({
+      ...m,
+      role: m.userId === caller.userId ? 'owner' : 'member',
     })),
   };
 
@@ -307,6 +348,7 @@ function handleCreateDm(ctx: RequestContext, caller: CallerContext, obj: Record<
     id: crypto.randomUUID(),
     orgId: caller.orgId,
     kind: 'dm',
+    isExternal: false,
     name: null,
     description: '',
     dmKey,
@@ -378,6 +420,7 @@ function handleCreateExtDm(ctx: RequestContext, caller: CallerContext, obj: Reco
     id: crypto.randomUUID(),
     orgId: null,
     kind: 'ext_dm',
+    isExternal: true,
     name: null,
     description: '',
     dmKey,

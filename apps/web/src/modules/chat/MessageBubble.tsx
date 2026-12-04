@@ -3,10 +3,12 @@ import { Pin, Zap } from 'lucide-react';
 import type { ConversationKind, Member } from '../../api/clients/chat';
 import { BubbleAttachment } from './BubbleAttachment';
 import { BuzzReceipts } from './BuzzReceipts';
+import { busyIndexesFor, CardMessage } from './CardMessage';
 import { chatFeatures } from './chatFeatures';
 import { formatFullDateTime, formatMessageTime } from './chatHelpers';
 import { MessageHoverToolbar } from './MessageHoverToolbar';
 import { MessageText } from './MessageText';
+import { pendingEnterElapsed } from './state/pendingEnter';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { ReactionBar } from './ReactionBar';
 import { ReadIndicator } from './ReadIndicator';
@@ -53,7 +55,18 @@ interface MessageBubbleProps {
   buzzesLoading?: boolean;
   buzzReceiptsOpen?: boolean;
   onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
+  /** True only for live arrivals (own send or socket); history and pagination never set it. */
+  animateEnter?: boolean;
+  /** Busy card actions across the list, keyed by `cardActionKey`. */
+  busyActionKeys?: ReadonlySet<string>;
+  onCardAction?: (messageId: string, index: number, actionId: string, value: unknown) => void;
 }
+
+/** 180 ms ease-out enter for live arrivals. The duration goes on the animation, not on the transition-duration that the bubble's shadow transition uses. */
+export const BUBBLE_ENTER_CLASS =
+  'animate-in fade-in slide-in-from-bottom-[6px] animation-duration-[180ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:animate-none';
+/** Own bubbles may also rise from scale 0.98 (docs/chat.md client rules). */
+export const BUBBLE_ENTER_SELF_CLASS = `${BUBBLE_ENTER_CLASS} zoom-in-[0.98]`;
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
   conversationId,
@@ -78,8 +91,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   buzzesLoading = false,
   buzzReceiptsOpen: controlledReceiptsOpen,
   onBuzzReceiptsOpenChange,
+  animateEnter = false,
+  busyActionKeys,
+  onCardAction,
 }) => {
   const [uncontrolledReceiptsOpen, setUncontrolledReceiptsOpen] = useState(false);
+  // An own sent bubble that replaced its pending bubble carries on that bubble's enter animation.
+  const [continuedEnterMs] = useState(() => (isSelf ? pendingEnterElapsed(message.id) : null));
+  const enters = animateEnter || continuedEnterMs !== null;
 
   const messageKind = message.kind ?? 'text';
   const reactions = message.reactions ?? [];
@@ -175,6 +194,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     )
   ) : null;
 
+  const enterClass = enters ? ` ${isSelf ? BUBBLE_ENTER_SELF_CLASS : BUBBLE_ENTER_CLASS}` : '';
   const bubbleNode = (
     <div
       data-testid="message-bubble"
@@ -182,7 +202,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       data-self={isSelf ? 'true' : 'false'}
       data-pinned={isPinned ? 'true' : 'false'}
       data-buzzed={isBuzzed ? 'true' : 'false'}
-      className={`group/bubble relative max-w-[85%] md:max-w-[min(72%,36rem)] px-3.5 py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}`}
+      data-enter-animation={enters ? 'true' : 'false'}
+      style={continuedEnterMs ? { animationDelay: `-${Math.round(continuedEnterMs)}ms` } : undefined}
+      className={`group/bubble relative max-w-[85%] md:max-w-[min(72%,36rem)] px-3.5 py-2 transition-shadow duration-300 ${radiusClass} ${toneClass} ${ringClass}${enterClass}`}
     >
       <MessageHoverToolbar
         isSelf={isSelf}
@@ -210,14 +232,23 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         </div>
       )}
 
-      {message.body && (
-        <MessageText
-          body={message.body}
-          mentionUserIds={message.mentionUserIds}
-          hasMentionAll={message.hasMentionAll}
+      {messageKind === 'card' && message.card ? (
+        <CardMessage
+          card={message.card}
           selfUserId={selfUserId}
-          nameOf={nameOf}
+          busyActionIndexes={busyActionKeys ? busyIndexesFor(busyActionKeys, message.id) : undefined}
+          onCardAction={(index, actionId, value) => onCardAction?.(message.id, index, actionId, value)}
         />
+      ) : (
+        message.body && (
+          <MessageText
+            body={message.body}
+            mentionUserIds={message.mentionUserIds}
+            hasMentionAll={message.hasMentionAll}
+            selfUserId={selfUserId}
+            nameOf={nameOf}
+          />
+        )
       )}
 
       {message.attachments.length > 0 && (

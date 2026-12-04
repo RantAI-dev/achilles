@@ -46,6 +46,7 @@ import {
   handleUnarchiveConversation,
 } from './handlers/chatArchive';
 import { handleAddMembers, handleLeaveConversation, handleListMembers } from './handlers/chatMembers';
+import { handleCardAction, handlePostCard } from './handlers/chatCards';
 import {
   handleChangeMemberRole,
   handleRemoveMember,
@@ -190,8 +191,10 @@ const ROUTES: RouteEntry[] = [
     PATCH: handleChangeMemberRole,
   }),
   route('/v1/conversations/:id/transfer-ownership', true, { POST: handleTransferOwnership }),
+  route('/v1/conversations/:id/cards', true, { POST: handlePostCard }),
   route('/v1/conversations/:id/messages', true, { GET: handleListMessages, POST: handleSendMessage }),
   route('/v1/conversations/:id/messages/:messageId', true, { GET: handleGetMessage }),
+  route('/v1/conversations/:id/messages/:messageId/card-actions', true, { POST: handleCardAction }),
   route('/v1/conversations/:id/messages/:messageId/replies', true, { GET: handleListReplies }),
   route('/v1/conversations/:id/messages/:messageId/buzzes', true, {
     POST: handleBuzzMessage,

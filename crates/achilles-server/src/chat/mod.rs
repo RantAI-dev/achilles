@@ -4,6 +4,7 @@
 
 mod archive;
 mod buzz;
+mod cards;
 mod conversations;
 mod members;
 mod messages;
@@ -18,7 +19,7 @@ use achilles_blobs::BlobService;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
-use achilles_message::{Caller, Fanout, MessageService, RealtimeEvent};
+use achilles_message::{Caller, CardRegistry, Fanout, MessageService, RealtimeEvent};
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::protocol::Event;
@@ -48,10 +49,12 @@ pub struct ChatState {
     perm: Arc<dyn PermissionService>,
     notify: Arc<Notify>,
     blobs: Option<Arc<BlobService>>,
+    cards: Arc<CardRegistry>,
 }
 
 impl ChatState {
     /// Creates [`ChatState`] sharing `pool`, `perm`, `notify`, and optional `blobs` with the server.
+    /// Card handlers default to [`CardRegistry::with_builtins`].
     #[must_use]
     pub fn new(
         auth: AuthState,
@@ -66,7 +69,15 @@ impl ChatState {
             perm,
             notify,
             blobs,
+            cards: Arc::new(CardRegistry::with_builtins()),
         }
+    }
+
+    /// Replaces the card registry that every message service built from this state uses.
+    #[must_use]
+    pub fn with_card_registry(mut self, cards: Arc<CardRegistry>) -> Self {
+        self.cards = cards;
+        self
     }
 
     pub(crate) fn message_service(&self) -> MessageService {
@@ -75,6 +86,7 @@ impl ChatState {
             Arc::clone(&self.perm),
             Arc::clone(&self.notify),
         )
+        .with_card_registry(Arc::clone(&self.cards))
     }
 }
 
@@ -150,6 +162,7 @@ pub(crate) fn router() -> Router<ChatState> {
     Router::new()
         .merge(conversations::router())
         .merge(members::router())
+        .merge(cards::router())
         .merge(messages::router())
         .merge(threads::router())
         .merge(reactions::router())
@@ -164,6 +177,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
     let mut doc = conversations::ConversationsDoc::openapi();
     doc.merge(members::MembersDoc::openapi());
+    doc.merge(cards::CardsDoc::openapi());
     doc.merge(messages::MessagesDoc::openapi());
     doc.merge(threads::ThreadsDoc::openapi());
     doc.merge(reactions::ReactionsDoc::openapi());

@@ -1,9 +1,12 @@
 //! Wire DTOs and OpenAPI schemas for `/v1/conversations*`.
 
 use achilles_message::{
-    Attachment, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind as DomainKind,
-    GroupRole, Member, Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer,
-    PendingBuzz, Reaction, ReactionSet, ReadState,
+    Attachment, Buzz, BuzzAck, BuzzRecipient, CardAction as DomainCardAction,
+    CardActionStyle as DomainCardActionStyle, CardField as DomainCardField,
+    CardView as DomainCardView, Conversation, ConversationKind as DomainKind, GroupRole, Member,
+    Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer, PendingBuzz, Reaction,
+    ReactionSet, ReadState, SystemInfo as DomainSystemInfo,
+    SystemMessageType as DomainSystemMessageType,
 };
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +77,10 @@ pub(crate) struct ConversationResponse {
     #[schema(required = true)]
     pub peer: Option<PeerResponse>,
     pub has_external_guests: bool,
+    /// `true` for `ext_dm` and for an external group.
+    pub is_external: bool,
+    /// The creator's user id.
+    pub created_by: String,
     pub member_count: i64,
     pub last_seq: i64,
     pub last_read_seq: i64,
@@ -134,6 +141,8 @@ impl From<Conversation> for ConversationResponse {
             description: conv.description,
             peer: conv.peer.map(PeerResponse::from),
             has_external_guests: conv.has_external_guests,
+            is_external: conv.is_external,
+            created_by: conv.created_by.to_string(),
             member_count: conv.member_count,
             last_seq: conv.last_seq,
             last_read_seq: conv.last_read_seq,
@@ -180,6 +189,7 @@ pub(crate) enum CreateConversationRequest {
         name: String,
         description: Option<String>,
         member_ids: Option<Vec<String>>,
+        is_external: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
     Dm { user_id: String },
@@ -374,6 +384,12 @@ pub(crate) struct MessageResponse {
     #[schema(required = true)]
     pub buzzed_at: Option<String>,
     pub rev: i64,
+    /// Set only when `kind` is `card`.
+    #[schema(required = true)]
+    pub card: Option<CardView>,
+    /// Set only when `kind` is `system`.
+    #[schema(required = true)]
+    pub system: Option<SystemInfo>,
 }
 
 impl From<Message> for MessageResponse {
@@ -409,6 +425,147 @@ impl From<Message> for MessageResponse {
             has_mention_all: msg.has_mention_all,
             buzzed_at: msg.buzzed_at,
             rev: msg.rev,
+            card: msg.card.map(CardView::from),
+            system: msg.system.map(SystemInfo::from),
+        }
+    }
+}
+
+/// Card style on the wire.
+#[derive(Clone, Copy, Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CardActionStyle {
+    Primary,
+    Default,
+    Danger,
+}
+
+impl From<DomainCardActionStyle> for CardActionStyle {
+    fn from(style: DomainCardActionStyle) -> Self {
+        match style {
+            DomainCardActionStyle::Primary => Self::Primary,
+            DomainCardActionStyle::Default => Self::Default,
+            DomainCardActionStyle::Danger => Self::Danger,
+        }
+    }
+}
+
+/// Card view: the same for every viewer (docs/chat.md, PR3b Shapes).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CardView {
+    pub card_type: String,
+    pub title: String,
+    #[schema(required = true)]
+    pub text: Option<String>,
+    #[schema(required = true)]
+    pub status: Option<String>,
+    pub fields: Vec<CardField>,
+    pub actions: Vec<CardAction>,
+}
+
+impl From<DomainCardView> for CardView {
+    fn from(view: DomainCardView) -> Self {
+        Self {
+            card_type: view.card_type,
+            title: view.title,
+            text: view.text,
+            status: view.status,
+            fields: view.fields.into_iter().map(CardField::from).collect(),
+            actions: view.actions.into_iter().map(CardAction::from).collect(),
+        }
+    }
+}
+
+/// One `{ label, value }` row on a card.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CardField {
+    pub label: String,
+    pub value: String,
+}
+
+impl From<DomainCardField> for CardField {
+    fn from(field: DomainCardField) -> Self {
+        Self {
+            label: field.label,
+            value: field.value,
+        }
+    }
+}
+
+/// One action button on a card.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CardAction {
+    pub id: String,
+    pub label: String,
+    pub style: CardActionStyle,
+    #[schema(value_type = Option<Object>, required = true)]
+    pub value: Option<serde_json::Value>,
+    pub is_disabled: bool,
+    /// `null` means anyone may try. A list is a UI hint; the card's handler decides.
+    #[schema(required = true)]
+    pub allowed_user_ids: Option<Vec<String>>,
+    /// At most 50 users, so the UI can mark "your choice".
+    pub selected_user_ids: Vec<String>,
+}
+
+impl From<DomainCardAction> for CardAction {
+    fn from(action: DomainCardAction) -> Self {
+        Self {
+            id: action.id,
+            label: action.label,
+            style: CardActionStyle::from(action.style),
+            value: action.value,
+            is_disabled: action.is_disabled,
+            allowed_user_ids: action
+                .allowed_user_ids
+                .map(|ids| ids.into_iter().map(|id| id.to_string()).collect()),
+            selected_user_ids: action
+                .selected_user_ids
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect(),
+        }
+    }
+}
+
+/// Type of a `system` message on the wire.
+#[derive(Clone, Copy, Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SystemMessageType {
+    MembersAdded,
+    MemberRemoved,
+    MemberLeft,
+}
+
+impl From<DomainSystemMessageType> for SystemMessageType {
+    fn from(kind: DomainSystemMessageType) -> Self {
+        match kind {
+            DomainSystemMessageType::MembersAdded => Self::MembersAdded,
+            DomainSystemMessageType::MemberRemoved => Self::MemberRemoved,
+            DomainSystemMessageType::MemberLeft => Self::MemberLeft,
+        }
+    }
+}
+
+/// Payload of a `system` message.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SystemInfo {
+    #[serde(rename = "type")]
+    pub kind: SystemMessageType,
+    pub actor_id: String,
+    pub user_ids: Vec<String>,
+}
+
+impl From<DomainSystemInfo> for SystemInfo {
+    fn from(info: DomainSystemInfo) -> Self {
+        Self {
+            kind: SystemMessageType::from(info.r#type),
+            actor_id: info.actor_id.to_string(),
+            user_ids: info.user_ids.into_iter().map(|id| id.to_string()).collect(),
         }
     }
 }

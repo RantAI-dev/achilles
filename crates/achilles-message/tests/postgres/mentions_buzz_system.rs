@@ -68,6 +68,7 @@ async fn p5_system_message_rejects_react_pin_and_reply() {
         .create_channel(
             &c_actor,
             CreateChannelInput {
+                is_external: false,
                 name: "system-rules".to_owned(),
                 description: String::new(),
                 member_ids: vec![u_other.to_string()],
@@ -145,6 +146,7 @@ async fn p6_db_checks_enforce_kind_mentions_and_buzz_invariants() {
         .create_channel(
             &c_member,
             CreateChannelInput {
+                is_external: false,
                 name: "checks".to_owned(),
                 description: String::new(),
                 member_ids: Vec::new(),
@@ -312,6 +314,7 @@ async fn p7_buzz_recipient_row_survives_recipient_leave() {
         .create_channel(
             &c_sender,
             CreateChannelInput {
+                is_external: false,
                 name: "buzz-leave".to_owned(),
                 description: String::new(),
                 member_ids: vec![u_recipient.to_string()],
@@ -420,6 +423,7 @@ async fn p1_leave_racing_mention_all_never_targets_leaver_after_leave() {
             .create_channel(
                 &c_sender,
                 CreateChannelInput {
+                    is_external: false,
                     name: format!("race-{round}"),
                     description: String::new(),
                     member_ids: vec![u_leaver.to_string()],
@@ -506,6 +510,7 @@ async fn p2_buzz_racing_sender_leave_never_writes_buzz_after_leave() {
         .create_channel(
             &c_sender,
             CreateChannelInput {
+                is_external: false,
                 name: "buzz-leave-race".to_owned(),
                 description: String::new(),
                 member_ids: vec![u_peer.to_string()],
@@ -589,6 +594,7 @@ async fn p3_ack_racing_second_buzz_leaves_second_buzz_pending() {
         .create_channel(
             &c_sender,
             CreateChannelInput {
+                is_external: false,
                 name: "ack-race".to_owned(),
                 description: String::new(),
                 member_ids: vec![u_peer.to_string()],
@@ -764,6 +770,7 @@ async fn p5_system_message_buzz_actor_is_conflict_and_other_is_permission_denied
         .create_channel(
             &c_actor,
             CreateChannelInput {
+                is_external: false,
                 name: "sys-buzz".to_owned(),
                 description: String::new(),
                 member_ids: vec![u_other.to_string()],

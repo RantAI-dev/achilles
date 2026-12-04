@@ -1,13 +1,14 @@
 //! Channel creation, conversation listing, single fetch, and roster management.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use achilles_auth::OrgRole;
-use achilles_perm::{PgTupleWriter, Tuple, TupleSubject};
+use achilles_perm::{OrgId, PgTupleWriter, Tuple, TupleSubject};
 use serde::Serialize;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+use super::ext_group::{CONTACT_RESOLUTION_MESSAGE, GroupScope, RosterMember};
 use super::{MessageService, conversation_object_ref, conversation_object_type, member_relation};
 use crate::archive::ensure_not_archived;
 use crate::caller::{Caller, subject_for};
@@ -17,8 +18,8 @@ use crate::cursor::{
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, conversation_created_payload, insert_outbox_event};
 use crate::queries::{
-    active_org_members_map, fetch_conversation, find_active_org_member, list_conversations_page,
-    list_members_page,
+    active_org_members_map, fetch_conversation, find_accepted_ext_contact_orgs,
+    find_active_org_member, list_conversations_page, list_members_page,
 };
 use crate::roles::GroupRole;
 use crate::types::{Conversation, ConversationKind, CreateChannelInput, Member, Page};
@@ -28,9 +29,9 @@ use crate::validation::{
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct MembersAddedPayload {
-    conversation_id: String,
-    user_ids: Vec<String>,
+pub(super) struct MembersAddedPayload {
+    pub(super) conversation_id: String,
+    pub(super) user_ids: Vec<String>,
 }
 
 /// Channel input validated and its members resolved against committed data, ready for
@@ -39,7 +40,12 @@ struct MembersAddedPayload {
 pub struct PreparedChannel {
     name: String,
     description: String,
-    member_roles: Vec<(Uuid, OrgRole)>,
+    is_external: bool,
+    members: Vec<RosterMember>,
+    /// `/memberIds/<i>` pointer and resolved org of each member that joined through the contact
+    /// path, so [`create_channel_core`] re-runs the acceptance check inside the transaction
+    /// (route 2).
+    contact_inputs: Vec<(usize, Uuid, Uuid)>,
 }
 
 impl MessageService {
@@ -116,18 +122,9 @@ impl MessageService {
         conversation_id: Uuid,
         input: CreateChannelInput,
     ) -> Result<Conversation, MessageError> {
-        let (name, description, member_roles) =
-            self.prepare_channel(caller, conversation_id, input).await?;
+        let prepared = self.prepare_channel(caller, conversation_id, input).await?;
         let mut tx = self.pool.begin().await?;
-        let (conv, _) = create_channel_core(
-            &mut tx,
-            caller,
-            conversation_id,
-            name,
-            description,
-            member_roles,
-        )
-        .await?;
+        let (conv, _) = create_channel_core(&mut tx, caller, conversation_id, prepared).await?;
         tx.commit().await?;
         self.notify.notify_one();
         Ok(conv)
@@ -142,13 +139,7 @@ impl MessageService {
         conversation_id: Uuid,
         input: CreateChannelInput,
     ) -> Result<PreparedChannel, MessageError> {
-        let (name, description, member_roles) =
-            self.prepare_channel(caller, conversation_id, input).await?;
-        Ok(PreparedChannel {
-            name,
-            description,
-            member_roles,
-        })
+        self.prepare_channel(caller, conversation_id, input).await
     }
 
     /// Seed-only channel write set inside the caller's transaction, from data prepared by
@@ -161,21 +152,17 @@ impl MessageService {
         conversation_id: Uuid,
         prepared: PreparedChannel,
     ) -> Result<(Conversation, Uuid), MessageError> {
-        let PreparedChannel {
-            name,
-            description,
-            member_roles,
-        } = prepared;
-        create_channel_core(tx, caller, conversation_id, name, description, member_roles).await
+        create_channel_core(tx, caller, conversation_id, prepared).await
     }
 
-    /// Validates channel input: guest refusal, id, text bounds, and member resolution.
+    /// Validates channel input: guest refusal, id, text bounds, and member resolution. An external
+    /// group resolves its members across orgs (route 2, docs/chat.md).
     async fn prepare_channel(
         &self,
         caller: &Caller,
         conversation_id: Uuid,
         input: CreateChannelInput,
-    ) -> Result<(String, String, Vec<(Uuid, OrgRole)>), MessageError> {
+    ) -> Result<PreparedChannel, MessageError> {
         if caller.is_guest() {
             return Err(MessageError::PermissionDenied);
         }
@@ -186,18 +173,27 @@ impl MessageService {
                 "Conversation id must not be nil.",
             ));
         }
-
         let mut errors = Vec::new();
         let (name, description) =
             validate_channel_text(&input.name, &input.description, &mut errors);
 
-        let member_roles = if input.member_ids.len() > MAX_CHANNEL_MEMBERS_INPUT {
+        let members = if input.member_ids.len() > MAX_CHANNEL_MEMBERS_INPUT {
             errors.push(field_error(
                 "/memberIds",
                 "too_many",
                 "Provide at most 499 memberIds.",
             ));
             Vec::new()
+        } else if input.is_external {
+            self.resolve_external_members(
+                caller,
+                GroupScope::New,
+                &input.member_ids,
+                "/memberIds",
+                true,
+                &mut errors,
+            )
+            .await?
         } else {
             self.resolve_active_org_member_ids(
                 caller,
@@ -207,12 +203,48 @@ impl MessageService {
                 &mut errors,
             )
             .await?
+            .into_iter()
+            .map(|(user_id, role)| RosterMember {
+                user_id,
+                org_id: caller.org_id,
+                role,
+            })
+            .collect()
         };
 
         if !errors.is_empty() {
             return Err(MessageError::Invalid(errors));
         }
-        Ok((name, description, member_roles))
+        // Contact pairs were resolved against committed data here; create_channel_core re-runs
+        // the acceptance check inside the transaction, so it carries each contact member's input
+        // pointer and the org resolution picked for it.
+        let mut first_input = HashMap::new();
+        for (idx, raw) in input.member_ids.iter().enumerate() {
+            if let Ok(id) = Uuid::parse_str(raw) {
+                first_input.entry(id).or_insert(idx);
+            }
+        }
+        let contact_inputs = members
+            .iter()
+            .filter(|member| member.org_id != caller.org_id)
+            .map(|member| {
+                (
+                    first_input
+                        .get(&member.user_id)
+                        .copied()
+                        .unwrap_or_default(),
+                    member.user_id,
+                    member.org_id,
+                )
+            })
+            .collect();
+        Ok(PreparedChannel {
+            name,
+            description,
+            is_external: input.is_external,
+            members,
+            contact_inputs,
+        })
     }
 
     /// Reads one conversation if the caller holds a permission tuple and member row.
@@ -306,6 +338,12 @@ impl MessageService {
                 "invalid",
                 "Provide between 1 and 100 userIds.",
             ));
+        }
+
+        if let Some(host_org_id) = self.external_host_org(conversation_id).await? {
+            return self
+                .add_external_members(caller, conversation_id, host_org_id, raw_user_ids)
+                .await;
         }
 
         let mut errors = Vec::new();
@@ -422,10 +460,15 @@ async fn create_channel_core(
     tx: &mut Transaction<'_, Postgres>,
     caller: &Caller,
     conversation_id: Uuid,
-    name: String,
-    description: String,
-    member_roles: Vec<(Uuid, OrgRole)>,
+    prepared: PreparedChannel,
 ) -> Result<(Conversation, Uuid), MessageError> {
+    let PreparedChannel {
+        name,
+        description,
+        is_external,
+        members,
+        contact_inputs,
+    } = prepared;
     let caller_role = find_active_org_member(&mut **tx, caller.org_id, caller.user_id)
         .await?
         .ok_or(MessageError::PermissionDenied)?;
@@ -433,16 +476,40 @@ async fn create_channel_core(
         return Err(MessageError::PermissionDenied);
     }
 
+    // Contact pairs were accepted before the transaction opened; re-run the acceptance check
+    // inside it (route 2), so a pair dropped in between cannot seed the group with a stale
+    // external member. The org must still be the one resolution picked, deterministically.
+    for (idx, user_id, resolved_org) in &contact_inputs {
+        let contact_org = find_accepted_ext_contact_orgs(
+            &mut **tx,
+            caller.org_id,
+            caller.user_id,
+            *user_id,
+            None,
+        )
+        .await?
+        .into_iter()
+        .next();
+        if contact_org != Some(*resolved_org) {
+            return Err(MessageError::field(
+                &format!("/memberIds/{idx}"),
+                "invalid",
+                CONTACT_RESOLUTION_MESSAGE,
+            ));
+        }
+    }
+
     sqlx::query(
         "INSERT INTO conversations \
-         (id, org_id, kind, name, description, dm_key, created_by) \
-         VALUES ($1, $2, 'channel', $3, $4, NULL, $5)",
+         (id, org_id, kind, name, description, dm_key, created_by, is_external) \
+         VALUES ($1, $2, 'channel', $3, $4, NULL, $5, $6)",
     )
     .bind(conversation_id)
     .bind(caller.org_id)
     .bind(&name)
     .bind(&description)
     .bind(caller.user_id)
+    .bind(is_external)
     .execute(&mut **tx)
     .await?;
 
@@ -451,24 +518,29 @@ async fn create_channel_core(
         .execute(&mut **tx)
         .await?;
 
-    let mut roster: Vec<(Uuid, OrgRole)> = Vec::with_capacity(member_roles.len() + 1);
-    let mut seen = HashSet::with_capacity(member_roles.len() + 1);
+    let mut roster: Vec<RosterMember> = Vec::with_capacity(members.len() + 1);
+    let mut seen = HashSet::with_capacity(members.len() + 1);
     seen.insert(caller.user_id);
-    roster.push((caller.user_id, caller_role));
-    for (uid, role) in member_roles {
-        if seen.insert(uid) {
-            roster.push((uid, role));
+    roster.push(RosterMember {
+        user_id: caller.user_id,
+        org_id: caller.org_id,
+        role: caller_role,
+    });
+    for member in members {
+        if seen.insert(member.user_id) {
+            roster.push(member);
         }
     }
-    roster.sort_unstable_by_key(|(uid, _)| *uid);
+    roster.sort_unstable_by_key(|member| member.user_id);
 
     let conv_ref = conversation_object_ref(conversation_id)?;
     let member_rel = member_relation()?;
-    let mut tuples = Vec::with_capacity(roster.len());
+    // One tuple write per org: each member's tuple lives in the org their roster row is in.
+    let mut tuples_by_org: BTreeMap<Uuid, Vec<Tuple>> = BTreeMap::new();
 
-    for (uid, role) in &roster {
+    for member in &roster {
         // The creator owns the channel; everyone else joins as a plain member.
-        let group_role = if *uid == caller.user_id {
+        let group_role = if member.user_id == caller.user_id {
             GroupRole::Owner
         } else {
             GroupRole::Member
@@ -480,20 +552,28 @@ async fn create_channel_core(
         )
         .bind(Uuid::now_v7())
         .bind(conversation_id)
-        .bind(caller.org_id)
-        .bind(*uid)
+        .bind(member.org_id)
+        .bind(member.user_id)
         .bind(group_role.as_str())
         .execute(&mut **tx)
         .await?;
 
-        tuples.push(Tuple {
+        tuples_by_org.entry(member.org_id).or_default().push(Tuple {
             object: conv_ref.clone(),
             relation: member_rel.clone(),
-            subject: TupleSubject::Subject(subject_for(*uid, *role)?),
+            subject: TupleSubject::Subject(subject_for(member.user_id, member.role)?),
         });
     }
 
-    PgTupleWriter::write(&mut *tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
+    for (org_id, tuples) in &tuples_by_org {
+        PgTupleWriter::write(
+            &mut *tx,
+            OrgId::new(*org_id)?,
+            &caller.audit_context()?,
+            tuples,
+        )
+        .await?;
+    }
 
     let outbox_id = Uuid::now_v7();
     insert_outbox_event(

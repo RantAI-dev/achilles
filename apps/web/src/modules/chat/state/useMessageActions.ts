@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useAccess } from '../../../api/AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../../../api/RuntimeProvider';
-import { sendMessage, type Message, type SendMentions } from '../../../api/clients/chat';
+import { cardAction as cardActionApi, postCard, removeMember } from '../../../api/clients/chatCards';
+import { sendMessage, type Conversation, type Member, type Message, type SendMentions } from '../../../api/clients/chat';
 import {
   getMessage,
   listPins,
@@ -15,9 +16,10 @@ import {
 } from '../../../api/clients/chatMessageActions';
 import { formatMutationError } from '../../../api/errors';
 import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
-import { EMPTY_LOG, type MessageLog } from './messageLog';
+import { advanceLoadedSeq, EMPTY_LOG, mergeDedupeAndSort, type MessageLog } from './messageLog';
 import { refreshIfArchived } from './archivedRefresh';
 import { defaultIdempotencyKey } from './messagePatches';
+import { markMessageLive } from './liveMessages';
 import {
   applyThreadCreated,
   catchUpThreadReplies,
@@ -41,6 +43,8 @@ export interface MessageActions {
   unreact(messageId: string, emoji: string): Promise<void>;
   pin(messageId: string): Promise<void>;
   unpin(messageId: string): Promise<void>;
+  cardAction(messageId: string, actionId: string, value?: unknown): Promise<void>;
+  removeMember(userId: string): Promise<void>;
 }
 
 /** Mutations for reactions and pins, patching cached logs by `rev` and reporting errors via toast. */
@@ -105,7 +109,39 @@ export function useMessageActions(conversationId: string): MessageActions {
     [transport, queryClient, epoch, conversationId]
   );
 
-  return useMemo(() => ({ react, unreact, pin, unpin }), [react, unreact, pin, unpin]);
+  const cardAction = useCallback(
+    async (messageId: string, actionId: string, value?: unknown): Promise<void> => {
+      if (!conversationId) return;
+      try {
+        const msg = await cardActionApi(transport, conversationId, messageId, actionId, value);
+        patchMessageInCaches(queryClient, epoch, conversationId, msg);
+      } catch (err) {
+        toast.error(formatMutationError(err));
+      }
+    },
+    [transport, queryClient, epoch, conversationId]
+  );
+
+  const removeMemberFn = useCallback(
+    async (userId: string): Promise<void> => {
+      if (!conversationId) return;
+      try {
+        await removeMember(transport, conversationId, userId);
+        queryClient.setQueryData<Member[]>(
+          chatKeys.members(epoch, conversationId),
+          (prev) => (prev ? prev.filter((m) => m.userId !== userId) : prev)
+        );
+      } catch (err) {
+        toast.error(formatMutationError(err));
+      }
+    },
+    [transport, queryClient, epoch, conversationId]
+  );
+
+  return useMemo(
+    () => ({ react, unreact, pin, unpin, cardAction, removeMember: removeMemberFn }),
+    [react, unreact, pin, unpin, cardAction, removeMemberFn]
+  );
 }
 
 export interface UseThreadResult {
@@ -373,4 +409,81 @@ export function useJumpToMessage(
     },
     [transport, queryClient, epoch, conversationId]
   );
+}
+
+/** Posts a card and appends it to the conversation log so the new poll appears immediately. */
+export function usePostCard(conversationId: string): {
+  postCard(input: { cardType: string; input: unknown; idempotencyKey: string }): Promise<Message>;
+  isPending: boolean;
+} {
+  const transport = useFeatureTransport('chat');
+  const epoch = useSessionEpoch();
+  const queryClient = useChatQueryClient();
+  const [isPending, setIsPending] = useState(false);
+
+  const post = useCallback(
+    async (args: { cardType: string; input: unknown; idempotencyKey: string }): Promise<Message> => {
+      if (!conversationId) throw new Error('No conversation.');
+      setIsPending(true);
+      try {
+        const msg = await postCard(transport, conversationId, args.cardType, args.input, args.idempotencyKey);
+        queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), (prev) => {
+          const base = prev ?? {
+            messages: [],
+            loadedSeq: 0,
+            olderCursor: null,
+            hasOlder: false,
+            pending: [],
+            loaded: false,
+          };
+          const exists = base.messages.some((m) => m.id === msg.id || m.seq === msg.seq);
+          if (exists) return base;
+          const messages = mergeDedupeAndSort(base.messages, [msg]);
+          const loadedSeq = base.loaded
+            ? advanceLoadedSeq(messages, base.loadedSeq)
+            : base.loadedSeq;
+          return { ...base, messages, loadedSeq };
+        });
+        // An own send: the card bubble enters live. Cards have no pending bubble, so unlike text
+        // sends this is the one animation they get; the later socket frame is a cache no-op.
+        if (queryClient.getQueryData<MessageLog>(chatKeys.messages(epoch, conversationId))?.loaded) {
+          markMessageLive(queryClient, epoch, conversationId, msg.id);
+        }
+        queryClient.setQueryData<Conversation[]>(
+          chatKeys.conversations(epoch),
+          (prev) => {
+            const list = prev ?? [];
+            const idx = list.findIndex((c) => c.id === conversationId);
+            if (idx === -1) return prev;
+            const existing = list[idx];
+            const next = {
+              ...existing,
+              lastSeq: Math.max(existing.lastSeq, msg.seq),
+              lastMessageAt: msg.createdAt,
+              lastMessage: {
+                id: msg.id,
+                seq: msg.seq,
+                senderId: msg.senderId,
+                senderDisplayName: existing.lastMessage?.senderDisplayName ?? '',
+                body: msg.body.slice(0, 200),
+                attachmentCount: msg.attachments.length,
+                createdAt: msg.createdAt,
+                kind: msg.kind,
+                threadRootId: msg.threadRootId,
+              },
+            };
+            const rest = [...list];
+            rest.splice(idx, 1);
+            return [next, ...rest];
+          }
+        );
+        return msg;
+      } finally {
+        setIsPending(false);
+      }
+    },
+    [transport, queryClient, epoch, conversationId]
+  );
+
+  return { postCard: post, isPending };
 }
