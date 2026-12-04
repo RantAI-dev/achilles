@@ -116,7 +116,7 @@ describeContract("chat", (target) => {
     try {
       await say(target(), org.member, other.id, "secret");
       const visible = await say(target(), org.member, joined.id, "hello guest");
-      const frame = await socket.next((f) => f.type === "event");
+      const frame = await socket.next((f) => f.type === "event" && (f.event as { type: string }).type === "message.created");
       const event = frame.event as { type: string; data: { conversationId: string; message: { id: string } } };
       expect(event.type).toBe("message.created");
       expect(event.data.conversationId).toBe(joined.id);
@@ -145,8 +145,9 @@ describeContract("chat", (target) => {
     const { org, other } = await setup();
     const teamId = Bun.randomUUIDv7();
     await tuple(org.orgId, other.id, "team", teamId, "member");
+    // A guest's own id as a `user` team member: the guest subject still never takes the userset hop.
     await rows(
-      "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id) VALUES ($1, $2, 'team', $3, 'member', 'guest', $4)",
+      "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id) VALUES ($1, $2, 'team', $3, 'member', 'user', $4)",
       Bun.randomUUIDv7(),
       org.orgId,
       teamId,
@@ -162,6 +163,15 @@ describeContract("chat", (target) => {
     expect((await listAll(target(), org.guest)).map((c) => c.id)).not.toContain(other.id);
     await expectErrorEnvelope(await api(target(), "GET", `/v1/conversations/${other.id}`, { cookie: org.guest.cookie }), "not_found");
     await expectErrorEnvelope(await send(target(), org.guest, other.id, { body: "via team" }), "not_found");
+    // Socket delivery follows the same rule: a roster row without a direct tuple receives nothing.
+    const socket = await connect(target(), org.guest);
+    try {
+      await say(target(), org.member, other.id, "members only");
+      await Bun.sleep(1500);
+      expect(socket.frames.filter((f) => JSON.stringify(f).includes(other.id))).toEqual([]);
+    } finally {
+      socket.close();
+    }
   });
 
   test("G6: a guest is never part of an ext_dm, and an ext_dm with a member is not visible to that org's guests", async () => {
