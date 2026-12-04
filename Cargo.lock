@@ -119,6 +119,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-notify"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "achilles-perm"
 version = "0.1.0"
 dependencies = [
