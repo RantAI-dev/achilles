@@ -1,15 +1,20 @@
-//! Leaving a channel conversation (`POST /v1/conversations/{id}/leave`).
+//! Leaving a channel conversation (`POST /v1/conversations/{id}/leave`), including the owner's
+//! handover to a named successor.
 
 use achilles_audit::{AuditEvent, Outcome};
 use achilles_perm::{PgTupleWriter, Subject, SubjectType, Tuple, TupleSubject};
 use serde::Serialize;
 use serde_json::json;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{MessageService, conversation_object_ref, member_relation};
 use crate::caller::Caller;
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
+use crate::ownership::{HandoverReason, OwnerHandover, record_owner_handover};
+use crate::role_queries::{fetch_roster, fetch_roster_entry, set_role};
+use crate::roles::GroupRole;
 use crate::types::ConversationKind;
 
 #[derive(Serialize)]
@@ -28,11 +33,25 @@ struct MembersRemovedPayload {
 
 impl MessageService {
     /// Removes the caller from a `channel` conversation in one transaction, keeping the
-    /// conversation and its messages intact.
+    /// conversation and its messages intact. An owner who has other eligible members must use
+    /// [`Self::leave_conversation_with_handover`].
     pub async fn leave_conversation(
         &self,
         caller: &Caller,
         conversation_id: Uuid,
+    ) -> Result<(), MessageError> {
+        self.leave_conversation_with_handover(caller, conversation_id, None)
+            .await
+    }
+
+    /// Removes the caller from a `channel` conversation. An owner names the successor in
+    /// `transfer_to`; without a name, the owner leaves only when no other member is eligible to
+    /// take over, and the channel is left without an owner.
+    pub async fn leave_conversation_with_handover(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        transfer_to: Option<Uuid>,
     ) -> Result<(), MessageError> {
         self.require_member(caller, conversation_id).await?;
 
@@ -49,8 +68,8 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
-        let meta = sqlx::query_as::<_, (String, Option<Uuid>)>(
-            "SELECT c.kind, c.org_id \
+        let meta = sqlx::query_as::<_, (String, Option<Uuid>, String)>(
+            "SELECT c.kind, c.org_id, cm.role \
              FROM conversation_members cm \
              JOIN conversations c ON c.id = cm.conversation_id \
              WHERE cm.conversation_id = $1 AND cm.org_id = $2 AND cm.user_id = $3 \
@@ -69,6 +88,16 @@ impl MessageService {
             return Err(MessageError::Conflict("Only channels can be left."));
         }
         let conv_org_id = meta.1;
+        let caller_role = GroupRole::parse(&meta.2)
+            .ok_or_else(|| MessageError::Internal(format!("unknown group role: {}", meta.2)))?;
+        if caller_role != GroupRole::Owner && transfer_to.is_some() {
+            return Err(MessageError::PermissionDenied);
+        }
+        let successor = if caller_role == GroupRole::Owner {
+            leave_successor(&mut tx, caller, conversation_id, transfer_to).await?
+        } else {
+            None
+        };
 
         sqlx::query(
             "DELETE FROM conversation_members \
@@ -115,49 +144,115 @@ impl MessageService {
         )
         .await?;
 
-        let conv_id_str = conversation_id.hyphenated().to_string();
-        let left_payload = serde_json::to_value(ConversationLeftPayload {
-            conversation_id: conv_id_str.clone(),
-            reason: "left",
-        })
-        .map_err(|err| MessageError::Internal(format!("serialize conversation.left: {err}")))?;
-
-        insert_outbox_event(
+        record_departure_events(
             &mut tx,
-            NewOutboxEvent {
-                id: Uuid::now_v7(),
-                org_id: conv_org_id,
-                event_type: "conversation.left",
-                conversation_id,
-                target: Some((caller.org_id, caller.user_id)),
-                payload: left_payload,
-                timestamp_from_send_lock: false,
-            },
+            conversation_id,
+            conv_org_id,
+            (caller.org_id, caller.user_id),
+            "left",
         )
         .await?;
 
-        let removed_payload = serde_json::to_value(MembersRemovedPayload {
-            conversation_id: conv_id_str,
-            user_ids: vec![caller.user_id.hyphenated().to_string()],
-        })
-        .map_err(|err| MessageError::Internal(format!("serialize members_removed: {err}")))?;
-
-        insert_outbox_event(
-            &mut tx,
-            NewOutboxEvent {
-                id: Uuid::now_v7(),
-                org_id: conv_org_id,
-                event_type: "conversation.members_removed",
-                conversation_id,
-                target: None,
-                payload: removed_payload,
-                timestamp_from_send_lock: false,
-            },
-        )
-        .await?;
+        if let Some(to_user_id) = successor {
+            set_role(&mut tx, conversation_id, to_user_id, GroupRole::Owner).await?;
+            record_owner_handover(
+                &mut tx,
+                OwnerHandover {
+                    conversation_id,
+                    conversation_org_id: conv_org_id,
+                    from_user_id: caller.user_id,
+                    to_user_id,
+                    reason: HandoverReason::Left,
+                    audit_org_id: caller.org_id,
+                    actor: caller.actor()?,
+                    request_id: caller.request_id.clone(),
+                },
+            )
+            .await?;
+        }
 
         tx.commit().await?;
         self.notify.notify_one();
         Ok(())
     }
+}
+
+/// The successor an owner's leave needs. A named successor must be an eligible roster member other
+/// than the owner. Without a name, the owner may leave only when nobody else is eligible.
+async fn leave_successor(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    conversation_id: Uuid,
+    transfer_to: Option<Uuid>,
+) -> Result<Option<Uuid>, MessageError> {
+    if let Some(target) = transfer_to {
+        let entry = fetch_roster_entry(conn, conversation_id, target)
+            .await?
+            .ok_or(MessageError::NotFound)?;
+        if target == caller.user_id || !entry.is_eligible() {
+            return Err(MessageError::Conflict(
+                "Ownership can only move to an active internal member who is not a guest.",
+            ));
+        }
+        return Ok(Some(target));
+    }
+
+    let roster = fetch_roster(conn, conversation_id, None).await?;
+    if roster
+        .iter()
+        .any(|entry| entry.user_id != caller.user_id && entry.is_eligible())
+    {
+        return Err(MessageError::OwnerTransferRequired);
+    }
+    Ok(None)
+}
+
+/// Writes `conversation.left` for the departed user and `conversation.members_removed` for the
+/// conversation. `departed` is `(org_id, user_id)` of the roster row that ends.
+pub(super) async fn record_departure_events(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    conversation_org_id: Option<Uuid>,
+    departed: (Uuid, Uuid),
+    reason: &'static str,
+) -> Result<(), MessageError> {
+    let conv_id_str = conversation_id.hyphenated().to_string();
+
+    let left_payload = serde_json::to_value(ConversationLeftPayload {
+        conversation_id: conv_id_str.clone(),
+        reason,
+    })
+    .map_err(|err| MessageError::Internal(format!("serialize conversation.left: {err}")))?;
+    insert_outbox_event(
+        conn,
+        NewOutboxEvent {
+            id: Uuid::now_v7(),
+            org_id: conversation_org_id,
+            event_type: "conversation.left",
+            conversation_id,
+            target: Some(departed),
+            payload: left_payload,
+            timestamp_from_send_lock: false,
+        },
+    )
+    .await?;
+
+    let removed_payload = serde_json::to_value(MembersRemovedPayload {
+        conversation_id: conv_id_str,
+        user_ids: vec![departed.1.hyphenated().to_string()],
+    })
+    .map_err(|err| MessageError::Internal(format!("serialize members_removed: {err}")))?;
+    insert_outbox_event(
+        conn,
+        NewOutboxEvent {
+            id: Uuid::now_v7(),
+            org_id: conversation_org_id,
+            event_type: "conversation.members_removed",
+            conversation_id,
+            target: None,
+            payload: removed_payload,
+            timestamp_from_send_lock: false,
+        },
+    )
+    .await
 }

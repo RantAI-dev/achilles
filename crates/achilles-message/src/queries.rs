@@ -10,6 +10,7 @@ use crate::cursor::{ConversationCursor, MemberCursor};
 use crate::cursor_w2::PinCursor;
 use crate::error::MessageError;
 use crate::reactions::MAX_LISTED_REACTORS;
+use crate::role_queries::parse_role_column;
 use crate::types::{
     Attachment, Conversation, ConversationKind, Member, Message, MessageKind, MessagePreview, Peer,
     Reaction,
@@ -215,12 +216,14 @@ pub(crate) struct MemberRow {
     pub sort_name: String,
 }
 
+/// One page of a roster in display-name order. `only_user` narrows the page to one member.
 pub(crate) async fn list_members_page<'e, E>(
     executor: E,
     conversation_id: Uuid,
     caller_org_id: Uuid,
     cursor: Option<&MemberCursor>,
     fetch_limit: i64,
+    only_user: Option<Uuid>,
 ) -> Result<Vec<MemberRow>, MessageError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -235,12 +238,14 @@ where
                 (om.role = 'guest') AS is_guest, \
                 (cm.org_id <> $2) AS is_external, \
                 (om.deactivated_at IS NULL AND u.status = 'active') AS is_active, \
-                cm.last_read_seq \
+                cm.last_read_seq, \
+                cm.role \
          FROM conversation_members cm \
          JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
          JOIN users u ON u.id = cm.user_id \
          WHERE cm.conversation_id = $1 \
            AND ($3::text IS NULL OR (lower(u.display_name), cm.user_id) > ($3, $4)) \
+           AND ($6::uuid IS NULL OR cm.user_id = $6) \
          ORDER BY lower(u.display_name) ASC, cm.user_id ASC \
          LIMIT $5",
     )
@@ -249,6 +254,7 @@ where
     .bind(cursor_name)
     .bind(cursor_uid)
     .bind(fetch_limit)
+    .bind(only_user)
     .fetch_all(executor)
     .await?;
 
@@ -262,6 +268,7 @@ where
                     is_external: row.try_get("is_external")?,
                     is_active: row.try_get("is_active")?,
                     last_read_seq: row.try_get("last_read_seq")?,
+                    role: parse_role_column(&row)?,
                 },
                 sort_name: row.try_get("sort_name")?,
             })
