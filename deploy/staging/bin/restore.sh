@@ -42,7 +42,7 @@ restore_failed() { # drop the scratch, put the server back the way it was, then 
     || stg_log "warning: failed to drop $SCRATCH_DB"
   if [ "$has_server" -eq 1 ]; then
     stg_log "starting server again"
-    stg_compose up -d --wait server >/dev/null 2>&1 || stg_log "warning: server failed to start"
+    stg_up -d --wait server || stg_log "warning: server failed to start"
   fi
   stg_die "$1"
 }
@@ -73,7 +73,7 @@ fi
 
 if [ "$has_server" -eq 1 ]; then
   stg_log "starting server"
-  stg_compose up -d --wait server >/dev/null 2>&1 || stg_die "restore succeeded, but server failed to start"
+  stg_up -d --wait server || stg_die "restore succeeded, but server failed to start"
 fi
 
 # This run's $prev_db stays as the way back (rename it to achilles to undo a restore); the ones

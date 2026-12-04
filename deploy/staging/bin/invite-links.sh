@@ -2,8 +2,11 @@
 # Prints the unused invite and password-reset links with the email each belongs to
 # (docs/staging.md, "Invite links"). Wave 1 has no email delivery: the LogOnly transport
 # (crates/achilles-auth/src/log_only.rs) writes one JSON log line per message with the kind and the
-# link but never the address, so the address comes from the database. Read-only: takes no lock and
-# changes no state, and it prints links to stdout only, never to the journal.
+# link but never the address, so the address comes from the database. The deploy, rollback and
+# restore scripts save those lines to $STG_MAIL_LINKS before the server container is recreated
+# (stg_save_mail_links in lib.sh), so this script reads that file together with the live log.
+# Read-only: takes no lock and changes no state, and it prints links to stdout only, never to the
+# journal.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
@@ -15,13 +18,19 @@ esac
 
 [ "$(id -u)" -eq 0 ] || stg_die "invite-links.sh must run as root (container logs and the database are root only)"
 
-server_log="$(stg_compose logs server)"
+# Saved lines precede the live log; the pairs below are deduplicated, so a delivery still present
+# in both sources stays one link.
+server_log="$(
+  cat "$STG_MAIL_LINKS" 2>/dev/null || true
+  stg_compose logs server
+)"
 # The kind and the link are untrusted log content: each pair is validated below before it can
 # reach SQL. The link never becomes a psql argument: a command line sits on the process argv,
 # readable by any local user from /proc/<pid>/cmdline, so only the kind and the hash (which cannot
 # be reversed to the token) go to the database and the shell attaches the link to the row itself.
 pairs="$(printf '%s\n' "$server_log" |
-  sed -n '/"msg":"mail delivered to log"/{s/.*"mail_kind":"\([a-z_]*\)".*"link":"\([^"]*\)".*/\1 \2/p;}')"
+  sed -n '/"msg":"mail delivered to log"/{s/.*"mail_kind":"\([a-z_]*\)".*"link":"\([^"]*\)".*/\1 \2/p;}' |
+  LC_ALL=C sort -u)"
 
 rows=""
 while IFS= read -r pair; do
