@@ -16,7 +16,9 @@ export type ChatWsFrame =
   | { kind: 'conversation.left'; conversationId: string; reason: string }
   | { kind: 'conversation.members_removed'; conversationId: string; userIds: string[] }
   | { kind: 'conversation.member_updated'; conversationId: string; userId: string; isActive: boolean }
-  | { kind: 'conversation.member_read'; conversationId: string; userId: string; lastReadSeq: number };
+  | { kind: 'conversation.member_read'; conversationId: string; userId: string; lastReadSeq: number }
+  /** `member_role_changed` and `owner_transferred`: the member list is stale, so it is refetched. */
+  | { kind: 'conversation.roles_changed'; conversationId: string };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -128,6 +130,11 @@ export function parseChatWsFrame(frame: unknown): ChatWsFrame | null {
       const isActive = typeof data.isActive === 'boolean' ? data.isActive : null;
       if (!conversationId || !userId || isActive === null) return null;
       return { kind: 'conversation.member_updated', conversationId, userId, isActive };
+    }
+    case 'conversation.member_role_changed':
+    case 'conversation.owner_transferred': {
+      if (!conversationId) return null;
+      return { kind: 'conversation.roles_changed', conversationId };
     }
     case 'conversation.member_read': {
       const userId = typeof data.userId === 'string' ? data.userId : null;
