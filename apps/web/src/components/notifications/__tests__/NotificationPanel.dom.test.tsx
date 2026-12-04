@@ -1,0 +1,121 @@
+import { describe, expect, it, mock } from 'bun:test';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { NotificationPanel, type NotificationPanelProps } from '../NotificationPanel';
+import type { NotificationView } from '../types';
+
+function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
+  const nowIso = new Date(2026, 11, 4, 11, 50, 0).toISOString();
+  return {
+    id: 'n-1',
+    recipientId: 'u-1',
+    kind: 'chat_dm',
+    source: 'chat',
+    actorId: 'a-1',
+    target: { type: 'dm', id: 'dm-1', parentId: null },
+    preview: 'Lunch at noon?',
+    count: 1,
+    isRead: false,
+    readAt: null,
+    isSilent: false,
+    isRestricted: false,
+    occurredAt: nowIso,
+    createdAt: nowIso,
+    ...overrides,
+  };
+}
+
+function makeProps(overrides: Partial<NotificationPanelProps> = {}): NotificationPanelProps {
+  return {
+    items: [],
+    unreadCount: 0,
+    isLoading: false,
+    isError: false,
+    onRetry: () => {},
+    hasMore: false,
+    isLoadingMore: false,
+    onLoadMore: () => {},
+    resolveActor: () => ({ name: 'Alice Chen', avatarUrl: null }),
+    onOpenItem: () => {},
+    onMarkAllRead: () => {},
+    settings: { isDndEnabled: false, dndEndsAt: null, isDndActive: false },
+    onChangeDnd: () => {},
+    now: new Date(2026, 11, 4, 12, 0, 0),
+    ...overrides,
+  };
+}
+
+describe('NotificationPanel', () => {
+  it('disables "Mark all read" at 0 unread and calls onMarkAllRead when unread > 0', async () => {
+    const user = userEvent.setup();
+    const onMarkAllRead = mock(() => {});
+
+    const { rerender } = render(
+      <NotificationPanel {...makeProps({ unreadCount: 0, onMarkAllRead })} />
+    );
+
+    const markAllButton = screen.getByRole('button', { name: 'Mark all read' }) as HTMLButtonElement;
+    expect(markAllButton.disabled).toBe(true);
+    await user.click(markAllButton);
+    expect(onMarkAllRead).not.toHaveBeenCalled();
+
+    rerender(<NotificationPanel {...makeProps({ unreadCount: 2, onMarkAllRead })} />);
+    expect((screen.getByRole('button', { name: 'Mark all read' }) as HTMLButtonElement).disabled).toBe(
+      false
+    );
+    await user.click(screen.getByRole('button', { name: 'Mark all read' }));
+    expect(onMarkAllRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders loading, error, and empty states', async () => {
+    const user = userEvent.setup();
+    const onRetry = mock(() => {});
+
+    const { rerender } = render(
+      <NotificationPanel {...makeProps({ isLoading: true })} />
+    );
+    expect(screen.getByRole('status', { name: 'Loading notifications' })).toBeTruthy();
+
+    rerender(<NotificationPanel {...makeProps({ isError: true, onRetry })} />);
+    expect(screen.getByText('Notifications did not load.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    rerender(<NotificationPanel {...makeProps({ items: [] })} />);
+    expect(screen.getByText("You're all caught up.")).toBeTruthy();
+    expect(screen.getByText('New mentions and messages appear here.')).toBeTruthy();
+  });
+
+  it('renders grouped notifications, Load more button, and DND menu choices', async () => {
+    const user = userEvent.setup();
+    const onLoadMore = mock(() => {});
+    const onChangeDnd = mock(() => {});
+    const now = new Date(2026, 11, 4, 12, 0, 0);
+
+    render(
+      <NotificationPanel
+        {...makeProps({
+          items: [makeNotification()],
+          unreadCount: 1,
+          hasMore: true,
+          onLoadMore,
+          onChangeDnd,
+          now,
+        })}
+      />
+    );
+
+    expect(screen.getByText('Today')).toBeTruthy();
+    expect(screen.getByText('Alice Chen sent you a message')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: /Do not disturb: off/ }));
+    await user.click(screen.getByRole('menuitem', { name: 'For 1 hour' }));
+    expect(onChangeDnd).toHaveBeenCalledWith({
+      isDndEnabled: true,
+      dndEndsAt: new Date(2026, 11, 4, 13, 0, 0).toISOString(),
+    });
+  });
+});

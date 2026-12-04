@@ -1,0 +1,84 @@
+import { describe, expect, it, mock } from 'bun:test';
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { NotificationItem } from '../NotificationItem';
+import type { NotificationView } from '../types';
+
+function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
+  return {
+    id: 'n-1',
+    recipientId: 'u-1',
+    kind: 'chat_mention',
+    source: 'chat',
+    actorId: 'a-1',
+    target: { type: 'channel', id: 'ch-1', parentId: null },
+    preview: 'Can you review this PR?',
+    count: 1,
+    isRead: false,
+    readAt: null,
+    isSilent: false,
+    isRestricted: false,
+    occurredAt: new Date(2026, 11, 4, 11, 55, 0).toISOString(),
+    createdAt: new Date(2026, 11, 4, 11, 55, 0).toISOString(),
+    ...overrides,
+  };
+}
+
+describe('NotificationItem', () => {
+  const now = new Date(2026, 11, 4, 12, 0, 0);
+
+  it('calls onOpen when clicked or when Enter is pressed on a normal row', async () => {
+    const user = userEvent.setup();
+    const onOpen = mock(() => {});
+    const notification = makeNotification();
+
+    render(
+      <NotificationItem
+        notification={notification}
+        actor={{ name: 'Alice Chen', avatarUrl: null }}
+        onOpen={onOpen}
+        now={now}
+      />
+    );
+
+    const row = screen.getByRole('button', { name: /Alice Chen mentioned you/ });
+    expect(screen.getByText('Can you review this PR?')).toBeTruthy();
+    expect(screen.getByText('5m')).toBeTruthy();
+
+    await user.click(row);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen.mock.calls[0]).toEqual([notification]);
+
+    row.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks restricted items aria-disabled and does not call onOpen on click or Enter', async () => {
+    const user = userEvent.setup();
+    const onOpen = mock(() => {});
+    const restricted = makeNotification({
+      isRestricted: true,
+      preview: 'Confidential text',
+    });
+
+    render(
+      <NotificationItem
+        notification={restricted}
+        actor={{ name: 'Alice Chen', avatarUrl: null }}
+        onOpen={onOpen}
+        now={now}
+      />
+    );
+
+    const row = screen.getByRole('button', {
+      name: /You no longer have access to this item/,
+    });
+    expect(row.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByText('Confidential text')).toBeNull();
+
+    await user.click(row);
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+});
