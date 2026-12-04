@@ -1,4 +1,4 @@
-import type { LocalTime, WorkingHours } from '../../lib/workingHours';
+import { toMinutes, type LocalTime, type WorkingHours } from '../../lib/workingHours';
 
 export interface HoursStripGeometry {
   /** The shaded working-hours band, as percentages of the 24-hour track. Null on a day off or without hours. */
@@ -8,11 +8,6 @@ export interface HoursStripGeometry {
 }
 
 const MINUTES_PER_DAY = 24 * 60;
-
-function toMinutes(hhmm: string): number {
-  const [hours, minutes] = hhmm.split(':').map(Number);
-  return hours * 60 + minutes;
-}
 
 /**
  * Where the band and the current time sit on a 24-hour strip. Null when the local time is unknown,

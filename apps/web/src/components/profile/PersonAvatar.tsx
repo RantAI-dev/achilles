@@ -8,6 +8,8 @@ interface PersonAvatarProps {
   name: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   className?: string;
+  /** Shows the presence dot when the shell knows this person's status. */
+  showPresence?: boolean;
 }
 
 /**
@@ -15,10 +17,10 @@ interface PersonAvatarProps {
  * which the directory sync keeps in step with the API; a person missing from that list gets a neutral
  * circle with initials from the name instead of another person's colour.
  */
-export const PersonAvatar: React.FC<PersonAvatarProps> = ({ userId, name, size = 'sm', className }) => {
+export const PersonAvatar: React.FC<PersonAvatarProps> = ({ userId, name, size = 'sm', className, showPresence }) => {
   const { users } = useAchilles();
   const user = users.find((u) => u.id === userId);
-  if (user) return <UserAvatar user={user} size={size} className={className} />;
+  if (user) return <UserAvatar user={user} size={size} className={className} showPresence={showPresence} />;
 
   const initials = name
     .split(/\s+/)

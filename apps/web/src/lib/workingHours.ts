@@ -80,7 +80,7 @@ export function localTimeIn(timeZone: string, now: Date): LocalTime | null {
   return clock ? { time: clock.time, weekday: clock.weekday, minutes: clock.minutes } : null;
 }
 
-function toMinutes(hhmm: string): number {
+export function toMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
 }
