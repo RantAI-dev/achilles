@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use super::directory::DirectoryEntryResponse;
 use super::{OrgCaller, OrgState};
@@ -67,28 +67,19 @@ impl From<WorkingHours> for DomainWorkingHours {
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchMemberProfileRequest {
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub department_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub job_title: Option<Option<String>>,
     /// An IANA time zone name, exactly as listed in `crates/achilles-contacts/data/time-zones.txt`.
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub time_zone: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
     #[schema(value_type = Option<WorkingHours>, required = false)]
     pub working_hours: Option<Option<WorkingHours>>,
-}
-
-/// Preserves the difference between an omitted field (`None`) and an explicit `null` (`Some(None)`).
-pub(super) fn deserialize_present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    Deserialize::deserialize(deserializer).map(Some)
 }
 
 /// Sets a member's department, job title, time zone and working hours.

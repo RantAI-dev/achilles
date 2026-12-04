@@ -114,13 +114,13 @@ pub(crate) struct CreateUserGroupRequest {
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchUserGroupRequest {
-    #[serde(default, deserialize_with = "super::profile::deserialize_present")]
+    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
     #[schema(value_type = String, required = false)]
     pub handle: Option<Option<String>>,
-    #[serde(default, deserialize_with = "super::profile::deserialize_present")]
+    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
     #[schema(value_type = String, required = false)]
     pub name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "super::profile::deserialize_present")]
+    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
     #[schema(value_type = String, required = false)]
     pub description: Option<Option<String>>,
 }
