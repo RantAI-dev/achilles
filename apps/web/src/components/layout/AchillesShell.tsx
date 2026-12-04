@@ -7,6 +7,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import { AgentDialog } from '../overlays/AgentDialog';
 import { BaseTemplateModal } from '../overlays/BaseTemplateModal';
 import { CommandPalette } from '../overlays/CommandPalette';
+import { ProfileCardHost } from '../profile/ProfileCardHost';
 import { CopilotDrawer } from '../overlays/CopilotDrawer';
 import { GuestShareModal } from '../overlays/GuestShareModal';
 import { ProjectDialog } from '../overlays/ProjectDialog';
@@ -163,6 +164,7 @@ export const AchillesShell: React.FC = () => {
           </div>
     
           {canSearch && <CommandPalette />}
+          <ProfileCardHost />
           {canWorkspace && <GuestShareModal />}
           {canWorkspace && <BaseTemplateModal />}
           {canTasks && <ProjectDialog />}

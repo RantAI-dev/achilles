@@ -84,3 +84,10 @@
 # W2-1 PR3a acceptance tests, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-message/tests/postgres/mentions_buzz_system\.rs$
 ^apps/web/src/modules/chat/__tests__/mentionsBuzz\.test\.ts$
+
+# W2-7 contracts and acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
+^crates/achilles-contacts/tests/time_zones\.rs$
+^crates/achilles-contacts/data/time-zones\.txt$
+^apps/web/src/demo/fixtures/(time-zones|departments|user-groups)\.json$
+^apps/web/src/lib/__tests__/workingHours\.test\.ts$
+^apps/web/src/components/profile/profileCardStore\.ts$
