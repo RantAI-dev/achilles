@@ -108,4 +108,49 @@ describeContract("chat", (target) => {
     expect(res.status).toBe(409);
     expect((await roles(org.owner, room.id))[org.owner.userId]).toBe("owner");
   });
+
+  test("R4 (server): the hand-over passes over a successor whose own deactivation is in flight", async () => {
+    if (target().name !== "server") return;
+    const org = await orgWithRoles(target());
+    const lead = await person(target(), "member", org.orgId);
+    const sleeper = await person(target(), "member", org.orgId);
+    const room = await createChannel(target(), lead, []);
+    await api(target(), "POST", `/v1/conversations/${room.id}/members`, { cookie: lead.cookie, body: { userIds: [sleeper.userId] } });
+    await api(target(), "POST", `/v1/conversations/${room.id}/members`, { cookie: lead.cookie, body: { userIds: [org.member.userId] } });
+    await api(target(), "PATCH", `/v1/conversations/${room.id}/members/${sleeper.userId}`, { cookie: lead.cookie, body: { role: "admin" } });
+
+    await withDb((db) =>
+      db.begin(async (tx) => {
+        // The sleeper's deactivation has updated its membership row and not committed yet.
+        await tx`UPDATE org_members SET deactivated_at = now() WHERE org_id = ${org.orgId} AND user_id = ${sleeper.userId}`;
+        const res = await api(target(), "POST", `/v1/admin/users/${lead.userId}/deactivate`, { cookie: org.owner.cookie });
+        expect(res.status).toBe(200);
+      }),
+    );
+    const after = await roles(org.member, room.id);
+    expect(after[org.member.userId]).toBe("owner");
+    expect(after[sleeper.userId]).toBe("admin");
+  });
+
+  test("R5 (server): a transfer that waits on its target's membership row never deadlocks with the deactivation's roster lock", async () => {
+    if (target().name !== "server") return;
+    const org = await orgWithRoles(target());
+    const heir = await person(target(), "member", org.orgId);
+    const room = await createChannel(target(), org.member, [heir.userId]);
+    const { pending } = await withDb((db) =>
+      db.begin(async (tx) => {
+        // A deactivation holds the heir's membership row first, then takes the roster in its hand-over.
+        await tx`SELECT 1 FROM org_members WHERE org_id = ${org.orgId} AND user_id = ${heir.userId} FOR NO KEY UPDATE`;
+        const inFlight = api(target(), "POST", `/v1/conversations/${room.id}/transfer-ownership`, {
+          cookie: org.member.cookie,
+          body: { userId: heir.userId },
+        });
+        await Bun.sleep(500);
+        await tx`SELECT 1 FROM conversation_members WHERE conversation_id = ${room.id} ORDER BY id FOR UPDATE`;
+        return { pending: inFlight };
+      }),
+    );
+    expect((await pending).status).toBe(204);
+    expect((await roles(heir, room.id))[heir.userId]).toBe("owner");
+  });
 });
