@@ -130,6 +130,10 @@ describeContract("chat", (target) => {
     const second = await json<Page<AdminConversation>>(await adminPage(target(), org.admin, `state=archived&limit=1&cursor=${cursor}`), 200);
     expect(second.data).toHaveLength(1);
     expect(second.data[0].id).not.toBe(first.data[0].id);
+    // A well-formed cursor that names the nil id is refused like garbage.
+    const payload = JSON.parse(Buffer.from(first.nextCursor as string, "base64url").toString());
+    const nilCursor = Buffer.from(JSON.stringify({ ...payload, id: "00000000-0000-0000-0000-000000000000" })).toString("base64url");
+    await expectErrorEnvelope(await adminPage(target(), org.admin, `state=archived&limit=1&cursor=${nilCursor}`), "invalid_request");
   });
 
   test("L2: deactivating every eligible member lists the channel as orphaned without a write; reactivating one clears it", async () => {
