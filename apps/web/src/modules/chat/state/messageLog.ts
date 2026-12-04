@@ -1,10 +1,11 @@
-import type { Message } from '../../../api/clients/chat';
+import type { Message, SendMentions } from '../../../api/clients/chat';
 
 export interface PendingMessage {
   key: string;
   body: string;
   attachmentIds: string[];
   threadRootId?: string | null;
+  mentions?: SendMentions;
   status: 'sending' | 'failed';
   retryable: boolean;
 }

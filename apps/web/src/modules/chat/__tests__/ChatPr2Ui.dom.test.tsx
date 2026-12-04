@@ -54,6 +54,7 @@ function makeMsg(seq: number, over: Partial<Message> = {}): Message {
     conversationId: 'c-1',
     seq,
     senderId: JORDAN_ID,
+    kind: 'text',
     body: `Message ${seq}`,
     attachments: [],
     createdAt: `2026-12-04T09:${String(seq).padStart(2, '0')}:00.000Z`,
@@ -63,6 +64,9 @@ function makeMsg(seq: number, over: Partial<Message> = {}): Message {
     reactions: [],
     pinnedAt: null,
     pinnedBy: null,
+    mentionUserIds: [],
+    hasMentionAll: false,
+    buzzedAt: null,
     rev: 0,
     ...over,
   };
@@ -515,6 +519,7 @@ describe('PinnedPanel, pins, guests, and list preview', () => {
         attachmentCount: 0,
         createdAt: '2026-12-04T09:15:00.000Z',
         threadRootId: 'root-1',
+        kind: 'text',
       },
     });
     expect(formatConversationPreview(conv, ALEX_ID)).toBe('In thread: Jordan Lee: Sounds good to me');

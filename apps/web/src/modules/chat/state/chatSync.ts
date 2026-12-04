@@ -8,6 +8,7 @@ import {
   sendMessage,
   type Conversation,
   type Message,
+  type SendMentions,
 } from '../../../api/clients/chat';
 import { isApiError } from '../../../api/errors';
 import type { Transport } from '../../../api/http';
@@ -21,13 +22,13 @@ import {
   addPending,
   failPending,
   mergeLatest,
-  mergeNewer,
   mergeOlder,
   resolvePending,
   type MessageLog,
 } from './messageLog';
 import { defaultIdempotencyKey, isRetryableSendError, mainTimeline } from './messagePatches';
-import { executeResyncPlan } from './resyncPlan';
+import { reloadPendingBuzzes } from './pendingBuzzes';
+import { catchUpLoadedConversations, executeResyncPlan, runAfterSeqCatchUp } from './resyncPlan';
 import {
   applyThreadCreated,
   catchUpThreadReplies,
@@ -62,7 +63,13 @@ export interface ChatSync {
   loadConversations(): Promise<Conversation[]>;
   loadLatest(id: string): Promise<MessageLog>;
   loadOlder(id: string): Promise<MessageLog>;
-  send(id: string, body: string, attachmentIds?: string[], threadRootId?: string | null): Promise<Message | null>;
+  send(
+    id: string,
+    body: string,
+    attachmentIds?: string[],
+    threadRootId?: string | null,
+    mentions?: SendMentions
+  ): Promise<Message | null>;
   retry(id: string, key: string): Promise<Message | null>;
   markRead(id: string): void;
   leave(id: string): Promise<void>;
@@ -199,29 +206,6 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     return promise;
   }
 
-  async function runAfterSeqLoop(id: string): Promise<void> {
-    const current = getLog(id);
-    // Catch-up pages a loaded log forward; an unloaded log holds sends until its page is loaded.
-    if (!current || !current.loaded) return;
-    let cursor: string | undefined;
-    const afterSeq = current.loadedSeq;
-
-    for (;;) {
-      if (stopped) return;
-      const page = await listMessages(
-        transport,
-        id,
-        cursor !== undefined ? { cursor, limit: CATCH_UP_LIMIT } : { afterSeq, limit: CATCH_UP_LIMIT }
-      );
-      if (stopped) return;
-      if (page.data.length > 0) {
-        updateLog(id, (prev) => mergeNewer(prev, page.data));
-      }
-      if (page.nextCursor === null) break;
-      cursor = page.nextCursor;
-    }
-  }
-
   function ensureCatchUp(id: string): Promise<void> {
     const existing = catchUpLocks.get(id);
     if (existing) {
@@ -235,7 +219,14 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         try {
           do {
             state.dirty = false;
-            await runAfterSeqLoop(id);
+            await runAfterSeqCatchUp({
+              id,
+              limit: CATCH_UP_LIMIT,
+              transport,
+              isStopped: () => stopped,
+              getLog,
+              updateLog,
+            });
           } while (state.dirty && !stopped);
         } finally {
           catchUpLocks.delete(id);
@@ -259,7 +250,10 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         try {
           do {
             state.dirty = false;
-            const convs = await loadConversations();
+            const [convs] = await Promise.all([
+              loadConversations(),
+              reloadPendingBuzzes(transport, queryClient, epoch, () => stopped),
+            ]);
             if (stopped) return;
 
             const navTarget = getResyncTarget
@@ -290,20 +284,15 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
                 ensureCatchUp,
               });
             } else {
-              const catchUps: Promise<void>[] = [];
-              for (const conv of convs) {
-                const log = getLog(conv.id);
-                if (log?.loaded) {
-                  if (conv.lastSeq > log.loadedSeq) {
-                    catchUps.push(ensureCatchUp(conv.id));
-                  }
-                } else if (loadLatestLocks.has(conv.id) && conv.lastSeq > 0) {
-                  latestDirty.add(conv.id);
-                }
-              }
-              if (catchUps.length > 0) {
-                await Promise.all(catchUps);
-              }
+              await catchUpLoadedConversations({
+                convs,
+                getLog,
+                hasLoadLatestInFlight: (id) => loadLatestLocks.has(id),
+                markLatestDirty: (id) => {
+                  latestDirty.add(id);
+                },
+                ensureCatchUp,
+              });
             }
           } while (state.dirty && !stopped);
         } catch {
@@ -411,7 +400,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     key: string,
     body: string,
     attachmentIds: string[],
-    threadRootId: string | null = null
+    threadRootId: string | null = null,
+    mentions?: SendMentions
   ): Promise<Message | null> {
     const totalAttempts = 1 + retryDelaysMs.length;
     for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
@@ -420,7 +410,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         return null;
       }
       try {
-        const msg = await sendMessage(transport, id, key, body, attachmentIds, threadRootId);
+        const msg = await sendMessage(transport, id, key, body, attachmentIds, threadRootId, mentions);
         const beforeLog = getLog(id);
         // A log that only holds pending sends was never loaded; a resolved send is simply held.
         const hadLoadedLog = beforeLog?.loaded === true;
@@ -463,20 +453,26 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     id: string,
     body: string,
     attachmentIds: string[] = [],
-    threadRootId: string | null = null
+    threadRootId: string | null = null,
+    mentions?: SendMentions
   ): Promise<Message | null> {
     const key = newKey();
+    const storedMentions =
+      mentions && (mentions.mentionUserIds.length > 0 || mentions.hasMentionAll)
+        ? { mentionUserIds: [...mentions.mentionUserIds], hasMentionAll: mentions.hasMentionAll }
+        : undefined;
     updateLog(id, (prev) =>
       addPending(prev, {
         key,
         body,
         attachmentIds: [...attachmentIds],
         ...(threadRootId ? { threadRootId } : {}),
+        ...(storedMentions ? { mentions: storedMentions } : {}),
         status: 'sending',
         retryable: true,
       })
     );
-    return performSendWithRetries(id, key, body, attachmentIds, threadRootId);
+    return performSendWithRetries(id, key, body, attachmentIds, threadRootId, storedMentions);
   }
 
   async function retry(id: string, key: string): Promise<Message | null> {
@@ -488,7 +484,14 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         status: 'sending',
       })
     );
-    return performSendWithRetries(id, key, pending.body, pending.attachmentIds, pending.threadRootId ?? null);
+    return performSendWithRetries(
+      id,
+      key,
+      pending.body,
+      pending.attachmentIds,
+      pending.threadRootId ?? null,
+      pending.mentions
+    );
   }
 
   function markRead(id: string): void {
