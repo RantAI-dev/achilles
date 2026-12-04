@@ -2,7 +2,7 @@
 // logout. Numbers in test names are the plan's behaviours. Written by the lead before the build.
 import { describe, expect, test } from "bun:test";
 
-import { CORS_ORIGIN, EVIL_ORIGIN, exec, WEB_ORIGIN } from "./fixtures.ts";
+import { CORS_ORIGIN, EVIL_ORIGIN, exec, serverFixtures, WEB_ORIGIN } from "./fixtures.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, deactivateInDb, orgWithRoles, person, type Person, signIn } from "./org-fixtures.ts";
 import {
@@ -79,6 +79,7 @@ describe("realtime socket (server)", () => {
   const server: ContractTarget = {
     name: "server",
     fetch: (path, init) => fetch(new URL(path, process.env.CONTRACT_BASE_URL), init),
+    fixtures: serverFixtures,
   };
 
   describe("GET /v1/ws upgrade", () => {
@@ -239,7 +240,7 @@ describe("realtime socket (server)", () => {
 
     test("25: a deactivated member is not visible", async () => {
       const org = await orgWithRoles(server);
-      await deactivateInDb(org.orgId, org.admin.userId);
+      await deactivateInDb(server, org.orgId, org.admin.userId);
       const socket = await connect(server, org.member);
       expect(await watch(socket, [org.admin.userId])).toEqual([]);
       socket.close();
@@ -268,7 +269,7 @@ describe("realtime socket (server)", () => {
       await row(pending, "pending");
       await row(blocked, "blocked");
       await row(deactivated, "accepted");
-      await deactivateInDb(deactivated.orgId, deactivated.userId);
+      await deactivateInDb(server, deactivated.orgId, deactivated.userId);
       const socket = await connect(server, me);
       expect(await watch(socket, [accepted.userId, pending.userId, blocked.userId, deactivated.userId])).toEqual([
         { userId: accepted.userId, status: "offline" },
