@@ -3,9 +3,9 @@
 use achilles_message::{
     Attachment, Buzz, BuzzAck, BuzzRecipient, CardAction as DomainCardAction,
     CardActionStyle as DomainCardActionStyle, CardField as DomainCardField,
-    CardView as DomainCardView, Conversation, ConversationKind as DomainKind, GroupRole, Member,
-    Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer, PendingBuzz, Reaction,
-    ReactionSet, ReadState, SystemInfo as DomainSystemInfo,
+    CardView as DomainCardView, Conversation, ConversationKind as DomainKind, GroupMentionNotice,
+    GroupRole, Member, Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer,
+    PendingBuzz, Reaction, ReactionSet, ReadState, SystemInfo as DomainSystemInfo,
     SystemMessageType as DomainSystemMessageType,
 };
 use serde::{Deserialize, Serialize};
@@ -380,6 +380,8 @@ pub(crate) struct MessageResponse {
     #[schema(required = true)]
     pub pinned_by: Option<String>,
     pub mention_user_ids: Vec<String>,
+    /// User groups the message mentioned that resolved for the sender (W2-12).
+    pub mention_group_ids: Vec<String>,
     pub has_mention_all: bool,
     #[schema(required = true)]
     pub buzzed_at: Option<String>,
@@ -390,6 +392,10 @@ pub(crate) struct MessageResponse {
     /// Set only when `kind` is `system`.
     #[schema(required = true)]
     pub system: Option<SystemInfo>,
+    /// Set only on the send response, and only when a mentioned group has members outside the
+    /// conversation. Never stored, so a replayed send or a list omits it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_mention_notices: Vec<GroupMentionNoticeResponse>,
 }
 
 impl From<Message> for MessageResponse {
@@ -422,11 +428,17 @@ impl From<Message> for MessageResponse {
                 .into_iter()
                 .map(|id| id.to_string())
                 .collect(),
+            mention_group_ids: msg
+                .mention_group_ids
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect(),
             has_mention_all: msg.has_mention_all,
             buzzed_at: msg.buzzed_at,
             rev: msg.rev,
             card: msg.card.map(CardView::from),
             system: msg.system.map(SystemInfo::from),
+            group_mention_notices: Vec::new(),
         }
     }
 }
@@ -588,6 +600,24 @@ impl From<Page<Message>> for MessagePageResponse {
     }
 }
 
+/// A sender-only hint on the send response: `notInConversation` members of a mentioned group are
+/// not in the conversation, so they were not notified. Never stored, so replays and lists omit it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMentionNoticeResponse {
+    pub group_id: String,
+    pub not_in_conversation: i64,
+}
+
+impl From<GroupMentionNotice> for GroupMentionNoticeResponse {
+    fn from(notice: GroupMentionNotice) -> Self {
+        Self {
+            group_id: notice.group_id.to_string(),
+            not_in_conversation: notice.not_in_conversation,
+        }
+    }
+}
+
 /// Request body for `POST /v1/conversations/{id}/messages`.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -597,6 +627,8 @@ pub(crate) struct SendMessageRequest {
     pub attachment_ids: Option<Vec<String>>,
     pub thread_root_id: Option<String>,
     pub mention_user_ids: Option<Vec<String>>,
+    /// Up to 10 user group ids. A group the sender cannot see, or a deleted one, is plain text.
+    pub mention_group_ids: Option<Vec<String>>,
     pub has_mention_all: Option<bool>,
 }
 

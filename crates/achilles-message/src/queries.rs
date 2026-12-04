@@ -641,6 +641,7 @@ macro_rules! message_select_cols {
          to_char(pinned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS pinned_at, \
          pinned_by, \
          mention_user_ids, \
+         mention_group_ids, \
          has_mention_all, \
          to_char(buzzed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS buzzed_at, \
          rev, \
@@ -662,6 +663,7 @@ pub(crate) struct RawMessageRow {
     pub pinned_at: Option<String>,
     pub pinned_by: Option<Uuid>,
     pub mention_user_ids: Vec<Uuid>,
+    pub mention_group_ids: Vec<Uuid>,
     pub has_mention_all: bool,
     pub buzzed_at: Option<String>,
     pub rev: i64,
@@ -687,6 +689,7 @@ impl RawMessageRow {
             pinned_at: self.pinned_at,
             pinned_by: self.pinned_by,
             mention_user_ids: self.mention_user_ids,
+            mention_group_ids: self.mention_group_ids,
             has_mention_all: self.has_mention_all,
             buzzed_at: self.buzzed_at,
             rev: self.rev,
@@ -720,6 +723,7 @@ pub(crate) fn parse_raw_message_row(
         pinned_at: row.try_get("pinned_at")?,
         pinned_by: row.try_get("pinned_by")?,
         mention_user_ids: row.try_get("mention_user_ids")?,
+        mention_group_ids: row.try_get("mention_group_ids")?,
         has_mention_all: row.try_get("has_mention_all")?,
         buzzed_at: row.try_get("buzzed_at")?,
         rev: row.try_get("rev")?,

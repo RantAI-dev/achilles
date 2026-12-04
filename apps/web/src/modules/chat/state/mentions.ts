@@ -17,7 +17,7 @@ function isMentionEndBoundary(text: string, end: number): boolean {
 }
 
 /** `text.includes(token)` but only where the token ends on a mention boundary. */
-function includesMentionToken(text: string, token: string): boolean {
+export function includesMentionToken(text: string, token: string): boolean {
   let pos = 0;
   while (pos <= text.length - token.length) {
     const idx = text.indexOf(token, pos);
@@ -31,8 +31,10 @@ function includesMentionToken(text: string, token: string): boolean {
 export interface MentionRange {
   start: number;
   end: number;
-  /** `null` represents an `@all` mention range. */
+  /** `null` represents an `@all` mention range, and also a group range (see `groupId`). */
   userId: string | null;
+  /** Set on a `@GroupName` range (W2-12). */
+  groupId?: string;
 }
 
 /**
@@ -61,9 +63,10 @@ export function mentionRanges(
   body: string,
   mentionUserIds: readonly string[],
   hasMentionAll: boolean,
-  nameOf: (userId: string) => string | null
+  nameOf: (userId: string) => string | null,
+  groups: ReadonlyArray<{ groupId: string; name: string }> = []
 ): MentionRange[] {
-  const candidates: Array<{ token: string; userId: string | null }> = [];
+  const candidates: Array<{ token: string; userId: string | null; groupId?: string }> = [];
   const seenIds = new Set<string>();
   for (const userId of mentionUserIds) {
     if (seenIds.has(userId)) continue;
@@ -75,6 +78,11 @@ export function mentionRanges(
   }
   if (hasMentionAll) {
     candidates.push({ token: '@all', userId: null });
+  }
+  for (const group of groups) {
+    if (group.name.length > 0) {
+      candidates.push({ token: `@${group.name}`, userId: null, groupId: group.groupId });
+    }
   }
   if (candidates.length === 0 || !body.includes('@')) {
     return [];
@@ -94,7 +102,7 @@ export function mentionRanges(
       i += 1;
       continue;
     }
-    let matched: { token: string; userId: string | null } | null = null;
+    let matched: { token: string; userId: string | null; groupId?: string } | null = null;
     for (const cand of candidates) {
       if (body.startsWith(cand.token, i) && isMentionEndBoundary(body, i + cand.token.length)) {
         matched = cand;
@@ -102,7 +110,12 @@ export function mentionRanges(
       }
     }
     if (matched) {
-      ranges.push({ start: i, end: i + matched.token.length, userId: matched.userId });
+      ranges.push({
+        start: i,
+        end: i + matched.token.length,
+        userId: matched.userId,
+        ...(matched.groupId !== undefined ? { groupId: matched.groupId } : {}),
+      });
       i += matched.token.length;
     } else {
       i += 1;

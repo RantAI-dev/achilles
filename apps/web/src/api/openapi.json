@@ -7873,6 +7873,23 @@
           }
         }
       },
+      "GroupMentionNoticeResponse": {
+        "type": "object",
+        "description": "A sender-only hint on the send response: `notInConversation` members of a mentioned group are\nnot in the conversation, so they were not notified. Never stored, so replays and lists omit it.",
+        "required": [
+          "groupId",
+          "notInConversation"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "notInConversation": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "HealthBody": {
         "type": "object",
         "required": [
@@ -8212,6 +8229,7 @@
           "pinnedAt",
           "pinnedBy",
           "mentionUserIds",
+          "mentionGroupIds",
           "hasMentionAll",
           "buzzedAt",
           "rev",
@@ -8251,6 +8269,13 @@
           "createdAt": {
             "type": "string"
           },
+          "groupMentionNotices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMentionNoticeResponse"
+            },
+            "description": "Set only on the send response, and only when a mentioned group has members outside the\nconversation. Never stored, so a replayed send or a list omits it."
+          },
           "hasMentionAll": {
             "type": "boolean"
           },
@@ -8265,6 +8290,13 @@
               "string",
               "null"
             ]
+          },
+          "mentionGroupIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "User groups the message mentioned that resolved for the sender (W2-12)."
           },
           "mentionUserIds": {
             "type": "array",
@@ -8769,6 +8801,16 @@
               "boolean",
               "null"
             ]
+          },
+          "mentionGroupIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 10 user group ids. A group the sender cannot see, or a deleted one, is plain text."
           },
           "mentionUserIds": {
             "type": [
