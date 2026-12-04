@@ -791,7 +791,7 @@ retention period, and keys on `dissolved_at`.
 
 ### Shapes
 
-- `conversations.dissolved_at` and `dissolved_by` are set together (migration `20261207090000_chat_dissolve.sql`).
+- `conversations.dissolved_at` and `dissolved_by` are set together (migration `20261208090000_chat_dissolve.sql`).
   A dissolved channel is always archived too, so every writer that checks the archive refuses it as well.
 - `Conversation` does not change. Former members cannot see a dissolved group at all, so only the admin list
   reads these fields.
