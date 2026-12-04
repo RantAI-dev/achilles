@@ -6,9 +6,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract } from "./harness.ts";
-import { api, orgWithRoles, person, type Person } from "./org-fixtures.ts";
+import { api, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
 import { createChannel, rows, say, send, tuple } from "./chat-fixtures.ts";
+import { nextEvent } from "./chat-w2-actions.ts";
 import { assignOwner, dissolve, restore } from "./chat-w2-dissolve-actions.ts";
+import { connectContacts, createExternalGroup } from "./chat-w2-pr3b-actions.ts";
+import { connect } from "./ws-fixtures.ts";
 
 setDefaultTimeout(60_000);
 
@@ -94,6 +97,29 @@ describeContract("chat", (target) => {
       room.id,
     );
     expect(flags).toEqual({ dissolved_by: org.admin.userId, archived_by: org.admin.userId });
+  });
+
+  test("D1x: dissolving an external group removes and tells the members of both orgs", async () => {
+    const org = await orgWithRoles(target());
+    const lead = await person(target(), "member", org.orgId);
+    const contact = await person(target(), "member", await target().fixtures.createOrg());
+    await connectContacts(target(), lead, contact);
+    const room = await json<{ id: string }>(await createExternalGroup(target(), lead, [org.member.userId, contact.userId]), 201);
+
+    const socket = await connect(target(), contact);
+    try {
+      expect((await dissolve(target(), lead, room.id)).status).toBe(204);
+      expect((await nextEvent(socket, "conversation.left", room.id)).data).toMatchObject({ conversationId: room.id, reason: "dissolved" });
+    } finally {
+      socket.close();
+    }
+    for (const p of [lead, org.member, contact]) {
+      expect((await api(target(), "GET", `/v1/conversations/${room.id}`, { cookie: p.cookie })).status).toBe(404);
+    }
+    if (target().name !== "server") return;
+    // Each removed row's tuple lives in that row's org, the contact's in the guest org.
+    expect(await roster(room.id)).toEqual([]);
+    for (const p of [lead, org.member, contact]) expect(await memberTuples(room.id, p.userId)).toEqual([]);
   });
 
   test("X1 (server): a send waiting for the counter row gets 404 once a dissolve commits under it", async () => {
