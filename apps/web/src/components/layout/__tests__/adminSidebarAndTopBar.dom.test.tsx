@@ -84,12 +84,12 @@ describe('AdminSidebarSection and TopBar gating', () => {
     }
   });
 
-  it('falls back groups without chat and agents without agents to Organization in TopBar', () => {
+  it('falls back groups without contacts.groups and agents without agents to Organization in TopBar', () => {
     const groupsHidden = mountTopBar({ features: ['contacts'], tab: 'groups' });
     expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Organization')).toBeTruthy();
     groupsHidden.unmount();
 
-    const groupsVisible = mountTopBar({ features: ['contacts', 'chat'], tab: 'groups' });
+    const groupsVisible = mountTopBar({ features: ['contacts', 'contacts.groups'], tab: 'groups' });
     expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Groups')).toBeTruthy();
     groupsVisible.unmount();
 

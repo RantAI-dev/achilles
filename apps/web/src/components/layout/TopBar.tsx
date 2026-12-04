@@ -299,7 +299,7 @@ export const TopBar: React.FC = () => {
       const isGuest = currentUser.orgRole === 'guest';
       const effectiveTab: ContactsTab =
         (isGuest && (contactsTab === 'teams' || contactsTab === 'external' || contactsTab === 'groups')) ||
-        (contactsTab === 'groups' && !canAccess('chat')) ||
+        (contactsTab === 'groups' && !canAccess('contacts.groups')) ||
         (contactsTab === 'agents' && !canAccess('agents'))
           ? 'org'
           : contactsTab;
