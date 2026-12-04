@@ -25,5 +25,6 @@ export function lastMessagePreview(store: DemoStore, conv: ConversationRecord): 
     attachmentCount: last.attachments.length,
     createdAt: last.createdAt,
     threadRootId: store.chat.extras.threadRootId(last.id),
+    kind: last.kind,
   };
 }
