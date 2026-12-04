@@ -1,8 +1,8 @@
 //! Wire DTOs and OpenAPI schemas for `/v1/conversations*`.
 
 use achilles_message::{
-    Attachment, Conversation, ConversationKind as DomainKind, Member, Message, Page, Peer,
-    ReadState,
+    Attachment, Conversation, ConversationKind as DomainKind, Member, Message, MessagePreview,
+    Page, Peer, ReadState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -60,8 +60,38 @@ pub(crate) struct ConversationResponse {
     pub unread_count: i64,
     #[schema(required = true)]
     pub last_message_at: Option<String>,
+    /// The latest message cut for a list row; `null` when the conversation has no messages.
+    #[schema(required = true)]
+    pub last_message: Option<MessagePreviewResponse>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// A conversation's latest message for a list row; `body` is its first 200 characters.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MessagePreviewResponse {
+    pub id: String,
+    pub seq: i64,
+    pub sender_id: String,
+    pub sender_display_name: String,
+    pub body: String,
+    pub attachment_count: i64,
+    pub created_at: String,
+}
+
+impl From<MessagePreview> for MessagePreviewResponse {
+    fn from(p: MessagePreview) -> Self {
+        Self {
+            id: p.id.to_string(),
+            seq: p.seq,
+            sender_id: p.sender_id.to_string(),
+            sender_display_name: p.sender_display_name,
+            body: p.body,
+            attachment_count: p.attachment_count,
+            created_at: p.created_at,
+        }
+    }
 }
 
 impl From<Conversation> for ConversationResponse {
@@ -78,6 +108,7 @@ impl From<Conversation> for ConversationResponse {
             last_read_seq: conv.last_read_seq,
             unread_count: conv.unread_count,
             last_message_at: conv.last_message_at,
+            last_message: conv.last_message.map(MessagePreviewResponse::from),
             created_at: conv.created_at,
             updated_at: conv.updated_at,
         }
@@ -132,6 +163,8 @@ pub(crate) struct MemberResponse {
     pub is_guest: bool,
     pub is_external: bool,
     pub is_active: bool,
+    /// The member's read cursor; an own message with `seq <= lastReadSeq` was read by them.
+    pub last_read_seq: i64,
 }
 
 impl From<Member> for MemberResponse {
@@ -142,6 +175,7 @@ impl From<Member> for MemberResponse {
             is_guest: member.is_guest,
             is_external: member.is_external,
             is_active: member.is_active,
+            last_read_seq: member.last_read_seq,
         }
     }
 }

@@ -57,8 +57,34 @@ pub struct Conversation {
     pub last_read_seq: i64,
     pub unread_count: i64,
     pub last_message_at: Option<String>,
+    pub last_message: Option<MessagePreview>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// The conversation's latest message, cut for a list row (docs/chat.md, W2-1 additions).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagePreview {
+    #[serde(serialize_with = "uuid_string")]
+    pub id: Uuid,
+    pub seq: i64,
+    #[serde(serialize_with = "uuid_string")]
+    pub sender_id: Uuid,
+    pub sender_display_name: String,
+    /// The first [`PREVIEW_BODY_CHARS`] chars of the body; `""` for an attachment-only message.
+    pub body: String,
+    pub attachment_count: i64,
+    pub created_at: String,
+}
+
+/// Length of [`MessagePreview::body`] in Unicode scalar values, not bytes or graphemes.
+pub const PREVIEW_BODY_CHARS: usize = 200;
+
+/// Cuts `body` to [`PREVIEW_BODY_CHARS`] chars without splitting a UTF-8 sequence.
+#[must_use]
+pub fn preview_body(body: &str) -> String {
+    body.chars().take(PREVIEW_BODY_CHARS).collect()
 }
 
 /// Hydrated attachment metadata on a message.
@@ -96,6 +122,7 @@ pub struct Member {
     pub is_guest: bool,
     pub is_external: bool,
     pub is_active: bool,
+    pub last_read_seq: i64,
 }
 
 /// Result of updating a caller's read cursor.

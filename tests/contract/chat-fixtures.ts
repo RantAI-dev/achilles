@@ -25,8 +25,20 @@ export interface Conversation {
   lastReadSeq: number;
   unreadCount: number;
   lastMessageAt: string | null;
+  lastMessage: MessagePreview | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** W2-1: the latest message cut for a list row; `body` is its first 200 characters. */
+export interface MessagePreview {
+  id: string;
+  seq: number;
+  senderId: string;
+  senderDisplayName: string;
+  body: string;
+  attachmentCount: number;
+  createdAt: string;
 }
 
 export const CONVERSATION_KEYS = [
@@ -35,6 +47,7 @@ export const CONVERSATION_KEYS = [
   "hasExternalGuests",
   "id",
   "kind",
+  "lastMessage",
   "lastMessageAt",
   "lastReadSeq",
   "lastSeq",
@@ -70,6 +83,7 @@ export interface Member {
   isGuest: boolean;
   isExternal: boolean;
   isActive: boolean;
+  lastReadSeq: number;
 }
 
 export interface Page<T> {

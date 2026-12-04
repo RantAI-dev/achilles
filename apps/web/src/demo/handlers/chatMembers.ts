@@ -98,6 +98,7 @@ export function handleListMembers(ctx: RequestContext): Response {
         isGuest: mem.role === 'guest',
         isExternal: m.orgId !== auth.caller.orgId,
         isActive: mem.deactivatedAt === null && user.status === 'active',
+        lastReadSeq: m.lastReadSeq,
       },
       sortName: user.displayName.toLowerCase(),
     });

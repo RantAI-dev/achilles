@@ -1,5 +1,6 @@
 import type { components } from '../api/schema.gen';
 import chatFixture from './fixtures/chat.json';
+import { lastMessagePreview } from './chatPreview';
 import { trimWhitespace } from './http';
 import type { DemoStore } from './store';
 
@@ -363,6 +364,7 @@ export function renderConversation(
     lastReadSeq: me.lastReadSeq,
     unreadCount: Math.max(0, conv.lastSeq - me.lastReadSeq),
     lastMessageAt: conv.lastMessageAt,
+    lastMessage: lastMessagePreview(store, conv),
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
   };
