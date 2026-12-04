@@ -45,16 +45,26 @@ const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
   "contactRowCount",
 ];
 
+/** Opens a WebSocket to `url` with `headers` (Bun's client accepts headers; browsers set Origin themselves). */
+export type OpenSocket = (url: string, headers: Record<string, string>) => WebSocket;
+
 export interface ContractTarget {
   name: "server" | "demo";
   fetch: ContractFetch;
   fixtures: ContractFixtures;
+  /** Fetch for absolute URLs the API hands out, such as presigned blob uploads and downloads (W1-9). */
+  external: ContractFetch;
+  /** Opens the target's socket at `/v1/ws` (W1-9). */
+  openSocket: OpenSocket;
 }
+
+export const openServerSocket: OpenSocket = (url, headers) => new WebSocket(url, { headers } as unknown as string[]);
 
 export type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
 
-// The demo transport (W1-8) must export `contractFetch: ContractFetch` and (W1-8b)
-// `contractFixtures: ContractFixtures` from this file. They are resolved at run time, in beforeAll.
+// The demo transport (W1-8) must export `contractFetch: ContractFetch`, (W1-8b)
+// `contractFixtures: ContractFixtures` and (W1-9) `contractSocket`, a WebSocket-compatible class whose
+// constructor takes `(url, { headers })`, from this file. They are resolved at run time, in beforeAll.
 const DEMO_TRANSPORT = new URL("../../apps/web/src/demo/transport.ts", import.meta.url).href;
 
 function serverTarget(): ContractTarget {
@@ -62,7 +72,13 @@ function serverTarget(): ContractTarget {
   if (!base) {
     throw new Error("CONTRACT_BASE_URL is unset. Run the suite with scripts/check.sh --part contract.");
   }
-  return { name: "server", fetch: (path, init) => fetch(new URL(path, base), init), fixtures: serverFixtures };
+  return {
+    name: "server",
+    fetch: (path, init) => fetch(new URL(path, base), init),
+    fixtures: serverFixtures,
+    external: (url, init) => fetch(url, init),
+    openSocket: openServerSocket,
+  };
 }
 
 /**
@@ -77,7 +93,11 @@ export function describeContract(module: string, suite: (target: () => ContractT
   describe(`${module} (demo transport)`, () => {
     let demo: ContractTarget | undefined;
     beforeAll(async () => {
-      const loaded = (await import(DEMO_TRANSPORT)) as { contractFetch?: unknown; contractFixtures?: Record<string, unknown> };
+      const loaded = (await import(DEMO_TRANSPORT)) as {
+        contractFetch?: unknown;
+        contractFixtures?: Record<string, unknown>;
+        contractSocket?: unknown;
+      };
       if (typeof loaded.contractFetch !== "function") {
         throw new Error(`${module} is a migrated module, but ${DEMO_TRANSPORT} exports no contractFetch.`);
       }
@@ -85,7 +105,18 @@ export function describeContract(module: string, suite: (target: () => ContractT
       if (missing.length > 0) {
         throw new Error(`${module} is a migrated module, but ${DEMO_TRANSPORT} contractFixtures lacks ${missing.join(", ")}.`);
       }
-      demo = { name: "demo", fetch: loaded.contractFetch as ContractFetch, fixtures: loaded.contractFixtures as unknown as ContractFixtures };
+      if (typeof loaded.contractSocket !== "function") {
+        throw new Error(`${module} is a migrated module, but ${DEMO_TRANSPORT} exports no contractSocket.`);
+      }
+      const DemoSocket = loaded.contractSocket as new (url: string, opts: { headers: Record<string, string> }) => WebSocket;
+      const demoFetch = loaded.contractFetch as ContractFetch;
+      demo = {
+        name: "demo",
+        fetch: demoFetch,
+        fixtures: loaded.contractFixtures as unknown as ContractFixtures,
+        external: demoFetch,
+        openSocket: (url, headers) => new DemoSocket(url, { headers }),
+      };
     });
     suite(() => {
       if (!demo) throw new Error(`the demo transport for ${module} did not load`);

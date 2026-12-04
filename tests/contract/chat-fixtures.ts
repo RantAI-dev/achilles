@@ -2,7 +2,7 @@
 // signed in over HTTP); every chat call below goes through the real session cookie and Origin guard.
 import { expect } from "bun:test";
 
-import { createOrg, exec, freshIp, WEB_ORIGIN } from "./fixtures.ts";
+import { exec, freshIp, WEB_ORIGIN } from "./fixtures.ts";
 import { type ContractTarget, expectErrorEnvelope } from "./harness.ts";
 import { api, json, person, type Person } from "./org-fixtures.ts";
 
@@ -164,8 +164,8 @@ export function markRead(target: ContractTarget, who: Person, id: string, lastRe
 
 /** Two members of two different orgs with an accepted external contact between them. */
 export async function externalPair(target: ContractTarget): Promise<[Person, Person]> {
-  const a = await person(target, "member", await createOrg());
-  const b = await person(target, "member", await createOrg());
+  const a = await person(target, "member", await target.fixtures.createOrg());
+  const b = await person(target, "member", await target.fixtures.createOrg());
   const requested = await api(target, "POST", "/v1/contacts/external", { cookie: a.cookie, body: { email: b.email } });
   expect(requested.status).toBe(202);
   const incoming = await json<Page<{ id: string; direction: string }>>(
@@ -225,7 +225,7 @@ export async function readyBlob(target: ContractTarget, who: Person, filename = 
   );
   const headers: Record<string, string> = {};
   for (const h of created.upload.headers) headers[h.name] = h.value;
-  expect((await fetch(created.upload.url, { method: "PUT", headers, body: bytes })).status).toBe(200);
+  expect((await target.external(created.upload.url, { method: "PUT", headers, body: bytes })).status).toBe(200);
   await json(await api(target, "POST", `/v1/blobs/${created.blob.id}/complete`, { cookie: who.cookie }), 200);
   return { id: created.blob.id, filename, contentType: "text/plain", sizeBytes: bytes.length, bytes };
 }

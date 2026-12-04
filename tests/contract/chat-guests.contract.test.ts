@@ -138,10 +138,16 @@ describeContract("chat", (target) => {
     // The blob itself stays closed to the guest: access comes only through the conversation.
     const direct = await api(target(), "GET", `/v1/blobs/${blob.id}/download`, { cookie: org.guest.cookie });
     expect([403, 404]).toContain(direct.status);
-    expect(await rows("SELECT 1 FROM permission_tuples WHERE object_type = 'blob' AND object_id = $1 AND subject_id = $2", blob.id, org.guest.userId)).toEqual([]);
+    // Permission tuples are PostgreSQL rows; the demo store has no tuple table to read (W1-9).
+    if (target().name === "server") {
+      expect(await rows("SELECT 1 FROM permission_tuples WHERE object_type = 'blob' AND object_id = $1 AND subject_id = $2", blob.id, org.guest.userId)).toEqual([]);
+    }
   });
 
   test("G11: a roster row plus a userset tuple, without a direct guest tuple, grants a guest nothing", async () => {
+    // The setup writes tuples and roster rows by SQL, which only the server target has; the demo store
+    // has no userset model to fake (W1-9 plan decision 10). It runs in full on the server.
+    if (target().name !== "server") return;
     const { org, other } = await setup();
     const teamId = Bun.randomUUIDv7();
     await tuple(org.orgId, other.id, "team", teamId, "member");

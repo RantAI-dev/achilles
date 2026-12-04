@@ -4,7 +4,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
-import { createOrg } from "./fixtures.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import { api, deactivateInDb, json, orgWithRoles, person } from "./org-fixtures.ts";
 import {
@@ -158,8 +157,8 @@ describeContract("chat", (target) => {
   });
 
   test("E4: no contact, a pending request, or a same-org target is 404", async () => {
-    const a = await person(target(), "member", await createOrg());
-    const b = await person(target(), "member", await createOrg());
+    const a = await person(target(), "member", await target().fixtures.createOrg());
+    const b = await person(target(), "member", await target().fixtures.createOrg());
     await expectErrorEnvelope(await openDm(target(), a, "ext_dm", b.userId), "not_found");
     const asked = await api(target(), "POST", "/v1/contacts/external", { cookie: a.cookie, body: { email: b.email } });
     expect(asked.status).toBe(202);
