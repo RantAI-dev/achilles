@@ -742,9 +742,13 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
     let msg1_id = Uuid::now_v7();
     let msg2_id = Uuid::now_v7();
 
-    let ch = f
+    // The seed path: one transaction for the conversations, the messages, the cursors, and the
+    // outbox marking, committing once at the end.
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let (ch, ch_outbox) = f
         .service
-        .create_channel_with_id(
+        .create_channel_with_id_in_tx(
+            &mut tx,
             &c1,
             channel_id,
             CreateChannelInput {
@@ -757,18 +761,41 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
         .unwrap();
     assert_eq!(ch.id, channel_id);
 
-    let m1 = f
+    let (m1, m1_outbox) = f
         .service
-        .send_with_id(&c1, channel_id, msg1_id, "first".to_owned(), Vec::new())
+        .send_with_id_in_tx(
+            &mut tx,
+            &c1,
+            channel_id,
+            msg1_id,
+            "first".to_owned(),
+            Vec::new(),
+        )
         .await
         .unwrap();
-    let m2 = f
+    let (m2, m2_outbox) = f
         .service
-        .send_with_id(&c1, channel_id, msg2_id, "second".to_owned(), Vec::new())
+        .send_with_id_in_tx(
+            &mut tx,
+            &c1,
+            channel_id,
+            msg2_id,
+            "second".to_owned(),
+            Vec::new(),
+        )
         .await
         .unwrap();
     assert_eq!(m1.id, msg1_id);
     assert_eq!(m2.seq, 2);
+
+    f.service
+        .seed_mark_outbox_published_in_tx(
+            &mut tx,
+            &[ch_outbox, m1_outbox.unwrap(), m2_outbox.unwrap()],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 
     // Replay with Idempotency-Key = msg1_id returns m1.
     let replay = f
@@ -788,10 +815,6 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
 
     // seed_set_last_read_seq can move cursor backward (no GREATEST) without writing outbox.
     f.service
-        .seed_mark_outbox_published(&[channel_id])
-        .await
-        .unwrap();
-    f.service
         .seed_set_last_read_seq(channel_id, org_id, u1, 0)
         .await
         .unwrap();
@@ -808,6 +831,181 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
     .await
     .unwrap();
     assert_eq!(unpublished, 0);
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn seed_marks_only_the_outbox_rows_it_produced() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u1 = f.create_user(org_id, "owner", "Alex").await;
+    let c1 = caller(org_id, u1, OrgRole::Owner);
+    let channel_id = Uuid::now_v7();
+    let msg_id = Uuid::now_v7();
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let (_ch, ch_outbox) = f
+        .service
+        .create_channel_with_id_in_tx(
+            &mut tx,
+            &c1,
+            channel_id,
+            CreateChannelInput {
+                name: "seeded".to_owned(),
+                description: String::new(),
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let (_msg, msg_outbox) = f
+        .service
+        .send_with_id_in_tx(
+            &mut tx,
+            &c1,
+            channel_id,
+            msg_id,
+            "hello".to_owned(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+    // A live user's rows the seed did not write, on the same conversation.
+    let live_pending = Uuid::now_v7();
+    let live_failed = Uuid::now_v7();
+    for (id, status) in [(live_pending, "pending"), (live_failed, "failed")] {
+        sqlx::query(
+            "INSERT INTO outbox_events \
+             (id, org_id, event_type, aggregate_type, aggregate_id, payload, status) \
+             VALUES ($1, $2, 'message.created', 'conversation', $3, '{}'::jsonb, $4)",
+        )
+        .bind(id)
+        .bind(org_id)
+        .bind(channel_id)
+        .bind(status)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+
+    // The seed marks only the rows it produced, by row id.
+    f.service
+        .seed_mark_outbox_published_in_tx(
+            &mut tx,
+            &[
+                ch_outbox,
+                msg_outbox.expect("a fresh send inserts an outbox row"),
+            ],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let status_of = |pool: &PgPool, row: Uuid| {
+        let pool = pool.clone();
+        async move {
+            let status: String =
+                sqlx::query_scalar("SELECT status FROM outbox_events WHERE id = $1")
+                    .bind(row)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            status
+        }
+    };
+
+    assert_eq!(status_of(&f.db.pool, ch_outbox).await, "published");
+    assert_eq!(
+        status_of(&f.db.pool, msg_outbox.unwrap()).await,
+        "published"
+    );
+    assert_eq!(status_of(&f.db.pool, live_pending).await, "pending");
+    assert_eq!(status_of(&f.db.pool, live_failed).await, "failed");
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn seed_transaction_rolls_back_every_chat_row() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u1 = f.create_user(org_id, "owner", "Alex").await;
+    let u2 = f.create_user(org_id, "member", "Sam").await;
+    let c1 = caller(org_id, u1, OrgRole::Owner);
+    let channel_id = Uuid::now_v7();
+    let msg_id = Uuid::now_v7();
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let (_ch, _ch_outbox) = f
+        .service
+        .create_channel_with_id_in_tx(
+            &mut tx,
+            &c1,
+            channel_id,
+            CreateChannelInput {
+                name: "seeded".to_owned(),
+                description: String::new(),
+                member_ids: vec![u2.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+    let (msg, _msg_outbox) = f
+        .service
+        .send_with_id_in_tx(
+            &mut tx,
+            &c1,
+            channel_id,
+            msg_id,
+            "hello".to_owned(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    f.service
+        .seed_set_last_read_seq_in_tx(&mut tx, channel_id, org_id, u1, msg.seq)
+        .await
+        .unwrap();
+
+    // Everything the run wrote is visible inside its transaction.
+    let inside: (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+            (SELECT count(*) FROM conversations WHERE id = $1), \
+            (SELECT count(*) FROM conversation_members WHERE conversation_id = $1), \
+            (SELECT count(*) FROM permission_tuples WHERE object_id = $1), \
+            (SELECT count(*) FROM messages WHERE conversation_id = $1), \
+            (SELECT count(*) FROM chat_channel_counters WHERE conversation_id = $1), \
+            (SELECT count(*) FROM outbox_events WHERE aggregate_id = $1)",
+    )
+    .bind(channel_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(inside, (1, 2, 2, 1, 1, 2), "the transaction sees its rows");
+
+    // A failure mid-apply drops the transaction: no chat row of the run remains.
+    drop(tx);
+
+    let after: (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+            (SELECT count(*) FROM conversations WHERE id = $1), \
+            (SELECT count(*) FROM conversation_members WHERE conversation_id = $1), \
+            (SELECT count(*) FROM permission_tuples WHERE object_id = $1), \
+            (SELECT count(*) FROM messages WHERE conversation_id = $1), \
+            (SELECT count(*) FROM chat_channel_counters WHERE conversation_id = $1), \
+            (SELECT count(*) FROM outbox_events WHERE aggregate_id = $1)",
+    )
+    .bind(channel_id)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        after,
+        (0, 0, 0, 0, 0, 0),
+        "a rolled-back seed run leaves no conversation, member, tuple, message, counter, or outbox row"
+    );
 
     f.finish().await;
 }
