@@ -1,9 +1,10 @@
-import { FolderTree, UserCog, UsersRound, type LucideIcon } from 'lucide-react';
+import { FolderTree, MessagesSquare, UserCog, UsersRound, type LucideIcon } from 'lucide-react';
 
-const SECTIONS: Record<'users' | 'departments' | 'groups', { title: string; Icon: LucideIcon }> = {
+const SECTIONS: Record<'users' | 'departments' | 'groups' | 'chats', { title: string; Icon: LucideIcon }> = {
   users: { title: 'Users', Icon: UserCog },
   departments: { title: 'Departments', Icon: FolderTree },
   groups: { title: 'User Groups', Icon: UsersRound },
+  chats: { title: 'Chats', Icon: MessagesSquare },
 };
 
 /** The title in the Admin header for the people sections. */

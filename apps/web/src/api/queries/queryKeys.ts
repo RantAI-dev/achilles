@@ -13,6 +13,7 @@ export const dirKeys = {
   userGroups: (epoch: number) => ['dir', epoch, 'userGroups'] as const,
   userGroupMembersAll: (epoch: number) => ['dir', epoch, 'userGroupMembers'] as const,
   userGroupMembers: (epoch: number, groupId: string) => ['dir', epoch, 'userGroupMembers', groupId] as const,
+  adminChats: (epoch: number) => ['dir', epoch, 'adminChats'] as const,
 };
 
 export const directoryQueryClient = createFallbackQueryClient('dir');
