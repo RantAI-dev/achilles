@@ -62,13 +62,13 @@ function isHandleTaken(
 export function handleListUserGroups(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const denied = requireNotGuest(auth.caller, ctx.requestId);
-  if (denied) return denied;
-
+  // The server parses the page query in the handler, before the service's guest and lookup checks.
   const parsed = parsePageQuery(parseRawQuery(ctx.rawQuery), { strictDecodeKeys: ['limit', 'cursor'] });
   if (!parsed.ok) {
     return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
   }
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
 
   const rows: UserGroupResponse[] = [];
   for (const group of ctx.store.directory.userGroups.values()) {
@@ -166,7 +166,8 @@ export async function handleCreateUserGroup(ctx: RequestContext): Promise<Respon
       createdAt: now,
     });
   }
-  if (memberIds.length > 0) {
+  // PgTupleWriter records one audit row per tuple, so a batch of members gives one row each.
+  for (let i = 0; i < memberIds.length; i += 1) {
     ctx.store.audit(auth.caller.orgId, 'permission.granted', 'user_group', groupId);
   }
   ctx.store.audit(auth.caller.orgId, 'user_group.created', 'user_group', groupId);
@@ -321,7 +322,7 @@ export function handleDeleteUserGroup(ctx: RequestContext): Response {
     return true;
   });
   ctx.store.directory.userGroups.delete(groupId);
-  if (removedMembers > 0) {
+  for (let i = 0; i < removedMembers; i += 1) {
     ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'user_group', groupId);
   }
   ctx.store.audit(auth.caller.orgId, 'user_group.deleted', 'user_group', groupId);
@@ -340,17 +341,18 @@ export function handleListUserGroupMembers(ctx: RequestContext): Response {
     });
   }
 
+  // The server parses the page query in the handler, before the service's guest and lookup checks.
+  const parsed = parsePageQuery(parseRawQuery(ctx.rawQuery), { strictDecodeKeys: ['limit', 'cursor'] });
+  if (!parsed.ok) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
+  }
+
   const denied = requireNotGuest(auth.caller, ctx.requestId);
   if (denied) return denied;
 
   const group = ctx.store.directory.findOrgUserGroup(auth.caller.orgId, groupId);
   if (!group) {
     return errorResponse('not_found', ctx.requestId);
-  }
-
-  const parsed = parsePageQuery(parseRawQuery(ctx.rawQuery), { strictDecodeKeys: ['limit', 'cursor'] });
-  if (!parsed.ok) {
-    return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
   }
 
   const entries: DirectoryEntryResponse[] = [];
