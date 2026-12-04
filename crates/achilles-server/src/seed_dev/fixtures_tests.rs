@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use super::chat::{RawChat, RawConversation, RawMessage};
 use super::*;
 
 fn base_org() -> RawOrg {
@@ -76,6 +77,46 @@ fn base_external() -> RawExternal {
     }
 }
 
+fn base_chat() -> RawChat {
+    RawChat {
+        conversations: vec![
+            RawConversation {
+                id: "77777777-7777-4777-8777-777777777771".to_owned(),
+                kind: "channel".to_owned(),
+                name: Some("General".to_owned()),
+                description: "Company channel".to_owned(),
+                created_by: "22222222-2222-4222-8222-222222222221".to_owned(),
+                member_ids: vec![
+                    "22222222-2222-4222-8222-222222222221".to_owned(),
+                    "22222222-2222-4222-8222-222222222222".to_owned(),
+                ],
+                unread_by_user: std::collections::HashMap::from([(
+                    "22222222-2222-4222-8222-222222222222".to_owned(),
+                    1,
+                )]),
+            },
+            RawConversation {
+                id: "77777777-7777-4777-8777-777777777772".to_owned(),
+                kind: "ext_dm".to_owned(),
+                name: None,
+                description: String::new(),
+                created_by: "22222222-2222-4222-8222-222222222221".to_owned(),
+                member_ids: vec![
+                    "22222222-2222-4222-8222-222222222221".to_owned(),
+                    "55555555-5555-4555-8555-555555555551".to_owned(),
+                ],
+                unread_by_user: std::collections::HashMap::new(),
+            },
+        ],
+        messages: vec![RawMessage {
+            id: "88888888-8888-4888-8888-888888888881".to_owned(),
+            conversation_id: "77777777-7777-4777-8777-777777777771".to_owned(),
+            sender_id: "22222222-2222-4222-8222-222222222221".to_owned(),
+            body: "Hello\nworld\t!".to_owned(),
+        }],
+    }
+}
+
 fn assert_err_contains(res: Result<ValidatedFixtures, FixtureError>, file: &str, pointer: &str) {
     let err = res.unwrap_err().to_string();
     assert!(
@@ -92,11 +133,22 @@ fn loads_real_web_fixtures() {
     assert_eq!(loaded.users.len(), 9);
     assert_eq!(loaded.teams.len(), 4);
     assert_eq!(loaded.contacts.len(), 1);
+    assert_eq!(loaded.conversations.len(), 16);
+    assert_eq!(loaded.messages.len(), 30);
 }
 
 #[test]
 fn baseline_synthetic_fixtures_validate() {
-    assert!(validate_raw(base_org(), base_users(), base_teams(), base_external()).is_ok());
+    assert!(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            base_chat()
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -104,7 +156,13 @@ fn rejects_nil_invalid_and_duplicate_uuids_across_files() {
     let mut org = base_org();
     org.id = Uuid::nil().to_string();
     assert_err_contains(
-        validate_raw(org, base_users(), base_teams(), base_external()),
+        validate_raw(
+            org,
+            base_users(),
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "org.json",
         "/id",
     );
@@ -112,7 +170,13 @@ fn rejects_nil_invalid_and_duplicate_uuids_across_files() {
     let mut org = base_org();
     org.id = "not-a-uuid".to_owned();
     assert_err_contains(
-        validate_raw(org, base_users(), base_teams(), base_external()),
+        validate_raw(
+            org,
+            base_users(),
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "org.json",
         "/id",
     );
@@ -120,7 +184,13 @@ fn rejects_nil_invalid_and_duplicate_uuids_across_files() {
     let mut teams = base_teams();
     teams[0].id = base_users()[0].id.clone();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), teams, base_external()),
+        validate_raw(
+            base_org(),
+            base_users(),
+            teams,
+            base_external(),
+            base_chat(),
+        ),
         "teams.json",
         "/0/id",
     );
@@ -128,7 +198,7 @@ fn rejects_nil_invalid_and_duplicate_uuids_across_files() {
     let mut ext = base_external();
     ext.contacts[0].recipient_row_id = ext.contacts[0].requester_row_id.clone();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), base_teams(), ext),
+        validate_raw(base_org(), base_users(), base_teams(), ext, base_chat()),
         "external.json",
         "/contacts/0/recipientRowId",
     );
@@ -139,7 +209,7 @@ fn rejects_missing_user_org_and_bad_owner_counts() {
     let mut ext = base_external();
     ext.users[0].org_id = "99999999-9999-4999-8999-999999999999".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), base_teams(), ext),
+        validate_raw(base_org(), base_users(), base_teams(), ext, base_chat()),
         "external.json",
         "/users/0/orgId",
     );
@@ -147,7 +217,13 @@ fn rejects_missing_user_org_and_bad_owner_counts() {
     let mut users = base_users();
     users[0].org_role = "admin".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "org.json",
         "/id",
     );
@@ -155,7 +231,13 @@ fn rejects_missing_user_org_and_bad_owner_counts() {
     let mut users = base_users();
     users[1].org_role = "owner".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "org.json",
         "/id",
     );
@@ -166,7 +248,13 @@ fn rejects_bad_roles_names_and_emails() {
     let mut users = base_users();
     users[1].org_role = "superadmin".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/1/orgRole",
     );
@@ -174,7 +262,13 @@ fn rejects_bad_roles_names_and_emails() {
     let mut users = base_users();
     users[1].name = "   ".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/1/name",
     );
@@ -182,7 +276,13 @@ fn rejects_bad_roles_names_and_emails() {
     let mut org = base_org();
     org.name = "Bad\nName".to_owned();
     assert_err_contains(
-        validate_raw(org, base_users(), base_teams(), base_external()),
+        validate_raw(
+            org,
+            base_users(),
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "org.json",
         "/name",
     );
@@ -190,7 +290,13 @@ fn rejects_bad_roles_names_and_emails() {
     let mut users = base_users();
     users[1].email = "not-an-email".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/1/email",
     );
@@ -198,7 +304,7 @@ fn rejects_bad_roles_names_and_emails() {
     let mut ext = base_external();
     ext.users[0].email = "  OWNER@ACME.TEST ".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), base_teams(), ext),
+        validate_raw(base_org(), base_users(), base_teams(), ext, base_chat()),
         "external.json",
         "/users/0/email",
     );
@@ -209,7 +315,13 @@ fn rejects_invalid_manager_references_guests_and_cycles() {
     let mut users = base_users();
     users[1].manager_id = Some("99999999-9999-4999-8999-999999999999".to_owned());
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/1/managerId",
     );
@@ -218,7 +330,13 @@ fn rejects_invalid_manager_references_guests_and_cycles() {
     let mut users = base_users();
     users[1].manager_id = Some(base_external().users[0].id.clone());
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/1/managerId",
     );
@@ -227,7 +345,13 @@ fn rejects_invalid_manager_references_guests_and_cycles() {
     let mut users = base_users();
     users[1].manager_id = Some(users[2].id.clone());
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/1/managerId",
     );
@@ -236,7 +360,13 @@ fn rejects_invalid_manager_references_guests_and_cycles() {
     let mut users = base_users();
     users[2].manager_id = Some(users[0].id.clone());
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/2/managerId",
     );
@@ -245,7 +375,13 @@ fn rejects_invalid_manager_references_guests_and_cycles() {
     let mut users = base_users();
     users[1].manager_id = Some(users[1].id.clone());
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/1/managerId",
     );
@@ -254,7 +390,13 @@ fn rejects_invalid_manager_references_guests_and_cycles() {
     let mut users = base_users();
     users[0].manager_id = Some(users[1].id.clone());
     assert_err_contains(
-        validate_raw(base_org(), users, base_teams(), base_external()),
+        validate_raw(
+            base_org(),
+            users,
+            base_teams(),
+            base_external(),
+            base_chat(),
+        ),
         "users.json",
         "/0/managerId",
     );
@@ -265,7 +407,13 @@ fn rejects_invalid_teams_handles_lengths_and_members() {
     let mut teams = base_teams();
     teams[0].handle = "Bad_Handle".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), teams, base_external()),
+        validate_raw(
+            base_org(),
+            base_users(),
+            teams,
+            base_external(),
+            base_chat(),
+        ),
         "teams.json",
         "/0/handle",
     );
@@ -275,7 +423,13 @@ fn rejects_invalid_teams_handles_lengths_and_members() {
     second.id = "33333333-3333-4333-8333-333333333332".to_owned();
     teams.push(second);
     assert_err_contains(
-        validate_raw(base_org(), base_users(), teams, base_external()),
+        validate_raw(
+            base_org(),
+            base_users(),
+            teams,
+            base_external(),
+            base_chat(),
+        ),
         "teams.json",
         "/1/handle",
     );
@@ -283,7 +437,13 @@ fn rejects_invalid_teams_handles_lengths_and_members() {
     let mut teams = base_teams();
     teams[0].name = "x".repeat(121);
     assert_err_contains(
-        validate_raw(base_org(), base_users(), teams, base_external()),
+        validate_raw(
+            base_org(),
+            base_users(),
+            teams,
+            base_external(),
+            base_chat(),
+        ),
         "teams.json",
         "/0/name",
     );
@@ -291,7 +451,13 @@ fn rejects_invalid_teams_handles_lengths_and_members() {
     let mut teams = base_teams();
     teams[0].description = "x".repeat(501);
     assert_err_contains(
-        validate_raw(base_org(), base_users(), teams, base_external()),
+        validate_raw(
+            base_org(),
+            base_users(),
+            teams,
+            base_external(),
+            base_chat(),
+        ),
         "teams.json",
         "/0/description",
     );
@@ -300,7 +466,13 @@ fn rejects_invalid_teams_handles_lengths_and_members() {
     let mut teams = base_teams();
     teams[0].lead_id = base_users()[2].id.clone();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), teams, base_external()),
+        validate_raw(
+            base_org(),
+            base_users(),
+            teams,
+            base_external(),
+            base_chat(),
+        ),
         "teams.json",
         "/0/leadId",
     );
@@ -309,7 +481,13 @@ fn rejects_invalid_teams_handles_lengths_and_members() {
     let mut teams = base_teams();
     teams[0].member_ids[1] = base_external().users[0].id.clone();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), teams, base_external()),
+        validate_raw(
+            base_org(),
+            base_users(),
+            teams,
+            base_external(),
+            base_chat(),
+        ),
         "teams.json",
         "/0/memberIds/1",
     );
@@ -320,7 +498,7 @@ fn rejects_invalid_contacts() {
     let mut ext = base_external();
     ext.contacts[0].status = "pending".to_owned();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), base_teams(), ext),
+        validate_raw(base_org(), base_users(), base_teams(), ext, base_chat()),
         "external.json",
         "/contacts/0/status",
     );
@@ -328,7 +506,7 @@ fn rejects_invalid_contacts() {
     let mut ext = base_external();
     ext.contacts[0].recipient_user_id = ext.contacts[0].requester_user_id.clone();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), base_teams(), ext),
+        validate_raw(base_org(), base_users(), base_teams(), ext, base_chat()),
         "external.json",
         "/contacts/0/recipientUserId",
     );
@@ -337,7 +515,7 @@ fn rejects_invalid_contacts() {
     let mut ext = base_external();
     ext.contacts[0].requester_user_id = base_users()[2].id.clone();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), base_teams(), ext),
+        validate_raw(base_org(), base_users(), base_teams(), ext, base_chat()),
         "external.json",
         "/contacts/0/requesterUserId",
     );
@@ -346,8 +524,129 @@ fn rejects_invalid_contacts() {
     let mut ext = base_external();
     ext.contacts[0].recipient_user_id = base_users()[1].id.clone();
     assert_err_contains(
-        validate_raw(base_org(), base_users(), base_teams(), ext),
+        validate_raw(base_org(), base_users(), base_teams(), ext, base_chat()),
         "external.json",
         "/contacts/0/recipientUserId",
+    );
+}
+
+#[test]
+fn rejects_invalid_chat_conversations_and_messages() {
+    // Channel without name
+    let mut chat = base_chat();
+    chat.conversations[0].name = None;
+    assert_err_contains(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            chat,
+        ),
+        "chat.json",
+        "/conversations/0/name",
+    );
+
+    // DM with non-null name
+    let mut chat = base_chat();
+    chat.conversations[1].name = Some("Nope".to_owned());
+    assert_err_contains(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            chat,
+        ),
+        "chat.json",
+        "/conversations/1/name",
+    );
+
+    // Guest creating channel
+    let mut chat = base_chat();
+    chat.conversations[0].created_by = base_users()[2].id.clone();
+    assert_err_contains(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            chat,
+        ),
+        "chat.json",
+        "/conversations/0/createdBy",
+    );
+
+    // Unread key for non-member
+    let mut chat = base_chat();
+    chat.conversations[0]
+        .unread_by_user
+        .insert(base_users()[2].id.clone(), 1);
+    assert_err_contains(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            chat,
+        ),
+        "chat.json",
+        &format!("/conversations/0/unreadByUser/{}", base_users()[2].id),
+    );
+
+    // Negative unread count
+    let mut chat = base_chat();
+    chat.conversations[0]
+        .unread_by_user
+        .insert(base_users()[1].id.clone(), -1);
+    assert_err_contains(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            chat,
+        ),
+        "chat.json",
+        &format!("/conversations/0/unreadByUser/{}", base_users()[1].id),
+    );
+
+    // ext_dm without accepted contact
+    let mut ext = base_external();
+    ext.contacts.clear();
+    assert_err_contains(
+        validate_raw(base_org(), base_users(), base_teams(), ext, base_chat()),
+        "chat.json",
+        "/conversations/1/memberIds",
+    );
+
+    // Message sender not a member
+    let mut chat = base_chat();
+    chat.messages[0].sender_id = base_users()[2].id.clone();
+    assert_err_contains(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            chat,
+        ),
+        "chat.json",
+        "/messages/0/senderId",
+    );
+
+    // Message body with disallowed control char
+    let mut chat = base_chat();
+    chat.messages[0].body = "bad\u{0007}".to_owned();
+    assert_err_contains(
+        validate_raw(
+            base_org(),
+            base_users(),
+            base_teams(),
+            base_external(),
+            chat,
+        ),
+        "chat.json",
+        "/messages/0/body",
     );
 }

@@ -122,6 +122,14 @@ from `Conversation.lastSeq`.
   conversation whose messages are loaded with `Conversation.lastSeq > loadedSeq`, catch up via
   `afterSeq={loadedSeq}` until `nextCursor` is `null`.
 
+## Seed data
+
+`achilles-server seed-dev <path>` loads `apps/web/src/demo/fixtures/chat.json` (8 channels, 7 same-org DMs, 1 `ext_dm` between Alex Morgan and Sam Rivera, and their starter messages) in fixture order through `achilles-message` `*_with_id` methods.
+
+- Preflight classifies each conversation and message as `Create`, `Skip` (matching id, kind, name, description, creator, members, and message sender/body), or `Conflict`, and refuses when a `dm` or `ext_dm` id is absent while its `dm_key` is already held by another conversation. Any conflict stops the seed before any write.
+- Only for conversations created in the current run, each member's read cursor is written directly via `seed_set_last_read_seq` as `max(0, last_seq - unreadByUser[userId])` (missing key means `0` unread, no `GREATEST`, no outbox event).
+- Outbox rows created by the seed are marked `published` via `seed_mark_outbox_published`, so a fresh seed leaves no pending chat events and a second run makes no writes.
+
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 
 - `ext_dm` `dm_key` encodes both `(org_id, user_id)` pairs (`ext:{orgA}/{userA}:{orgB}/{userB}`) so
