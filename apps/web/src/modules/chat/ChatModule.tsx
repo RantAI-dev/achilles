@@ -10,7 +10,7 @@ import { ConversationHeader } from './ConversationHeader';
 import { EmptyRoomPane } from './EmptyRoomPane';
 import { MessageList } from './MessageList';
 import { NewChannelDialog } from './NewChannelDialog';
-import { PinnedPanel } from './PinnedPanel';
+import { RoomSidePanel } from './RoomSidePanel';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
 import { stageFiles } from './state/composerDrafts';
@@ -22,7 +22,8 @@ import {
   useMessageLog,
 } from './state/useChat';
 import { useDocumentVisible } from './state/useDocumentVisible';
-import { ThreadPanel } from './ThreadPanel';
+import { useFillTimeline } from './state/fillTimeline';
+import { useJumpToMessage, useMessageActions } from './state/useMessageActions';
 
 function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
   if (typeof document !== 'undefined') {
@@ -43,7 +44,7 @@ export const ChatModule: React.FC = () => {
   const isGuest = currentUser.orgRole === 'guest';
   const canAccessContacts = canAccess('contacts');
 
-  const { activeConversationId, dialog } = useChatNav();
+  const { activeConversationId, dialog, openThreadRootId, pinsOpen } = useChatNav();
   const conversationsQuery = useConversations();
   const conversations = conversationsQuery.data ?? [];
   const chatActions = useChatActions();
@@ -60,14 +61,11 @@ export const ChatModule: React.FC = () => {
   const members = membersQuery.data ?? [];
 
   const [loadingOlder, setLoadingOlder] = useState(false);
-  // Local panel state until the data slice's chatNav and hooks are wired by the lead.
-  const [openThreadRootId, setOpenThreadRootId] = useState<string | null>(null);
-  const [pinsOpen, setPinsOpen] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const messageActions = useMessageActions(activeId ?? '');
+  const jumpTo = useJumpToMessage(activeId ?? '');
 
   useEffect(() => {
-    setOpenThreadRootId(null);
-    setPinsOpen(false);
     setHighlightedMessageId(null);
   }, [activeId]);
 
@@ -84,24 +82,13 @@ export const ChatModule: React.FC = () => {
 
   const logMessages = messageLogQuery.data?.messages ?? [];
 
-  const pinnedMessages = useMemo(
-    () =>
-      logMessages
-        .filter((m) => Boolean(m.pinnedAt))
-        .sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '') || b.id.localeCompare(a.id)),
+  // The header count comes from the loaded log; the pinned panel pages the full list.
+  const pinnedCount = useMemo(
+    () => logMessages.filter((m) => m.pinnedAt !== null && m.threadRootId === null).length,
     [logMessages]
   );
 
-  const threadRoot = useMemo(
-    () => (openThreadRootId ? logMessages.find((m) => m.id === openThreadRootId) ?? null : null),
-    [logMessages, openThreadRootId]
-  );
-
-  const threadReplies = useMemo(
-    () =>
-      openThreadRootId ? logMessages.filter((m) => m.threadRootId === openThreadRootId) : [],
-    [logMessages, openThreadRootId]
-  );
+  useFillTimeline(activeId, messageLogQuery.data, chatActions.loadOlder);
 
   const loadedSeq = messageLogQuery.data?.loadedSeq ?? 0;
   const lastReadSeq = activeConversation?.lastReadSeq ?? 0;
@@ -140,17 +127,32 @@ export const ChatModule: React.FC = () => {
   };
 
   const handleOpenThread = (rootId: string) => {
-    setPinsOpen(false);
-    setOpenThreadRootId(rootId);
+    chatNav.setPinsOpen(false);
+    chatNav.setOpenThread(rootId);
   };
 
   const handleTogglePins = () => {
-    setOpenThreadRootId(null);
-    setPinsOpen((prev) => !prev);
+    chatNav.setOpenThread(null);
+    chatNav.setPinsOpen(!pinsOpen);
   };
 
-  const handleJumpToMessage = (messageId: string) => {
-    setHighlightedMessageId(messageId);
+  // A pinned reply opens its thread; a top-level message is highlighted in the timeline.
+  const handleJumpToMessage = async (messageId: string) => {
+    const message = await jumpTo(messageId);
+    if (!message) return;
+    if (message.threadRootId) {
+      handleOpenThread(message.threadRootId);
+      return;
+    }
+    setHighlightedMessageId(message.id);
+  };
+
+  const handleToggleReaction = (messageId: string, emoji: string, reacted: boolean) => {
+    void (reacted ? messageActions.unreact(messageId, emoji) : messageActions.react(messageId, emoji));
+  };
+
+  const handleTogglePin = (messageId: string, pinned: boolean) => {
+    void (pinned ? messageActions.unpin(messageId) : messageActions.pin(messageId));
   };
 
   const transport = useFeatureTransport('chat');
@@ -170,11 +172,11 @@ export const ChatModule: React.FC = () => {
     if (event.key !== 'Escape' || event.defaultPrevented || !activeConversation) return;
     if (dialog !== null || isOverlayOrComposerMenuOpen(event.target)) return;
     if (openThreadRootId) {
-      setOpenThreadRootId(null);
+      chatNav.setOpenThread(null);
       return;
     }
     if (pinsOpen) {
-      setPinsOpen(false);
+      chatNav.setPinsOpen(false);
       return;
     }
     handleCloseRoom();
@@ -225,7 +227,7 @@ export const ChatModule: React.FC = () => {
             onBack={handleCloseRoom}
             onLeave={() => void chatActions.leave(activeConversation.id)}
             onOpenAddMembers={() => chatNav.openMembersDialog()}
-            pinnedCount={pinnedMessages.length}
+            pinnedCount={pinnedCount}
             pinsOpen={pinsOpen}
             onTogglePins={handleTogglePins}
           />
@@ -247,45 +249,26 @@ export const ChatModule: React.FC = () => {
                 isGuest={isGuest}
                 highlightedMessageId={highlightedMessageId}
                 onOpenThread={handleOpenThread}
+                onToggleReaction={handleToggleReaction}
+                onTogglePin={handleTogglePin}
               />
 
               <Composer conversation={activeConversation} onSend={handleSend} />
             </div>
 
-            {openThreadRootId ? (
-              <ThreadPanel
-                conversationId={activeConversation.id}
-                conversationKind={activeConversation.kind}
-                root={threadRoot}
-                replies={threadReplies}
-                loading={messageLogQuery.isLoading}
-                hasOlder={false}
-                onLoadOlder={() => {}}
-                onClose={() => setOpenThreadRootId(null)}
-                members={members}
-                usersById={usersById}
-                currentUser={currentUser}
-                isGuest={isGuest}
-                renderComposer={(rootId) => (
-                  <Composer
-                    conversation={activeConversation}
-                    threadRootId={rootId}
-                    onSend={handleSend}
-                  />
-                )}
-              />
-            ) : pinsOpen ? (
-              <PinnedPanel
-                pins={pinnedMessages}
-                loading={messageLogQuery.isLoading}
-                onJump={handleJumpToMessage}
-                canUnpin={!isGuest}
-                onClose={() => setPinsOpen(false)}
-                members={members}
-                usersById={usersById}
-                timeZone={timeZone}
-              />
-            ) : null}
+            <RoomSidePanel
+              conversation={activeConversation}
+              openThreadRootId={openThreadRootId}
+              pinsOpen={pinsOpen}
+              members={members}
+              usersById={usersById}
+              currentUser={currentUser}
+              isGuest={isGuest}
+              timeZone={timeZone}
+              onJump={(messageId) => void handleJumpToMessage(messageId)}
+              onToggleReaction={handleToggleReaction}
+              onTogglePin={handleTogglePin}
+            />
           </div>
 
           <AddMembersDialog

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
-import type { ConversationKind, Member, Message } from '../../api/clients/chat';
+import type { ConversationKind, Member } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import type { UserProfile } from '../../types/achilles';
 import { createConversationNameLookup } from './chatHelpers';
@@ -9,10 +9,7 @@ import { MessageRunView } from './MessageRunView';
 import { PendingMessageBubble } from './PendingMessageBubble';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 import type { MessageLog } from './state/messageLog';
-
-function isTopLevel(m: Message): boolean {
-  return (m.threadRootId ?? null) === null;
-}
+import { mainTimeline } from './state/messagePatches';
 
 interface MessageListProps {
   conversationId: string;
@@ -72,7 +69,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   );
 
   const rawMessages = log?.messages ?? [];
-  const messages = useMemo(() => rawMessages.filter(isTopLevel), [rawMessages]);
+  const messages = useMemo(() => mainTimeline(rawMessages), [rawMessages]);
   const pending = log?.pending ?? [];
 
   const daySections = useMemo(
