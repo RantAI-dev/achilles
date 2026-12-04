@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { ArrowLeft, Loader2, MessageSquare, X } from 'lucide-react';
-import type { ConversationKind, Member, Message } from '../../api/clients/chat';
+import type { ConversationKind, Member } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -9,13 +9,14 @@ import { buildMemberDisplayProfile, createConversationNameLookup } from './chatH
 import { DaySeparator } from './DaySeparator';
 import { MessageBubble } from './MessageBubble';
 import { MessageRunView } from './MessageRunView';
+import type { Buzz, ChatMessage } from './pr3aTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 
 export interface ThreadPanelProps {
   conversationId: string;
   conversationKind: ConversationKind;
-  root: Message | null;
-  replies: readonly Message[];
+  root: ChatMessage | null;
+  replies: readonly ChatMessage[];
   loading: boolean;
   hasOlder: boolean;
   loadingOlder?: boolean;
@@ -27,6 +28,13 @@ export interface ThreadPanelProps {
   isGuest: boolean;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
+  onBuzz?: (messageId: string) => void;
+  getBuzzReceipts?: (messageId: string) => {
+    buzzes: readonly Buzz[];
+    loading: boolean;
+    open?: boolean;
+  };
+  onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
   renderComposer?: (threadRootId: string) => React.ReactNode;
 }
 
@@ -57,6 +65,9 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
   isGuest,
   onToggleReaction,
   onTogglePin,
+  onBuzz,
+  getBuzzReceipts,
+  onBuzzReceiptsOpenChange,
   renderComposer,
 }) => {
   const membersById = useMemo(() => {
@@ -168,9 +179,15 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                 selfUserId={currentUser.id}
                 canReply={false}
                 canPin={!isGuest}
+                canBuzz={!isGuest}
                 nameOf={nameOf}
                 onToggleReaction={onToggleReaction}
                 onTogglePin={onTogglePin}
+                onBuzz={onBuzz}
+                buzzes={getBuzzReceipts?.(root.id)?.buzzes}
+                buzzesLoading={getBuzzReceipts?.(root.id)?.loading}
+                buzzReceiptsOpen={getBuzzReceipts?.(root.id)?.open}
+                onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
               />
             </div>
 
@@ -237,8 +254,12 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                         isGuest={isGuest}
                         allowReply={false}
                         allowPin={false}
+                        allowBuzz={!isGuest}
                         nameOf={nameOf}
                         onToggleReaction={onToggleReaction}
+                        onBuzz={onBuzz}
+                        getBuzzReceipts={getBuzzReceipts}
+                        onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
                       />
                     ))}
                   </div>

@@ -1,10 +1,13 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, Paperclip, RotateCcw, Send, X } from 'lucide-react';
 import type { BlobResource } from '../../api/clients/blobs';
 import type { Conversation } from '../../api/clients/chat';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { conversationDisplayName, formatFileSize } from './chatHelpers';
+import { hasMentionAllInText, pruneMentions } from './mentionHelpers';
+import { filterMentionItems, MentionPicker, type MentionPickerItem } from './MentionPicker';
+import type { ComposerMentions, MentionCandidate, PickedMention } from './pr3aTypes';
 import {
   clearDraft,
   type DraftAttachment,
@@ -18,9 +21,28 @@ import {
 
 interface ComposerProps {
   conversation: Conversation;
-  onSend: (body: string, attachmentIds: string[]) => Promise<unknown>;
+  onSend: (body: string, attachmentIds: string[], mentions?: ComposerMentions) => Promise<unknown>;
   threadRootId?: string | null;
   placeholder?: string;
+  mentionCandidates?: readonly MentionCandidate[];
+  canMentionAll?: boolean;
+}
+
+interface MentionTrigger {
+  start: number;
+  end: number;
+  query: string;
+}
+
+function findMentionTrigger(text: string, caret: number): MentionTrigger | null {
+  const safeCaret = Math.max(0, Math.min(caret, text.length));
+  const before = text.slice(0, safeCaret);
+  const atIndex = before.lastIndexOf('@');
+  if (atIndex === -1) return null;
+  if (atIndex > 0 && !/\s/.test(before[atIndex - 1] ?? '')) return null;
+  const query = before.slice(atIndex + 1);
+  if (query.includes('\n')) return null;
+  return { start: atIndex, end: safeCaret, query };
 }
 
 export const Composer: React.FC<ComposerProps> = ({
@@ -28,8 +50,12 @@ export const Composer: React.FC<ComposerProps> = ({
   onSend,
   threadRootId = null,
   placeholder: placeholderOverride,
+  mentionCandidates = [],
+  canMentionAll = true,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listboxId = useId();
   const transport = useFeatureTransport('chat');
   const runtime = useRuntime();
   const uploadDeps = useMemo(
@@ -39,6 +65,45 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const draftKey = threadRootId ? `${conversation.id}:thread:${threadRootId}` : conversation.id;
   const { text: draft, attachments, limitNote } = useConversationDraft(draftKey);
+
+  const [pickedMentions, setPickedMentions] = useState<PickedMention[]>([]);
+  const [pickedAll, setPickedAll] = useState(false);
+  const [caretPos, setCaretPos] = useState<number | null>(null);
+  const [dismissedAtStart, setDismissedAtStart] = useState<number | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    setPickedMentions([]);
+    setPickedAll(false);
+    setCaretPos(null);
+    setDismissedAtStart(null);
+    setActiveIndex(0);
+  }, [draftKey]);
+
+  const mentionTrigger = useMemo(
+    () => findMentionTrigger(draft, caretPos ?? draft.length),
+    [draft, caretPos]
+  );
+
+  const mentionItems = useMemo(
+    () =>
+      mentionTrigger
+        ? filterMentionItems(mentionCandidates, mentionTrigger.query, canMentionAll)
+        : [],
+    [mentionCandidates, mentionTrigger, canMentionAll]
+  );
+
+  const hasAnyCandidates = mentionCandidates.length > 0 || canMentionAll;
+  const pickerOpen = Boolean(
+    mentionTrigger &&
+      hasAnyCandidates &&
+      dismissedAtStart !== mentionTrigger.start &&
+      !(mentionTrigger.query.includes(' ') && mentionItems.length === 0)
+  );
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [mentionTrigger?.start, mentionTrigger?.query]);
 
   const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
@@ -55,6 +120,79 @@ export const Composer: React.FC<ComposerProps> = ({
     removeDraftAttachment(draftKey, localId, uploadDeps);
   };
 
+  const handleSelectMention = (item: MentionPickerItem) => {
+    if (!mentionTrigger) return;
+    const inserted = `@${item.displayName} `;
+    const nextText =
+      draft.slice(0, mentionTrigger.start) + inserted + draft.slice(mentionTrigger.end);
+    const nextCaret = mentionTrigger.start + inserted.length;
+
+    setDraftText(draftKey, nextText);
+    setCaretPos(nextCaret);
+    setDismissedAtStart(mentionTrigger.start);
+
+    if (item.kind === 'all') {
+      setPickedAll(true);
+    } else {
+      setPickedMentions((prev) => [
+        ...prev,
+        { userId: item.userId, displayName: item.displayName },
+      ]);
+    }
+
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+    });
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextValue = e.target.value;
+    const nextCaret = e.target.selectionStart ?? nextValue.length;
+    setDraftText(draftKey, nextValue);
+    setCaretPos(nextCaret);
+
+    const nextTrigger = findMentionTrigger(nextValue, nextCaret);
+    if (!nextTrigger || nextTrigger.start !== dismissedAtStart) {
+      setDismissedAtStart(null);
+    }
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!pickerOpen) return;
+
+    if (e.key === 'ArrowDown') {
+      if (mentionItems.length === 0) return;
+      e.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % mentionItems.length);
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      if (mentionItems.length === 0) return;
+      e.preventDefault();
+      setActiveIndex((prev) => (prev - 1 + mentionItems.length) % mentionItems.length);
+      return;
+    }
+
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (mentionItems.length === 0) return;
+      e.preventDefault();
+      const clamped = Math.max(0, Math.min(activeIndex, mentionItems.length - 1));
+      const item = mentionItems[clamped];
+      if (item) handleSelectMention(item);
+      return;
+    }
+
+    if (e.key === 'Escape' && mentionTrigger) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDismissedAtStart(mentionTrigger.start);
+    }
+  };
+
   const isUploading = attachments.some((a) => a.status === 'uploading');
   const hasFailed = attachments.some((a) => a.status === 'failed');
   const readyIds = attachments
@@ -69,8 +207,21 @@ export const Composer: React.FC<ComposerProps> = ({
     if (!canSend) return;
     const bodyToSend = trimmed;
     const idsToSend = [...readyIds];
+    const mentionUserIds = pruneMentions(bodyToSend, pickedMentions);
+    const hasMentionAll = Boolean(pickedAll && canMentionAll && hasMentionAllInText(bodyToSend));
+    const hasMentions = mentionUserIds.length > 0 || hasMentionAll;
+
     clearDraft(draftKey);
-    void onSend(bodyToSend, idsToSend);
+    setPickedMentions([]);
+    setPickedAll(false);
+    setCaretPos(null);
+    setDismissedAtStart(null);
+
+    if (hasMentions) {
+      void onSend(bodyToSend, idsToSend, { mentionUserIds, hasMentionAll });
+    } else {
+      void onSend(bodyToSend, idsToSend);
+    }
   };
 
   const label = conversationDisplayName(conversation);
@@ -81,10 +232,23 @@ export const Composer: React.FC<ComposerProps> = ({
       : conversation.kind === 'channel'
         ? `Message #${label}...`
         : `Message ${label}...`);
+  const clampedActive =
+    mentionItems.length > 0 ? Math.max(0, Math.min(activeIndex, mentionItems.length - 1)) : -1;
 
   return (
     <form onSubmit={handleSubmit} className="p-4 border-t border-border bg-card">
       <div className="relative rounded-lg border border-input bg-background p-2.5 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+        <MentionPicker
+          open={pickerOpen}
+          query={mentionTrigger?.query ?? ''}
+          candidates={mentionCandidates}
+          canMentionAll={canMentionAll}
+          activeIndex={activeIndex}
+          listboxId={listboxId}
+          onActiveIndexChange={setActiveIndex}
+          onSelect={handleSelectMention}
+        />
+
         {attachments.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-2">
             {attachments.map((att) => (
@@ -138,11 +302,19 @@ export const Composer: React.FC<ComposerProps> = ({
         )}
 
         <input
+          ref={inputRef}
           type="text"
           value={draft}
-          onChange={(e) => setDraftText(draftKey, e.target.value)}
+          onChange={handleInputChange}
+          onKeyDown={handleInputKeyDown}
+          onClick={(e) => setCaretPos(e.currentTarget.selectionStart)}
           placeholder={placeholder}
           aria-label={threadRootId ? 'Thread reply input' : 'Message input'}
+          aria-expanded={pickerOpen}
+          aria-controls={pickerOpen ? listboxId : undefined}
+          aria-activedescendant={
+            pickerOpen && clampedActive >= 0 ? `${listboxId}-opt-${clampedActive}` : undefined
+          }
           className="w-full h-9 px-2 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
         />
 
