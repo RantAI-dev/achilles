@@ -15,11 +15,11 @@ use crate::retry;
 use crate::settings::is_dnd_active_in_tx;
 use crate::source::{Recipient, SourceAction, SourceError, SourceEvent, Viewer};
 use crate::store::{self, UpsertOutcome};
-use crate::time::system_time_from_epoch_ms;
 use crate::types::{
     NotificationEvent, NotificationPublisher, NotificationReadEventData,
     NotificationUpsertEventData,
 };
+use achilles_core::time::system_time_from_epoch_ms;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const BATCH_LIMIT: i64 = 500;
