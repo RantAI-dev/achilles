@@ -7,6 +7,7 @@ mod error;
 mod membership;
 mod outbox;
 mod queries;
+pub mod reactions;
 mod service;
 mod types;
 mod validation;

@@ -20,6 +20,13 @@ function msg(senderId: string, createdAt: string): Message {
     body: `m${seq}`,
     attachments: [],
     createdAt,
+    threadRootId: null,
+    replyCount: 0,
+    lastReplyAt: null,
+    reactions: [],
+    pinnedAt: null,
+    pinnedBy: null,
+    rev: 0,
   };
 }
 
