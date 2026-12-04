@@ -103,6 +103,21 @@ set the password. Never run `seed-dev` on staging. The stack sets `ACHILLES_ENV=
 The WebSocket at `/v1/ws` goes through the same Caddy route as the rest of `/v1`. With
 `ACHILLES_WS_ALLOWED_ORIGINS` unset, the server allows the web origin, which is the staging origin.
 
+## Invite links
+
+Wave 1 has no email delivery: an invite or password reset link exists only in the server log.
+Invite people through Admin in the app, then run this and send each link over a private channel;
+anyone with a link can set the password:
+
+```bash
+sudo /opt/achilles-staging/bin/invite-links.sh
+```
+
+It prints one line per unused link: the time the token was created, its kind (invite or password
+reset), the email the link belongs to, and the link itself, oldest first. A link whose token is
+already used or expired does not appear. The script reads the container logs and the database the
+same way the other scripts do, and it prints to your terminal only, never to the journal.
+
 ## Day to day
 
 ```bash
@@ -113,7 +128,8 @@ sudo systemctl start achilles-staging-deploy.service # deploy now instead of wai
 sudo /opt/achilles-staging/bin/deploy.sh --retry     # allow a commit in failed-sha again
 ```
 
-Invite and reset links are written to the server log in Wave 1. Only root and members of the
+Invite and reset links are written to the server log in Wave 1; `invite-links.sh` lists the unused
+ones with their emails (see Invite links). Only root and members of the
 `docker` group can read container logs, so keep the owner as the only member of `docker` and of
 `sudo`. The deploy and backup scripts never print container logs to the journal. To read the
 server log:
