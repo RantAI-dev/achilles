@@ -42,6 +42,9 @@ import {
   handleMarkRead,
   handleSendMessage,
 } from './handlers/chatMessages';
+import { handleListPins, handlePinMessage, handleUnpinMessage } from './handlers/chatPins';
+import { handleDeleteReaction, handlePutReaction } from './handlers/chatReactions';
+import { handleGetMessage, handleListReplies } from './handlers/chatThreads';
 import {
   handleAcceptExternalContact,
   handleBlockExternalContact,
@@ -124,6 +127,17 @@ const ROUTES: RouteEntry[] = [
   route('/v1/conversations/:id/leave', true, { POST: handleLeaveConversation }),
   route('/v1/conversations/:id/members', true, { GET: handleListMembers, POST: handleAddMembers }),
   route('/v1/conversations/:id/messages', true, { GET: handleListMessages, POST: handleSendMessage }),
+  route('/v1/conversations/:id/messages/:messageId', true, { GET: handleGetMessage }),
+  route('/v1/conversations/:id/messages/:messageId/replies', true, { GET: handleListReplies }),
+  route('/v1/conversations/:id/messages/:messageId/reactions/:emoji', true, {
+    PUT: handlePutReaction,
+    DELETE: handleDeleteReaction,
+  }),
+  route('/v1/conversations/:id/messages/:messageId/pin', true, {
+    PUT: handlePinMessage,
+    DELETE: handleUnpinMessage,
+  }),
+  route('/v1/conversations/:id/pins', true, { GET: handleListPins }),
   route('/v1/conversations/:id/read', true, { PUT: handleMarkRead }),
   route('/v1/conversations/:id/attachments/:blobId/download', true, { GET: handleDownloadAttachment }),
   route('/v1/blobs', true, { POST: handleCreateBlob }),

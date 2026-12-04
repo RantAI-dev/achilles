@@ -4,6 +4,7 @@ export interface PendingMessage {
   key: string;
   body: string;
   attachmentIds: string[];
+  threadRootId?: string | null;
   status: 'sending' | 'failed';
   retryable: boolean;
 }
@@ -27,29 +28,43 @@ export const EMPTY_LOG: MessageLog = {
   loaded: false,
 };
 
-function mergeDedupeAndSort(existing: readonly Message[], incoming: readonly Message[]): Message[] {
-  const result: Message[] = [];
-  const seenSeq = new Set<number>();
-  const seenId = new Set<string>();
+function pickHigherRev(existing: Message, candidate: Message): Message {
+  return candidate.rev > existing.rev ? candidate : existing;
+}
 
-  for (const m of existing) {
-    if (seenSeq.has(m.seq) || seenId.has(m.id)) continue;
-    seenSeq.add(m.seq);
-    seenId.add(m.id);
-    result.push(m);
-  }
-  for (const m of incoming) {
-    if (seenSeq.has(m.seq) || seenId.has(m.id)) continue;
-    seenSeq.add(m.seq);
-    seenId.add(m.id);
-    result.push(m);
-  }
+export function mergeDedupeAndSort(existing: readonly Message[], incoming: readonly Message[]): Message[] {
+  const byId = new Map<string, Message>();
+  const idBySeq = new Map<number, string>();
 
+  const insert = (m: Message) => {
+    const sameId = byId.get(m.id);
+    if (sameId) {
+      byId.set(m.id, pickHigherRev(sameId, m));
+      return;
+    }
+    const seqOwnerId = idBySeq.get(m.seq);
+    if (seqOwnerId !== undefined) {
+      const sameSeq = byId.get(seqOwnerId);
+      if (sameSeq && m.rev > sameSeq.rev) {
+        byId.delete(seqOwnerId);
+        byId.set(m.id, m);
+        idBySeq.set(m.seq, m.id);
+      }
+      return;
+    }
+    byId.set(m.id, m);
+    idBySeq.set(m.seq, m.id);
+  };
+
+  for (const m of existing) insert(m);
+  for (const m of incoming) insert(m);
+
+  const result = [...byId.values()];
   result.sort((a, b) => a.seq - b.seq);
   return result;
 }
 
-function advanceLoadedSeq(messages: readonly Message[], currentLoadedSeq: number): number {
+export function advanceLoadedSeq(messages: readonly Message[], currentLoadedSeq: number): number {
   let loaded = currentLoadedSeq;
   for (const m of messages) {
     if (m.seq === loaded + 1) {
@@ -82,14 +97,19 @@ export function applyCreated(log: MessageLog, msg: Message): { log: MessageLog; 
 
 /**
  * Replaces the initial/latest window with `page`, sets `loadedSeq` to `max(loadedSeq, max seq of page)`,
- * and marks the log loaded (only `mergeLatest` does).
+ * and marks the log loaded (only `mergeLatest` does). Keeps the highest `rev` per id.
  */
 export function mergeLatest(
   log: MessageLog,
   page: Message[],
   nextCursor: string | null
 ): MessageLog {
-  const dedupedPage = mergeDedupeAndSort([], page);
+  const existingById = new Map(log.messages.map((m) => [m.id, m]));
+  const pageWithHighestRev = page.map((m) => {
+    const existing = existingById.get(m.id);
+    return existing ? pickHigherRev(existing, m) : m;
+  });
+  const dedupedPage = mergeDedupeAndSort([], pageWithHighestRev);
   const maxPageSeq = dedupedPage.length > 0 ? dedupedPage[dedupedPage.length - 1].seq : 0;
   // Preserve any newer messages already held past the latest page so concurrent sends/events stay visible.
   const newerHeld = log.messages.filter((m) => m.seq > maxPageSeq);
@@ -107,7 +127,8 @@ export function mergeLatest(
 }
 
 /**
- * Merges an `afterSeq` catch-up page, deduping by seq/id and advancing `loadedSeq` only contiguously.
+ * Merges an `afterSeq` catch-up page, deduping by seq/id (keeping highest `rev`) and advancing
+ * `loadedSeq` only contiguously.
  */
 export function mergeNewer(log: MessageLog, page: Message[]): MessageLog {
   const messages = mergeDedupeAndSort(log.messages, page);
@@ -116,7 +137,7 @@ export function mergeNewer(log: MessageLog, page: Message[]): MessageLog {
 }
 
 /**
- * Prepends an older page loaded via `olderCursor` without changing `loadedSeq`.
+ * Prepends an older page loaded via `olderCursor` without changing `loadedSeq`, keeping highest `rev`.
  */
 export function mergeOlder(
   log: MessageLog,
@@ -143,8 +164,8 @@ export function addPending(log: MessageLog, p: PendingMessage): MessageLog {
 }
 
 /**
- * Resolves a pending send into a confirmed message, deduping by seq and id, and advances `loadedSeq`
- * only if contiguous.
+ * Resolves a pending send into a confirmed message, deduping by seq and id (keeping highest `rev`),
+ * and advances `loadedSeq` only if contiguous.
  */
 export function resolvePending(log: MessageLog, key: string, msg: Message): MessageLog {
   const pending = log.pending.filter((item) => item.key !== key);

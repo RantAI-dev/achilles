@@ -53,6 +53,7 @@ const NOOP_CHAT_ACTIONS: ChatActions = {
 };
 
 const ChatSyncContext = createContext<ChatActions>(NOOP_CHAT_ACTIONS);
+const ChatSyncActiveContext = createContext(false);
 
 /**
  * Mounts one `ChatSync` per runtime and session epoch and owns the WebSocket connection lifecycle
@@ -75,9 +76,13 @@ export function ChatSyncProvider({
   const effectiveUserId = selfUserId ?? me?.user.id ?? '';
   const ws = runtime.ws ?? noopWs;
 
-  const { activeConversationId } = useChatNav();
+  const { activeConversationId, openThreadRootId, pinsOpen } = useChatNav();
   const activeIdRef = useRef<string | null>(activeConversationId);
   activeIdRef.current = activeConversationId;
+  const openThreadRootIdRef = useRef<string | null>(openThreadRootId);
+  openThreadRootIdRef.current = openThreadRootId;
+  const pinsOpenRef = useRef<boolean>(pinsOpen);
+  pinsOpenRef.current = pinsOpen;
 
   // A conversation counts as open only while the Chat module is the active module and the document is
   // visible; chatNav keeps the last-opened id after the user leaves Chat, and without this gate a
@@ -110,6 +115,11 @@ export function ChatSyncProvider({
         activeIdRef.current === id &&
         chatModuleActiveRef.current &&
         documentVisibleRef.current,
+      getResyncTarget: () => ({
+        openConversationId: activeIdRef.current,
+        openThreadRootId: openThreadRootIdRef.current,
+        pinsOpen: pinsOpenRef.current,
+      }),
     });
   }, [chatAllowed, chatRoute, transport, ws, queryClient, epoch, effectiveUserId]);
 
@@ -129,7 +139,7 @@ export function ChatSyncProvider({
       loadConversations: () => sync.loadConversations(),
       loadLatest: (id) => sync.loadLatest(id),
       loadOlder: (id) => sync.loadOlder(id),
-      send: (id, body, attachmentIds) => sync.send(id, body, attachmentIds),
+      send: (id, body, attachmentIds, threadRootId) => sync.send(id, body, attachmentIds, threadRootId),
       retry: (id, key) => sync.retry(id, key),
       markRead: (id) => sync.markRead(id),
       leave: (id) => sync.leave(id),
@@ -137,11 +147,19 @@ export function ChatSyncProvider({
     };
   }, [sync]);
 
-  return createElement(ChatSyncContext.Provider, { value: actions }, children);
+  return createElement(
+    ChatSyncActiveContext.Provider,
+    { value: sync !== null },
+    createElement(ChatSyncContext.Provider, { value: actions }, children)
+  );
 }
 
 export function useChatActions(): ChatActions {
   return useContext(ChatSyncContext);
+}
+
+export function useHasChatSync(): boolean {
+  return useContext(ChatSyncActiveContext);
 }
 
 /**

@@ -267,6 +267,7 @@ describe('Chat messenger UI behaviours', () => {
           body: 'Build is green',
           attachmentCount: 0,
           createdAt: today,
+          threadRootId: null,
         },
       }),
       makeConv({
@@ -284,6 +285,7 @@ describe('Chat messenger UI behaviours', () => {
           body: '',
           attachmentCount: 2,
           createdAt: today,
+          threadRootId: null,
         },
       }),
     ];
@@ -334,6 +336,13 @@ describe('Chat messenger UI behaviours', () => {
         body: 'Check https://example.com/docs for specs.',
         attachments: [],
         createdAt: '2026-12-04T09:00:00.000Z',
+        threadRootId: null,
+        replyCount: 0,
+        lastReplyAt: null,
+        reactions: [],
+        pinnedAt: null,
+        pinnedBy: null,
+        rev: 0,
       },
       {
         id: 'm2',
@@ -343,6 +352,13 @@ describe('Chat messenger UI behaviours', () => {
         body: 'First own message',
         attachments: [],
         createdAt: '2026-12-04T09:01:00.000Z',
+        threadRootId: null,
+        replyCount: 0,
+        lastReplyAt: null,
+        reactions: [],
+        pinnedAt: null,
+        pinnedBy: null,
+        rev: 0,
       },
       {
         id: 'm3',
@@ -359,6 +375,13 @@ describe('Chat messenger UI behaviours', () => {
           },
         ],
         createdAt: '2026-12-04T09:02:00.000Z',
+        threadRootId: null,
+        replyCount: 0,
+        lastReplyAt: null,
+        reactions: [],
+        pinnedAt: null,
+        pinnedBy: null,
+        rev: 0,
       },
     ];
 

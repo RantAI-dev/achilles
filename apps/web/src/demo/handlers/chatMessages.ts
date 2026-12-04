@@ -1,4 +1,5 @@
-import { type AttachmentResponse, type MessageRecord, toMessageResponse } from '../chatStore';
+import { type AttachmentResponse, type MessageRecord } from '../chatStore';
+import { findMessageInConversation } from '../chatStoreMessages';
 import {
   charLength,
   collectUnknownFields,
@@ -12,7 +13,12 @@ import {
 } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
 import { issueDemoBlobDownload } from './blobs';
-import { publishMessageCreated, publishReadEvents } from './chatEvents';
+import {
+  publishMessageCreated,
+  publishMessageReplied,
+  publishMessageUpdated,
+  publishReadEvents,
+} from './chatEvents';
 import {
   checkBodyLimit,
   decodeJsonCursor,
@@ -33,7 +39,7 @@ const MAX_IDEMPOTENCY_KEY_LEN = 128;
 
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]+$/;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
-const MESSAGE_KEYS = new Set(['body', 'attachmentIds']);
+const MESSAGE_KEYS = new Set(['body', 'attachmentIds', 'threadRootId']);
 const MESSAGE_CURSOR_KEYS = new Set(['v', 'cid', 'dir', 'seq']);
 const LAST_READ_SEQ_TOKEN_RE = /"lastReadSeq"\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/;
 
@@ -53,7 +59,7 @@ function hasBadMessageControlChars(value: string): boolean {
   return false;
 }
 
-function parseNonNegQueryInt(
+export function parseNonNegQueryInt(
   raw: string | undefined,
   invalidDecode: boolean,
   field: string,
@@ -213,6 +219,29 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     });
   }
 
+  let threadRootId: string | null = null;
+  let rootMsg: MessageRecord | undefined;
+  if ('threadRootId' in parsed.value && parsed.value.threadRootId !== null && parsed.value.threadRootId !== undefined) {
+    if (typeof parsed.value.threadRootId !== 'string') {
+      errors.push(fieldError('/threadRootId', 'invalid_type', 'threadRootId must be a string.'));
+    } else {
+      const parsedRootId = parseUuid(parsed.value.threadRootId);
+      if (!parsedRootId || parsedRootId === NIL_UUID) {
+        errors.push(fieldError('/threadRootId', 'invalid', 'Use a valid message id.'));
+      } else {
+        const candidate = findMessageInConversation(ctx.store, convId, parsedRootId);
+        if (!candidate) {
+          errors.push(fieldError('/threadRootId', 'invalid', 'threadRootId must reference a message in this conversation.'));
+        } else if (ctx.store.chat.extras.threadRootId(candidate.id) !== null) {
+          errors.push(fieldError('/threadRootId', 'invalid', 'Cannot reply to a reply.'));
+        } else {
+          rootMsg = candidate;
+          threadRootId = candidate.id;
+        }
+      }
+    }
+  }
+
   if (errors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
@@ -222,13 +251,16 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   if (existing) {
     if (
       existing.storedBody !== storedBody ||
-      !sameAttachmentIds(existing.attachmentIds, attachmentIds)
+      !sameAttachmentIds(existing.attachmentIds, attachmentIds) ||
+      existing.threadRootId !== threadRootId
     ) {
       return errorResponse('conflict', ctx.requestId, {
         message: 'Idempotency-Key was already used for a different message.',
       });
     }
-    return jsonResponse(existing.message, 201, ctx.requestId);
+    const live = findMessageInConversation(ctx.store, convId, existing.messageId);
+    const replayMsg = live ? ctx.store.chat.extras.toMessageResponse(live) : existing.message;
+    return jsonResponse(replayMsg, 201, ctx.requestId);
   }
 
   conv.lastSeq += 1;
@@ -249,12 +281,18 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     list = [];
     ctx.store.chat.messagesByConversation.set(convId, list);
   }
+  ctx.store.chat.extras.initMessage(record.id, threadRootId);
+  if (rootMsg) {
+    ctx.store.chat.extras.recordReply(rootMsg.id, now);
+  }
   list.push(record);
 
-  const wireMsg = toMessageResponse(record);
+  const wireMsg = ctx.store.chat.extras.toMessageResponse(record);
   ctx.store.chat.setIdempotency(convId, caller.userId, idempotencyKey, {
     storedBody,
     attachmentIds,
+    threadRootId,
+    messageId: record.id,
     message: wireMsg,
   });
 
@@ -267,6 +305,10 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   conv.updatedAt = now;
 
   publishMessageCreated(ctx.store, conv, wireMsg);
+  if (rootMsg) {
+    publishMessageUpdated(ctx.store, conv, ctx.store.chat.extras.toMessageResponse(rootMsg));
+    publishMessageReplied(ctx.store, conv, rootMsg, record, caller.userId);
+  }
 
   return jsonResponse(wireMsg, 201, ctx.requestId);
 }
@@ -361,7 +403,7 @@ export function handleListMessages(ctx: RequestContext): Response {
     rows.reverse();
   }
 
-  const data = rows.map(toMessageResponse);
+  const data = rows.map((r) => ctx.store.chat.extras.toMessageResponse(r));
   let nextCursor: string | null = null;
   if (hasMore && data.length > 0) {
     const anchorSeq = direction === 'forward' ? data[data.length - 1].seq : data[0].seq;
