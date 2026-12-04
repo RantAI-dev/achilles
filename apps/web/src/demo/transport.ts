@@ -45,6 +45,12 @@ import {
   handleArchiveConversation,
   handleUnarchiveConversation,
 } from './handlers/chatArchive';
+import { handleDissolveConversation } from './handlers/chatDissolve';
+import {
+  handleAssignOwner,
+  handleListAdminConversations,
+  handleRestoreConversation,
+} from './handlers/adminChats';
 import { handleAddMembers, handleLeaveConversation, handleListMembers } from './handlers/chatMembers';
 import { handleCardAction, handlePostCard } from './handlers/chatCards';
 import {
@@ -184,6 +190,10 @@ const ROUTES: RouteEntry[] = [
   route('/v1/conversations/:id', true, { GET: handleGetConversation }),
   route('/v1/conversations/:id/archive', true, { POST: handleArchiveConversation }),
   route('/v1/conversations/:id/unarchive', true, { POST: handleUnarchiveConversation }),
+  route('/v1/conversations/:id/dissolve', true, { POST: handleDissolveConversation }),
+  route('/v1/admin/conversations', true, { GET: handleListAdminConversations }),
+  route('/v1/admin/conversations/:id/restore', true, { POST: handleRestoreConversation }),
+  route('/v1/admin/conversations/:id/assign-owner', true, { POST: handleAssignOwner }),
   route('/v1/conversations/:id/leave', true, { POST: handleLeaveConversation }),
   route('/v1/conversations/:id/members', true, { GET: handleListMembers, POST: handleAddMembers }),
   route('/v1/conversations/:id/members/:userId', true, {
@@ -408,6 +418,7 @@ const contractStore = new DemoStore();
 export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, {
   capabilities: [
     'admin',
+    'admin.chats',
     'admin.departments',
     'admin.groups',
     'chat',

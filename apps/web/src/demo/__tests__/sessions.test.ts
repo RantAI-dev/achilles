@@ -100,6 +100,7 @@ describe('contract target', () => {
     const me = (await (await meAs(contractFetch, cookie)).json()) as { capabilities: string[]; organization: { id: string } };
     expect([...me.capabilities].sort()).toEqual([
       'admin',
+      'admin.chats',
       'admin.departments',
       'admin.groups',
       'chat',

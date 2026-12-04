@@ -17,7 +17,7 @@ import {
 } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
 import { publishConversationEvent, publishLeaveEvents } from './chatEvents';
-import { archivedRefusal, archiveWhenRosterEmpty } from './chatArchive';
+import { archiveWhenRosterEmpty, unwritableRefusal } from './chatArchive';
 import { type ExternalMemberAddition, resolveExternalGroupIds } from './chatExternal';
 import { recordOwnerTransfer } from './chatRoles';
 import {
@@ -212,7 +212,8 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
   if (domainErrors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors: domainErrors });
   }
-  if (conv.archivedAt !== null) return archivedRefusal(ctx);
+  const unwritable = unwritableRefusal(ctx, conv);
+  if (unwritable) return unwritable;
 
   const addedIds: string[] = [];
   if (conv.isExternal) {

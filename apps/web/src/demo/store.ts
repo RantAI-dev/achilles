@@ -131,6 +131,7 @@ export interface ContractFixturesApi {
   auditActions(orgId: string): Promise<string[]>;
   contactRowCount(userId: string): Promise<number>;
   conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }>;
+  conversationDissolve(conversationId: string): Promise<{ dissolvedAt: string | null; dissolvedBy: string | null }>;
 }
 
 export function computeMembershipStatus(user: UserRecord, membership: MembershipRecord): MembershipStatus {
@@ -542,6 +543,11 @@ export class DemoStore {
         const conv = this.chat.conversations.get(conversationId);
         if (!conv) throw new Error(`no conversation ${conversationId}`);
         return { archivedAt: conv.archivedAt, archivedBy: conv.archivedBy };
+      },
+      conversationDissolve: async (conversationId) => {
+        const conv = this.chat.conversations.get(conversationId);
+        if (!conv) throw new Error(`no conversation ${conversationId}`);
+        return { dissolvedAt: conv.dissolvedAt, dissolvedBy: conv.dissolvedBy };
       },
     };
   }
