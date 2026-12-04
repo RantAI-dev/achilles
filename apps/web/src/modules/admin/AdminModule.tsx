@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  UserCog,
   Users,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
@@ -29,13 +30,6 @@ import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { Button } from '../../components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '../../components/ui/dialog';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { SpaceIcon } from '../../components/ui/SpaceIcon';
@@ -44,6 +38,8 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { AiProviderMode, SpaceCreationPolicy } from '../../types/achilles';
 import { CalendarSettingsCard } from './CalendarSettingsCard';
+import { CreateTeamDialog } from './CreateTeamDialog';
+import { UsersTab } from './UsersTab';
 
 const AUDIT_CATEGORY_OPTIONS = [
   { value: 'ALL', label: 'All Events' },
@@ -60,16 +56,6 @@ const SPACE_CREATION_POLICY_OPTIONS: SelectOption<SpaceCreationPolicy>[] = [
   { value: 'admins_only', label: 'Org Admins Only' },
 ];
 
-function slugifyHandle(input: string): string {
-  return input
-    .toLowerCase()
-    .trim()
-    .replace(/^@+/, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 24);
-}
-
 export const AdminModule: React.FC = () => {
   const {
     organization,
@@ -77,7 +63,6 @@ export const AdminModule: React.FC = () => {
     users,
     teams,
     updateOrganizationCalendarSettings,
-    createTeam,
     spaces,
     spaceCreationPolicy,
     setSpaceCreationPolicy,
@@ -114,14 +99,12 @@ export const AdminModule: React.FC = () => {
   const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
   const [managingSpaceId, setManagingSpaceId] = useState<string | null>(null);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
-  const [teamName, setTeamName] = useState('');
-  const [teamHandle, setTeamHandle] = useState('');
-  const [handleEdited, setHandleEdited] = useState(false);
-  const [teamDescription, setTeamDescription] = useState('');
-  const [teamLeadId, setTeamLeadId] = useState<string>(currentUser.id);
-  const [autoCreateSpace, setAutoCreateSpace] = useState(true);
 
   const { canAccess } = useAccess();
+  const canWorkspace = canAccess('workspace');
+  const canTasks = canAccess('tasks');
+  const canCalendar = canAccess('calendar');
+  const canAiGov = canAccess('admin.ai_gov');
   const shellModules = useShellModules();
   const firstAccessibleTab = ADMIN_TABS.find((t) => canAccess(`admin.${t}`)) ?? null;
   const activeTab = canAccess(`admin.${adminTab}`) ? adminTab : firstAccessibleTab;
@@ -140,11 +123,6 @@ export const AdminModule: React.FC = () => {
   const managingSpace = useMemo(
     () => (managingSpaceId ? spaces.find((s) => s.id === managingSpaceId) ?? null : null),
     [spaces, managingSpaceId]
-  );
-
-  const userSelectOptions = useMemo<SelectOption[]>(
-    () => users.map((u) => ({ value: u.id, label: `${u.name} · ${u.role}` })),
-    [users]
   );
 
   const filteredLogs = useMemo(() => {
@@ -168,32 +146,6 @@ export const AdminModule: React.FC = () => {
     setDriveSection('wiki');
     setActiveAssetId(null);
     setActiveModule('workspace');
-  };
-
-  const resetCreateTeamForm = () => {
-    setTeamName('');
-    setTeamHandle('');
-    setHandleEdited(false);
-    setTeamDescription('');
-    setTeamLeadId(currentUser.id);
-    setAutoCreateSpace(true);
-  };
-
-  const handleCreateTeamSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!teamName.trim()) return;
-    const resolvedHandle = slugifyHandle(teamHandle || teamName) || `team-${teams.length + 1}`;
-    const memberIds = Array.from(new Set([teamLeadId, currentUser.id]));
-    createTeam({
-      name: teamName.trim(),
-      handle: resolvedHandle,
-      description: teamDescription.trim(),
-      leadId: teamLeadId,
-      memberIds,
-      autoCreateSpace,
-    });
-    setCreateTeamOpen(false);
-    resetCreateTeamForm();
   };
 
   if (!canAccessAdminConsole(currentUser) || !canAccess('admin')) {
@@ -236,27 +188,35 @@ export const AdminModule: React.FC = () => {
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Button
-                variant="outline"
-                size="md"
-                onClick={() => setCreateSpaceOpen(true)}
-              >
-                <Layers className="h-4 w-4" />
-                New Space
-              </Button>
+              {canWorkspace && (
+                <Button
+                  variant="outline"
+                  size="md"
+                  onClick={() => setCreateSpaceOpen(true)}
+                >
+                  <Layers className="h-4 w-4" />
+                  New Space
+                </Button>
+              )}
               <Button
                 variant="default"
                 size="md"
-                onClick={() => {
-                  resetCreateTeamForm();
-                  setCreateTeamOpen(true);
-                }}
+                onClick={() => setCreateTeamOpen(true)}
               >
                 <Plus className="h-4 w-4" />
                 <span>New Team</span>
               </Button>
             </div>
           </>
+        )}
+
+        {activeTab === 'users' && (
+          <div className="flex items-center gap-2.5 min-w-0">
+            <UserCog className="h-5 w-5 text-primary shrink-0" />
+            <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
+              Users
+            </h1>
+          </div>
         )}
 
         {activeTab === 'dlp' && (
@@ -341,7 +301,7 @@ export const AdminModule: React.FC = () => {
                 3-Pillar Architecture: <strong className="font-medium text-foreground">Organization</strong> ({organization.name}) → <strong className="font-medium text-foreground">Teams</strong> (People &amp; RBAC) + <strong className="font-medium text-foreground">Spaces</strong> (Workspace Docs &amp; Bases) → <strong className="font-medium text-foreground">Projects</strong> (Tasks)
               </p>
 
-              {/* 4-Card KPI Strip */}
+              {/* KPI Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {[
                   {
@@ -349,90 +309,100 @@ export const AdminModule: React.FC = () => {
                     value: teams.length,
                     sub: 'People & RBAC groups',
                     Icon: Users,
+                    visible: true,
                   },
                   {
                     label: 'Spaces',
                     value: spaces.length,
                     sub: `${spaces.filter((s) => s.visibility === 'company').length} company · ${spaces.filter((s) => s.visibility === 'team').length} team · ${spaces.filter((s) => s.visibility === 'private').length} private`,
                     Icon: Layers,
+                    visible: canWorkspace,
                   },
                   {
                     label: 'Members',
                     value: users.length,
                     sub: `Active ${organization.name} seats`,
                     Icon: CheckCircle2,
+                    visible: true,
                   },
                   {
                     label: 'Projects',
                     value: projects.length,
                     sub: `${teamOwnedProjectsCount} team-owned · cross-functional`,
                     Icon: FolderKanban,
+                    visible: canTasks,
                   },
-                ].map((kpi) => (
-                  <div
-                    key={kpi.label}
-                    className="rounded-lg border border-border bg-card p-4 shadow-2xs space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between text-xs text-muted-foreground">
-                      <span className="font-medium">{kpi.label}</span>
-                      <kpi.Icon className="h-3.5 w-3.5 opacity-75" />
+                ]
+                  .filter((kpi) => kpi.visible)
+                  .map((kpi) => (
+                    <div
+                      key={kpi.label}
+                      className="rounded-lg border border-border bg-card p-4 shadow-2xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <span className="font-medium">{kpi.label}</span>
+                        <kpi.Icon className="h-3.5 w-3.5 opacity-75" />
+                      </div>
+                      <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                        <NumberFlow value={kpi.value} />
+                      </p>
+                      <p className="text-[11px] text-muted-foreground tabular-nums truncate">
+                        {kpi.sub}
+                      </p>
                     </div>
-                    <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                      <NumberFlow value={kpi.value} />
-                    </p>
-                    <p className="text-[11px] text-muted-foreground tabular-nums truncate">
-                      {kpi.sub}
-                    </p>
-                  </div>
-                ))}
+                  ))}
               </div>
 
               {/* Workspace Governance Policy Card */}
-              <div className="rounded-lg border border-border bg-card p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="h-9 w-9 rounded-lg border border-primary/20 bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                    <ShieldCheck className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-sm font-semibold text-foreground">
-                        Workspace Governance Policy
-                      </h2>
-                      <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        RBAC/ABAC Enforced
-                      </span>
+              {(canWorkspace || canAiGov) && (
+                <div className="rounded-lg border border-border bg-card p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="h-9 w-9 rounded-lg border border-primary/20 bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                      <ShieldCheck className="h-4 w-4" />
                     </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Control who can create new Spaces. AI Copilot &amp; ⌘K Search strictly filter RAG context per signed-in user.
-                    </p>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-sm font-semibold text-foreground">
+                          Workspace Governance Policy
+                        </h2>
+                        <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          RBAC/ABAC Enforced
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Control who can create new Spaces. AI Copilot &amp; ⌘K Search strictly filter RAG context per signed-in user.
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  <div className="w-64">
-                    <Select
-                      size="sm"
-                      value={spaceCreationPolicy}
-                      onValueChange={setSpaceCreationPolicy}
-                      options={SPACE_CREATION_POLICY_OPTIONS}
-                      aria-label="Space creation policy"
-                      className="w-full"
-                    />
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    {canWorkspace && (
+                      <div className="w-64">
+                        <Select
+                          size="sm"
+                          value={spaceCreationPolicy}
+                          onValueChange={setSpaceCreationPolicy}
+                          options={SPACE_CREATION_POLICY_OPTIONS}
+                          aria-label="Space creation policy"
+                          className="w-full"
+                        />
+                      </div>
+                    )}
+                    {canAiGov && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setAdminTab('ai_gov')}
+                      >
+                        <Cpu className="h-3.5 w-3.5" />
+                        <span>AI Governance</span>
+                        <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
+                      </Button>
+                    )}
                   </div>
-                  {canAccess('admin.ai_gov') && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setAdminTab('ai_gov')}
-                    >
-                      <Cpu className="h-3.5 w-3.5" />
-                      <span>AI Governance</span>
-                      <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                    </Button>
-                  )}
                 </div>
-              </div>
+              )}
 
               {/* Teams Table */}
               <div className="rounded-lg border border-border bg-card overflow-hidden shadow-2xs">
@@ -454,7 +424,7 @@ export const AdminModule: React.FC = () => {
                         <th className="py-2.5 px-4">Team</th>
                         <th className="py-2.5 px-3">Lead</th>
                         <th className="py-2.5 px-3">Members</th>
-                        <th className="py-2.5 px-3">Linked Space</th>
+                        {canWorkspace && <th className="py-2.5 px-3">Linked Space</th>}
                         <th className="py-2.5 px-4 text-right">
                           <span className="sr-only">Actions</span>
                         </th>
@@ -507,9 +477,9 @@ export const AdminModule: React.FC = () => {
                                 </span>
                               </div>
                             </td>
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              {linkedSpace ? (
-                                canAccess('workspace') ? (
+                            {canWorkspace && (
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                {linkedSpace ? (
                                   <Tooltip content="Open linked Space in Workspace">
                                     <button
                                       type="button"
@@ -522,15 +492,10 @@ export const AdminModule: React.FC = () => {
                                     </button>
                                   </Tooltip>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
-                                    <Layers className="h-3 w-3 text-primary shrink-0" />
-                                    <span className="truncate max-w-[160px]">{linkedSpace.name}</span>
-                                  </span>
-                                )
-                              ) : (
-                                <span className="text-xs text-muted-foreground">No linked Space</span>
-                              )}
-                            </td>
+                                  <span className="text-xs text-muted-foreground">No linked Space</span>
+                                )}
+                              </td>
+                            )}
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <Button
                                 variant="outline"
@@ -550,80 +515,80 @@ export const AdminModule: React.FC = () => {
               </div>
 
               {/* Spaces Overview Table */}
-              <div className="rounded-lg border border-border bg-card overflow-hidden shadow-2xs">
-                <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-foreground">Workspace Spaces</h2>
-                    <p className="text-xs text-muted-foreground">
-                      Flat content containers holding Docs, Bases, Sheets, Slides, and Forms
-                    </p>
+              {canWorkspace && (
+                <div className="rounded-lg border border-border bg-card overflow-hidden shadow-2xs">
+                  <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-foreground">Workspace Spaces</h2>
+                      <p className="text-xs text-muted-foreground">
+                        Flat content containers holding Docs, Bases, Sheets, Slides, and Forms
+                      </p>
+                    </div>
+                    <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
+                      {spaces.length} {spaces.length === 1 ? 'space' : 'spaces'}
+                    </span>
                   </div>
-                  <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
-                    {spaces.length} {spaces.length === 1 ? 'space' : 'spaces'}
-                  </span>
-                </div>
-                <div className="divide-y divide-border">
-                  {spaces.map((space) => {
-                    const ownerTeam = space.teamId
-                      ? teams.find((t) => t.id === space.teamId)
-                      : undefined;
-                    const assetCount = assets.filter((a) => a.spaceId === space.id).length;
-                    const VisIcon =
-                      space.visibility === 'company'
-                        ? Globe
-                        : space.visibility === 'private'
-                          ? Lock
-                          : Users;
+                  <div className="divide-y divide-border">
+                    {spaces.map((space) => {
+                      const ownerTeam = space.teamId
+                        ? teams.find((t) => t.id === space.teamId)
+                        : undefined;
+                      const assetCount = assets.filter((a) => a.spaceId === space.id).length;
+                      const VisIcon =
+                        space.visibility === 'company'
+                          ? Globe
+                          : space.visibility === 'private'
+                            ? Lock
+                            : Users;
 
-                    return (
-                      <div
-                        key={space.id}
-                        className="px-4 py-3 flex items-center justify-between gap-4 hover:bg-muted/25 transition-colors duration-150"
-                      >
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div className="h-8 w-8 rounded-md border border-border bg-muted/50 text-foreground flex items-center justify-center shrink-0 mt-0.5">
-                            <SpaceIcon icon={space.icon} className="h-4 w-4 text-muted-foreground" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-semibold text-foreground truncate">
-                                {space.name}
-                              </span>
-                              <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                                <VisIcon className="h-2.5 w-2.5 shrink-0" />
-                                {space.visibility === 'company'
-                                  ? 'Company'
-                                  : space.visibility === 'private'
-                                    ? 'Private'
-                                    : ownerTeam
-                                      ? `Team · @${ownerTeam.handle}`
-                                      : 'Team'}
-                              </span>
-                              {space.defaultAccess === 'view' && (
-                                <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                  View-only default
-                                </span>
-                              )}
+                      return (
+                        <div
+                          key={space.id}
+                          className="px-4 py-3 flex items-center justify-between gap-4 hover:bg-muted/25 transition-colors duration-150"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="h-8 w-8 rounded-md border border-border bg-muted/50 text-foreground flex items-center justify-center shrink-0 mt-0.5">
+                              <SpaceIcon icon={space.icon} className="h-4 w-4 text-muted-foreground" />
                             </div>
-                            <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                              {space.description}
-                            </p>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-semibold text-foreground truncate">
+                                  {space.name}
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                  <VisIcon className="h-2.5 w-2.5 shrink-0" />
+                                  {space.visibility === 'company'
+                                    ? 'Company'
+                                    : space.visibility === 'private'
+                                      ? 'Private'
+                                      : ownerTeam
+                                        ? `Team · @${ownerTeam.handle}`
+                                        : 'Team'}
+                                </span>
+                                {space.defaultAccess === 'view' && (
+                                  <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                    View-only default
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                                {space.description}
+                              </p>
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs font-mono text-muted-foreground tabular-nums mr-1">
-                            {assetCount} {assetCount === 1 ? 'file' : 'files'}
-                          </span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setManagingSpaceId(space.id)}
-                          >
-                            <Settings className="h-3.5 w-3.5" />
-                            Manage
-                          </Button>
-                          {canAccess('workspace') && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs font-mono text-muted-foreground tabular-nums mr-1">
+                              {assetCount} {assetCount === 1 ? 'file' : 'files'}
+                            </span>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setManagingSpaceId(space.id)}
+                            >
+                              <Settings className="h-3.5 w-3.5" />
+                              Manage
+                            </Button>
                             <Button
                               variant="outline"
                               size="sm"
@@ -632,22 +597,27 @@ export const AdminModule: React.FC = () => {
                               Open
                               <ArrowUpRight className="h-3.5 w-3.5" />
                             </Button>
-                          )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <CalendarSettingsCard
-                organizationName={organization.name}
-                settings={organization.calendarSettings}
-                canEdit={isOrgAdmin(currentUser)}
-                onUpdate={updateOrganizationCalendarSettings}
-              />
+              {canCalendar && (
+                <CalendarSettingsCard
+                  organizationName={organization.name}
+                  settings={organization.calendarSettings}
+                  canEdit={isOrgAdmin(currentUser)}
+                  onUpdate={updateOrganizationCalendarSettings}
+                />
+              )}
             </div>
           )}
+
+          {/* USERS */}
+          {activeTab === 'users' && <UsersTab />}
 
           {/* SECURITY & DLP */}
           {activeTab === 'dlp' && (
@@ -1047,131 +1017,14 @@ export const AdminModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Create Team Dialog */}
-      <Dialog open={createTeamOpen} onOpenChange={setCreateTeamOpen}>
-        <DialogContent className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col" showCloseButton={false}>
-          <form onSubmit={handleCreateTeamSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
-            <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3 shrink-0">
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="h-9 w-9 rounded-lg border border-border bg-muted/60 text-foreground flex items-center justify-center shrink-0">
-                  <Users className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <DialogTitle>New Team</DialogTitle>
-                  <DialogDescription className="mt-0.5">
-                    Add a people &amp; permissions group for Approvals, Projects, and Spaces.
-                  </DialogDescription>
-                </div>
-              </div>
-              <DialogClose />
-            </div>
+      <CreateTeamDialog open={createTeamOpen} onOpenChange={setCreateTeamOpen} />
 
-            <div className="p-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
-              <div className="space-y-1.5">
-                <label htmlFor="create-team-name" className="text-xs font-medium text-foreground block">
-                  Team Name
-                </label>
-                <input
-                  id="create-team-name"
-                  type="text"
-                  autoFocus
-                  required
-                  value={teamName}
-                  onChange={(e) => {
-                    const nextName = e.target.value;
-                    setTeamName(nextName);
-                    if (!handleEdited) {
-                      setTeamHandle(slugifyHandle(nextName));
-                    }
-                  }}
-                  placeholder="e.g., Growth Marketing, Platform Security"
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="create-team-handle" className="text-xs font-medium text-foreground block">
-                  Team Handle
-                </label>
-                <div className="flex items-center rounded-md border border-input bg-background px-3 h-9 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/10">
-                  <span className="text-xs font-mono text-muted-foreground mr-1">@</span>
-                  <input
-                    id="create-team-handle"
-                    type="text"
-                    value={teamHandle}
-                    onChange={(e) => {
-                      setHandleEdited(true);
-                      setTeamHandle(slugifyHandle(e.target.value));
-                    }}
-                    placeholder="growth"
-                    className="w-full bg-transparent text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="create-team-desc" className="text-xs font-medium text-foreground block">
-                  Description
-                </label>
-                <input
-                  id="create-team-desc"
-                  type="text"
-                  value={teamDescription}
-                  onChange={(e) => setTeamDescription(e.target.value)}
-                  placeholder="Scope of ownership and responsibilities"
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-foreground block">Team Lead</span>
-                <Select
-                  value={teamLeadId}
-                  onValueChange={setTeamLeadId}
-                  options={userSelectOptions}
-                  aria-label="Team Lead"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="rounded-lg border border-border bg-muted/35 p-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-foreground truncate">
-                    Auto-create &ldquo;{teamName.trim() || 'Team'}&rdquo; Space in Workspace
-                  </p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Creates a Team-visible Space linked to this group for Docs, Bases, and Sheets.
-                  </p>
-                </div>
-                <Switch
-                  checked={autoCreateSpace}
-                  onCheckedChange={setAutoCreateSpace}
-                  aria-label="Auto-create linked Space in Workspace"
-                />
-              </div>
-            </div>
-
-            <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setCreateTeamOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" variant="default" size="sm" disabled={!teamName.trim()}>
-                Create Team
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <CreateSpaceDialog
-        open={createSpaceOpen}
-        onOpenChange={setCreateSpaceOpen}
-      />
+      {canWorkspace && (
+        <CreateSpaceDialog
+          open={createSpaceOpen}
+          onOpenChange={setCreateSpaceOpen}
+        />
+      )}
 
       <ManageTeamDialog
         team={managingTeam}
@@ -1181,13 +1034,15 @@ export const AdminModule: React.FC = () => {
         }}
       />
 
-      <SpaceSettingsDialog
-        space={managingSpace}
-        open={Boolean(managingSpace)}
-        onOpenChange={(open) => {
-          if (!open) setManagingSpaceId(null);
-        }}
-      />
+      {canWorkspace && (
+        <SpaceSettingsDialog
+          space={managingSpace}
+          open={Boolean(managingSpace)}
+          onOpenChange={(open) => {
+            if (!open) setManagingSpaceId(null);
+          }}
+        />
+      )}
     </div>
   );
 };
