@@ -11,6 +11,9 @@ mod membership_hook;
 #[path = "postgres/threads_reactions_pins.rs"]
 mod threads_reactions_pins;
 
+#[path = "postgres/mentions_buzz_system.rs"]
+mod mentions_buzz_system;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};
