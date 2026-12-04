@@ -1,5 +1,13 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// Converts `epoch_ms` (milliseconds since the Unix epoch) into `SystemTime`, clamping negative
+/// timestamps to `UNIX_EPOCH`.
+#[must_use]
+pub fn system_time_from_epoch_ms(epoch_ms: i64) -> SystemTime {
+    let millis = u64::try_from(epoch_ms).unwrap_or(0);
+    UNIX_EPOCH + Duration::from_millis(millis)
+}
+
 /// Formats `time` as UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`, truncating sub-millisecond precision.
 #[must_use]
 pub fn format_ts(time: SystemTime) -> String {
@@ -42,6 +50,18 @@ pub const fn civil_from_days(days_since_unix_epoch: i64) -> (i64, i64, i64) {
     (year, m, d)
 }
 
+/// Converts `(year, month, day)` in the proleptic Gregorian calendar to days since `1970-01-01`.
+// Howard Hinnant's days-from-civil algorithm; the inverse of [`civil_from_days`].
+#[must_use]
+pub const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +92,27 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(15_849), (2013, 5, 24));
         assert_eq!(civil_from_days(20_790), (2026, 12, 3));
+    }
+
+    #[test]
+    fn days_from_civil_round_trips_civil_from_days() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2013, 5, 24), 15_849);
+        assert_eq!(days_from_civil(2026, 12, 3), 20_790);
+        assert_eq!(days_from_civil(1969, 12, 31), -1);
+        for days in [-1_000_i64, -1, 0, 1, 10_000, 100_000] {
+            let (y, m, d) = civil_from_days(days);
+            assert_eq!(days_from_civil(y, m, d), days, "round trip for {days}");
+        }
+    }
+
+    #[test]
+    fn system_time_from_epoch_ms_clamps_negative_offsets() {
+        assert_eq!(system_time_from_epoch_ms(0), UNIX_EPOCH);
+        assert_eq!(
+            system_time_from_epoch_ms(1_796_292_000_123),
+            UNIX_EPOCH + Duration::from_millis(1_796_292_000_123)
+        );
+        assert_eq!(system_time_from_epoch_ms(-5), UNIX_EPOCH);
     }
 }

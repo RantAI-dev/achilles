@@ -1,8 +1,8 @@
 //! Strict RFC 3339 instant parsing and UTC formatting without external datetime dependencies.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use achilles_core::time::civil_from_days;
+use achilles_core::time::{civil_from_days, days_from_civil};
 
 /// A validated RFC 3339 instant normalized to UTC.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,13 +134,6 @@ impl ParsedInstant {
     }
 }
 
-/// Converts a millisecond epoch offset into `SystemTime`, clamping negative timestamps to `UNIX_EPOCH`.
-#[must_use]
-pub fn system_time_from_epoch_ms(epoch_ms: i64) -> SystemTime {
-    let millis = u64::try_from(epoch_ms).unwrap_or(0);
-    UNIX_EPOCH + Duration::from_millis(millis)
-}
-
 fn system_time_to_epoch_nanos(time: SystemTime) -> i128 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(d) => i128::from(d.as_secs()) * 1_000_000_000 + i128::from(d.subsec_nanos()),
@@ -149,17 +142,6 @@ fn system_time_to_epoch_nanos(time: SystemTime) -> i128 {
             -(i128::from(d.as_secs()) * 1_000_000_000 + i128::from(d.subsec_nanos()))
         }
     }
-}
-
-/// Converts `(year, month, day)` in the proleptic Gregorian calendar to days since `1970-01-01`.
-#[must_use]
-const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 #[must_use]
