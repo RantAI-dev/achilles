@@ -1,13 +1,17 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use achilles_auth::OrgRole;
+use achilles_contacts::profile::{WorkingHours, validate_working_hours};
 use achilles_contacts::teams::is_valid_handle;
+use achilles_contacts::time_zones;
 use sqlx::types::Uuid;
 
 use super::{
-    ContactSpec, FixtureError, MAX_TEAM_DESCRIPTION_CHARS, MAX_TEAM_NAME_CHARS, OrgSpec,
-    RawContact, RawTeam, TeamSpec, UserSource, UserSpec, fail, parse_ref_uuid, parse_unique_uuid,
-    validate_bounded_text,
+    ContactSpec, DepartmentSpec, FixtureError, GroupSpec, MAX_DEPARTMENT_NAME_CHARS,
+    MAX_GROUP_DESCRIPTION_CHARS, MAX_GROUP_NAME_CHARS, MAX_TEAM_DESCRIPTION_CHARS,
+    MAX_TEAM_NAME_CHARS, OrgSpec, ProfileSpec, RawContact, RawDepartment, RawGroup,
+    RawProfileFields, RawTeam, TeamSpec, UserSource, UserSpec, fail, parse_ref_uuid,
+    parse_unique_uuid, validate_bounded_text,
 };
 
 pub(super) fn validate_owner_counts(
@@ -281,4 +285,251 @@ fn validate_contact_user<'a>(
         );
     }
     Ok(user)
+}
+
+/// Parses one `users.json` user's profile keys with the same rules the API enforces.
+pub(super) fn validate_profile(
+    file: &str,
+    prefix: &str,
+    fields: RawProfileFields<'_>,
+) -> Result<ProfileSpec, FixtureError> {
+    let job_title = match fields.job_title {
+        Some(raw) => validate_bounded_text(
+            file,
+            &format!("{prefix}/role"),
+            raw,
+            0,
+            achilles_contacts::profile::MAX_JOB_TITLE_LEN,
+            "job title must be at most 120 characters without control characters",
+        )?,
+        None => String::new(),
+    };
+    let department_id = fields
+        .department_id
+        .map(|raw| parse_ref_uuid(file, &format!("{prefix}/departmentId"), raw))
+        .transpose()?;
+    let time_zone = match fields.time_zone {
+        Some(tz) if !time_zones::is_valid(tz) => {
+            return fail(
+                file,
+                &format!("{prefix}/timeZone"),
+                "unknown IANA time zone",
+            );
+        }
+        other => other.map(str::to_owned),
+    };
+    let work_hours = match fields.work_hours {
+        Some(raw) => {
+            let wh = WorkingHours {
+                days: raw.days.clone(),
+                start: raw.start.clone(),
+                end: raw.end.clone(),
+            };
+            let mut errors = Vec::new();
+            if validate_working_hours(&wh, &mut errors).is_none() {
+                return fail(
+                    file,
+                    &format!("{prefix}/workHours"),
+                    "invalid working hours",
+                );
+            }
+            Some(wh)
+        }
+        None => None,
+    };
+    Ok(ProfileSpec {
+        department_id,
+        job_title,
+        time_zone,
+        work_hours,
+    })
+}
+
+/// A profile's `departmentId` must name a department from `departments.json` (which may be created
+/// in the same seed run).
+pub(super) fn resolve_profile_departments(
+    users: &[UserSpec],
+    sources: &[UserSource],
+    departments: &[DepartmentSpec],
+) -> Result<(), FixtureError> {
+    let ids: HashSet<Uuid> = departments.iter().map(|d| d.id).collect();
+    for (user, src) in users.iter().zip(sources.iter()) {
+        let Some(dept_id) = user.profile.as_ref().and_then(|p| p.department_id) else {
+            continue;
+        };
+        if !ids.contains(&dept_id) {
+            return fail(
+                src.file,
+                &format!("{}/departmentId", src.pointer_prefix),
+                "unknown department",
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Validates `departments.json`: parents before children, heads are local non-guests, and sibling
+/// names (a root counts as a child of `NULL`) are unique.
+pub(super) fn validate_departments(
+    org_id: Uuid,
+    raw: &[RawDepartment],
+    user_map: &HashMap<Uuid, &UserSpec>,
+    seen_ids: &mut HashSet<Uuid>,
+) -> Result<Vec<DepartmentSpec>, FixtureError> {
+    let mut departments = Vec::with_capacity(raw.len());
+    let mut placed: HashSet<Uuid> = HashSet::new();
+    let mut sibling_names: HashSet<(Option<Uuid>, String)> = HashSet::new();
+
+    for (idx, d) in raw.iter().enumerate() {
+        let id = parse_unique_uuid("departments.json", &format!("/{idx}/id"), &d.id, seen_ids)?;
+        let name = validate_bounded_text(
+            "departments.json",
+            &format!("/{idx}/name"),
+            &d.name,
+            1,
+            MAX_DEPARTMENT_NAME_CHARS,
+            "department name must be 1 to 120 characters without control characters",
+        )?;
+        let parent_id = d
+            .parent_id
+            .as_deref()
+            .map(|raw| parse_ref_uuid("departments.json", &format!("/{idx}/parentId"), raw))
+            .transpose()?;
+        if parent_id.is_some_and(|pid| !placed.contains(&pid)) {
+            return fail(
+                "departments.json",
+                &format!("/{idx}/parentId"),
+                "parent department must appear before its children",
+            );
+        }
+        let head_id = d
+            .head_id
+            .as_deref()
+            .map(|raw| {
+                validate_directory_user(
+                    "departments.json",
+                    &format!("/{idx}/headId"),
+                    org_id,
+                    raw,
+                    user_map,
+                    "guest cannot head a department",
+                )
+            })
+            .transpose()?;
+        if !sibling_names.insert((parent_id, name.clone())) {
+            return fail(
+                "departments.json",
+                &format!("/{idx}/name"),
+                "duplicate department name under the same parent",
+            );
+        }
+        placed.insert(id);
+        departments.push(DepartmentSpec {
+            id,
+            org_id,
+            name,
+            parent_id,
+            head_id,
+        });
+    }
+    Ok(departments)
+}
+
+/// Validates `user-groups.json` with the same handle, name and description rules as `teams.json`.
+pub(super) fn validate_groups(
+    org_id: Uuid,
+    raw: &[RawGroup],
+    user_map: &HashMap<Uuid, &UserSpec>,
+    seen_ids: &mut HashSet<Uuid>,
+) -> Result<Vec<GroupSpec>, FixtureError> {
+    let mut groups = Vec::with_capacity(raw.len());
+    let mut seen_handles = HashSet::new();
+
+    for (idx, g) in raw.iter().enumerate() {
+        let id = parse_unique_uuid("user-groups.json", &format!("/{idx}/id"), &g.id, seen_ids)?;
+        if !is_valid_handle(&g.handle) {
+            return fail(
+                "user-groups.json",
+                &format!("/{idx}/handle"),
+                "invalid user group handle",
+            );
+        }
+        if !seen_handles.insert((org_id, g.handle.clone())) {
+            return fail(
+                "user-groups.json",
+                &format!("/{idx}/handle"),
+                "duplicate user group handle in organization",
+            );
+        }
+        let name = validate_bounded_text(
+            "user-groups.json",
+            &format!("/{idx}/name"),
+            &g.name,
+            1,
+            MAX_GROUP_NAME_CHARS,
+            "user group name must be 1 to 120 characters without control characters",
+        )?;
+        let description = validate_bounded_text(
+            "user-groups.json",
+            &format!("/{idx}/description"),
+            &g.description,
+            0,
+            MAX_GROUP_DESCRIPTION_CHARS,
+            "user group description must be at most 500 characters without control characters",
+        )?;
+
+        let mut member_ids = Vec::with_capacity(g.member_ids.len());
+        let mut roster = BTreeSet::new();
+        for (m_idx, raw_member) in g.member_ids.iter().enumerate() {
+            let member_id = validate_directory_user(
+                "user-groups.json",
+                &format!("/{idx}/memberIds/{m_idx}"),
+                org_id,
+                raw_member,
+                user_map,
+                "guest cannot be a group member",
+            )?;
+            if !roster.insert(member_id) {
+                return fail(
+                    "user-groups.json",
+                    &format!("/{idx}/memberIds/{m_idx}"),
+                    "duplicate group member",
+                );
+            }
+            member_ids.push(member_id);
+        }
+
+        groups.push(GroupSpec {
+            id,
+            org_id,
+            handle: g.handle.clone(),
+            name,
+            description,
+            member_ids,
+            roster,
+        });
+    }
+    Ok(groups)
+}
+
+/// A department head or group member: a known user of the fixture organization who is not a guest.
+fn validate_directory_user(
+    file: &str,
+    pointer: &str,
+    org_id: Uuid,
+    raw: &str,
+    user_map: &HashMap<Uuid, &UserSpec>,
+    guest_message: &str,
+) -> Result<Uuid, FixtureError> {
+    let id = parse_ref_uuid(file, pointer, raw)?;
+    let Some(user) = user_map.get(&id) else {
+        return fail(file, pointer, "unknown user");
+    };
+    if user.org_id != org_id {
+        return fail(file, pointer, "user must belong to the organization");
+    }
+    if user.role == OrgRole::Guest {
+        return fail(file, pointer, guest_message);
+    }
+    Ok(id)
 }

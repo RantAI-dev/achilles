@@ -5,13 +5,16 @@ mod chat;
 
 use std::collections::{BTreeSet, HashMap};
 
+use achilles_contacts::profile::{EncodedWorkingHours, validate_working_hours};
 use sqlx::PgPool;
 use sqlx::types::Uuid;
 
 pub(super) use chat::{ConversationAction, MessageAction};
 use chat::{check_chat_consistency, classify_conversation, classify_message};
 
-use super::fixtures::{ContactSpec, OrgSpec, TeamSpec, UserSpec, ValidatedFixtures};
+use super::fixtures::{
+    ContactSpec, DepartmentSpec, GroupSpec, OrgSpec, TeamSpec, UserSpec, ValidatedFixtures,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OrgAction {
@@ -39,12 +42,33 @@ pub(super) enum ContactAction {
     Skip,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DepartmentAction {
+    Create,
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GroupAction {
+    Create,
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProfileAction {
+    Set,
+    Skip,
+}
+
 #[derive(Debug)]
 pub(super) struct SeedPlan {
     pub orgs: Vec<OrgAction>,
     pub users: Vec<UserAction>,
     pub teams: Vec<TeamAction>,
     pub contacts: Vec<ContactAction>,
+    pub departments: Vec<DepartmentAction>,
+    pub groups: Vec<GroupAction>,
+    pub profiles: Vec<ProfileAction>,
     pub conversations: Vec<ConversationAction>,
     pub messages: Vec<MessageAction>,
 }
@@ -69,6 +93,21 @@ impl SeedPlan {
                 .contacts
                 .iter()
                 .filter(|a| matches!(a, ContactAction::Create | ContactAction::Accept))
+                .count()
+            + self
+                .departments
+                .iter()
+                .filter(|a| matches!(a, DepartmentAction::Create))
+                .count()
+            + self
+                .groups
+                .iter()
+                .filter(|a| matches!(a, GroupAction::Create))
+                .count()
+            + self
+                .profiles
+                .iter()
+                .filter(|a| matches!(a, ProfileAction::Set))
                 .count()
             + self
                 .conversations
@@ -101,6 +140,21 @@ impl SeedPlan {
                 .contacts
                 .iter()
                 .filter(|a| matches!(a, ContactAction::Skip))
+                .count()
+            + self
+                .departments
+                .iter()
+                .filter(|a| matches!(a, DepartmentAction::Skip))
+                .count()
+            + self
+                .groups
+                .iter()
+                .filter(|a| matches!(a, GroupAction::Skip))
+                .count()
+            + self
+                .profiles
+                .iter()
+                .filter(|a| matches!(a, ProfileAction::Skip))
                 .count()
             + self
                 .conversations
@@ -156,11 +210,29 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
 
     check_chat_consistency(fixtures, &conv_actions, &msg_actions)?;
 
+    let mut department_actions = Vec::with_capacity(fixtures.departments.len());
+    for dept in &fixtures.departments {
+        department_actions.push(classify_department(&mut conn, dept).await?);
+    }
+
+    let mut group_actions = Vec::with_capacity(fixtures.groups.len());
+    for group in &fixtures.groups {
+        group_actions.push(classify_group(&mut conn, group).await?);
+    }
+
+    let mut profile_actions = Vec::with_capacity(fixtures.users.len());
+    for user in &fixtures.users {
+        profile_actions.push(classify_profile(&mut conn, user).await?);
+    }
+
     Ok(SeedPlan {
         orgs: org_actions,
         users: user_actions,
         teams: team_actions,
         contacts: contact_actions,
+        departments: department_actions,
+        groups: group_actions,
+        profiles: profile_actions,
         conversations: conv_actions,
         messages: msg_actions,
     })
@@ -379,6 +451,188 @@ async fn classify_team(
     }
 
     Ok(TeamAction::Skip)
+}
+
+async fn classify_department(
+    conn: &mut sqlx::PgConnection,
+    dept: &DepartmentSpec,
+) -> Result<DepartmentAction, String> {
+    let existing = sqlx::query_as::<_, (Uuid, Option<Uuid>, String, Option<Uuid>)>(
+        "SELECT org_id, parent_id, name, head_id FROM departments WHERE id = $1",
+    )
+    .bind(dept.id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| err.to_string())?;
+
+    let Some(row) = existing else {
+        let sibling = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM departments \
+             WHERE org_id = $1 AND parent_id IS NOT DISTINCT FROM $2 AND name = $3",
+        )
+        .bind(dept.org_id)
+        .bind(dept.parent_id)
+        .bind(&dept.name)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|err| err.to_string())?;
+        if sibling.is_some() {
+            return Err(format!(
+                "conflict: a department named '{}' already exists under the same parent in organization {}",
+                dept.name, dept.org_id
+            ));
+        }
+        return Ok(DepartmentAction::Create);
+    };
+
+    let (org_id, parent_id, name, head_id) = row;
+    if org_id != dept.org_id
+        || parent_id != dept.parent_id
+        || name != dept.name
+        || head_id != dept.head_id
+    {
+        return Err(format!(
+            "conflict: department {} fields do not match fixture",
+            dept.id
+        ));
+    }
+    Ok(DepartmentAction::Skip)
+}
+
+async fn classify_group(
+    conn: &mut sqlx::PgConnection,
+    group: &GroupSpec,
+) -> Result<GroupAction, String> {
+    let existing = sqlx::query_as::<_, (Uuid, String, String, String)>(
+        "SELECT org_id, handle, name, description FROM user_groups WHERE id = $1",
+    )
+    .bind(group.id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| err.to_string())?;
+
+    let Some((org_id, handle, name, description)) = existing else {
+        let handle_owner = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM user_groups WHERE org_id = $1 AND handle = $2",
+        )
+        .bind(group.org_id)
+        .bind(&group.handle)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|err| err.to_string())?;
+        if handle_owner.is_some() {
+            return Err(format!(
+                "conflict: user group {} handle '{}' already exists in organization {}",
+                group.id, group.handle, group.org_id
+            ));
+        }
+        return Ok(GroupAction::Create);
+    };
+
+    if org_id != group.org_id
+        || handle != group.handle
+        || name != group.name
+        || description != group.description
+    {
+        return Err(format!(
+            "conflict: user group {} fields do not match fixture",
+            group.id
+        ));
+    }
+
+    let members = sqlx::query_scalar::<_, Uuid>(
+        "SELECT user_id FROM user_group_members WHERE org_id = $1 AND group_id = $2",
+    )
+    .bind(group.org_id)
+    .bind(group.id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|err| err.to_string())?;
+    let stored_roster: BTreeSet<Uuid> = members.into_iter().collect();
+    if stored_roster != group.roster {
+        return Err(format!(
+            "conflict: user group {} roster does not match fixture",
+            group.id
+        ));
+    }
+
+    Ok(GroupAction::Skip)
+}
+
+async fn classify_profile(
+    conn: &mut sqlx::PgConnection,
+    user: &UserSpec,
+) -> Result<ProfileAction, String> {
+    let Some(profile) = &user.profile else {
+        return Ok(ProfileAction::Skip);
+    };
+    let desired_wh = match &profile.work_hours {
+        Some(wh) => {
+            let mut errors = Vec::new();
+            let encoded = validate_working_hours(wh, &mut errors)
+                .ok_or_else(|| format!("conflict: user {} workHours do not validate", user.id))?;
+            Some(encoded)
+        }
+        None => None,
+    };
+
+    let stored = sqlx::query_as::<
+        _,
+        (
+            Option<Uuid>,
+            String,
+            Option<String>,
+            Option<i16>,
+            Option<i16>,
+            Option<i16>,
+        ),
+    >(
+        "SELECT department_id, job_title, time_zone, work_days, work_start_min, work_end_min \
+         FROM org_members WHERE org_id = $1 AND user_id = $2",
+    )
+    .bind(user.org_id)
+    .bind(user.id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| err.to_string())?;
+
+    let Some((dept, title, tz, days, start_min, end_min)) = stored else {
+        return Ok(ProfileAction::Set);
+    };
+    let stored_wh = match (days, start_min, end_min) {
+        (Some(days), Some(start), Some(end)) => Some(EncodedWorkingHours {
+            days_mask: days,
+            start_min: start,
+            end_min: end,
+        }),
+        (None, None, None) => None,
+        _ => {
+            return Err(format!(
+                "conflict: user {} working hours are partially set",
+                user.id
+            ));
+        }
+    };
+
+    let desired = (
+        profile.department_id,
+        profile.job_title.as_str(),
+        profile.time_zone.as_deref(),
+        desired_wh,
+    );
+    let found = (dept, title.as_str(), tz.as_deref(), stored_wh);
+    if desired == found {
+        return Ok(ProfileAction::Skip);
+    }
+    let stored_is_default =
+        found.0.is_none() && found.1.is_empty() && found.2.is_none() && found.3.is_none();
+    if !stored_is_default {
+        return Err(format!(
+            "conflict: user {} profile does not match fixture",
+            user.id
+        ));
+    }
+    Ok(ProfileAction::Set)
 }
 
 type StoredContactRow = (
