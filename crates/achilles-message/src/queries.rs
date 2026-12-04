@@ -1,0 +1,512 @@
+//! SQL query helpers for conversations, rosters, messages, attachments, and contacts.
+
+use std::collections::HashMap;
+
+use achilles_auth::OrgRole;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::cursor::{ConversationCursor, MemberCursor};
+use crate::error::MessageError;
+use crate::types::{Attachment, Conversation, ConversationKind, Member, Message, Peer};
+
+/// Shared `SELECT` projection for reading [`Conversation`] rows from a viewer's perspective.
+macro_rules! select_conversation_sql {
+    () => {
+        "SELECT c.id, \
+                c.kind, \
+                c.name, \
+                c.description, \
+                pm.user_id AS peer_user_id, \
+                pu.display_name AS peer_display_name, \
+                EXISTS ( \
+                    SELECT 1 \
+                    FROM conversation_members gm \
+                    JOIN org_members gom ON gom.org_id = gm.org_id AND gom.user_id = gm.user_id \
+                    WHERE gm.conversation_id = c.id AND gom.role = 'guest' \
+                ) AS has_external_guests, \
+                ( \
+                    SELECT COUNT(*)::bigint \
+                    FROM conversation_members cm_cnt \
+                    WHERE cm_cnt.conversation_id = c.id \
+                ) AS member_count, \
+                COALESCE(ccc.last_seq, 0) AS last_seq, \
+                me.last_read_seq, \
+                to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_message_at, \
+                to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+                to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+                to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_lma, \
+                to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
+         FROM conversations c \
+         JOIN conversation_members me \
+           ON me.conversation_id = c.id \
+          AND me.org_id = $1 \
+          AND me.user_id = $2 \
+         LEFT JOIN chat_channel_counters ccc ON ccc.conversation_id = c.id \
+         LEFT JOIN conversation_members pm \
+           ON c.kind IN ('dm', 'ext_dm') \
+          AND pm.conversation_id = c.id \
+          AND (pm.org_id, pm.user_id) <> ($1, $2) \
+         LEFT JOIN users pu ON pu.id = pm.user_id "
+    };
+}
+
+pub(crate) struct ConversationRow {
+    pub conversation: Conversation,
+    pub cursor_lma: Option<String>,
+    pub cursor_ca: String,
+}
+
+fn parse_conversation_row(row: &sqlx::postgres::PgRow) -> Result<ConversationRow, MessageError> {
+    let kind_raw: String = row.try_get("kind")?;
+    let kind = ConversationKind::parse(&kind_raw)
+        .ok_or_else(|| MessageError::Internal(format!("unknown conversation kind: {kind_raw}")))?;
+    let peer_user_id: Option<Uuid> = row.try_get("peer_user_id")?;
+    let peer_display_name: Option<String> = row.try_get("peer_display_name")?;
+    let peer = match (peer_user_id, peer_display_name) {
+        (Some(user_id), Some(display_name)) => Some(Peer {
+            user_id,
+            display_name,
+        }),
+        _ => None,
+    };
+    let last_seq: i64 = row.try_get("last_seq")?;
+    let last_read_seq: i64 = row.try_get("last_read_seq")?;
+
+    Ok(ConversationRow {
+        conversation: Conversation {
+            id: row.try_get("id")?,
+            kind,
+            name: row.try_get("name")?,
+            description: row.try_get("description")?,
+            peer,
+            has_external_guests: row.try_get("has_external_guests")?,
+            member_count: row.try_get("member_count")?,
+            last_seq,
+            last_read_seq,
+            unread_count: (last_seq - last_read_seq).max(0),
+            last_message_at: row.try_get("last_message_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        },
+        cursor_lma: row.try_get("cursor_lma")?,
+        cursor_ca: row.try_get("cursor_ca")?,
+    })
+}
+
+pub(crate) async fn fetch_conversation<'e, E>(
+    executor: E,
+    conversation_id: Uuid,
+    viewer_org_id: Uuid,
+    viewer_user_id: Uuid,
+) -> Result<Option<Conversation>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let maybe_row = sqlx::query(concat!(select_conversation_sql!(), "WHERE c.id = $3"))
+        .bind(viewer_org_id)
+        .bind(viewer_user_id)
+        .bind(conversation_id)
+        .fetch_optional(executor)
+        .await?;
+
+    maybe_row
+        .map(|row| parse_conversation_row(&row).map(|parsed| parsed.conversation))
+        .transpose()
+}
+
+pub(crate) async fn list_conversations_page<'e, E>(
+    executor: E,
+    viewer_org_id: Uuid,
+    viewer_user_id: Uuid,
+    allowed_ids: &[Uuid],
+    cursor: Option<&ConversationCursor>,
+    fetch_limit: i64,
+) -> Result<Vec<ConversationRow>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let has_cursor = cursor.is_some();
+    let cursor_lma = cursor.and_then(|c| c.lma.as_deref());
+    let cursor_ca = cursor.map(|c| c.ca.as_str());
+    let cursor_id = cursor.map(|c| c.id);
+
+    let rows = sqlx::query(concat!(
+        select_conversation_sql!(),
+        "WHERE c.id = ANY($3) \
+           AND ( \
+               $4 = false \
+               OR ( \
+                   $5::timestamptz IS NOT NULL AND ( \
+                       c.last_message_at IS NULL \
+                       OR (c.last_message_at, c.created_at, c.id) < ($5::timestamptz, $6::timestamptz, $7::uuid) \
+                   ) \
+               ) \
+               OR ( \
+                   $5::timestamptz IS NULL AND ( \
+                       c.last_message_at IS NULL \
+                       AND (c.created_at, c.id) < ($6::timestamptz, $7::uuid) \
+                   ) \
+               ) \
+           ) \
+         ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC, c.id DESC \
+         LIMIT $8"
+    ))
+    .bind(viewer_org_id)
+    .bind(viewer_user_id)
+    .bind(allowed_ids)
+    .bind(has_cursor)
+    .bind(cursor_lma)
+    .bind(cursor_ca)
+    .bind(cursor_id)
+    .bind(fetch_limit)
+    .fetch_all(executor)
+    .await?;
+
+    rows.iter().map(parse_conversation_row).collect()
+}
+
+pub(crate) struct MemberRow {
+    pub member: Member,
+    pub sort_name: String,
+}
+
+pub(crate) async fn list_members_page<'e, E>(
+    executor: E,
+    conversation_id: Uuid,
+    caller_org_id: Uuid,
+    cursor: Option<&MemberCursor>,
+    fetch_limit: i64,
+) -> Result<Vec<MemberRow>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let cursor_name = cursor.map(|c| c.name.as_str());
+    let cursor_uid = cursor.map(|c| c.uid);
+
+    let rows = sqlx::query(
+        "SELECT cm.user_id, \
+                u.display_name, \
+                lower(u.display_name) AS sort_name, \
+                (om.role = 'guest') AS is_guest, \
+                (cm.org_id <> $2) AS is_external, \
+                (om.deactivated_at IS NULL AND u.status = 'active') AS is_active \
+         FROM conversation_members cm \
+         JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
+         JOIN users u ON u.id = cm.user_id \
+         WHERE cm.conversation_id = $1 \
+           AND ($3::text IS NULL OR (lower(u.display_name), cm.user_id) > ($3, $4)) \
+         ORDER BY lower(u.display_name) ASC, cm.user_id ASC \
+         LIMIT $5",
+    )
+    .bind(conversation_id)
+    .bind(caller_org_id)
+    .bind(cursor_name)
+    .bind(cursor_uid)
+    .bind(fetch_limit)
+    .fetch_all(executor)
+    .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            Ok(MemberRow {
+                member: Member {
+                    user_id: row.try_get("user_id")?,
+                    display_name: row.try_get("display_name")?,
+                    is_guest: row.try_get("is_guest")?,
+                    is_external: row.try_get("is_external")?,
+                    is_active: row.try_get("is_active")?,
+                },
+                sort_name: row.try_get("sort_name")?,
+            })
+        })
+        .collect()
+}
+
+pub(crate) async fn active_org_members_map<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<HashMap<Uuid, OrgRole>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    if user_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT om.user_id, om.role \
+         FROM org_members om \
+         JOIN users u ON u.id = om.user_id \
+         WHERE om.org_id = $1 \
+           AND om.user_id = ANY($2) \
+           AND om.deactivated_at IS NULL \
+           AND u.status = 'active'",
+    )
+    .bind(org_id)
+    .bind(user_ids)
+    .fetch_all(executor)
+    .await?;
+
+    let mut out = HashMap::with_capacity(rows.len());
+    for (uid, role_raw) in rows {
+        let role = role_raw
+            .parse::<OrgRole>()
+            .map_err(|_| MessageError::Internal(format!("unknown org role: {role_raw}")))?;
+        out.insert(uid, role);
+    }
+    Ok(out)
+}
+
+pub(crate) async fn find_active_org_member<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<OrgRole>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let role = sqlx::query_scalar::<_, String>(
+        "SELECT om.role \
+         FROM org_members om \
+         JOIN users u ON u.id = om.user_id \
+         WHERE om.org_id = $1 \
+           AND om.user_id = $2 \
+           AND om.deactivated_at IS NULL \
+           AND u.status = 'active'",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .fetch_optional(executor)
+    .await?;
+
+    role.map(|r| {
+        r.parse::<OrgRole>()
+            .map_err(|_| MessageError::Internal(format!("unknown org role: {r}")))
+    })
+    .transpose()
+}
+
+pub(crate) async fn shares_conversation<'e, E>(
+    executor: E,
+    conversation_ids: &[Uuid],
+    org_id: Uuid,
+    target_user_id: Uuid,
+) -> Result<bool, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    if conversation_ids.is_empty() {
+        return Ok(false);
+    }
+    let found = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM conversation_members \
+             WHERE conversation_id = ANY($1) AND org_id = $2 AND user_id = $3 \
+         )",
+    )
+    .bind(conversation_ids)
+    .bind(org_id)
+    .bind(target_user_id)
+    .fetch_one(executor)
+    .await?;
+    Ok(found)
+}
+
+pub(crate) async fn find_accepted_ext_contact_org<'e, E>(
+    executor: E,
+    caller_org_id: Uuid,
+    caller_user_id: Uuid,
+    target_user_id: Uuid,
+) -> Result<Option<Uuid>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let target_org_id = sqlx::query_scalar::<_, Uuid>(
+        "SELECT c1.contact_org_id \
+         FROM contact_connections c1 \
+         JOIN contact_connections c2 \
+           ON c2.org_id = c1.contact_org_id \
+          AND c2.user_id = c1.contact_user_id \
+          AND c2.contact_user_id = c1.user_id \
+          AND c2.contact_org_id = c1.org_id \
+          AND c2.status = 'accepted' \
+         JOIN org_members om1 ON om1.org_id = c1.org_id AND om1.user_id = c1.user_id \
+         JOIN users u1 ON u1.id = om1.user_id \
+         JOIN org_members om2 ON om2.org_id = c2.org_id AND om2.user_id = c2.user_id \
+         JOIN users u2 ON u2.id = om2.user_id \
+         WHERE c1.org_id = $1 \
+           AND c1.user_id = $2 \
+           AND c1.contact_user_id = $3 \
+           AND c1.status = 'accepted' \
+           AND c1.contact_org_id IS NOT NULL \
+           AND om1.deactivated_at IS NULL AND u1.status = 'active' AND om1.role <> 'guest' \
+           AND om2.deactivated_at IS NULL AND u2.status = 'active' AND om2.role <> 'guest'",
+    )
+    .bind(caller_org_id)
+    .bind(caller_user_id)
+    .bind(target_user_id)
+    .fetch_optional(executor)
+    .await?;
+
+    Ok(target_org_id)
+}
+
+pub(crate) async fn is_ext_dm_send_allowed(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    caller_org_id: Uuid,
+    caller_user_id: Uuid,
+) -> Result<bool, MessageError> {
+    let peer = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT org_id, user_id \
+         FROM conversation_members \
+         WHERE conversation_id = $1 AND (org_id, user_id) <> ($2, $3) \
+         LIMIT 1",
+    )
+    .bind(conversation_id)
+    .bind(caller_org_id)
+    .bind(caller_user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let Some((peer_org_id, peer_user_id)) = peer else {
+        return Ok(false);
+    };
+
+    let allowed = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS ( \
+             SELECT 1 \
+             FROM contact_connections c1 \
+             JOIN contact_connections c2 \
+               ON c2.org_id = c1.contact_org_id \
+              AND c2.user_id = c1.contact_user_id \
+              AND c2.contact_user_id = c1.user_id \
+              AND c2.contact_org_id = c1.org_id \
+              AND c2.status = 'accepted' \
+             JOIN org_members om1 ON om1.org_id = c1.org_id AND om1.user_id = c1.user_id \
+             JOIN users u1 ON u1.id = om1.user_id \
+             JOIN org_members om2 ON om2.org_id = c2.org_id AND om2.user_id = c2.user_id \
+             JOIN users u2 ON u2.id = om2.user_id \
+             WHERE c1.org_id = $1 \
+               AND c1.user_id = $2 \
+               AND c1.contact_org_id = $3 \
+               AND c1.contact_user_id = $4 \
+               AND c1.status = 'accepted' \
+               AND om1.deactivated_at IS NULL AND u1.status = 'active' AND om1.role <> 'guest' \
+               AND om2.deactivated_at IS NULL AND u2.status = 'active' AND om2.role <> 'guest' \
+         )",
+    )
+    .bind(caller_org_id)
+    .bind(caller_user_id)
+    .bind(peer_org_id)
+    .bind(peer_user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    Ok(allowed)
+}
+
+pub(crate) async fn hydrate_attachments<'e, E>(
+    executor: E,
+    message_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Attachment>>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let mut map: HashMap<Uuid, Vec<Attachment>> = HashMap::new();
+    if message_ids.is_empty() {
+        return Ok(map);
+    }
+
+    let rows = sqlx::query_as::<_, (Uuid, Uuid, String, String, i64)>(
+        "SELECT ma.message_id, ma.blob_id, b.filename, b.content_type, b.size \
+         FROM message_attachments ma \
+         JOIN blobs b ON b.id = ma.blob_id \
+         WHERE ma.message_id = ANY($1) \
+         ORDER BY ma.message_id, ma.position ASC",
+    )
+    .bind(message_ids)
+    .fetch_all(executor)
+    .await?;
+
+    for (message_id, blob_id, filename, content_type, size_bytes) in rows {
+        map.entry(message_id).or_default().push(Attachment {
+            blob_id,
+            filename,
+            content_type,
+            size_bytes,
+        });
+    }
+    Ok(map)
+}
+
+pub(crate) struct RawMessageRow {
+    pub id: Uuid,
+    pub conversation_id: Uuid,
+    pub seq: i64,
+    pub sender_id: Uuid,
+    pub body: String,
+    pub created_at: String,
+}
+
+impl RawMessageRow {
+    pub fn into_message(self, attachments: Vec<Attachment>) -> Message {
+        Message {
+            id: self.id,
+            conversation_id: self.conversation_id,
+            seq: self.seq,
+            sender_id: self.sender_id,
+            body: self.body,
+            attachments,
+            created_at: self.created_at,
+        }
+    }
+}
+
+pub(crate) async fn fetch_message_rows<'e, E>(
+    executor: E,
+    conversation_id: Uuid,
+    ascending: bool,
+    cmp_seq: Option<i64>,
+    fetch_limit: i64,
+) -> Result<Vec<RawMessageRow>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let sql = if ascending {
+        "SELECT id, conversation_id, seq, sender_id, body, \
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
+         FROM messages \
+         WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq > $2) \
+         ORDER BY seq ASC \
+         LIMIT $3"
+    } else {
+        "SELECT id, conversation_id, seq, sender_id, body, \
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
+         FROM messages \
+         WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) \
+         ORDER BY seq DESC \
+         LIMIT $3"
+    };
+
+    let rows = sqlx::query(sql)
+        .bind(conversation_id)
+        .bind(cmp_seq)
+        .bind(fetch_limit)
+        .fetch_all(executor)
+        .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            Ok(RawMessageRow {
+                id: row.try_get("id")?,
+                conversation_id: row.try_get("conversation_id")?,
+                seq: row.try_get("seq")?,
+                sender_id: row.try_get("sender_id")?,
+                body: row.try_get("body")?,
+                created_at: row.try_get("created_at")?,
+            })
+        })
+        .collect()
+}

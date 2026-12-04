@@ -99,6 +99,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-message"
+version = "0.1.0"
+dependencies = [
+ "achilles-audit",
+ "achilles-auth",
+ "achilles-core",
+ "achilles-perm",
+ "base64ct",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "achilles-perm"
 version = "0.1.0"
 dependencies = [
@@ -135,6 +154,7 @@ dependencies = [
  "achilles-contacts",
  "achilles-core",
  "achilles-db",
+ "achilles-message",
  "achilles-perm",
  "achilles-realtime",
  "axum",

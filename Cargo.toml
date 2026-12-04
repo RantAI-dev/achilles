@@ -16,6 +16,7 @@ achilles-blobs = { path = "crates/achilles-blobs" }
 achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-db = { path = "crates/achilles-db" }
+achilles-message = { path = "crates/achilles-message" }
 achilles-perm = { path = "crates/achilles-perm" }
 achilles-realtime = { path = "crates/achilles-realtime" }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }
