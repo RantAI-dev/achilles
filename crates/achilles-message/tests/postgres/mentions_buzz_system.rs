@@ -7,21 +7,21 @@ use achilles_message::{CreateChannelInput, MessageError, SendMessageInput};
 use serde_json::json;
 use uuid::Uuid;
 
-struct DirectMessage<'a> {
-    conversation_id: Uuid,
-    seq: i64,
-    sender_org_id: Uuid,
-    sender_id: Uuid,
-    kind: &'a str,
-    body: &'a str,
-    payload: Option<serde_json::Value>,
-    thread_root_id: Option<Uuid>,
-    mention_user_ids: &'a [Uuid],
-    has_mention_all: bool,
-    buzzed_now: bool,
+pub(super) struct DirectMessage<'a> {
+    pub(super) conversation_id: Uuid,
+    pub(super) seq: i64,
+    pub(super) sender_org_id: Uuid,
+    pub(super) sender_id: Uuid,
+    pub(super) kind: &'a str,
+    pub(super) body: &'a str,
+    pub(super) payload: Option<serde_json::Value>,
+    pub(super) thread_root_id: Option<Uuid>,
+    pub(super) mention_user_ids: &'a [Uuid],
+    pub(super) has_mention_all: bool,
+    pub(super) buzzed_now: bool,
 }
 
-async fn insert_direct_message(
+pub(super) async fn insert_direct_message(
     pool: &sqlx::PgPool,
     msg: DirectMessage<'_>,
 ) -> Result<Uuid, sqlx::Error> {
