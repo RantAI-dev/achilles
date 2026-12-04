@@ -16,7 +16,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 # A crate joins this list when it gains a `pg-tests` feature and a `tests/postgres.rs` target.
-PG_TEST_CRATES=(achilles-audit achilles-auth achilles-blobs achilles-perm achilles-server)
+PG_TEST_CRATES=(achilles-audit achilles-auth achilles-blobs achilles-message achilles-perm achilles-server)
 
 required=(TEST_DATABASE_URL TEST_S3_ENDPOINT TEST_S3_BUCKET TEST_S3_ACCESS_KEY_ID TEST_S3_SECRET_ACCESS_KEY)
 missing=()
