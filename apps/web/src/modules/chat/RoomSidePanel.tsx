@@ -2,6 +2,7 @@ import React from 'react';
 import type { Conversation, Member } from '../../api/clients/chat';
 import type { UserProfile } from '../../types/achilles';
 import { Composer } from './Composer';
+import { GroupInfoPanel } from './GroupInfoPanel';
 import { PinnedPanel } from './PinnedPanel';
 import type { Buzz, MentionCandidate } from './mentionBuzzTypes';
 import { chatNav } from './state/chatNav';
@@ -12,6 +13,8 @@ interface RoomSidePanelProps {
   conversation: Conversation;
   openThreadRootId: string | null;
   pinsOpen: boolean;
+  groupInfoOpen: boolean;
+  onAddMembers: () => void;
   members: Member[];
   usersById: Map<string, UserProfile>;
   currentUser: UserProfile;
@@ -35,6 +38,8 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   conversation,
   openThreadRootId,
   pinsOpen,
+  groupInfoOpen,
+  onAddMembers,
   members,
   usersById,
   currentUser,
@@ -80,6 +85,20 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
             onSend={(body, ids, mentions) => thread.send(body, ids, mentions)}
           />
         )}
+      />
+    );
+  }
+
+  if (groupInfoOpen) {
+    return (
+      <GroupInfoPanel
+        conversation={conversation}
+        members={members}
+        usersById={usersById}
+        currentUserId={currentUser.id}
+        isGuest={isGuest}
+        onAddMembers={onAddMembers}
+        onClose={() => chatNav.setGroupInfoOpen(false)}
       />
     );
   }

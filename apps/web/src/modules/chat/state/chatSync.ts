@@ -72,7 +72,7 @@ export interface ChatSync {
   ): Promise<Message | null>;
   retry(id: string, key: string): Promise<Message | null>;
   markRead(id: string): void;
-  leave(id: string): Promise<void>;
+  leave(id: string, transferTo?: string): Promise<void>;
   idle(): Promise<void>;
 }
 
@@ -536,10 +536,10 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     markReadTimers.set(id, timer);
   }
 
-  async function leave(id: string): Promise<void> {
+  async function leave(id: string, transferTo?: string): Promise<void> {
     return track(
       (async () => {
-        await leaveConversation(transport, id);
+        await leaveConversation(transport, id, transferTo);
         events.evictConversation(id);
       })()
     );

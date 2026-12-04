@@ -492,10 +492,9 @@ describe('PinnedPanel, pins, guests, and list preview', () => {
         <ConversationHeader
           conversation={makeConv()}
           memberCount={3}
-          isGuest={false}
-          usersById={USERS_BY_ID}
+                    usersById={USERS_BY_ID}
           onBack={() => {}}
-          onOpenAddMembers={() => {}}
+          onOpenGroupInfo={() => {}}
           pinnedCount={4}
           pinsOpen={false}
           onTogglePins={() => {

@@ -15,6 +15,12 @@ export type MessagePage = Omit<components['schemas']['MessagePageResponse'], 'da
 };
 export type CreateConversationRequest = components['schemas']['CreateConversationRequest'];
 export type AttachmentDownload = components['schemas']['DownloadBlobResponse'];
+export type MemberRole = components['schemas']['MemberRole'];
+export type ChangeMemberRoleRequest = components['schemas']['ChangeMemberRoleRequest'];
+export type TransferOwnershipRequest = components['schemas']['TransferOwnershipRequest'];
+export type LeaveConversationRequest = components['schemas']['LeaveConversationRequest'];
+/** The roles a caller can set with `setMemberRole`; `owner` moves only by transfer, leave or deactivation. */
+export type MemberRoleChange = Exclude<MemberRole, 'owner'>;
 
 export interface SendMentions {
   mentionUserIds: string[];
@@ -49,10 +55,50 @@ export function addMembers(t: Transport, id: string, userIds: string[]): Promise
   });
 }
 
-export function leaveConversation(t: Transport, id: string): Promise<void> {
+/**
+ * Leaves a channel. The owner must name `transferTo`, the eligible member who becomes the owner
+ * (`owner_transfer_required` otherwise). An empty body is the call every other member makes.
+ */
+export function leaveConversation(t: Transport, id: string, transferTo?: string): Promise<void> {
+  const body: LeaveConversationRequest | undefined =
+    transferTo !== undefined ? { transferTo } : undefined;
   return t.request<void>({
     method: 'POST',
     path: `/v1/conversations/${enc(id)}/leave`,
+    body,
+  });
+}
+
+/** Removes a member from a channel (route 5, docs/chat.md). Owner or admin only. */
+export function removeMember(t: Transport, id: string, userId: string): Promise<void> {
+  return t.request<void>({
+    method: 'DELETE',
+    path: `/v1/conversations/${enc(id)}/members/${enc(userId)}`,
+  });
+}
+
+/** Sets a member's role to `admin` or `member`. Owner only. Ownership moves through `transferOwnership`. */
+export function setMemberRole(
+  t: Transport,
+  id: string,
+  userId: string,
+  role: MemberRoleChange
+): Promise<Member> {
+  const body: ChangeMemberRoleRequest = { role };
+  return t.request<Member>({
+    method: 'PATCH',
+    path: `/v1/conversations/${enc(id)}/members/${enc(userId)}`,
+    body,
+  });
+}
+
+/** Makes `userId` the owner; the caller becomes an admin. Owner only. */
+export function transferOwnership(t: Transport, id: string, userId: string): Promise<void> {
+  const body: TransferOwnershipRequest = { userId };
+  return t.request<void>({
+    method: 'POST',
+    path: `/v1/conversations/${enc(id)}/transfer-ownership`,
+    body,
   });
 }
 

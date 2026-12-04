@@ -144,7 +144,7 @@ export function ChatSyncProvider({
         sync.send(id, body, attachmentIds, threadRootId, mentions),
       retry: (id, key) => sync.retry(id, key),
       markRead: (id) => sync.markRead(id),
-      leave: (id) => sync.leave(id),
+      leave: (id, transferTo) => sync.leave(id, transferTo),
       idle: () => sync.idle(),
     };
   }, [sync]);
