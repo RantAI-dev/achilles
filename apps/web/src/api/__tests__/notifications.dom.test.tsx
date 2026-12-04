@@ -10,6 +10,7 @@ import type { NotificationResponse } from '../clients/notifications';
 import type { IncomingNotifier } from '../queries/notificationSync';
 import { notificationKeys } from '../queries/notificationKeys';
 import { createNotificationSync } from '../queries/notificationSync';
+import { setDesktopNotifyEnabled } from '../../lib/notifications/desktopOptIn';
 import {
   flattenNotificationPages,
   useMarkAllNotificationsRead,
@@ -452,6 +453,94 @@ describe('useNotificationSettings DND end timer', () => {
       globalThis.setTimeout = realSetTimeout;
       globalThis.clearTimeout = realClearTimeout;
       Date.now = realDateNow;
+    }
+  });
+});
+
+describe('createNotificationSync OS alerts without an injected notifier', () => {
+  it('shows an OS alert by default, closes it on a read frame, and closes what is left on stop', () => {
+    class FakeNotification {
+      static permission: NotificationPermission = 'granted';
+      static instances: FakeNotification[] = [];
+      closed = false;
+      onclick: (() => void) | null = null;
+      constructor(public title: string, public options: NotificationOptions) {
+        FakeNotification.instances.push(this);
+      }
+      close(): void {
+        this.closed = true;
+      }
+    }
+    const GLOBAL = globalThis as { Notification?: unknown };
+    const realNotification = GLOBAL.Notification;
+    const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    GLOBAL.Notification = FakeNotification;
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    setDesktopNotifyEnabled('u-1', true);
+
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const fakeWs = createFakeWs();
+      queryClient.setQueryData(notificationKeys.unreadCount(0), { unreadCount: 0 });
+      queryClient.setQueryData(notificationKeys.list(0, false), {
+        pages: [{ data: [], nextCursor: null }],
+        pageParams: [null],
+      });
+      const sync = createNotificationSync({
+        ws: fakeWs.ws,
+        queryClient,
+        epoch: 0,
+        getActiveConversationId: () => null,
+        resolveActor: () => ({ name: 'Jordan Lee', avatarUrl: null }),
+        onOpenNotification: () => {},
+      });
+      sync.start();
+
+      const n1 = makeNotification({ id: 'n-1', preview: 'First' });
+      fakeWs.emitFrame({
+        type: 'event',
+        event: {
+          id: 'ev-1',
+          type: 'notification.created',
+          occurredAt: n1.occurredAt,
+          tenantId: 'org-1',
+          data: { notification: n1, unreadCount: 1 },
+        },
+      });
+      expect(FakeNotification.instances).toHaveLength(1);
+      expect(FakeNotification.instances[0].title).toBe('Jordan Lee');
+      expect(FakeNotification.instances[0].closed).toBe(false);
+
+      fakeWs.emitFrame({
+        type: 'event',
+        event: {
+          id: 'ev-2',
+          type: 'notification.read',
+          occurredAt: n1.occurredAt,
+          tenantId: 'org-1',
+          data: { ids: ['n-1'], unreadCount: 0 },
+        },
+      });
+      expect(FakeNotification.instances[0].closed).toBe(true);
+
+      const n2 = makeNotification({ id: 'n-2', preview: 'Second', occurredAt: '2026-12-04T09:10:00.000Z' });
+      fakeWs.emitFrame({
+        type: 'event',
+        event: {
+          id: 'ev-3',
+          type: 'notification.created',
+          occurredAt: n2.occurredAt,
+          tenantId: 'org-1',
+          data: { notification: n2, unreadCount: 1 },
+        },
+      });
+      expect(FakeNotification.instances[1].closed).toBe(false);
+      sync.stop();
+      expect(FakeNotification.instances[1].closed).toBe(true);
+    } finally {
+      GLOBAL.Notification = realNotification;
+      if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+      setDesktopNotifyEnabled('u-1', false);
     }
   });
 });

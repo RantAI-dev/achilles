@@ -11,8 +11,9 @@ export function isChatNotification(n: NotificationView): boolean {
 }
 
 /**
- * Key shared by the in-app toast and the OS notification for one alert. Chat alerts key by
- * conversation so a newer message replaces the older one; other kinds key by notification id.
+ * Key shared by the in-app toast and the OS notification for one alert. Every chat kind keys by
+ * conversation, so one toast per conversation. A buzz or mention replaces the message toast on
+ * purpose. Other kinds key by notification id.
  */
 export function notificationStackKey(n: NotificationView): string {
   return isChatNotification(n) ? (targetConversationId(n) ?? n.id) : n.id;

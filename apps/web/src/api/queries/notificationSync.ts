@@ -1,7 +1,9 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import type { ActorView } from '../../components/notifications/types';
 import { notifyIncoming } from '../../lib/notifications/incomingNotify';
+import { notificationStackKey } from '../../lib/notifications/notificationKeys';
 import { shouldToastNotification } from '../../lib/notifications/targetNav';
+import { createTabPresence, type TabPresence } from '../../lib/notifications/tabPresence';
 import { parseNotificationWsFrame } from '../../lib/notifications/wsFrame';
 import type {
   NotificationPageResponse,
@@ -13,12 +15,22 @@ import { notificationKeys } from './notificationKeys';
 
 export type NotificationPagesData = InfiniteData<NotificationPageResponse, string | null>;
 
-/** Presents one incoming notification: OS notification while hidden, in-app toast otherwise. */
+/**
+ * Presents one incoming notification: an OS notification when this tab is in the background and
+ * the user opted in, an in-app toast otherwise. Returns the OS notification when one was shown.
+ */
 export type IncomingNotifier = (
   n: NotificationResponse,
   actor: ActorView | null,
   onOpen: () => void
-) => void;
+) => Notification | null;
+
+/** An OS notification this tab still shows, kept so a read elsewhere can close it. */
+interface OsAlert {
+  notification: Notification;
+  notificationId: string;
+  occurredAt: string;
+}
 
 export interface NotificationSyncDeps {
   ws: WsTransport;
@@ -137,8 +149,13 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
     notify,
     resolveConversationLabel,
   } = deps;
+  let tabs: TabPresence | null = null;
+  /** Keyed by the OS notification tag, so a newer alert for the same conversation replaces it. */
+  const osAlerts = new Map<string, OsAlert>();
   const showIncoming: IncomingNotifier =
-    notify ?? ((n, actor, onOpen) => notifyIncoming(n, actor, onOpen, { resolveConversationLabel }));
+    notify ??
+    ((n, actor, onOpen) =>
+      notifyIncoming(n, actor, onOpen, { resolveConversationLabel, tabs }));
 
   let stopped = false;
   let unsubFrame: (() => void) | null = null;
@@ -166,11 +183,14 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
         notification.actorId && !notification.isRestricted
           ? resolveActor(notification.actorId)
           : null;
-      showIncoming(
-        notification,
-        actor,
-        () => onOpenNotification(notification)
-      );
+      const shown = showIncoming(notification, actor, () => onOpenNotification(notification));
+      if (shown) {
+        osAlerts.set(notificationStackKey(notification), {
+          notification: shown,
+          notificationId: notification.id,
+          occurredAt: notification.occurredAt,
+        });
+      }
     }
   }
 
@@ -184,7 +204,7 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
     });
     const idSet = ids ? new Set(ids) : null;
     const readAtIso = new Date().toISOString();
-    const shouldMark = (item: NotificationResponse) =>
+    const shouldMark = (item: Pick<NotificationResponse, 'id' | 'occurredAt'>) =>
       idSet !== null
         ? idSet.has(item.id)
         : isOccurredAtAtOrBefore(item.occurredAt, upToOccurredAt);
@@ -194,6 +214,14 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
         notificationKeys.list(epoch, unreadOnly),
         (prev) => markNotificationsReadInPages(prev, shouldMark, readAtIso, unreadOnly)
       );
+    }
+
+    // A notification read in another tab or device should not keep alerting here.
+    for (const [tag, alert] of osAlerts) {
+      if (shouldMark({ id: alert.notificationId, occurredAt: alert.occurredAt })) {
+        alert.notification.close();
+        osAlerts.delete(tag);
+      }
     }
   }
 
@@ -218,6 +246,9 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
 
   function start(): void {
     stopped = false;
+    if (tabs === null) {
+      tabs = createTabPresence({ getViewedConversationId: getActiveConversationId });
+    }
     if (unsubFrame === null) {
       unsubFrame = ws.onFrame(handleFrame);
     }
@@ -230,6 +261,12 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
 
   function stop(): void {
     stopped = true;
+    for (const alert of osAlerts.values()) {
+      alert.notification.close();
+    }
+    osAlerts.clear();
+    tabs?.stop();
+    tabs = null;
     unsubFrame?.();
     unsubFrame = null;
     unsubResync?.();
