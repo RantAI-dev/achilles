@@ -1,6 +1,8 @@
 //! Roster reads and writes for group roles: the roster rows with their eligibility inputs, the role
 //! update, and the roster lock that serializes role writes on one channel.
 
+use std::collections::HashSet;
+
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
@@ -48,26 +50,50 @@ pub(crate) async fn fetch_roster_entry(
         .next())
 }
 
-/// The roster row of `user_id`, read after locking that user's `org_members` and `users` rows FOR
-/// SHARE. A deactivation updates the `org_members` row, so it either commits first and this read sees
-/// it, or it waits for this transaction and its hand-over then sees the role written here.
-pub(crate) async fn fetch_roster_entry_locked(
+/// Locks the org membership and account of `user_id` in the conversation's org FOR SHARE. A route
+/// that promotes a named member takes this lock before [`lock_roster`], the same order as an admin
+/// deactivation (membership row, then the roster in its hand-over), so the two never deadlock. A
+/// deactivation either commits first and the later read sees it, or waits for this transaction and
+/// its hand-over then sees the role written here.
+pub(crate) async fn lock_member_status(
     conn: &mut PgConnection,
     conversation_id: Uuid,
     user_id: Uuid,
-) -> Result<Option<RosterEntry>, MessageError> {
+) -> Result<(), MessageError> {
     sqlx::query(
-        "SELECT 1 FROM conversation_members cm \
-         JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
-         JOIN users u ON u.id = cm.user_id \
-         WHERE cm.conversation_id = $1 AND cm.user_id = $2 \
+        "SELECT 1 FROM org_members om \
+         JOIN users u ON u.id = om.user_id \
+         JOIN conversations c ON c.org_id = om.org_id \
+         WHERE c.id = $1 AND om.user_id = $2 \
          FOR SHARE OF om, u",
     )
     .bind(conversation_id)
     .bind(user_id)
     .execute(&mut *conn)
     .await?;
-    fetch_roster_entry(conn, conversation_id, user_id).await
+    Ok(())
+}
+
+/// Roster members other than `excluded` whose org membership and account this transaction could
+/// lock FOR SHARE without waiting. The deactivation hand-over picks only from these: a row locked by
+/// another transaction may be a deactivation in flight, and waiting on it here could deadlock.
+pub(crate) async fn lockable_member_ids(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    excluded: Uuid,
+) -> Result<HashSet<Uuid>, MessageError> {
+    let ids = sqlx::query_scalar::<_, Uuid>(
+        "SELECT cm.user_id FROM conversation_members cm \
+         JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
+         JOIN users u ON u.id = cm.user_id \
+         WHERE cm.conversation_id = $1 AND cm.user_id <> $2 \
+         FOR SHARE OF om, u SKIP LOCKED",
+    )
+    .bind(conversation_id)
+    .bind(excluded)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Locks every roster row of a conversation in id order. Role writes take this lock first, so two
