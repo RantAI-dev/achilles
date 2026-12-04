@@ -83,7 +83,7 @@ function parseAdminCursor(raw: string, state: AdminChatState): AdminChatCursor |
   const payload = decodeJsonCursor(raw);
   if (!payload || payload.v !== 1 || payload.s !== state) return null;
   if (typeof payload.o !== 'number' || !Number.isSafeInteger(payload.o)) return null;
-  if (typeof payload.id !== 'string' || parseUuid(payload.id) === null) return null;
+  if (typeof payload.id !== 'string' || parseUuid(payload.id) === null || payload.id === NIL_UUID) return null;
   return { order: payload.o, id: payload.id };
 }
 
@@ -260,7 +260,7 @@ export async function handleAssignOwner(ctx: RequestContext): Promise<Response> 
     };
     conv.members.push(row);
   }
-  conv.updatedAt = ctx.store.nowIso();
+  // No `updatedAt`: like the server, assigning an owner writes roster rows only, not the conversation row.
   ctx.store.audit(caller.orgId, 'conversation.owner_assigned', 'conversation', conv.id);
   if (addedToRoster) {
     publishConversationEvent(ctx.store, conv, 'conversation.members_added', {

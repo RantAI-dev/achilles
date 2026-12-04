@@ -298,6 +298,9 @@ describeContract("chat", (target) => {
     // Deactivation revoked the session; sign in again.
     second.cookie = await signIn(target(), second.email);
     expect(await roles(second, room.id)).toEqual({ [lead.userId]: "member", [second.userId]: "member" });
+    const updatedAt = async () =>
+      (await json<{ updatedAt: string }>(await api(target(), "GET", `/v1/conversations/${room.id}`, { cookie: second.cookie }), 200)).updatedAt;
+    const before = await updatedAt();
 
     const socket = await connect(target(), second);
     try {
@@ -314,6 +317,8 @@ describeContract("chat", (target) => {
       socket.close();
     }
     expect(await roles(second, room.id)).toEqual({ [lead.userId]: "member", [second.userId]: "owner" });
+    // Assigning an owner writes roster rows only, never the conversation row.
+    expect(await updatedAt()).toBe(before);
     // Assigning someone else does not add the admin.
     await notFound(api(target(), "GET", `/v1/conversations/${room.id}`, { cookie: org.admin.cookie }));
   });
