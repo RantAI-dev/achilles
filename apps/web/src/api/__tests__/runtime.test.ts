@@ -4,7 +4,8 @@ import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
 import { createDemoRuntime } from '../../demo';
 import usersFixture from '../../demo/fixtures/users.json';
 import type { components } from '../schema.gen';
-import { createAppRuntime } from '../runtime';
+import { createAppRuntime, createNotifyDemo } from '../runtime';
+import type { DemoNotifyDraft } from '../demoRuntimeTypes';
 
 type MeResponse = components['schemas']['MeResponse'];
 
@@ -115,5 +116,17 @@ describe('createAppRuntime', () => {
       await runtime.router.auth.request({ method: 'GET', path: '/v1/auth/me' });
       expect(seen).toEqual(['https://api.example.com/v1/auth/me']);
     }
+  });
+});
+
+describe('createNotifyDemo', () => {
+  const draft: DemoNotifyDraft = { recipientId: 'u1', kind: 'task_assigned', target: { type: 'task', id: 't1' } };
+
+  it('writes only when the notifications route is demo', () => {
+    const written: DemoNotifyDraft[] = [];
+    createNotifyDemo(() => 'api', (d) => written.push(d))(draft);
+    expect(written).toEqual([]);
+    createNotifyDemo(() => 'demo', (d) => written.push(d))(draft);
+    expect(written).toEqual([draft]);
   });
 });
