@@ -122,8 +122,8 @@ pub(crate) fn parse_conversation_page(
             Some(c)
                 if c.v == 1
                     && !c.id.is_nil()
-                    && is_iso_like(&c.ca)
-                    && c.lma.as_deref().is_none_or(is_iso_like) =>
+                    && is_pg_timestamp(&c.ca)
+                    && c.lma.as_deref().is_none_or(is_pg_timestamp) =>
             {
                 Some(c)
             }
@@ -263,9 +263,56 @@ fn decode_cursor<T: for<'de> Deserialize<'de>>(raw: &str) -> Option<T> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn is_iso_like(s: &str) -> bool {
-    // Expects YYYY-MM-DDTHH:MM:SS(.ffffff)?Z from PostgreSQL to_char
-    s.len() >= 20 && s.ends_with('Z') && s.is_ascii()
+/// Exactly what `to_char(... AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')` emits:
+/// `YYYY-MM-DDTHH:MM:SS.ffffffZ`, with every field range-checked. A loose length check once let a
+/// forged cursor answer 500 from a `$n::timestamptz` cast instead of 400 `invalid_request` on
+/// `cursor`, so every cursor that decodes is a timestamp PostgreSQL accepts.
+fn is_pg_timestamp(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 27
+        || b.get(4) != Some(&b'-')
+        || b.get(7) != Some(&b'-')
+        || b.get(10) != Some(&b'T')
+        || b.get(13) != Some(&b':')
+        || b.get(16) != Some(&b':')
+        || b.get(19) != Some(&b'.')
+        || b.get(26) != Some(&b'Z')
+    {
+        return false;
+    }
+    let digits = |from: usize, to: usize| -> Option<u32> {
+        let mut value = 0_u32;
+        for &c in b.get(from..to)? {
+            if !c.is_ascii_digit() {
+                return None;
+            }
+            value = value * 10 + u32::from(c - b'0');
+        }
+        Some(value)
+    };
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(sec), Some(_frac)) = (
+        digits(0, 4),
+        digits(5, 7),
+        digits(8, 10),
+        digits(11, 13),
+        digits(14, 16),
+        digits(17, 19),
+        digits(20, 26),
+    ) else {
+        return false;
+    };
+
+    if !(1..=12).contains(&mo) || h > 23 || mi > 59 || sec > 59 {
+        return false;
+    }
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let max_day = match mo {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    d >= 1 && d <= max_day
 }
 
 #[cfg(test)]
@@ -290,6 +337,150 @@ mod tests {
 
         // Base64 of "not-a-cursor"
         let err = parse_conversation_page(None, Some("bm90LWEtY3Vyc29y")).unwrap_err();
+        match err {
+            MessageError::Invalid(errs) => assert_eq!(errs[0].field, "cursor"),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    // The forged cursor from review: an arbitrary ASCII string ending in Z must never decode as a
+    // timestamp, because `$n::timestamptz` would answer 500 `internal` instead of 400.
+    fn encode_raw(value: serde_json::Value) -> String {
+        Base64UrlUnpadded::encode_string(value.to_string().as_bytes())
+    }
+
+    fn conversation_cursor_raw(ca: &str, lma: serde_json::Value) -> String {
+        encode_raw(serde_json::json!({
+            "v": 1,
+            "lma": lma,
+            "ca": ca,
+            "id": "0190b6a0-0000-7000-8000-000000000001",
+        }))
+    }
+
+    #[test]
+    fn forged_timestamp_cursors_answer_invalid_request_not_internal() {
+        let err = parse_conversation_page(
+            None,
+            Some(&conversation_cursor_raw(
+                "xxxxxxxxxxxxxxxxxxxZ",
+                serde_json::Value::Null,
+            )),
+        )
+        .unwrap_err();
+        match err {
+            MessageError::Invalid(errs) => assert_eq!(errs[0].field, "cursor"),
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let err = parse_conversation_page(
+            None,
+            Some(&conversation_cursor_raw(
+                "2026-12-03T09:00:00.000000Z",
+                serde_json::Value::from("xxxxxxxxxxxxxxxxxxxZ"),
+            )),
+        )
+        .unwrap_err();
+        match err {
+            MessageError::Invalid(errs) => assert_eq!(errs[0].field, "cursor"),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn timestamps_outside_postgres_range_are_rejected_as_cursors() {
+        for bad in [
+            "2026-13-01T00:00:00.000000Z", // month 13
+            "2026-00-10T00:00:00.000000Z", // month 0
+            "2026-01-32T00:00:00.000000Z", // day 32
+            "2026-02-30T00:00:00.000000Z", // February 30
+            "2025-02-29T00:00:00.000000Z", // not a leap year
+            "2026-01-02T24:00:00.000000Z", // hour 24
+            "2026-01-02T10:60:00.000000Z", // minute 60
+            "2026-01-02T10:00:60.000000Z", // second 60
+            "2026-1-02T10:00:00.000000Z",  // month not zero-padded
+            "2026-01-2T10:00:00.000000Z",  // day not zero-padded
+            "2026-01-02 10:00:00.000000Z", // space instead of T
+            "2026-01-02T10:00:00.000000z", // lowercase z
+            "2026-01-02T10:00:00.00000Z",  // five fraction digits
+            "2026-01-02T10:00:00Z",        // no fraction
+            "2026-01-02T10:00",            // no seconds
+            "0xxxxxxxxxxxxxxxxxZ",         // 20 ASCII ending in Z, no digits at all
+        ] {
+            let raw = conversation_cursor_raw(bad, serde_json::Value::Null);
+            let err = parse_conversation_page(None, Some(&raw)).unwrap_err();
+            match err {
+                MessageError::Invalid(errs) => assert_eq!(errs[0].field, "cursor", "for {bad}"),
+                other => panic!("unexpected {other:?} for {bad}"),
+            }
+        }
+    }
+
+    #[test]
+    fn exact_postgres_timestamps_still_decode_as_cursors() {
+        for good in [
+            "2026-12-03T10:00:00.123456Z",
+            "2024-02-29T00:00:00.000000Z", // leap year
+            "0001-01-01T00:00:00.000000Z",
+            "9999-12-31T23:59:59.999999Z",
+        ] {
+            let raw = conversation_cursor_raw(good, serde_json::Value::Null);
+            assert!(
+                parse_conversation_page(None, Some(&raw)).is_ok(),
+                "for {good}"
+            );
+        }
+    }
+
+    #[test]
+    fn member_and_message_cursors_hold_no_timestamp_hole() {
+        let cid = Uuid::now_v7();
+        let uid = Uuid::now_v7();
+
+        // A member cursor's `name` binds as text, so any string PostgreSQL accepts text is safe.
+        let weird = encode_cursor(&MemberCursor {
+            v: 1,
+            cid,
+            name: "a\"';--\n\t%".to_owned(),
+            uid,
+        })
+        .unwrap();
+        assert!(parse_member_page(cid, None, Some(&weird)).is_ok());
+
+        let bad_uid = encode_raw(serde_json::json!({
+            "v": 1, "cid": cid.to_string(), "name": "x", "uid": "not-a-uuid",
+        }));
+        assert!(parse_member_page(cid, None, Some(&bad_uid)).is_err());
+
+        // A message cursor's `seq` binds as bigint: i64::MAX is accepted, negative is rejected.
+        let max_seq = encode_cursor(&MessageCursor {
+            v: 1,
+            cid,
+            dir: MessageDirection::Forward,
+            seq: i64::MAX,
+        })
+        .unwrap();
+        let page = parse_message_page(
+            cid,
+            &MessageListParams {
+                cursor: Some(max_seq),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(page.seq, Some(i64::MAX));
+
+        let negative = encode_raw(serde_json::json!({
+            "v": 1, "cid": cid.to_string(), "dir": "forward", "seq": -1,
+        }));
+        let err = parse_message_page(
+            cid,
+            &MessageListParams {
+                cursor: Some(negative),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
         match err {
             MessageError::Invalid(errs) => assert_eq!(errs[0].field, "cursor"),
             other => panic!("unexpected: {other:?}"),
