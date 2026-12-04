@@ -245,6 +245,7 @@ function isTargetVisible(
     if (!convId || convId === NIL_UUID) return false;
     return requireConversationMember(store, convId, orgId, userId) !== null;
   }
+  // Writers in modules that are not migrated yet have no registered source to restrict them.
   if (row.source === 'demo') {
     return true;
   }
