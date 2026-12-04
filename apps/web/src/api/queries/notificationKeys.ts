@@ -1,6 +1,5 @@
-import { QueryClient, QueryClientContext } from '@tanstack/react-query';
-import { useContext } from 'react';
-import { registerStoreReset } from '../../store/resetRegistry';
+import type { QueryClient } from '@tanstack/react-query';
+import { createFallbackQueryClient, useFeatureQueryClient } from './queryClients';
 
 /** Notification Center query keys; the session epoch isolates one persona's cache from the next. */
 export const notificationKeys = {
@@ -11,19 +10,8 @@ export const notificationKeys = {
   settings: (epoch: number) => ['notifications', epoch, 'settings'] as const,
 };
 
-// Fallback client for views mounted without a QueryClientProvider (DOM tests of the shell).
-export const notificationQueryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: false,
-    },
-  },
-});
-
-registerStoreReset(() => {
-  notificationQueryClient.removeQueries({ predicate: (q) => q.queryKey[0] === 'notifications' });
-});
+export const notificationQueryClient = createFallbackQueryClient('notifications');
 
 export function useNotificationQueryClient(): QueryClient {
-  return useContext(QueryClientContext) ?? notificationQueryClient;
+  return useFeatureQueryClient(notificationQueryClient);
 }

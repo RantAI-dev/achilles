@@ -1,6 +1,5 @@
-import { QueryClient, QueryClientContext } from '@tanstack/react-query';
-import { useContext } from 'react';
-import { registerStoreReset } from '../../store/resetRegistry';
+import type { QueryClient } from '@tanstack/react-query';
+import { createFallbackQueryClient, useFeatureQueryClient } from './queryClients';
 
 export const dirKeys = {
   all: (epoch: number) => ['dir', epoch] as const,
@@ -12,21 +11,8 @@ export const dirKeys = {
   externalContacts: (epoch: number) => ['dir', epoch, 'externalContacts'] as const,
 };
 
-// Fallback client for DOM tests that mount modules without a QueryClientProvider.
-export const directoryQueryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: false,
-    },
-  },
-});
-
-registerStoreReset(() => {
-  directoryQueryClient.removeQueries({
-    predicate: (q) => q.queryKey[0] === 'dir',
-  });
-});
+export const directoryQueryClient = createFallbackQueryClient('dir');
 
 export function useDirectoryQueryClient(): QueryClient {
-  return useContext(QueryClientContext) ?? directoryQueryClient;
+  return useFeatureQueryClient(directoryQueryClient);
 }

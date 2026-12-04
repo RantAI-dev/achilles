@@ -9,15 +9,16 @@ import {
   useUnreadNotificationCount,
   useUpdateNotificationSettings,
 } from '../../api/queries/useNotifications';
-import { openNotificationTarget } from '../../lib/notifications/targetNav';
 import { usePanelNow } from '../../lib/notifications/usePanelNow';
-import { useAchilles } from '../../store/AchillesContext';
 import { NotificationCenter } from '../notifications/NotificationCenter';
-import type { ActorView, NotificationView } from '../notifications/types';
+import type { NotificationView } from '../notifications/types';
+import { useNotificationActors } from './useNotificationActors';
+import { useOpenNotification } from './useOpenNotification';
 
 export const TopBarNotificationCenter: React.FC = () => {
   const [open, setOpen] = useState(false);
-  const { users, navigateToEntity } = useAchilles();
+  const resolveActor = useNotificationActors();
+  const openNotification = useOpenNotification();
 
   const listQuery = useNotificationsList();
   const unreadQuery = useUnreadNotificationCount();
@@ -25,19 +26,6 @@ export const TopBarNotificationCenter: React.FC = () => {
   const markOneRead = useMarkNotificationRead();
   const markAllRead = useMarkAllNotificationsRead();
   const updateSettings = useUpdateNotificationSettings();
-
-  const usersById = useMemo(() => {
-    const map = new Map<string, ActorView>();
-    for (const u of users) {
-      map.set(u.id, { name: u.name, avatarUrl: null });
-    }
-    return map;
-  }, [users]);
-
-  const resolveActor = useCallback(
-    (id: string) => usersById.get(id) ?? null,
-    [usersById]
-  );
 
   const items = useMemo(
     () => flattenNotificationPages(listQuery.data),
@@ -51,15 +39,11 @@ export const TopBarNotificationCenter: React.FC = () => {
 
   const handleOpenItem = useCallback(
     (n: NotificationView) => {
-      if (n.isRestricted || !n.target) return;
-      if (!n.isRead) {
-        markOneRead.mutate(n.id);
-      }
-      if (openNotificationTarget(n, navigateToEntity)) {
+      if (openNotification(n)) {
         setOpen(false);
       }
     },
-    [markOneRead, navigateToEntity]
+    [openNotification]
   );
 
   const handleMarkRead = useCallback(
