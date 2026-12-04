@@ -45,7 +45,7 @@ pub fn is_valid_handle(handle: &str) -> bool {
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-pub(super) fn validate_name(raw: &str) -> Result<String, FieldError> {
+pub(crate) fn validate_name(raw: &str) -> Result<String, FieldError> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.chars().count() > MAX_NAME_LEN
@@ -60,7 +60,7 @@ pub(super) fn validate_name(raw: &str) -> Result<String, FieldError> {
     Ok(trimmed.to_owned())
 }
 
-pub(super) fn validate_description(raw: &str) -> Result<String, FieldError> {
+pub(crate) fn validate_description(raw: &str) -> Result<String, FieldError> {
     let trimmed = raw.trim();
     if trimmed.chars().count() > MAX_DESCRIPTION_LEN || trimmed.chars().any(char::is_control) {
         return Err(field_error(
@@ -72,6 +72,82 @@ pub(super) fn validate_description(raw: &str) -> Result<String, FieldError> {
     Ok(trimmed.to_owned())
 }
 
+pub(crate) fn validate_handle_field(handle: &str, errors: &mut Vec<FieldError>) {
+    if !is_valid_handle(handle) {
+        errors.push(field_error(
+            "/handle",
+            "invalid",
+            "Use 1 to 50 lowercase letters, digits, underscores or hyphens, starting with a letter or digit.",
+        ));
+    }
+}
+
+pub(crate) fn validate_patch_handle(
+    handle: Option<Option<String>>,
+    errors: &mut Vec<FieldError>,
+) -> Option<String> {
+    match handle {
+        None => None,
+        Some(None) => {
+            errors.push(field_error("/handle", "invalid", "Handle cannot be null."));
+            None
+        }
+        Some(Some(value)) if !is_valid_handle(&value) => {
+            errors.push(field_error(
+                "/handle",
+                "invalid",
+                "Use 1 to 50 lowercase letters, digits, underscores or hyphens, starting with a letter or digit.",
+            ));
+            None
+        }
+        Some(Some(value)) => Some(value),
+    }
+}
+
+pub(crate) fn validate_patch_name(
+    name: Option<Option<String>>,
+    errors: &mut Vec<FieldError>,
+) -> Option<String> {
+    match name {
+        None => None,
+        Some(None) => {
+            errors.push(field_error("/name", "invalid", "Name cannot be null."));
+            None
+        }
+        Some(Some(value)) => match validate_name(&value) {
+            Ok(trimmed) => Some(trimmed),
+            Err(err) => {
+                errors.push(err);
+                None
+            }
+        },
+    }
+}
+
+pub(crate) fn validate_patch_description(
+    description: Option<Option<String>>,
+    errors: &mut Vec<FieldError>,
+) -> Option<String> {
+    match description {
+        None => None,
+        Some(None) => {
+            errors.push(field_error(
+                "/description",
+                "invalid",
+                "Description cannot be null.",
+            ));
+            None
+        }
+        Some(Some(value)) => match validate_description(&value) {
+            Ok(trimmed) => Some(trimmed),
+            Err(err) => {
+                errors.push(err);
+                None
+            }
+        },
+    }
+}
+
 pub(super) fn validate_create_fields(
     handle: &str,
     name: &str,
@@ -80,13 +156,7 @@ pub(super) fn validate_create_fields(
     raw_member_ids: &[String],
     errors: &mut Vec<FieldError>,
 ) -> ValidatedCreateFields {
-    if !is_valid_handle(handle) {
-        errors.push(field_error(
-            "/handle",
-            "invalid",
-            "Use 1 to 50 lowercase letters, digits, underscores or hyphens, starting with a letter or digit.",
-        ));
-    }
+    validate_handle_field(handle, errors);
     let name = match validate_name(name) {
         Ok(value) => value,
         Err(err) => {
@@ -123,56 +193,9 @@ pub(super) fn validate_update_fields(
     auto_space: Option<Option<bool>>,
     errors: &mut Vec<FieldError>,
 ) -> ValidatedUpdateFields {
-    let handle = match handle {
-        None => None,
-        Some(None) => {
-            errors.push(field_error("/handle", "invalid", "Handle cannot be null."));
-            None
-        }
-        Some(Some(value)) if !is_valid_handle(&value) => {
-            errors.push(field_error(
-                "/handle",
-                "invalid",
-                "Use 1 to 50 lowercase letters, digits, underscores or hyphens, starting with a letter or digit.",
-            ));
-            None
-        }
-        Some(Some(value)) => Some(value),
-    };
-
-    let name = match name {
-        None => None,
-        Some(None) => {
-            errors.push(field_error("/name", "invalid", "Name cannot be null."));
-            None
-        }
-        Some(Some(value)) => match validate_name(&value) {
-            Ok(trimmed) => Some(trimmed),
-            Err(err) => {
-                errors.push(err);
-                None
-            }
-        },
-    };
-
-    let description = match description {
-        None => None,
-        Some(None) => {
-            errors.push(field_error(
-                "/description",
-                "invalid",
-                "Description cannot be null.",
-            ));
-            None
-        }
-        Some(Some(value)) => match validate_description(&value) {
-            Ok(trimmed) => Some(trimmed),
-            Err(err) => {
-                errors.push(err);
-                None
-            }
-        },
-    };
+    let handle = validate_patch_handle(handle, errors);
+    let name = validate_patch_name(name, errors);
+    let description = validate_patch_description(description, errors);
 
     let lead_id = match lead_id {
         None => None,
@@ -228,7 +251,7 @@ pub(super) fn dedupe_roster(lead_id: Uuid, member_ids: &[Uuid]) -> Vec<Uuid> {
     roster
 }
 
-pub(super) fn field_error(field: &str, code: &str, message: &str) -> FieldError {
+pub(crate) fn field_error(field: &str, code: &str, message: &str) -> FieldError {
     FieldError {
         field: field.to_owned(),
         code: code.to_owned(),

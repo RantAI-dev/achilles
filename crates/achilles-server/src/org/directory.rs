@@ -63,11 +63,10 @@ impl From<DirectoryEntry> for DirectoryEntryResponse {
                 .into_iter()
                 .map(|id| id.to_string())
                 .collect(),
-            // W2-7 contract stub: slice A fills these from the directory entry.
-            department_id: None,
-            job_title: String::new(),
-            time_zone: None,
-            working_hours: None,
+            department_id: entry.department_id.map(|id| id.to_string()),
+            job_title: entry.job_title,
+            time_zone: entry.time_zone,
+            working_hours: entry.working_hours.map(WorkingHours::from),
         }
     }
 }

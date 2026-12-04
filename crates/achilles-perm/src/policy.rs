@@ -7,8 +7,8 @@ use crate::types::{ObjectType, Subject, Tuple, TupleSubject};
 /// What a read may ask the store for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReadPath {
-    /// Denied without consulting the store: a guest on an `org` or a `team`, so a row inserted by
-    /// hand past the database CHECK still grants nothing.
+    /// Denied without consulting the store: a guest on an `org`, `team`, or `group`, so a row
+    /// inserted by hand past the database CHECK still grants nothing.
     Deny,
     /// Direct tuples only: a guest on any other object type.
     DirectOnly,
@@ -20,7 +20,7 @@ pub(crate) enum ReadPath {
 /// lookup.
 pub(crate) fn read_path(subject: &Subject, object_type: &ObjectType) -> ReadPath {
     if subject.is_guest() {
-        if is_org_or_team(object_type.as_str()) {
+        if is_org_team_or_group(object_type.as_str()) {
             ReadPath::Deny
         } else {
             ReadPath::DirectOnly
@@ -35,23 +35,24 @@ pub(crate) fn hop_allowed(path: ReadPath) -> bool {
     matches!(path, ReadPath::DirectAndOneHop)
 }
 
-/// The write guard: a guest principal is never granted a relation on an `org` or a `team`. Userset
-/// and object subjects are allowed, so a team can still reach its members through a set.
+/// The write guard: a guest principal is never granted a relation on an `org`, `team`, or `group`.
+/// Userset and object subjects are allowed, so a team or group can still reach its members through
+/// a set.
 pub(crate) fn check_batch(tuples: &[Tuple]) -> Result<(), PermError> {
     for tuple in tuples {
         let guest_principal = match &tuple.subject {
             TupleSubject::Subject(subject) => subject.is_guest(),
             TupleSubject::Userset(_) | TupleSubject::Object(_) => false,
         };
-        if guest_principal && is_org_or_team(tuple.object.object_type().as_str()) {
+        if guest_principal && is_org_team_or_group(tuple.object.object_type().as_str()) {
             return Err(PermError::GuestNotAllowed);
         }
     }
     Ok(())
 }
 
-fn is_org_or_team(object_type: &str) -> bool {
-    object_type == "org" || object_type == "team"
+fn is_org_team_or_group(object_type: &str) -> bool {
+    matches!(object_type, "org" | "team" | "group")
 }
 
 #[cfg(test)]
@@ -84,8 +85,8 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_on_org_or_team_is_denied_without_consulting_the_store() {
-        for of_type in ["org", "team"] {
+    fn a_guest_on_org_team_or_group_is_denied_without_consulting_the_store() {
+        for of_type in ["org", "team", "group"] {
             let path = read_path(&guest(20), &ObjectType::new(of_type).unwrap());
             assert_eq!(path, ReadPath::Deny, "guest on {of_type}");
         }
@@ -94,7 +95,7 @@ mod tests {
             assert_eq!(path, ReadPath::DirectOnly, "guest on {of_type}");
         }
         for kind in [SubjectType::User, SubjectType::Bot, SubjectType::Agent] {
-            for of_type in ["org", "team", "doc"] {
+            for of_type in ["org", "team", "group", "doc"] {
                 let path = read_path(&subject(kind, 1), &ObjectType::new(of_type).unwrap());
                 assert_eq!(path, ReadPath::DirectAndOneHop, "{kind:?} on {of_type}");
             }
@@ -103,16 +104,16 @@ mod tests {
 
     #[test]
     fn a_guest_never_takes_the_userset_path() {
-        for of_type in ["org", "team", "doc", "channel"] {
+        for of_type in ["org", "team", "group", "doc", "channel"] {
             let path = read_path(&guest(20), &ObjectType::new(of_type).unwrap());
             assert!(!hop_allowed(path), "guest on {of_type}");
         }
     }
 
     #[test]
-    fn the_write_guard_rejects_only_a_guest_principal_on_org_or_team() {
+    fn the_write_guard_rejects_only_a_guest_principal_on_org_team_or_group() {
         let doc = obj("doc", 1);
-        for target in [obj("org", 5), obj("team", 6)] {
+        for target in [obj("org", 5), obj("team", 6), obj("group", 7)] {
             let batch = [
                 grant(&doc, "viewer", subject(SubjectType::User, 10)),
                 grant(&target, "member", guest(20)),
@@ -123,8 +124,16 @@ mod tests {
                 target.object_type().as_str()
             );
         }
-        // A guest principal on another type, and non-principal subjects on a team, are allowed.
+        // A guest principal on another type, and non-principal subjects on a team or group, are allowed.
         assert!(check_batch(&[grant(&doc, "viewer", guest(20))]).is_ok());
+        assert!(
+            check_batch(&[grant(
+                &obj("group", 7),
+                "member",
+                subject(SubjectType::User, 10)
+            )])
+            .is_ok()
+        );
         let team = obj("team", 6);
         assert!(
             check_batch(&[Tuple {

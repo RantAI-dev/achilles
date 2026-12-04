@@ -7,6 +7,7 @@ use achilles_perm::{OrgId, Subject, SubjectType};
 use uuid::Uuid;
 
 use crate::error::ContactsError;
+use crate::members::{MembershipStatus, find as find_membership};
 
 /// The authenticated caller of one request.
 #[derive(Clone, Debug)]
@@ -111,6 +112,18 @@ impl Caller {
             metadata,
         };
         achilles_audit::record(conn, &event).await?;
+        Ok(())
+    }
+
+    /// Re-verifies inside a write transaction that the caller's membership is still active with
+    /// the same role.
+    pub(crate) async fn recheck(&self, conn: &mut sqlx::PgConnection) -> Result<(), ContactsError> {
+        let Some(current) = find_membership(&mut *conn, self.org_id, self.user_id).await? else {
+            return Err(ContactsError::Unauthenticated);
+        };
+        if current.status != MembershipStatus::Active || current.role != self.role {
+            return Err(ContactsError::Unauthenticated);
+        }
         Ok(())
     }
 }
