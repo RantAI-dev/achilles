@@ -194,6 +194,33 @@ describe('demo chat live socket and idempotency', () => {
     }
   });
 
+  it('rejects a fractional lastReadSeq token with 400 and accepts an integer', async () => {
+    const orgId = await contractFixtures.createOrg();
+    const userA = await contractFixtures.createUser({ orgId, role: 'member' });
+    const cookieA = await login(userA.email, userA.password);
+    const createRes = await contractFetch('/v1/conversations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: `${COOKIE_NAME}=${cookieA}` },
+      body: JSON.stringify({ kind: 'channel', name: 'read-token' }),
+    });
+    expect(createRes.status).toBe(201);
+    const room = (await createRes.json()) as { id: string };
+
+    // Route 10: lastReadSeq is a JSON integer (serde_json as_i64); a float or exponent
+    // token is a 400 even though JS parses 2.0 and 2e0 into the same number as 2.
+    const put = (raw: string) =>
+      contractFetch(`/v1/conversations/${room.id}/read`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', cookie: `${COOKIE_NAME}=${cookieA}` },
+        body: raw,
+      });
+    const floatRes = await put('{"lastReadSeq":2.0}');
+    expect(floatRes.status).toBe(400);
+    expect(((await floatRes.json()) as { error: { code: string } }).error.code).toBe('invalid_request');
+    expect((await put('{"lastReadSeq":2e0}')).status).toBe(400);
+    expect((await put('{"lastReadSeq":2}')).status).toBe(200);
+  });
+
   it('closes 4401 when no valid auth frame arrives before the auth timeout', async () => {
     const store = new DemoStore();
     const FastTimeoutSocket = createContractSocketClass(store, { authTimeoutMs: 25 });
