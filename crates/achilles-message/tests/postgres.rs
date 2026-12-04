@@ -5,6 +5,9 @@
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+#[path = "postgres/membership_hook.rs"]
+mod membership_hook;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};

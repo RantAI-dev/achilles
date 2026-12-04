@@ -1,13 +1,10 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
-#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! PostgreSQL tests for `OrgAdminService` membership hook rollback (plan behaviour 14).
-
-#[path = "../../achilles-perm/tests/support/pg.rs"]
-mod pg;
+//! `OrgAdminService` rolls deactivate and reactivate back when the membership hook fails (W2-1
+//! plan behaviour 14). It lives here because `scripts/contract.sh` runs this crate's `postgres` target.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::pg::TestDb;
 use achilles_auth::{
     AuthService, AuthSettings, BoxFuture, LogOnly, MembershipHook, MembershipHookError, OrgRole,
 };
@@ -15,7 +12,6 @@ use achilles_contacts::admin::OrgAdminService;
 use achilles_contacts::{Caller, ContactsError};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
-use pg::TestDb;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
