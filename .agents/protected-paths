@@ -68,3 +68,4 @@
 
 # W1-7 acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^apps/web/src/demo/__tests__/chatFixture\.test\.ts$
+^apps/web/src/demo/fixtures/chat\.json$
