@@ -2302,7 +2302,7 @@
     "/v1/conversations/{id}/leave": {
       "post": {
         "tags": [],
-        "summary": "Removes the caller from a channel conversation, leaving its history intact.",
+        "summary": "Removes the caller from a channel, leaving its history intact. An owner who has other eligible\nmembers names a successor in the optional body.",
         "operationId": "leave_conversation",
         "parameters": [
           {
@@ -2315,12 +2315,28 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LeaveConversationRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "Left the channel"
           },
           "400": {
-            "description": "Invalid conversation id",
+            "description": "Invalid conversation id or transferTo",
             "content": {
               "application/json": {
                 "schema": {
@@ -2340,7 +2356,7 @@
             }
           },
           "403": {
-            "description": "Request origin disallowed",
+            "description": "Only the owner may name a successor, or origin disallowed",
             "content": {
               "application/json": {
                 "schema": {
@@ -2350,7 +2366,7 @@
             }
           },
           "404": {
-            "description": "Conversation not found",
+            "description": "Conversation or successor not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2360,7 +2376,7 @@
             }
           },
           "409": {
-            "description": "Cannot leave dm or ext_dm",
+            "description": "Cannot leave dm or ext_dm, or the successor is not eligible, or owner_transfer_required",
             "content": {
               "application/json": {
                 "schema": {
@@ -2527,6 +2543,185 @@
           },
           "409": {
             "description": "Cannot add members to dm or ext_dm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/members/{userId}": {
+      "delete": {
+        "tags": [],
+        "summary": "Removes a member from a channel. The owner removes anyone else; an admin removes members only.",
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "Member user id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Member removed"
+          },
+          "400": {
+            "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed to remove this member, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation or member not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot remove yourself (use leave), or dm or ext_dm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "Changes a member's role to `admin` or `member`. Only the owner may change roles.",
+        "operationId": "change_member_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "Member user id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeMemberRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id, body, or role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner may change roles, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation or member not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot change this member's role, or dm or ext_dm",
             "content": {
               "application/json": {
                 "schema": {
@@ -3656,6 +3851,89 @@
           },
           "404": {
             "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/transfer-ownership": {
+      "post": {
+        "tags": [],
+        "summary": "Hands channel ownership to an eligible member. The caller becomes an admin.",
+        "operationId": "transfer_ownership",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferOwnershipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Ownership transferred"
+          },
+          "400": {
+            "description": "Invalid id or userId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner may transfer ownership, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation or member not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Target is yourself, a guest, deactivated, or dm or ext_dm",
             "content": {
               "application/json": {
                 "schema": {
@@ -5899,6 +6177,20 @@
           }
         }
       },
+      "ChangeMemberRoleRequest": {
+        "type": "object",
+        "description": "Request body for `PATCH /v1/conversations/{id}/members/{userId}`.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "`admin` or `member`. Ownership moves only through transfer-ownership or leave."
+          }
+        },
+        "additionalProperties": false
+      },
       "ConfirmPasswordResetRequest": {
         "type": "object",
         "description": "The password-reset confirmation body.",
@@ -6654,6 +6946,20 @@
         },
         "additionalProperties": false
       },
+      "LeaveConversationRequest": {
+        "type": "object",
+        "description": "Optional request body for `POST /v1/conversations/{id}/leave`. An owner names the successor here.",
+        "properties": {
+          "transferTo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member who becomes the owner. Only the owner may send it."
+          }
+        },
+        "additionalProperties": false
+      },
       "LoginRequest": {
         "type": "object",
         "description": "The sign-in body.",
@@ -6801,7 +7107,8 @@
           "isGuest",
           "isExternal",
           "isActive",
-          "lastReadSeq"
+          "lastReadSeq",
+          "role"
         ],
         "properties": {
           "displayName": {
@@ -6821,10 +7128,23 @@
             "format": "int64",
             "description": "The member's read cursor; an own message with `seq <= lastReadSeq` was read by them."
           },
+          "role": {
+            "$ref": "#/components/schemas/MemberRole",
+            "description": "The member's role in the channel; always `member` in a dm or ext_dm."
+          },
           "userId": {
             "type": "string"
           }
         }
+      },
+      "MemberRole": {
+        "type": "string",
+        "description": "A member's role in a channel. Ownership moves only by transfer, leave or deactivation.",
+        "enum": [
+          "owner",
+          "admin",
+          "member"
+        ]
       },
       "MessageKind": {
         "type": "string",
@@ -7612,6 +7932,20 @@
             "type": "string"
           }
         }
+      },
+      "TransferOwnershipRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/conversations/{id}/transfer-ownership`.",
+        "required": [
+          "userId"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The member who becomes the owner. The caller becomes an admin."
+          }
+        },
+        "additionalProperties": false
       },
       "UnreadCountResponse": {
         "type": "object",

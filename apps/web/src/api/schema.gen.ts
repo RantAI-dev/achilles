@@ -509,7 +509,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Removes the caller from a channel conversation, leaving its history intact. */
+        /**
+         * Removes the caller from a channel, leaving its history intact. An owner who has other eligible
+         *     members names a successor in the optional body.
+         */
         post: operations["leave_conversation"];
         delete?: never;
         options?: never;
@@ -533,6 +536,24 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a member from a channel. The owner removes anyone else; an admin removes members only. */
+        delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        /** Changes a member's role to `admin` or `member`. Only the owner may change roles. */
+        patch: operations["change_member_role"];
         trace?: never;
     };
     "/v1/conversations/{id}/messages": {
@@ -686,6 +707,23 @@ export interface paths {
         /** Moves the caller's read cursor monotonically forward up to `lastSeq`. */
         put: operations["mark_read"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/transfer-ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hands channel ownership to an eligible member. The caller becomes an admin. */
+        post: operations["transfer_ownership"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1079,6 +1117,11 @@ export interface components {
             recipients: components["schemas"]["BuzzRecipientResponse"][];
             senderId: string;
         };
+        /** @description Request body for `PATCH /v1/conversations/{id}/members/{userId}`. */
+        ChangeMemberRoleRequest: {
+            /** @description `admin` or `member`. Ownership moves only through transfer-ownership or leave. */
+            role: string;
+        };
         /** @description The password-reset confirmation body. */
         ConfirmPasswordResetRequest: {
             password: string;
@@ -1280,6 +1323,11 @@ export interface components {
             email: string;
             role: components["schemas"]["InviteRole"];
         };
+        /** @description Optional request body for `POST /v1/conversations/{id}/leave`. An owner names the successor here. */
+        LeaveConversationRequest: {
+            /** @description The member who becomes the owner. Only the owner may send it. */
+            transferTo?: string | null;
+        };
         /** @description The sign-in body. */
         LoginRequest: {
             email: string;
@@ -1335,8 +1383,15 @@ export interface components {
              * @description The member's read cursor; an own message with `seq <= lastReadSeq` was read by them.
              */
             lastReadSeq: number;
+            /** @description The member's role in the channel; always `member` in a dm or ext_dm. */
+            role: components["schemas"]["MemberRole"];
             userId: string;
         };
+        /**
+         * @description A member's role in a channel. Ownership moves only by transfer, leave or deactivation.
+         * @enum {string}
+         */
+        MemberRole: "owner" | "admin" | "member";
         /**
          * @description Message kind on the wire.
          * @enum {string}
@@ -1548,6 +1603,11 @@ export interface components {
             memberCount: number;
             name: string;
             updatedAt: string;
+        };
+        /** @description Request body for `POST /v1/conversations/{id}/transfer-ownership`. */
+        TransferOwnershipRequest: {
+            /** @description The member who becomes the owner. The caller becomes an admin. */
+            userId: string;
         };
         /** @description Unread count response for `GET /v1/notifications/unread-count` and `POST /v1/notifications/read-all`. */
         UnreadCountResponse: {
@@ -3487,7 +3547,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["LeaveConversationRequest"];
+            };
+        };
         responses: {
             /** @description Left the channel */
             204: {
@@ -3496,7 +3560,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid conversation id */
+            /** @description Invalid conversation id or transferTo */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3514,7 +3578,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Request origin disallowed */
+            /** @description Only the owner may name a successor, or origin disallowed */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3523,7 +3587,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Conversation not found */
+            /** @description Conversation or successor not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3532,7 +3596,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Cannot leave dm or ext_dm */
+            /** @description Cannot leave dm or ext_dm, or the successor is not eligible, or owner_transfer_required */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3660,6 +3724,148 @@ export interface operations {
                 };
             };
             /** @description Cannot add members to dm or ext_dm */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Member user id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Member removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not allowed to remove this member, or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation or member not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cannot remove yourself (use leave), or dm or ext_dm */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    change_member_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Member user id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeMemberRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated member */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberResponse"];
+                };
+            };
+            /** @description Invalid id, body, or role */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only the owner may change roles, or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation or member not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cannot change this member's role, or dm or ext_dm */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4482,6 +4688,76 @@ export interface operations {
             };
             /** @description Conversation not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    transfer_ownership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOwnershipRequest"];
+            };
+        };
+        responses: {
+            /** @description Ownership transferred */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id or userId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only the owner may transfer ownership, or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation or member not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Target is yourself, a guest, deactivated, or dm or ext_dm */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
