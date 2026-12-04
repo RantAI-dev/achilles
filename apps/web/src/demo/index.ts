@@ -16,6 +16,6 @@ export function createDemoRuntime(): DemoRuntime {
     fetch,
     initialMe: buildDemoMe(DEFAULT_DEMO_USER),
     ws: createDemoWs({ fetch, WebSocketImpl }),
-    notify: (draft) => demoNotify(draft, { store, route: 'demo' }),
+    notify: (draft) => demoNotify(draft, { store }),
   };
 }
