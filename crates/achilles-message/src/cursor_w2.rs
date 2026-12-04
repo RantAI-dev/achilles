@@ -44,6 +44,26 @@ pub(crate) struct PinCursor {
     pub id: Uuid,
 }
 
+/// Validated query parameters for `GET /v1/buzzes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingBuzzPageRequest {
+    pub limit: u32,
+    pub cursor: Option<PendingBuzzCursor>,
+}
+
+/// Keyset cursor on `message_buzz_recipients.id DESC` bound to the caller's `(org_id, user_id)`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PendingBuzzCursor {
+    pub v: u8,
+    #[serde(with = "uuid_serde")]
+    pub oid: Uuid,
+    #[serde(with = "uuid_serde")]
+    pub uid: Uuid,
+    #[serde(with = "uuid_serde")]
+    pub id: Uuid,
+}
+
 pub(crate) fn parse_reply_page(
     conversation_id: Uuid,
     root_id: Uuid,
@@ -143,6 +163,36 @@ pub(crate) fn parse_pin_page(
 
     if errors.is_empty() {
         Ok(PinPageRequest { limit, cursor })
+    } else {
+        Err(MessageError::Invalid(errors))
+    }
+}
+
+pub(crate) fn parse_pending_buzz_page(
+    org_id: Uuid,
+    user_id: Uuid,
+    limit: Option<&str>,
+    cursor: Option<&str>,
+) -> Result<PendingBuzzPageRequest, MessageError> {
+    let mut errors = Vec::new();
+    let limit = parse_limit(limit, MAX_MESSAGE_LIMIT, &mut errors);
+    let cursor = match cursor {
+        None => None,
+        Some(raw) => match decode_cursor::<PendingBuzzCursor>(raw) {
+            Some(c) if c.v == 1 && c.oid == org_id && c.uid == user_id && !c.id.is_nil() => Some(c),
+            _ => {
+                errors.push(field_error(
+                    "cursor",
+                    "invalid",
+                    "Use a valid cursor for pending buzzes.",
+                ));
+                None
+            }
+        },
+    };
+
+    if errors.is_empty() {
+        Ok(PendingBuzzPageRequest { limit, cursor })
     } else {
         Err(MessageError::Invalid(errors))
     }
@@ -252,6 +302,33 @@ mod tests {
         }
 
         let foreign = parse_pin_page(Uuid::now_v7(), None, Some(&encoded)).unwrap_err();
+        match foreign {
+            MessageError::Invalid(errs) => assert_eq!(errs[0].field, "cursor"),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pending_buzz_page_validates_limit_bounds_and_cursor() {
+        let oid = Uuid::now_v7();
+        let uid = Uuid::now_v7();
+        let id = Uuid::now_v7();
+        let cur = PendingBuzzCursor { v: 1, oid, uid, id };
+        let encoded = encode_cursor(&cur).unwrap();
+        let ok = parse_pending_buzz_page(oid, uid, Some("500"), Some(&encoded)).unwrap();
+        assert_eq!(ok.limit, MAX_MESSAGE_LIMIT);
+        assert_eq!(ok.cursor, Some(cur));
+
+        for bad_limit in ["0", "-1", "abc"] {
+            let err = parse_pending_buzz_page(oid, uid, Some(bad_limit), None).unwrap_err();
+            match err {
+                MessageError::Invalid(errs) => assert_eq!(errs[0].field, "limit"),
+                other => panic!("unexpected: {other:?}"),
+            }
+        }
+
+        let foreign =
+            parse_pending_buzz_page(oid, Uuid::now_v7(), None, Some(&encoded)).unwrap_err();
         match foreign {
             MessageError::Invalid(errs) => assert_eq!(errs[0].field, "cursor"),
             other => panic!("unexpected: {other:?}"),

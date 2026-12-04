@@ -42,6 +42,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("root-1".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -57,6 +58,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("r-early".to_owned()),
                 thread_root_id: Some(root.id.to_string()),
+                ..Default::default()
             },
         )
         .await
@@ -81,6 +83,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("r-key".to_owned()),
                 thread_root_id: Some(root.id.to_string().to_ascii_uppercase()),
+                ..Default::default()
             },
         )
         .await
@@ -128,6 +131,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("r-key".to_owned()),
                 thread_root_id: Some(root.id.to_string()),
+                ..Default::default()
             },
         )
         .await
@@ -148,6 +152,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("r-key".to_owned()),
                 thread_root_id: Some(Uuid::now_v7().to_string()),
+                ..Default::default()
             },
         )
         .await
@@ -211,6 +216,7 @@ async fn reaction_cap_50_user_ids_and_racing_leave_behaviour() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("m1".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -297,6 +303,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("root".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -325,6 +332,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("cr1".to_owned()),
                 thread_root_id: Some(root.id.to_string()),
+                ..Default::default()
             },
         ),
         f.service.react(&c_member, room.id, root.id, "🔥"),
@@ -337,6 +345,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("cr2".to_owned()),
                 thread_root_id: Some(root.id.to_string()),
+                ..Default::default()
             },
         ),
     );
@@ -388,6 +397,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("ext-1".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await

@@ -2,6 +2,7 @@
 //!
 //! HTTP wiring only — domain rules, SQL, and outbox logic live in `achilles-message`.
 
+mod buzz;
 mod conversations;
 mod members;
 mod messages;
@@ -152,6 +153,7 @@ pub(crate) fn router() -> Router<ChatState> {
         .merge(threads::router())
         .merge(reactions::router())
         .merge(pins::router())
+        .merge(buzz::router())
         .layer(DefaultBodyLimit::max(MAX_CHAT_BODY_BYTES))
 }
 
@@ -164,6 +166,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(threads::ThreadsDoc::openapi());
     doc.merge(reactions::ReactionsDoc::openapi());
     doc.merge(pins::PinsDoc::openapi());
+    doc.merge(buzz::BuzzDoc::openapi());
     doc
 }
 

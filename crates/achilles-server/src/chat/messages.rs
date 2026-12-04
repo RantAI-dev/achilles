@@ -1,8 +1,10 @@
 //! Message send/history, read cursor updates, and conversation attachment downloads.
 
 use achilles_blobs::Caller as BlobCaller;
-use achilles_core::error::ApiError;
-use achilles_message::{MessageError, MessageListParams, SendMessageInput};
+use achilles_core::error::{ApiError, FieldError};
+use achilles_message::{
+    MAX_MENTIONS_PER_MESSAGE, MessageError, MessageListParams, SendMessageInput,
+};
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
@@ -14,8 +16,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::types::{
-    AttachmentResponse, MarkReadRequest, MarkReadResponse, MessagePageResponse, MessageResponse,
-    ReactionResponse, SendMessageRequest,
+    AttachmentResponse, MarkReadRequest, MarkReadResponse, MessageKind, MessagePageResponse,
+    MessageResponse, ReactionResponse, SendMessageRequest,
 };
 use super::{
     ChatCaller, ChatState, ReadyChatBlobService, deserialize_value, parse_json_value,
@@ -29,6 +31,7 @@ use crate::middleware::ErrorEnvelope;
     paths(send_message, list_messages, mark_read, download_attachment),
     components(schemas(
         AttachmentResponse,
+        MessageKind,
         ReactionResponse,
         MessageResponse,
         MessagePageResponse,
@@ -45,6 +48,8 @@ struct RawSendMessageRequest {
     body: String,
     attachment_ids: Option<Vec<String>>,
     thread_root_id: Option<Value>,
+    mention_user_ids: Option<Value>,
+    has_mention_all: Option<Value>,
 }
 
 pub(super) fn router() -> Router<ChatState> {
@@ -105,12 +110,32 @@ pub(crate) async fn send_message(
         Err(err) => return err.into_response(),
     };
 
+    // Guest `@all` check runs after JSON parsing and before field validation (docs/chat.md).
+    if caller.is_guest() && matches!(req.has_mention_all, Some(Value::Bool(true))) {
+        return ApiError::from(MessageError::PermissionDenied).into_response();
+    }
+
     let thread_root_id = match req.thread_root_id {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s),
         // Non-string values (e.g. numbers) report `/threadRootId` via UUID validation.
         Some(_) => Some(String::new()),
     };
+
+    let mut pre_errors = Vec::new();
+    let has_mention_all = match req.has_mention_all {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => b,
+        Some(_) => {
+            pre_errors.push(FieldError {
+                field: "/hasMentionAll".to_owned(),
+                code: "invalid".to_owned(),
+                message: "hasMentionAll must be a boolean.".to_owned(),
+            });
+            false
+        }
+    };
+    let mention_user_ids = parse_raw_mention_ids(req.mention_user_ids, &mut pre_errors);
 
     let idempotency_key = headers
         .get("idempotency-key")
@@ -122,11 +147,47 @@ pub(crate) async fn send_message(
         attachment_ids: req.attachment_ids.unwrap_or_default(),
         idempotency_key,
         thread_root_id,
+        mention_user_ids,
+        has_mention_all,
     };
 
-    match service.send_message(&caller, id, input).await {
+    match service
+        .send_message_with_pre_errors(&caller, id, input, pre_errors)
+        .await
+    {
         Ok(msg) => (StatusCode::CREATED, Json(MessageResponse::from(msg))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+fn parse_raw_mention_ids(raw: Option<Value>, errors: &mut Vec<FieldError>) -> Vec<String> {
+    match raw {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            if items.len() > MAX_MENTIONS_PER_MESSAGE {
+                errors.push(FieldError {
+                    field: "/mentionUserIds".to_owned(),
+                    code: "too_many".to_owned(),
+                    message: "Mention at most 50 users per message.".to_owned(),
+                });
+                return Vec::new();
+            }
+            items
+                .into_iter()
+                .map(|v| match v {
+                    Value::String(s) => s,
+                    _ => String::new(),
+                })
+                .collect()
+        }
+        Some(_) => {
+            errors.push(FieldError {
+                field: "/mentionUserIds".to_owned(),
+                code: "invalid".to_owned(),
+                message: "mentionUserIds must be an array of user ids.".to_owned(),
+            });
+            Vec::new()
+        }
     }
 }
 

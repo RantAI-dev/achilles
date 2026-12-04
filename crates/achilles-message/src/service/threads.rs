@@ -36,8 +36,8 @@ pub(crate) async fn lock_and_validate_root(
     conversation_id: Uuid,
     root_id: Uuid,
 ) -> Result<(), MessageError> {
-    let row = sqlx::query_scalar::<_, Option<Uuid>>(
-        "SELECT thread_root_id \
+    let row = sqlx::query_as::<_, (Option<Uuid>, String)>(
+        "SELECT thread_root_id, kind \
          FROM messages \
          WHERE conversation_id = $1 AND id = $2 \
          FOR UPDATE",
@@ -53,12 +53,17 @@ pub(crate) async fn lock_and_validate_root(
             "invalid",
             "Reply target must be a top-level message in this conversation.",
         )),
-        Some(Some(_)) => Err(MessageError::field(
+        Some((_, kind)) if kind == "system" => Err(MessageError::field(
+            "/threadRootId",
+            "invalid",
+            "Cannot reply to a system message.",
+        )),
+        Some((Some(_), _)) => Err(MessageError::field(
             "/threadRootId",
             "invalid",
             "Cannot reply to a reply.",
         )),
-        Some(None) => Ok(()),
+        Some((None, _)) => Ok(()),
     }
 }
 
@@ -81,13 +86,16 @@ pub(crate) async fn apply_reply(
          WHERE root.id = $1 \
            AND root.conversation_id = $2 \
            AND reply.id = $3 \
-         RETURNING root.id, root.conversation_id, root.seq, root.sender_id, root.body, \
+         RETURNING root.id, root.conversation_id, root.seq, root.sender_id, root.kind, root.body, \
                    to_char(root.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                    root.thread_root_id, \
                    root.reply_count::bigint AS reply_count, \
                    to_char(root.last_reply_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_reply_at, \
                    to_char(root.pinned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS pinned_at, \
                    root.pinned_by, \
+                   root.mention_user_ids, \
+                   root.has_mention_all, \
+                   to_char(root.buzzed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS buzzed_at, \
                    root.rev",
     )
     .bind(root_id)
