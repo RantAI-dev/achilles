@@ -8,6 +8,7 @@ import {
 } from '../../api/queries/useAdminUsers';
 import { Button } from '../../components/ui/button';
 import { formatMutationError } from '../../api/errors';
+import { MemberProfileDialog } from './MemberProfileDialog';
 
 interface UserRowProps {
   user: AdminUserResponse;
@@ -36,6 +37,7 @@ export const UserRow: React.FC<UserRowProps> = ({
   const [rowError, setRowError] = useState<string | null>(null);
   const [resetIssued, setResetIssued] = useState(false);
   const [pendingManagerId, setPendingManagerId] = useState<string | undefined>(undefined);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const isSelf = user.id === currentUserId;
   const busy =
@@ -155,6 +157,18 @@ export const UserRow: React.FC<UserRowProps> = ({
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleReactivate}>
               Reactivate
             </Button>
+          )}
+          {user.role !== 'guest' && user.status !== 'deactivated' && (
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setProfileOpen(true)}>
+              Profile
+            </Button>
+          )}
+          {profileOpen && (
+            <MemberProfileDialog
+              user={user}
+              managers={eligibleManagers}
+              onOpenChange={(open) => !open && setProfileOpen(false)}
+            />
           )}
           {resetIssued && (
             <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
