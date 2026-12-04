@@ -10,6 +10,7 @@ import {
   useUpdateNotificationSettings,
 } from '../../api/queries/useNotifications';
 import { usePanelNow } from '../../lib/notifications/usePanelNow';
+import { useAchilles } from '../../store/AchillesContext';
 import { NotificationCenter } from '../notifications/NotificationCenter';
 import type { NotificationView } from '../notifications/types';
 import { useNotificationActors } from './useNotificationActors';
@@ -17,6 +18,7 @@ import { useOpenNotification } from './useOpenNotification';
 
 export const TopBarNotificationCenter: React.FC = () => {
   const [open, setOpen] = useState(false);
+  const { currentUser } = useAchilles();
   const resolveActor = useNotificationActors();
   const openNotification = useOpenNotification();
 
@@ -97,6 +99,7 @@ export const TopBarNotificationCenter: React.FC = () => {
       onMarkRead={handleMarkRead}
       settings={settingsQuery.data ?? null}
       onChangeDnd={handleChangeDnd}
+      currentUserId={currentUser.id}
       now={now}
     />
   );
