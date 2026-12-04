@@ -14,6 +14,7 @@ fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
 INVITE_TOKEN="4fZ8q0nZ4hTpjfM0Rc5xtCMhVxwhbwmY6VEf5oaY2sA"
 RESET_TOKEN="R3s3t-T0k3n_abcDEFghiJKLmnoPQRstuVWXyz1234567890"
 SPENT_TOKEN="c0nsum3d-t0k3n_abcDEFghiJKLmnoPQRstuVWXyz0987654321"
+EXTRA_TOKEN="Ex7rA-T0k3n_abcDEFghiJKLmnoPQRstuVWXyz1234567890"
 
 setup() {
   case_name="$1"; case_ok=1
@@ -108,6 +109,30 @@ setup "no mail lines prints nothing and exits 0"
 : >"$FAKE_DIR/server-log"
 run; expect_rc 0
 [ ! -s "$T/out" ] || fail "unexpected output: $(cat "$T/out")"
+teardown
+
+setup "a link kept only in the saved file still prints"
+# The file the deploy, rollback and restore scripts write before the server container is
+# recreated (docs/staging.md, "Invite links"): the live container log holds nothing.
+( umask 077; log_line "" invite "invite/$INVITE_TOKEN" >"$T/home/state/mail-links.log" )
+db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
+run; expect_rc 0
+printf '2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$INVITE_TOKEN" >"$T/want"
+diff -u "$T/want" "$T/out" || fail "the saved file's link was not printed: $(cat "$T/out")"
+teardown
+
+setup "a link in both sources prints once and file-only links still show"
+( umask 077
+  log_line "" invite "invite/$INVITE_TOKEN" >"$T/home/state/mail-links.log"
+  log_line "" invite "invite/$EXTRA_TOKEN" >>"$T/home/state/mail-links.log" )
+log_line "server-1  | " invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
+log_line "" password_reset "reset-password/$RESET_TOKEN" >>"$FAKE_DIR/server-log"
+db_row "$RESET_TOKEN" password_reset 2026-12-01T09:00:00.000Z grace@example.test ok >>"$FAKE_DIR/tokens"
+db_row "$EXTRA_TOKEN" invite 2026-12-01T09:30:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
+db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
+run; expect_rc 0
+printf '2026-12-01T09:00:00.000Z password_reset grace@example.test https://192.168.18.171:8443/reset-password/%s\n2026-12-01T09:30:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$RESET_TOKEN" "$EXTRA_TOKEN" "$INVITE_TOKEN" >"$T/want"
+diff -u "$T/want" "$T/out" || fail "output is not the three expected lines, oldest first: $(cat "$T/out")"
 teardown
 
 echo "invite_links_test: $passed passed, $failures failed"

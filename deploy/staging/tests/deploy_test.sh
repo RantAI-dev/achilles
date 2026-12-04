@@ -10,6 +10,7 @@ BIN="$here/../bin"
 A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 C=cccccccccccccccccccccccccccccccccccccccc
+M=Ma1L0nZ4hTpjfM0Rc5xtCMhVxwhbwmY6VEf5oaY2sA
 
 failures=0; passed=0; case_name=""
 fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
@@ -41,6 +42,11 @@ deployed() { # a stack already running sha $1 (and previous $2 if given)
   [ -n "${2:-}" ] && echo "$2" >"$T/home/state/previous-sha"
   return 0
 }
+mail_line() { # ts path: one mail-delivery line, as the server's JSON layer writes it
+  printf '{"ts":"%s","level":"info","msg":"mail delivered to log","mail_kind":"invite","link":"https://10.9.8.7:8443/%s"}\n' "$1" "$2"
+}
+recent_ts() { date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:00.000Z; }
+saved() { cat "$T/home/state/mail-links.log" 2>/dev/null || true; }
 
 expect_rc() { [ "$(rc)" = "$1" ] || fail "exit $(rc), want $1; output: $(tail -5 "$T/out")"; }
 expect_rc_nonzero() { [ "$(rc)" != 0 ] || fail "exit 0, want non-zero"; }
@@ -144,6 +150,49 @@ for f in $first; do [ -f "$T/backups/$f" ] || fail "first pre-deploy dump $f was
 [ "$(ls "$T/backups" | grep -c "pre-deploy-")" -ge 2 ] || fail "retry overwrote the first pre-deploy dump"
 teardown
 
+setup "a deploy that recreates the server saves the mail lines first"
+ts="$(recent_ts)"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+mail_line "$ts" "invite/$M" >>"$FAKE_DIR/server-log"
+run deploy.sh
+expect_rc 0; expect_state current-sha "$C"
+has "logs server"; before "logs server" "up sha-$C"
+[ "$(saved)" = "$(mail_line "$ts" "invite/$M")" ] || fail "the saved file is not exactly the mail line: $(saved)"
+[ "$(stat -c %a "$T/home/state/mail-links.log")" = 600 ] \
+  || fail "saved file mode is $(stat -c %a "$T/home/state/mail-links.log"), want 600"
+grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
+teardown
+
+setup "a failed save does not fail the deploy and leaves no link in the output"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+mail_line "$(recent_ts)" "invite/$M" >>"$FAKE_DIR/server-log"
+failing logs
+run deploy.sh
+expect_rc 0; expect_state current-sha "$C"; expect_release "$C"
+has "logs server" # the save was attempted
+grep -q "warning: could not save mail links" "$T/out" \
+  || fail "no warning for the failed save: $(tail -3 "$T/out")"
+grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
+teardown
+
+setup "a save keeps fresh lines, drops lines older than the invite TTL and never duplicates"
+ts="$(recent_ts)"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+( umask 077
+  mail_line "2026-01-01T00:00:00.000Z" "invite/old$M" >"$T/home/state/mail-links.log"
+  mail_line "$ts" "invite/kept$M" >>"$T/home/state/mail-links.log" )
+mail_line "$ts" "invite/kept$M" >>"$FAKE_DIR/server-log"
+mail_line "$ts" "invite/new$M" >>"$FAKE_DIR/server-log"
+run deploy.sh
+expect_rc 0
+printf '%s\n%s\n' "$(mail_line "$ts" "invite/kept$M")" "$(mail_line "$ts" "invite/new$M")" >"$T/want"
+diff -u "$T/want" "$T/home/state/mail-links.log" \
+  || fail "the saved file is not the two fresh lines, old one pruned: $(saved)"
+[ "$(stat -c %a "$T/home/state/mail-links.log")" = 600 ] \
+  || fail "saved file mode is $(stat -c %a "$T/home/state/mail-links.log"), want 600"
+grep -qF "old$M" "$T/home/state/mail-links.log" && fail "a line older than the invite TTL survived"
+teardown
+
 # --- firewall.sh -----------------------------------------------------------------------------
 
 fw_env() { # the settings an existing host has in staging.env, iface included
@@ -197,6 +246,17 @@ expect_rc 0; expect_release "$B"; expect_state current-sha "$B"; expect_state fa
 expect_state previous-sha "$A"
 [ "$(state pinned)" != "<absent>" ] || fail "rollback did not pin"
 has "up sha-$B"; lacks "^migrate"; has "checkout $B"
+teardown
+
+setup "a rollback saves the mail lines before it recreates the server"
+ts="$(recent_ts)"
+deployed "$C" "$B"
+mail_line "$ts" "invite/$M" >>"$FAKE_DIR/server-log"
+run rollback.sh
+expect_rc 0; expect_release "$B"
+has "logs server"; before "logs server" "up sha-$B"
+[ "$(saved)" = "$(mail_line "$ts" "invite/$M")" ] || fail "the mail line was not saved: $(saved)"
+grep -qF "$M" "$T/out" && fail "the rollback output carries a link"
 teardown
 
 setup "rollback after a completed deploy returns to previous-sha"

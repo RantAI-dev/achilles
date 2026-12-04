@@ -87,8 +87,10 @@ fake_docker() {
       local tag; tag="$(release_tag "$@")"
       local args=" $* "
       if [[ "$args" == *" logs "* ]]; then
-        # Server container logs for invite-links.sh; $FAKE_DIR/server-log holds the raw output.
+        # Server container logs for invite-links.sh and the pre-recreation save in lib.sh;
+        # $FAKE_DIR/server-log holds the raw output. Fails when "logs" is in the fail file.
         log "logs ${*: -1}"
+        fails logs && exit 1
         [ -f "$FAKE_DIR/server-log" ] && cat "$FAKE_DIR/server-log"
         exit 0
       elif [[ "$args" == *" pg_dump "* ]]; then
