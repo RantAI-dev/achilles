@@ -51,6 +51,7 @@ while IFS= read -r pair; do
 SELECT to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
        || ' ' || t.kind || ' ' || e.email
 FROM auth_tokens t
+-- A user can hold several emails; the fake does not evaluate SQL, so this pick-one rule is not covered by the tests (checked against the real schema).
 CROSS JOIN LATERAL (
   SELECT ue.email FROM user_emails ue WHERE ue.user_id = t.user_id
   ORDER BY ue.is_primary DESC, ue.created_at ASC LIMIT 1
