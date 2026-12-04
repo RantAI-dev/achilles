@@ -14,6 +14,7 @@ import {
   noContentResponse,
   normalizeEmail,
   readJsonObject,
+  trimWhitespace,
 } from '../http';
 import type { DemoStore, MembershipRecord, OrgRecord, OrgRole, UserRecord } from '../store';
 
@@ -127,7 +128,7 @@ export function resolveCaller(
 export function validateDisplayName(
   raw: string
 ): { ok: true; value: string } | { ok: false; error: FieldError } {
-  const trimmed = raw.trim();
+  const trimmed = trimWhitespace(raw);
   if (trimmed.length === 0) {
     return { ok: false, error: fieldError('/displayName', 'required', 'Use 1 to 200 characters.') };
   }

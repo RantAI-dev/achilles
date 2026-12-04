@@ -11,6 +11,33 @@ import {
 import { contractFetch, contractFixtures, createDemoFetch } from '../transport';
 
 const OWNER = usersFixture[0];
+const MEMBER = usersFixture.find((u) => u.orgRole === 'member')!;
+const GUEST = usersFixture.find((u) => u.orgRole === 'guest')!;
+const COOKIE = 'achilles_session';
+
+type Fetch = ReturnType<typeof createDemoFetch>;
+
+async function loginCookie(fetch: Fetch, email: string, password: string): Promise<string> {
+  const res = await fetch('/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  expect(res.status).toBe(200);
+  const line = res.headers.getSetCookie().find((l) => l.startsWith(`${COOKIE}=`));
+  expect(line).toBeDefined();
+  return line!.split(';')[0];
+}
+
+async function createTeam(fetch: Fetch, handle: string, name: string): Promise<{ id: string }> {
+  const res = await fetch('/v1/teams', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ handle, name, leadId: OWNER.id }),
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()) as { id: string };
+}
 
 describe('demo http helpers', () => {
   it('round-trips UUID cursors and rejects invalid cursors and limits', () => {
@@ -164,5 +191,150 @@ describe('body checks before a handler, like axum Json', () => {
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error.errors[0]).toMatchObject({ field: '/token', code: 'invalid' });
+  });
+});
+
+describe('demo answers what the rust server answers', () => {
+  it('ignores the body on external accept, like the server without a Json extractor', async () => {
+    const user = await contractFixtures.createUser();
+    const cookie = await loginCookie(contractFetch, user.email, user.password);
+    const requested = await contractFetch('/v1/contacts/external', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ email: 'penpal@elsewhere.test' }),
+    });
+    expect(requested.status).toBe(202);
+    const row = (await requested.json()) as { id: string };
+
+    // crates/achilles-server/src/org/external.rs:258-262 has no `Json` extractor, so the text
+    // body is ignored and the state check answers: an own outgoing row cannot be accepted.
+    const accepted = await contractFetch(`/v1/contacts/external/${row.id}/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', cookie },
+      body: 'x',
+    });
+    expect(accepted.status).toBe(409);
+    expect((await accepted.json()).error.code).toBe('conflict');
+  });
+
+  it('answers 415 when a JSON route gets no body and no JSON content type', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    const team = await createTeam(fetch, 'parity-415', 'Parity');
+    for (const [path, method] of [
+      ['/v1/teams', 'POST'],
+      [`/v1/teams/${team.id}`, 'PATCH'],
+      ['/v1/contacts/external', 'POST'],
+    ] as const) {
+      const res = await fetch(path, { method });
+      expect(res.status).toBe(415);
+      expect((await res.json()).error.code).toBe('unsupported_media_type');
+    }
+
+    // With the JSON content type an empty body still reaches the handler, which rejects it.
+    const empty = await fetch('/v1/teams', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+    expect(empty.status).toBe(400);
+    expect((await empty.json()).error.code).toBe('invalid_request');
+  });
+
+  it('type-checks a PATCH body before the permission and existence checks', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    const team = await createTeam(fetch, 'parity-patch', 'Parity');
+
+    fetch.setActingUser(MEMBER.id);
+    // Serde fails `Json<PatchTeamRequest>` before any handler check, and middleware.rs:127-142
+    // renders that 422 as 400 invalid_request.
+    for (const teamId of [team.id, crypto.randomUUID()]) {
+      const res = await fetch(`/v1/teams/${teamId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 123 }),
+      });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('invalid_request');
+    }
+
+    // Null passes serde and fails in the domain, which sits behind the permission check.
+    const nullName = await fetch(`/v1/teams/${team.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: null }),
+    });
+    expect(nullName.status).toBe(403);
+    expect((await nullName.json()).error.code).toBe('permission_denied');
+  });
+
+  it('parses path ids and query values before the guest check', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    fetch.setActingUser(GUEST.id);
+    for (const [path, init] of [
+      ['/v1/teams/not-a-uuid', { method: 'GET' }],
+      ['/v1/teams/not-a-uuid', { method: 'DELETE' }],
+      ['/v1/teams/not-a-uuid/members', { method: 'GET' }],
+      ['/v1/teams/not-a-uuid/members/also-bad', { method: 'DELETE' }],
+      ['/v1/contacts/external/nope/accept', { method: 'POST' }],
+      ['/v1/contacts/external/nope', { method: 'DELETE' }],
+      ['/v1/contacts/external?status=bogus', {}],
+    ] as const) {
+      const res = await fetch(path, init);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('invalid_request');
+    }
+
+    // A guest whose ids and query all parse still meets the guest check.
+    const denied = await fetch('/v1/contacts/external?status=pending');
+    expect(denied.status).toBe(403);
+    expect((await denied.json()).error.code).toBe('permission_denied');
+  });
+
+  it('accepts every Uuid::parse_str spelling of a team id', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    const team = await createTeam(fetch, 'parity-uuid', 'Parity');
+    const simple = team.id.replaceAll('-', '');
+    for (const spelling of [team.id, simple, `{${team.id}}`, `{${simple}}`, team.id.toUpperCase(), `urn:uuid:${team.id}`]) {
+      const res = await fetch(`/v1/teams/${spelling}`);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { id: string }).id).toBe(team.id);
+    }
+    for (const bad of [`{${team.id}`, `${team.id}}`, `urn:uuid:not-a-uuid`, '01234']) {
+      const res = await fetch(`/v1/teams/${bad}`);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('invalid_request');
+    }
+  });
+
+  it('trims exactly the Unicode White_Space set in team names', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    // U+FEFF is not White_Space for Rust's str::trim, so a BOM-only name is kept, not rejected.
+    const bom = await createTeam(fetch, 'parity-bom', '\uFEFF');
+    expect(bom.id).toBeTruthy();
+    const bomRes = await fetch(`/v1/teams/${bom.id}`);
+    expect(((await bomRes.json()) as { name: string }).name).toBe('\uFEFF');
+
+    // U+0085 IS White_Space for Rust, so the server strips it instead of rejecting the name.
+    const nel = await createTeam(fetch, 'parity-nel', 'Eng\u0085');
+    const nelRes = await fetch(`/v1/teams/${nel.id}`);
+    expect(((await nelRes.json()) as { name: string }).name).toBe('Eng');
+  });
+});
+
+describe('body checks follow the session, like the axum extractors', () => {
+  // crates/achilles-server/src/org/teams.rs:223-226: `OrgCaller` runs before `Json`, so the body
+  // is never inspected without a live session.
+  it('answers 401 before the body checks when the request has no session', async () => {
+    const badType = await contractFetch('/v1/teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: 'x',
+    });
+    expect(badType.status).toBe(401);
+    expect((await badType.json()).error.code).toBe('unauthenticated');
+
+    const tooBig = await contractFetch('/v1/teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'x'.repeat(17 * 1024) }),
+    });
+    expect(tooBig.status).toBe(401);
+    expect((await tooBig.json()).error.code).toBe('unauthenticated');
   });
 });

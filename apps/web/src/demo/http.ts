@@ -4,11 +4,17 @@ import type { components } from '../api/schema.gen';
 export type FieldError = components['schemas']['FieldError'];
 
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_HYPHENATED_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_SIMPLE_RE = /^[0-9a-f]{32}$/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F]/;
 const WHITESPACE_RE = /\s/;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
 const BASE64URL_22_RE = /^[A-Za-z0-9_-]{22}$/;
+// Exactly the Unicode White_Space set, which Rust's `str::trim` strips: JS `.trim()` also strips
+// U+FEFF (Rust keeps it) and misses U+0085 (Rust strips it).
+const UNICODE_WHITE_SPACE = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
+const LEADING_WHITE_SPACE_RE = new RegExp(`^[${UNICODE_WHITE_SPACE}]+`, 'u');
+const TRAILING_WHITE_SPACE_RE = new RegExp(`[${UNICODE_WHITE_SPACE}]+$`, 'u');
 
 export const SESSION_COOKIE = 'achilles_session';
 export const SESSION_TTL_SECONDS = 604800;
@@ -28,6 +34,11 @@ export function resolveRequestId(headersInit: HeadersInit | undefined): string {
 
 export function escapeJsonPointer(segment: string): string {
   return segment.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+/** Trims exactly the characters Rust's `str::trim` strips (the Unicode White_Space set). */
+export function trimWhitespace(raw: string): string {
+  return raw.replace(LEADING_WHITE_SPACE_RE, '').replace(TRAILING_WHITE_SPACE_RE, '');
 }
 
 export function fieldError(field: string, code: string, message: string): FieldError {
@@ -92,17 +103,17 @@ export const MAX_BODY_BYTES = 16 * 1024;
 
 /**
  * What axum's `Json` extractor answers before a handler runs: 415 when a body is not JSON by its
- * content type, then 413 when it is over the limit. Null when the body may go on.
+ * content type (checked before the body is read, so an empty body with the wrong type is still
+ * 415), then 413 when it is over the limit. Null when the body may go on.
  */
 export function rejectBody(init: RequestInit, requestId: string): Response | null {
-  const body = init.body;
-  if (body === undefined || body === null || body === '') return null;
   const contentType = new Headers(init.headers).get('content-type') ?? '';
   const mime = contentType.split(';')[0].trim().toLowerCase();
   if (!(mime === 'application/json' || (mime.startsWith('application/') && mime.endsWith('+json')))) {
     return errorResponse('unsupported_media_type', requestId);
   }
-  if (typeof body === 'string' && new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
+  const body = init.body;
+  if (typeof body === 'string' && body.length > 0 && new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
     return errorResponse('payload_too_large', requestId);
   }
   return null;
@@ -138,9 +149,20 @@ export function collectUnknownFields(
   return errors;
 }
 
+/** Parses a path id in every spelling `Uuid::parse_str` accepts (`teams/validate.rs:33`), normalized to the lower-case hyphenated form. */
 export function parseUuid(raw: string): string | null {
-  if (!UUID_RE.test(raw)) return null;
-  return raw.toLowerCase();
+  let candidate = raw;
+  if (candidate.length >= 2 && candidate.startsWith('{') && candidate.endsWith('}')) {
+    candidate = candidate.slice(1, -1);
+  } else if (candidate.startsWith('urn:uuid:')) {
+    candidate = candidate.slice('urn:uuid:'.length);
+  }
+  if (UUID_HYPHENATED_RE.test(candidate)) return candidate.toLowerCase();
+  if (candidate.length === 32 && UUID_SIMPLE_RE.test(candidate)) {
+    const hyphenated = `${candidate.slice(0, 8)}-${candidate.slice(8, 12)}-${candidate.slice(12, 16)}-${candidate.slice(16, 20)}-${candidate.slice(20)}`;
+    return hyphenated.toLowerCase();
+  }
+  return null;
 }
 
 export function hasControlChars(value: string): boolean {
@@ -152,7 +174,7 @@ export function charLength(value: string): number {
 }
 
 export function normalizeEmail(raw: string): string {
-  return raw.trim().normalize('NFKC').toLowerCase();
+  return trimWhitespace(raw).normalize('NFKC').toLowerCase();
 }
 
 export function isValidEmail(normalized: string): boolean {
@@ -259,7 +281,7 @@ export function parsePageQuery(
   if (query.invalidKeys.has('limit') && strict.has('limit')) {
     errors.push(fieldError('limit', 'invalid', 'Use a valid query value.'));
   } else if (query.values.has('limit')) {
-    const raw = (query.values.get('limit') ?? '').trim();
+    const raw = trimWhitespace(query.values.get('limit') ?? '');
     if (!WHOLE_INT_RE.test(raw) || raw.startsWith('-')) {
       errors.push(fieldError('limit', 'invalid', 'Use a whole number of at least 1.'));
     } else {
