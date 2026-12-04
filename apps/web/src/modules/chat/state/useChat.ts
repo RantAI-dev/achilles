@@ -17,7 +17,6 @@ import {
   getAttachmentDownload,
   listConversations,
   listMembers,
-  listMessages,
   type Conversation,
   type Member,
 } from '../../../api/clients/chat';
@@ -34,7 +33,7 @@ import {
   upsertConversation,
   type ChatSync,
 } from './chatSync';
-import { EMPTY_LOG, mergeLatest, type MessageLog } from './messageLog';
+import { EMPTY_LOG, type MessageLog } from './messageLog';
 
 export type ChatActions = Omit<ChatSync, 'start' | 'stop'>;
 
@@ -140,7 +139,7 @@ export function useMessageLog(
   conversationId: string | null | undefined,
   options?: { enabled?: boolean }
 ) {
-  const transport = useFeatureTransport('chat');
+  const actions = useChatActions();
   const { canAccess } = useAccess();
   const epoch = useSessionEpoch();
   const queryClient = useChatQueryClient();
@@ -148,12 +147,9 @@ export function useMessageLog(
   return useQuery<MessageLog>(
     {
       queryKey: chatKeys.messages(epoch, conversationId ?? ''),
-      queryFn: async ({ signal }) => {
-        const id = conversationId!;
-        const page = await listMessages(transport, id, { limit: 50 }, signal);
-        const prev = queryClient.getQueryData<MessageLog>(chatKeys.messages(epoch, id)) ?? EMPTY_LOG;
-        return mergeLatest(prev, page.data, page.nextCursor);
-      },
+      // Load through the sync so initial loads share its per-conversation catch-up lock and a
+      // message.created landing mid-load is caught up instead of dropped (decision 22).
+      queryFn: () => actions.loadLatest(conversationId!),
       enabled: Boolean(conversationId) && (options?.enabled ?? true) && canAccess('chat'),
       refetchOnWindowFocus: false,
     },

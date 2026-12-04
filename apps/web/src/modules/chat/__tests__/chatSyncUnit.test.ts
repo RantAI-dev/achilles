@@ -358,6 +358,60 @@ describe('chatSync (scripted transport & fake ws)', () => {
     sync.stop();
   });
 
+  it('B6: a message.created landing during the initial load is caught up once the load settles', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let releaseLatest!: (page: MessagePage) => void;
+
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path.startsWith('/v1/conversations?')) return { data: [makeConv('c1')], nextCursor: null };
+      if (req.path === '/v1/conversations/c1/messages?limit=50') {
+        return new Promise<MessagePage>((resolve) => {
+          releaseLatest = resolve;
+        });
+      }
+      if (req.path === '/v1/conversations/c1/messages?afterSeq=100&limit=100') {
+        return { data: [makeMsg('c1', 101)], nextCursor: null };
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    });
+
+    const sync = createChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      selfUserId: SELF,
+    });
+    sync.start();
+    await sync.loadConversations();
+
+    const latest = sync.loadLatest('c1');
+    // Seq 101 arrives while the initial page answer is still in flight; the log does not exist yet.
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e101', type: 'message.created', data: { conversationId: 'c1', message: makeMsg('c1', 101) } },
+    });
+    releaseLatest({ data: Array.from({ length: 50 }, (_, i) => makeMsg('c1', i + 51)), nextCursor: null });
+    const log = await latest;
+
+    expect(log.messages.map((m) => m.seq)).toEqual(Array.from({ length: 51 }, (_, i) => i + 51));
+    expect(log.loadedSeq).toBe(101);
+    expect(getLog(qc, 'c1')?.loadedSeq).toBe(101);
+
+    // An event for a conversation with no log and no load in flight must not create a log.
+    ws.emitFrame({
+      type: 'event',
+      event: {
+        id: 'e-unknown',
+        type: 'message.created',
+        data: { conversationId: 'c-unknown', message: makeMsg('c-unknown', 1) },
+      },
+    });
+    expect(getLog(qc, 'c-unknown')).toBeUndefined();
+    sync.stop();
+  });
+
   it('B5 & conversation.read & members_added & loadOlder & debounced markRead', async () => {
     const qc = new QueryClient();
     const ws = createFakeWs();
