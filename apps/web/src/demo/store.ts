@@ -6,6 +6,7 @@ import orgFixture from './fixtures/org.json';
 import teamsFixture from './fixtures/teams.json';
 import usersFixture from './fixtures/users.json';
 import { isValidEmail, normalizeEmail } from './http';
+import { NotificationsStore } from './notificationsStore';
 
 export type OrgRole = components['schemas']['OrgRole'];
 export type MembershipStatus = components['schemas']['AdminUserStatus'];
@@ -150,6 +151,7 @@ export class DemoStore {
   auditLogs: AuditRecord[] = [];
   inviteResendWindows = new Map<string, { windowStart: number; count: number }>();
   readonly chat = new ChatStore();
+  readonly notifications = new NotificationsStore();
   readonly eventBus = new DemoEventBus();
 
   private seq = 0;
@@ -182,6 +184,7 @@ export class DemoStore {
     this.inviteResendWindows.clear();
     this.seq = 0;
     this.eventBus.reset();
+    this.notifications.reset();
     this.seedFixtures();
     this.chat.reset(this);
   }
