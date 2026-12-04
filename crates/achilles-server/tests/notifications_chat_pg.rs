@@ -199,8 +199,21 @@ async fn targeted_chat_reply_reaction_mention_and_buzz_events_become_notificatio
         .unwrap();
     }
 
-    // Channel creation + 6 targeted events = 7 outbox rows.
-    assert_eq!(poll_once(&db.pool, &registry, &publisher).await.unwrap(), 7);
+    // Channel creation + 6 targeted events = 7 outbox rows. The consumer scans below a
+    // cluster-wide `pg_snapshot_xmin`, so a still-active transaction in any database (for example
+    // a parallel test's migrations) can hold the scan back; poll with a deadline like the
+    // production 500 ms loop does instead of taking one instant snapshot.
+    let mut scanned = poll_once(&db.pool, &registry, &publisher).await.unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while scanned < 7 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "poll_until: waited for 7 scanned rows, got {scanned}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        scanned += poll_once(&db.pool, &registry, &publisher).await.unwrap();
+    }
+    assert_eq!(scanned, 7);
 
     let recipient_caller = Caller {
         org_id,
