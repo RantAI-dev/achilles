@@ -1,5 +1,6 @@
 //! Chat domain service split across conversation/roster operations and messaging/read state.
 
+mod archive;
 mod buzz;
 mod conversations;
 mod dm;

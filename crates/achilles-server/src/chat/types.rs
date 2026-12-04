@@ -85,6 +85,12 @@ pub(crate) struct ConversationResponse {
     pub last_message: Option<MessagePreviewResponse>,
     pub created_at: String,
     pub updated_at: String,
+    /// Set while the group is archived (W2-10); `null` otherwise.
+    #[schema(required = true)]
+    pub archived_at: Option<String>,
+    /// The user who archived the group; `null` when none did (the system, when the last member left).
+    #[schema(required = true)]
+    pub archived_by: Option<String>,
 }
 
 /// A conversation's latest message for a list row; `body` is its first 200 characters.
@@ -136,6 +142,8 @@ impl From<Conversation> for ConversationResponse {
             last_message: conv.last_message.map(MessagePreviewResponse::from),
             created_at: conv.created_at,
             updated_at: conv.updated_at,
+            archived_at: conv.archived_at,
+            archived_by: conv.archived_by.map(|id| id.to_string()),
         }
     }
 }
