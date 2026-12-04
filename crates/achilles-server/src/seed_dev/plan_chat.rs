@@ -45,12 +45,17 @@ pub(super) async fn classify_conversation(
 
     let Some((org_id, kind, name, description, dm_key, created_by)) = existing else {
         if let Some(ref key) = conv.dm_key {
-            let key_owner =
-                sqlx::query_scalar::<_, Uuid>("SELECT id FROM conversations WHERE dm_key = $1")
-                    .bind(key)
-                    .fetch_optional(&mut *conn)
-                    .await
-                    .map_err(|err| err.to_string())?;
+            // Decision 3: dm_key is only taken within the same org (NULL for an ext_dm), so the
+            // lookup filters by the conversation's own org, NULLs compared as equal.
+            let key_owner = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM conversations \
+                 WHERE dm_key = $1 AND org_id IS NOT DISTINCT FROM $2",
+            )
+            .bind(key)
+            .bind(conv.org_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|err| err.to_string())?;
             if let Some(other_id) = key_owner {
                 return Err(format!(
                     "conflict: conversation {} dm_key is already taken by {}",

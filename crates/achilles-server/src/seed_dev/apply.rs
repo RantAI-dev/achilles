@@ -1,6 +1,6 @@
 //! Executes the `Create`, `SetManager`, and `Accept` steps through the domain services.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
@@ -11,8 +11,7 @@ use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_contacts::external::{ContactId, ExternalContactService};
 use achilles_contacts::teams::{CreateTeam, TeamService};
 use achilles_message::{
-    Caller as MessageCaller, ConversationKind, ConversationOutcome, CreateChannelInput,
-    MessageService,
+    Caller as MessageCaller, ConversationKind, CreateChannelInput, MessageService,
 };
 use achilles_perm::PgPermissionService;
 use sqlx::PgPool;
@@ -255,14 +254,18 @@ async fn apply_chat(
     let notify = Arc::new(Notify::new());
     let service = MessageService::new(pool.clone(), perm, notify);
 
-    let mut touched_conv_ids = BTreeSet::new();
+    // One transaction for the whole chat write set: a failure mid-apply leaves no chat rows at
+    // all, so the next run starts clean. The outbox rows are marked published before the commit
+    // and nothing notifies the dispatcher, so seed data is never delivered as live events.
+    let mut tx = pool.begin().await.map_err(|err| err.to_string())?;
+    let mut outbox_ids: Vec<Uuid> = Vec::new();
 
     for (conv, &action) in fixtures.conversations.iter().zip(plan.conversations.iter()) {
         if action != ConversationAction::Create {
             continue;
         }
         let caller = message_caller(&users_by_id, conv.created_by)?;
-        match conv.kind {
+        let created_outbox_id = match conv.kind {
             ConversationKind::Channel => {
                 let member_ids: Vec<String> = conv
                     .member_ids
@@ -270,8 +273,9 @@ async fn apply_chat(
                     .filter(|id| **id != conv.created_by)
                     .map(Uuid::to_string)
                     .collect();
-                service
-                    .create_channel_with_id(
+                let (_conv, outbox_id) = service
+                    .create_channel_with_id_in_tx(
+                        &mut tx,
                         &caller,
                         conv.id,
                         CreateChannelInput {
@@ -282,6 +286,7 @@ async fn apply_chat(
                     )
                     .await
                     .map_err(|err| err.to_string())?;
+                Some(outbox_id)
             }
             ConversationKind::Dm => {
                 let peer_id = conv
@@ -290,16 +295,11 @@ async fn apply_chat(
                     .copied()
                     .find(|id| *id != conv.created_by)
                     .ok_or_else(|| format!("dm {} missing peer", conv.id))?;
-                let outcome = service
-                    .create_dm_with_id(&caller, conv.id, peer_id)
+                let (_outcome, outbox_id) = service
+                    .create_dm_with_id_in_tx(&mut tx, &caller, conv.id, peer_id)
                     .await
                     .map_err(|err| err.to_string())?;
-                if !matches!(outcome, ConversationOutcome::Created(_)) {
-                    return Err(format!(
-                        "dm {} collided with existing conversation",
-                        conv.id
-                    ));
-                }
+                outbox_id
             }
             ConversationKind::ExtDm => {
                 let peer_id = conv
@@ -308,19 +308,21 @@ async fn apply_chat(
                     .copied()
                     .find(|id| *id != conv.created_by)
                     .ok_or_else(|| format!("ext_dm {} missing peer", conv.id))?;
-                let outcome = service
-                    .create_ext_dm_with_id(&caller, conv.id, peer_id)
+                let (_outcome, outbox_id) = service
+                    .create_ext_dm_with_id_in_tx(&mut tx, &caller, conv.id, peer_id)
                     .await
                     .map_err(|err| err.to_string())?;
-                if !matches!(outcome, ConversationOutcome::Created(_)) {
-                    return Err(format!(
-                        "ext_dm {} collided with existing conversation",
-                        conv.id
-                    ));
-                }
+                outbox_id
             }
-        }
-        touched_conv_ids.insert(conv.id);
+        };
+        // `None` means the dm_key was already held by another conversation; the seed refuses.
+        let Some(outbox_id) = created_outbox_id else {
+            return Err(format!(
+                "conversation {} collided with an existing conversation",
+                conv.id
+            ));
+        };
+        outbox_ids.push(outbox_id);
     }
 
     let mut last_seq_by_conv: HashMap<Uuid, i64> = HashMap::new();
@@ -329,8 +331,9 @@ async fn apply_chat(
             continue;
         }
         let sender = message_caller(&users_by_id, msg.sender_id)?;
-        let sent = service
-            .send_with_id(
+        let (sent, outbox_id) = service
+            .send_with_id_in_tx(
+                &mut tx,
                 &sender,
                 msg.conversation_id,
                 msg.id,
@@ -340,7 +343,9 @@ async fn apply_chat(
             .await
             .map_err(|err| err.to_string())?;
         last_seq_by_conv.insert(msg.conversation_id, sent.seq);
-        touched_conv_ids.insert(msg.conversation_id);
+        if let Some(outbox_id) = outbox_id {
+            outbox_ids.push(outbox_id);
+        }
     }
 
     // Only set read cursors on conversations created in this run (decision 13); skip existing
@@ -357,17 +362,24 @@ async fn apply_chat(
             let unread = conv.unread_by_user.get(&member_id).copied().unwrap_or(0);
             let target_seq = (last_seq - unread).max(0);
             service
-                .seed_set_last_read_seq(conv.id, member.org_id, member.id, target_seq)
+                .seed_set_last_read_seq_in_tx(
+                    &mut tx,
+                    conv.id,
+                    member.org_id,
+                    member.id,
+                    target_seq,
+                )
                 .await
                 .map_err(|err| err.to_string())?;
         }
     }
 
-    let touched: Vec<Uuid> = touched_conv_ids.into_iter().collect();
     service
-        .seed_mark_outbox_published(&touched)
+        .seed_mark_outbox_published_in_tx(&mut tx, &outbox_ids)
         .await
         .map_err(|err| err.to_string())?;
+
+    tx.commit().await.map_err(|err| err.to_string())?;
 
     Ok(())
 }

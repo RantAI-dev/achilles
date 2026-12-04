@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use achilles_auth::OrgRole;
 use achilles_perm::{PgTupleWriter, Tuple, TupleSubject};
 use serde::Serialize;
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{MessageService, conversation_object_ref, conversation_object_type, member_relation};
@@ -104,6 +105,45 @@ impl MessageService {
         conversation_id: Uuid,
         input: CreateChannelInput,
     ) -> Result<Conversation, MessageError> {
+        let (name, description, member_roles) =
+            self.prepare_channel(caller, conversation_id, input).await?;
+        let mut tx = self.pool.begin().await?;
+        let (conv, _) = create_channel_core(
+            &mut tx,
+            caller,
+            conversation_id,
+            name,
+            description,
+            member_roles,
+        )
+        .await?;
+        tx.commit().await?;
+        self.notify.notify_one();
+        Ok(conv)
+    }
+
+    /// Seed-only form of [`Self::create_channel_with_id`] inside the caller's transaction: the
+    /// same validation, SQL, tuples, and outbox insert; no commit and no `Notify`. Returns the
+    /// conversation and the outbox row id.
+    pub async fn create_channel_with_id_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        caller: &Caller,
+        conversation_id: Uuid,
+        input: CreateChannelInput,
+    ) -> Result<(Conversation, Uuid), MessageError> {
+        let (name, description, member_roles) =
+            self.prepare_channel(caller, conversation_id, input).await?;
+        create_channel_core(tx, caller, conversation_id, name, description, member_roles).await
+    }
+
+    /// Validates channel input: guest refusal, id, text bounds, and member resolution.
+    async fn prepare_channel(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        input: CreateChannelInput,
+    ) -> Result<(String, String, Vec<(Uuid, OrgRole)>), MessageError> {
         if caller.is_guest() {
             return Err(MessageError::PermissionDenied);
         }
@@ -140,93 +180,7 @@ impl MessageService {
         if !errors.is_empty() {
             return Err(MessageError::Invalid(errors));
         }
-
-        let mut tx = self.pool.begin().await?;
-        let caller_role = find_active_org_member(&mut *tx, caller.org_id, caller.user_id)
-            .await?
-            .ok_or(MessageError::PermissionDenied)?;
-        if caller_role == OrgRole::Guest {
-            return Err(MessageError::PermissionDenied);
-        }
-
-        sqlx::query(
-            "INSERT INTO conversations \
-             (id, org_id, kind, name, description, dm_key, created_by) \
-             VALUES ($1, $2, 'channel', $3, $4, NULL, $5)",
-        )
-        .bind(conversation_id)
-        .bind(caller.org_id)
-        .bind(&name)
-        .bind(&description)
-        .bind(caller.user_id)
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query("INSERT INTO chat_channel_counters (conversation_id, last_seq) VALUES ($1, 0)")
-            .bind(conversation_id)
-            .execute(&mut *tx)
-            .await?;
-
-        let mut roster: Vec<(Uuid, OrgRole)> = Vec::with_capacity(member_roles.len() + 1);
-        let mut seen = HashSet::with_capacity(member_roles.len() + 1);
-        seen.insert(caller.user_id);
-        roster.push((caller.user_id, caller_role));
-        for (uid, role) in member_roles {
-            if seen.insert(uid) {
-                roster.push((uid, role));
-            }
-        }
-        roster.sort_unstable_by_key(|(uid, _)| *uid);
-
-        let conv_ref = conversation_object_ref(conversation_id)?;
-        let member_rel = member_relation()?;
-        let mut tuples = Vec::with_capacity(roster.len());
-
-        for (uid, role) in &roster {
-            sqlx::query(
-                "INSERT INTO conversation_members \
-                 (id, conversation_id, org_id, user_id, last_read_seq) \
-                 VALUES ($1, $2, $3, $4, 0)",
-            )
-            .bind(Uuid::now_v7())
-            .bind(conversation_id)
-            .bind(caller.org_id)
-            .bind(*uid)
-            .execute(&mut *tx)
-            .await?;
-
-            tuples.push(Tuple {
-                object: conv_ref.clone(),
-                relation: member_rel.clone(),
-                subject: TupleSubject::Subject(subject_for(*uid, *role)?),
-            });
-        }
-
-        PgTupleWriter::write(&mut tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
-
-        insert_outbox_event(
-            &mut tx,
-            NewOutboxEvent {
-                id: Uuid::now_v7(),
-                org_id: Some(caller.org_id),
-                event_type: "conversation.created",
-                conversation_id,
-                target: None,
-                payload: conversation_created_payload(conversation_id),
-                timestamp_from_send_lock: false,
-            },
-        )
-        .await?;
-
-        let conv = fetch_conversation(&mut *tx, conversation_id, caller.org_id, caller.user_id)
-            .await?
-            .ok_or_else(|| {
-                MessageError::Internal("created channel not visible to creator".to_owned())
-            })?;
-
-        tx.commit().await?;
-        self.notify.notify_one();
-        Ok(conv)
+        Ok((name, description, member_roles))
     }
 
     /// Reads one conversation if the caller holds a permission tuple and member row.
@@ -304,7 +258,9 @@ impl MessageService {
         }
         self.require_member(caller, conversation_id).await?;
 
-        let (kind, conv_org_id) = self.load_conversation_meta(caller, conversation_id).await?;
+        let (kind, conv_org_id) = self
+            .load_conversation_meta(&self.pool, caller, conversation_id)
+            .await?;
         if kind != ConversationKind::Channel {
             return Err(MessageError::Conflict(
                 "Members can only be added to channels.",
@@ -407,4 +363,101 @@ impl MessageService {
         }
         Ok(conv)
     }
+}
+
+/// The channel write set on `tx` — a transaction the caller owns and commits: caller role check,
+/// conversation and counter rows, roster rows, permission tuples, the `conversation.created`
+/// outbox row, and the rendered conversation. Returns the conversation and the outbox row id.
+async fn create_channel_core(
+    tx: &mut Transaction<'_, Postgres>,
+    caller: &Caller,
+    conversation_id: Uuid,
+    name: String,
+    description: String,
+    member_roles: Vec<(Uuid, OrgRole)>,
+) -> Result<(Conversation, Uuid), MessageError> {
+    let caller_role = find_active_org_member(&mut **tx, caller.org_id, caller.user_id)
+        .await?
+        .ok_or(MessageError::PermissionDenied)?;
+    if caller_role == OrgRole::Guest {
+        return Err(MessageError::PermissionDenied);
+    }
+
+    sqlx::query(
+        "INSERT INTO conversations \
+         (id, org_id, kind, name, description, dm_key, created_by) \
+         VALUES ($1, $2, 'channel', $3, $4, NULL, $5)",
+    )
+    .bind(conversation_id)
+    .bind(caller.org_id)
+    .bind(&name)
+    .bind(&description)
+    .bind(caller.user_id)
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query("INSERT INTO chat_channel_counters (conversation_id, last_seq) VALUES ($1, 0)")
+        .bind(conversation_id)
+        .execute(&mut **tx)
+        .await?;
+
+    let mut roster: Vec<(Uuid, OrgRole)> = Vec::with_capacity(member_roles.len() + 1);
+    let mut seen = HashSet::with_capacity(member_roles.len() + 1);
+    seen.insert(caller.user_id);
+    roster.push((caller.user_id, caller_role));
+    for (uid, role) in member_roles {
+        if seen.insert(uid) {
+            roster.push((uid, role));
+        }
+    }
+    roster.sort_unstable_by_key(|(uid, _)| *uid);
+
+    let conv_ref = conversation_object_ref(conversation_id)?;
+    let member_rel = member_relation()?;
+    let mut tuples = Vec::with_capacity(roster.len());
+
+    for (uid, role) in &roster {
+        sqlx::query(
+            "INSERT INTO conversation_members \
+             (id, conversation_id, org_id, user_id, last_read_seq) \
+             VALUES ($1, $2, $3, $4, 0)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(conversation_id)
+        .bind(caller.org_id)
+        .bind(*uid)
+        .execute(&mut **tx)
+        .await?;
+
+        tuples.push(Tuple {
+            object: conv_ref.clone(),
+            relation: member_rel.clone(),
+            subject: TupleSubject::Subject(subject_for(*uid, *role)?),
+        });
+    }
+
+    PgTupleWriter::write(&mut *tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
+
+    let outbox_id = Uuid::now_v7();
+    insert_outbox_event(
+        tx,
+        NewOutboxEvent {
+            id: outbox_id,
+            org_id: Some(caller.org_id),
+            event_type: "conversation.created",
+            conversation_id,
+            target: None,
+            payload: conversation_created_payload(conversation_id),
+            timestamp_from_send_lock: false,
+        },
+    )
+    .await?;
+
+    let conv = fetch_conversation(&mut **tx, conversation_id, caller.org_id, caller.user_id)
+        .await?
+        .ok_or_else(|| {
+            MessageError::Internal("created channel not visible to creator".to_owned())
+        })?;
+
+    Ok((conv, outbox_id))
 }

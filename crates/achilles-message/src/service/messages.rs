@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use achilles_core::error::FieldError;
 use achilles_perm::{ObjectRef, ObjectType, Relation};
 use serde::Serialize;
-use sqlx::Row;
+use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::MessageService;
@@ -35,6 +35,14 @@ struct MessageCreatedPayload<'a> {
 struct ConversationReadPayload {
     conversation_id: String,
     last_read_seq: i64,
+}
+
+/// A send after validation, ready for the counter lock.
+struct PreparedSend {
+    client_msg_id: String,
+    stored_body: String,
+    attachments: Vec<Attachment>,
+    request_hash: [u8; 32],
 }
 
 impl MessageService {
@@ -74,6 +82,55 @@ impl MessageService {
             .await
     }
 
+    /// Seed-only form of [`Self::send_with_id`] inside the caller's transaction: the same SQL,
+    /// seq, idempotency, and outbox insert, but no commit and no `Notify` — the seed marks the
+    /// row `published` before its single commit, so the dispatcher never sees it pending.
+    /// Returns the message and the inserted outbox row id (`None` on an idempotent replay, which
+    /// inserts no row). Membership is checked against the roster on the same transaction,
+    /// because the pool-backed permission service cannot see tuples written earlier in it.
+    pub async fn send_with_id_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        caller: &Caller,
+        conversation_id: Uuid,
+        message_id: Uuid,
+        body: String,
+        attachment_ids: Vec<String>,
+    ) -> Result<(Message, Option<Uuid>), MessageError> {
+        if message_id.is_nil() {
+            return Err(MessageError::field(
+                "id",
+                "invalid",
+                "Message id must not be nil.",
+            ));
+        }
+        let input = SendMessageInput {
+            body,
+            attachment_ids,
+            idempotency_key: Some(message_id.hyphenated().to_string()),
+        };
+        self.ensure_member_row(&mut **tx, conversation_id, caller)
+            .await?;
+        let (kind, conv_org_id) = self
+            .load_conversation_meta(&mut **tx, caller, conversation_id)
+            .await?;
+        if kind == ConversationKind::ExtDm
+            && !is_ext_dm_send_allowed(tx, conversation_id, caller.org_id, caller.user_id).await?
+        {
+            return Err(MessageError::PermissionDenied);
+        }
+        let prepared = self.prepare_send(caller, input).await?;
+        send_core(
+            tx,
+            caller,
+            conversation_id,
+            Some(message_id),
+            prepared,
+            conv_org_id,
+        )
+        .await
+    }
+
     async fn send_inner(
         &self,
         caller: &Caller,
@@ -82,7 +139,9 @@ impl MessageService {
         input: SendMessageInput,
     ) -> Result<Message, MessageError> {
         self.require_member(caller, conversation_id).await?;
-        let (kind, conv_org_id) = self.load_conversation_meta(caller, conversation_id).await?;
+        let (kind, conv_org_id) = self
+            .load_conversation_meta(&self.pool, caller, conversation_id)
+            .await?;
 
         if kind == ConversationKind::ExtDm {
             let mut conn = self.pool.acquire().await?;
@@ -93,6 +152,30 @@ impl MessageService {
             }
         }
 
+        let prepared = self.prepare_send(caller, input).await?;
+        let mut tx = self.pool.begin().await?;
+        let (message, _) = send_core(
+            &mut tx,
+            caller,
+            conversation_id,
+            fixed_message_id,
+            prepared,
+            conv_org_id,
+        )
+        .await?;
+        tx.commit().await?;
+        self.notify.notify_one();
+        Ok(message)
+    }
+
+    /// Validates a send: idempotency key, body, and attachments. Shared by the pool and the
+    /// transactional form; the seed passes no attachments, so its blob reads stay off the
+    /// uncommitted seed data.
+    async fn prepare_send(
+        &self,
+        caller: &Caller,
+        input: SendMessageInput,
+    ) -> Result<PreparedSend, MessageError> {
         let mut errors = Vec::new();
         let client_msg_id = validate_idempotency_key(input.idempotency_key.as_deref(), &mut errors);
         let parsed_attachments = parse_attachment_ids(&input.attachment_ids, &mut errors);
@@ -109,158 +192,12 @@ impl MessageService {
 
         let attachment_ids: Vec<Uuid> = attachments.iter().map(|a| a.blob_id).collect();
         let request_hash = compute_request_hash(&stored_body, &attachment_ids)?;
-        let mut tx = self.pool.begin().await?;
-
-        // Decision 6: lock the counter row first, then run the idempotency lookup, then increment.
-        let counter_exists = sqlx::query_scalar::<_, i64>(
-            "SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE",
-        )
-        .bind(conversation_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if counter_exists.is_none() {
-            return Err(MessageError::NotFound);
-        }
-
-        let existing = sqlx::query(
-            "SELECT id, seq, sender_id, body, request_hash, \
-                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
-             FROM messages \
-             WHERE conversation_id = $1 AND sender_id = $2 AND client_msg_id = $3",
-        )
-        .bind(conversation_id)
-        .bind(caller.user_id)
-        .bind(&client_msg_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        if let Some(row) = existing {
-            let existing_hash: Vec<u8> = row.try_get("request_hash")?;
-            if existing_hash.as_slice() != request_hash.as_slice() {
-                return Err(MessageError::Conflict(
-                    "Idempotency-Key was already used for a different message.",
-                ));
-            }
-            let msg_id: Uuid = row.try_get("id")?;
-            let mut hydrated = hydrate_attachments(&mut *tx, &[msg_id]).await?;
-            let attachments = hydrated.remove(&msg_id).unwrap_or_default();
-            return Ok(Message {
-                id: msg_id,
-                conversation_id,
-                seq: row.try_get("seq")?,
-                sender_id: row.try_get("sender_id")?,
-                body: row.try_get("body")?,
-                attachments,
-                created_at: row.try_get("created_at")?,
-            });
-        }
-
-        let seq = sqlx::query_scalar::<_, i64>(
-            "UPDATE chat_channel_counters \
-             SET last_seq = last_seq + 1, updated_at = clock_timestamp() \
-             WHERE conversation_id = $1 \
-             RETURNING last_seq",
-        )
-        .bind(conversation_id)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        // Decision 7: outbox id is generated AFTER the counter lock so id order matches seq order.
-        let outbox_id = Uuid::now_v7();
-        let message_id = fixed_message_id.unwrap_or_else(Uuid::now_v7);
-
-        let created_at = sqlx::query_scalar::<_, String>(
-            "INSERT INTO messages \
-             (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, \
-              kind, body, payload, thread_root_id, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'text', $8, NULL, NULL, \
-                     clock_timestamp(), clock_timestamp()) \
-             RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
-        )
-        .bind(message_id)
-        .bind(conversation_id)
-        .bind(seq)
-        .bind(caller.org_id)
-        .bind(caller.user_id)
-        .bind(&client_msg_id)
-        .bind(request_hash.as_slice())
-        .bind(&stored_body)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        for (pos, att) in attachments.iter().enumerate() {
-            let pos_i16 = i16::try_from(pos)
-                .map_err(|_| MessageError::Internal("attachment position overflow".to_owned()))?;
-            sqlx::query(
-                "INSERT INTO message_attachments \
-                 (id, message_id, conversation_id, blob_id, blob_org_id, position) \
-                 VALUES ($1, $2, $3, $4, $5, $6)",
-            )
-            .bind(Uuid::now_v7())
-            .bind(message_id)
-            .bind(conversation_id)
-            .bind(att.blob_id)
-            .bind(caller.org_id)
-            .bind(pos_i16)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        sqlx::query(
-            "UPDATE conversation_members \
-             SET last_read_seq = GREATEST(last_read_seq, $4), updated_at = clock_timestamp() \
-             WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
-        )
-        .bind(conversation_id)
-        .bind(caller.org_id)
-        .bind(caller.user_id)
-        .bind(seq)
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query(
-            "UPDATE conversations \
-             SET last_message_at = GREATEST(last_message_at, clock_timestamp()), \
-                 updated_at = clock_timestamp() \
-             WHERE id = $1",
-        )
-        .bind(conversation_id)
-        .execute(&mut *tx)
-        .await?;
-
-        let message = Message {
-            id: message_id,
-            conversation_id,
-            seq,
-            sender_id: caller.user_id,
-            body: stored_body,
+        Ok(PreparedSend {
+            client_msg_id,
+            stored_body,
             attachments,
-            created_at,
-        };
-
-        let payload = serde_json::to_value(MessageCreatedPayload {
-            conversation_id: conversation_id.hyphenated().to_string(),
-            message: &message,
+            request_hash,
         })
-        .map_err(|err| MessageError::Internal(format!("serialize message.created: {err}")))?;
-
-        insert_outbox_event(
-            &mut tx,
-            NewOutboxEvent {
-                id: outbox_id,
-                org_id: conv_org_id,
-                event_type: "message.created",
-                conversation_id,
-                target: None,
-                payload,
-                timestamp_from_send_lock: true,
-            },
-        )
-        .await?;
-
-        tx.commit().await?;
-        self.notify.notify_one();
-        Ok(message)
     }
 
     /// Pages message history by `afterSeq`, `beforeSeq`, or opaque `cursor`, always ascending by `seq`.
@@ -487,23 +424,58 @@ impl MessageService {
         Ok(())
     }
 
-    /// Seed-only helper: marks pending outbox rows produced for `conversation_ids` as `published`.
-    pub async fn seed_mark_outbox_published(
+    /// Seed-only setter inside the caller's transaction: the same direct `last_read_seq` write
+    /// without `GREATEST` or an outbox row (decision 13).
+    pub async fn seed_set_last_read_seq_in_tx(
         &self,
-        conversation_ids: &[Uuid],
+        tx: &mut Transaction<'_, Postgres>,
+        conversation_id: Uuid,
+        org_id: Uuid,
+        user_id: Uuid,
+        last_read_seq: i64,
     ) -> Result<(), MessageError> {
-        if conversation_ids.is_empty() {
+        if last_read_seq < 0 {
+            return Err(MessageError::field(
+                "/lastReadSeq",
+                "invalid",
+                "lastReadSeq must be a non-negative integer.",
+            ));
+        }
+        let result = sqlx::query(
+            "UPDATE conversation_members \
+             SET last_read_seq = $4, updated_at = now() \
+             WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
+        )
+        .bind(conversation_id)
+        .bind(org_id)
+        .bind(user_id)
+        .bind(last_read_seq)
+        .execute(&mut **tx)
+        .await?;
+        if result.rows_affected() == 0 {
+            return Err(MessageError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Seed-only helper inside the caller's transaction: marks exactly the given outbox rows —
+    /// the ids this seed run produced — as `published`, so a live user's `pending` or `failed`
+    /// row is never touched and the dispatcher never sees a seeded row pending (decision 13).
+    pub async fn seed_mark_outbox_published_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        outbox_ids: &[Uuid],
+    ) -> Result<(), MessageError> {
+        if outbox_ids.is_empty() {
             return Ok(());
         }
         sqlx::query(
             "UPDATE outbox_events \
              SET status = 'published', published_at = COALESCE(published_at, now()), updated_at = now() \
-             WHERE aggregate_type = 'conversation' \
-               AND aggregate_id = ANY($1) \
-               AND status <> 'published'",
+             WHERE id = ANY($1) AND status <> 'published'",
         )
-        .bind(conversation_ids)
-        .execute(&self.pool)
+        .bind(outbox_ids)
+        .execute(&mut **tx)
         .await?;
         Ok(())
     }
@@ -574,4 +546,176 @@ impl MessageService {
 
         Ok(valid_attachments)
     }
+}
+
+/// The counter lock, idempotency replay, message insert, and outbox insert on `conn` — a
+/// transaction the caller owns and commits. Decision 6 locks the counter first; decision 7
+/// generates the outbox id after the lock so id order equals seq order. Returns the message and
+/// the inserted outbox row id (`None` on an idempotent replay, which writes nothing).
+async fn send_core(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    conversation_id: Uuid,
+    fixed_message_id: Option<Uuid>,
+    prepared: PreparedSend,
+    conv_org_id: Option<Uuid>,
+) -> Result<(Message, Option<Uuid>), MessageError> {
+    let PreparedSend {
+        client_msg_id,
+        stored_body,
+        attachments,
+        request_hash,
+    } = prepared;
+
+    // Decision 6: lock the counter row first, then run the idempotency lookup, then increment.
+    let counter_exists = sqlx::query_scalar::<_, i64>(
+        "SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE",
+    )
+    .bind(conversation_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if counter_exists.is_none() {
+        return Err(MessageError::NotFound);
+    }
+
+    let existing = sqlx::query(
+        "SELECT id, seq, sender_id, body, request_hash, \
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
+         FROM messages \
+         WHERE conversation_id = $1 AND sender_id = $2 AND client_msg_id = $3",
+    )
+    .bind(conversation_id)
+    .bind(caller.user_id)
+    .bind(&client_msg_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    if let Some(row) = existing {
+        let existing_hash: Vec<u8> = row.try_get("request_hash")?;
+        if existing_hash.as_slice() != request_hash.as_slice() {
+            return Err(MessageError::Conflict(
+                "Idempotency-Key was already used for a different message.",
+            ));
+        }
+        let msg_id: Uuid = row.try_get("id")?;
+        let mut hydrated = hydrate_attachments(&mut *conn, &[msg_id]).await?;
+        let attachments = hydrated.remove(&msg_id).unwrap_or_default();
+        return Ok((
+            Message {
+                id: msg_id,
+                conversation_id,
+                seq: row.try_get("seq")?,
+                sender_id: row.try_get("sender_id")?,
+                body: row.try_get("body")?,
+                attachments,
+                created_at: row.try_get("created_at")?,
+            },
+            None,
+        ));
+    }
+
+    let seq = sqlx::query_scalar::<_, i64>(
+        "UPDATE chat_channel_counters \
+         SET last_seq = last_seq + 1, updated_at = clock_timestamp() \
+         WHERE conversation_id = $1 \
+         RETURNING last_seq",
+    )
+    .bind(conversation_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    // Decision 7: outbox id is generated AFTER the counter lock so id order matches seq order.
+    let outbox_id = Uuid::now_v7();
+    let message_id = fixed_message_id.unwrap_or_else(Uuid::now_v7);
+
+    let created_at = sqlx::query_scalar::<_, String>(
+        "INSERT INTO messages \
+         (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, \
+          kind, body, payload, thread_root_id, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'text', $8, NULL, NULL, \
+                 clock_timestamp(), clock_timestamp()) \
+         RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+    )
+    .bind(message_id)
+    .bind(conversation_id)
+    .bind(seq)
+    .bind(caller.org_id)
+    .bind(caller.user_id)
+    .bind(&client_msg_id)
+    .bind(request_hash.as_slice())
+    .bind(&stored_body)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    for (pos, att) in attachments.iter().enumerate() {
+        let pos_i16 = i16::try_from(pos)
+            .map_err(|_| MessageError::Internal("attachment position overflow".to_owned()))?;
+        sqlx::query(
+            "INSERT INTO message_attachments \
+             (id, message_id, conversation_id, blob_id, blob_org_id, position) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(message_id)
+        .bind(conversation_id)
+        .bind(att.blob_id)
+        .bind(caller.org_id)
+        .bind(pos_i16)
+        .execute(&mut *conn)
+        .await?;
+    }
+
+    sqlx::query(
+        "UPDATE conversation_members \
+         SET last_read_seq = GREATEST(last_read_seq, $4), updated_at = clock_timestamp() \
+         WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
+    )
+    .bind(conversation_id)
+    .bind(caller.org_id)
+    .bind(caller.user_id)
+    .bind(seq)
+    .execute(&mut *conn)
+    .await?;
+
+    sqlx::query(
+        "UPDATE conversations \
+         SET last_message_at = GREATEST(last_message_at, clock_timestamp()), \
+             updated_at = clock_timestamp() \
+         WHERE id = $1",
+    )
+    .bind(conversation_id)
+    .execute(&mut *conn)
+    .await?;
+
+    let message = Message {
+        id: message_id,
+        conversation_id,
+        seq,
+        sender_id: caller.user_id,
+        body: stored_body,
+        attachments,
+        created_at,
+    };
+
+    let payload = serde_json::to_value(MessageCreatedPayload {
+        conversation_id: conversation_id.hyphenated().to_string(),
+        message: &message,
+    })
+    .map_err(|err| MessageError::Internal(format!("serialize message.created: {err}")))?;
+
+    insert_outbox_event(
+        conn,
+        NewOutboxEvent {
+            id: outbox_id,
+            org_id: conv_org_id,
+            event_type: "message.created",
+            conversation_id,
+            target: None,
+            payload,
+            timestamp_from_send_lock: true,
+        },
+    )
+    .await?;
+
+    Ok((message, Some(outbox_id)))
 }

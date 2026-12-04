@@ -2,6 +2,7 @@
 
 use achilles_auth::OrgRole;
 use achilles_perm::{OrgId, PgTupleWriter, Tuple, TupleSubject};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{MessageService, conversation_object_ref, conversation_object_type, member_relation};
@@ -34,6 +35,57 @@ impl MessageService {
         conversation_id: Uuid,
         target_user_id: Uuid,
     ) -> Result<ConversationOutcome, MessageError> {
+        let (target_role, dm_key) = self
+            .prepare_dm(caller, conversation_id, target_user_id)
+            .await?;
+        let mut tx = self.pool.begin().await?;
+        let (outcome, _) = create_dm_core(
+            &mut tx,
+            caller,
+            conversation_id,
+            &dm_key,
+            target_user_id,
+            target_role,
+        )
+        .await?;
+        tx.commit().await?;
+        if matches!(outcome, ConversationOutcome::Created(_)) {
+            self.notify.notify_one();
+        }
+        Ok(outcome)
+    }
+
+    /// Seed-only form of [`Self::create_dm_with_id`] inside the caller's transaction: the same
+    /// SQL, tuples, and outbox insert; no commit and no `Notify`. Returns the outcome and the
+    /// outbox row id (`None` when an existing conversation was returned).
+    pub async fn create_dm_with_id_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        caller: &Caller,
+        conversation_id: Uuid,
+        target_user_id: Uuid,
+    ) -> Result<(ConversationOutcome, Option<Uuid>), MessageError> {
+        let (target_role, dm_key) = self
+            .prepare_dm(caller, conversation_id, target_user_id)
+            .await?;
+        create_dm_core(
+            tx,
+            caller,
+            conversation_id,
+            &dm_key,
+            target_user_id,
+            target_role,
+        )
+        .await
+    }
+
+    /// Validates DM input: ids, target membership, guest sharing rule, and the `dm_key`.
+    async fn prepare_dm(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        target_user_id: Uuid,
+    ) -> Result<(OrgRole, String), MessageError> {
         if conversation_id.is_nil() {
             return Err(MessageError::field(
                 "id",
@@ -74,97 +126,7 @@ impl MessageService {
         }
 
         let dm_key = org_dm_key(caller.org_id, caller.user_id, target_user_id);
-        let mut tx = self.pool.begin().await?;
-
-        let caller_role = find_active_org_member(&mut *tx, caller.org_id, caller.user_id)
-            .await?
-            .ok_or(MessageError::NotFound)?;
-
-        let inserted_id = sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO conversations \
-             (id, org_id, kind, name, description, dm_key, created_by) \
-             VALUES ($1, $2, 'dm', NULL, '', $3, $4) \
-             ON CONFLICT (dm_key) DO NOTHING \
-             RETURNING id",
-        )
-        .bind(conversation_id)
-        .bind(caller.org_id)
-        .bind(&dm_key)
-        .bind(caller.user_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        if let Some(id) = inserted_id {
-            sqlx::query(
-                "INSERT INTO chat_channel_counters (conversation_id, last_seq) VALUES ($1, 0)",
-            )
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-
-            let mut pair = [(caller.user_id, caller_role), (target_user_id, target_role)];
-            pair.sort_unstable_by_key(|(uid, _)| *uid);
-
-            let conv_ref = conversation_object_ref(id)?;
-            let member_rel = member_relation()?;
-            let mut tuples = Vec::with_capacity(2);
-            for (uid, role) in pair {
-                sqlx::query(
-                    "INSERT INTO conversation_members \
-                     (id, conversation_id, org_id, user_id, last_read_seq) \
-                     VALUES ($1, $2, $3, $4, 0)",
-                )
-                .bind(Uuid::now_v7())
-                .bind(id)
-                .bind(caller.org_id)
-                .bind(uid)
-                .execute(&mut *tx)
-                .await?;
-
-                tuples.push(Tuple {
-                    object: conv_ref.clone(),
-                    relation: member_rel.clone(),
-                    subject: TupleSubject::Subject(subject_for(uid, role)?),
-                });
-            }
-
-            PgTupleWriter::write(&mut tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
-
-            insert_outbox_event(
-                &mut tx,
-                NewOutboxEvent {
-                    id: Uuid::now_v7(),
-                    org_id: Some(caller.org_id),
-                    event_type: "conversation.created",
-                    conversation_id: id,
-                    target: None,
-                    payload: conversation_created_payload(id),
-                    timestamp_from_send_lock: false,
-                },
-            )
-            .await?;
-
-            let conv = fetch_conversation(&mut *tx, id, caller.org_id, caller.user_id)
-                .await?
-                .ok_or_else(|| {
-                    MessageError::Internal("created dm not visible to creator".to_owned())
-                })?;
-
-            tx.commit().await?;
-            self.notify.notify_one();
-            Ok(ConversationOutcome::Created(conv))
-        } else {
-            let existing_id =
-                sqlx::query_scalar::<_, Uuid>("SELECT id FROM conversations WHERE dm_key = $1")
-                    .bind(&dm_key)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            let conv = fetch_conversation(&mut *tx, existing_id, caller.org_id, caller.user_id)
-                .await?
-                .ok_or(MessageError::NotFound)?;
-            tx.commit().await?;
-            Ok(ConversationOutcome::Existing(conv))
-        }
+        Ok((target_role, dm_key))
     }
 
     /// Creates or retrieves an existing external DM between accepted external contacts.
@@ -188,6 +150,59 @@ impl MessageService {
         conversation_id: Uuid,
         target_user_id: Uuid,
     ) -> Result<ConversationOutcome, MessageError> {
+        let target_org_id = self
+            .prepare_ext_dm(caller, conversation_id, target_user_id)
+            .await?;
+        let dm_key = ext_dm_key(caller.org_id, caller.user_id, target_org_id, target_user_id);
+        let mut tx = self.pool.begin().await?;
+        let (outcome, _) = create_ext_dm_core(
+            &mut tx,
+            caller,
+            conversation_id,
+            &dm_key,
+            target_org_id,
+            target_user_id,
+        )
+        .await?;
+        tx.commit().await?;
+        if matches!(outcome, ConversationOutcome::Created(_)) {
+            self.notify.notify_one();
+        }
+        Ok(outcome)
+    }
+
+    /// Seed-only form of [`Self::create_ext_dm_with_id`] inside the caller's transaction: the
+    /// same SQL, tuples, and outbox insert; no commit and no `Notify`. Returns the outcome and
+    /// the outbox row id (`None` when an existing conversation was returned).
+    pub async fn create_ext_dm_with_id_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        caller: &Caller,
+        conversation_id: Uuid,
+        target_user_id: Uuid,
+    ) -> Result<(ConversationOutcome, Option<Uuid>), MessageError> {
+        let target_org_id = self
+            .prepare_ext_dm(caller, conversation_id, target_user_id)
+            .await?;
+        let dm_key = ext_dm_key(caller.org_id, caller.user_id, target_org_id, target_user_id);
+        create_ext_dm_core(
+            tx,
+            caller,
+            conversation_id,
+            &dm_key,
+            target_org_id,
+            target_user_id,
+        )
+        .await
+    }
+
+    /// Validates ext_dm input: guest refusal, ids, and the accepted-contact pair.
+    async fn prepare_ext_dm(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        target_user_id: Uuid,
+    ) -> Result<Uuid, MessageError> {
         if caller.is_guest() {
             return Err(MessageError::PermissionDenied);
         }
@@ -208,105 +223,202 @@ impl MessageService {
         if target_user_id.is_nil() {
             return Err(MessageError::NotFound);
         }
+        find_accepted_ext_contact_org(&self.pool, caller.org_id, caller.user_id, target_user_id)
+            .await?
+            .ok_or(MessageError::NotFound)
+    }
+}
 
-        let target_org_id = find_accepted_ext_contact_org(
-            &self.pool,
-            caller.org_id,
-            caller.user_id,
-            target_user_id,
-        )
+/// The `dm` write set on `tx` — a transaction the caller owns and commits. The `ON CONFLICT`
+/// insert decides between `Created` (conversation, counter, members, tuples, outbox row) and
+/// `Existing` (read only). Returns the outcome and the outbox row id.
+async fn create_dm_core(
+    tx: &mut Transaction<'_, Postgres>,
+    caller: &Caller,
+    conversation_id: Uuid,
+    dm_key: &str,
+    target_user_id: Uuid,
+    target_role: OrgRole,
+) -> Result<(ConversationOutcome, Option<Uuid>), MessageError> {
+    let caller_role = find_active_org_member(&mut **tx, caller.org_id, caller.user_id)
         .await?
         .ok_or(MessageError::NotFound)?;
 
-        let dm_key = ext_dm_key(caller.org_id, caller.user_id, target_org_id, target_user_id);
-        let mut tx = self.pool.begin().await?;
+    let inserted_id = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO conversations \
+         (id, org_id, kind, name, description, dm_key, created_by) \
+         VALUES ($1, $2, 'dm', NULL, '', $3, $4) \
+         ON CONFLICT (dm_key) DO NOTHING \
+         RETURNING id",
+    )
+    .bind(conversation_id)
+    .bind(caller.org_id)
+    .bind(dm_key)
+    .bind(caller.user_id)
+    .fetch_optional(&mut **tx)
+    .await?;
 
-        let inserted_id = sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO conversations \
-             (id, org_id, kind, name, description, dm_key, created_by) \
-             VALUES ($1, NULL, 'ext_dm', NULL, '', $2, $3) \
-             ON CONFLICT (dm_key) DO NOTHING \
-             RETURNING id",
+    if let Some(id) = inserted_id {
+        sqlx::query("INSERT INTO chat_channel_counters (conversation_id, last_seq) VALUES ($1, 0)")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+
+        let mut pair = [(caller.user_id, caller_role), (target_user_id, target_role)];
+        pair.sort_unstable_by_key(|(uid, _)| *uid);
+
+        let conv_ref = conversation_object_ref(id)?;
+        let member_rel = member_relation()?;
+        let mut tuples = Vec::with_capacity(2);
+        for (uid, role) in pair {
+            sqlx::query(
+                "INSERT INTO conversation_members \
+                 (id, conversation_id, org_id, user_id, last_read_seq) \
+                 VALUES ($1, $2, $3, $4, 0)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(caller.org_id)
+            .bind(uid)
+            .execute(&mut **tx)
+            .await?;
+
+            tuples.push(Tuple {
+                object: conv_ref.clone(),
+                relation: member_rel.clone(),
+                subject: TupleSubject::Subject(subject_for(uid, role)?),
+            });
+        }
+
+        PgTupleWriter::write(&mut *tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
+
+        let outbox_id = Uuid::now_v7();
+        insert_outbox_event(
+            tx,
+            NewOutboxEvent {
+                id: outbox_id,
+                org_id: Some(caller.org_id),
+                event_type: "conversation.created",
+                conversation_id: id,
+                target: None,
+                payload: conversation_created_payload(id),
+                timestamp_from_send_lock: false,
+            },
         )
-        .bind(conversation_id)
-        .bind(&dm_key)
-        .bind(caller.user_id)
-        .fetch_optional(&mut *tx)
         .await?;
 
-        if let Some(id) = inserted_id {
-            sqlx::query(
-                "INSERT INTO chat_channel_counters (conversation_id, last_seq) VALUES ($1, 0)",
-            )
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        let conv = fetch_conversation(&mut **tx, id, caller.org_id, caller.user_id)
+            .await?
+            .ok_or_else(|| {
+                MessageError::Internal("created dm not visible to creator".to_owned())
+            })?;
 
-            let mut pair = [
-                (caller.org_id, caller.user_id),
-                (target_org_id, target_user_id),
-            ];
-            pair.sort_unstable();
-
-            let conv_ref = conversation_object_ref(id)?;
-            let member_rel = member_relation()?;
-            let audit_ctx = caller.audit_context()?;
-
-            for (org_id, uid) in pair {
-                sqlx::query(
-                    "INSERT INTO conversation_members \
-                     (id, conversation_id, org_id, user_id, last_read_seq) \
-                     VALUES ($1, $2, $3, $4, 0)",
-                )
-                .bind(Uuid::now_v7())
-                .bind(id)
-                .bind(org_id)
-                .bind(uid)
-                .execute(&mut *tx)
+        Ok((ConversationOutcome::Created(conv), Some(outbox_id)))
+    } else {
+        let existing_id =
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM conversations WHERE dm_key = $1")
+                .bind(dm_key)
+                .fetch_one(&mut **tx)
                 .await?;
+        let conv = fetch_conversation(&mut **tx, existing_id, caller.org_id, caller.user_id)
+            .await?
+            .ok_or(MessageError::NotFound)?;
+        Ok((ConversationOutcome::Existing(conv), None))
+    }
+}
 
-                let tuple = Tuple {
-                    object: conv_ref.clone(),
-                    relation: member_rel.clone(),
-                    subject: TupleSubject::Subject(subject_for(uid, OrgRole::Member)?),
-                };
-                PgTupleWriter::write(&mut tx, OrgId::new(org_id)?, &audit_ctx, &[tuple]).await?;
-            }
+/// The `ext_dm` write set on `tx` — a transaction the caller owns and commits. The `ON CONFLICT`
+/// insert decides between `Created` (conversation, counter, members, tuples in each member's
+/// own org, outbox row) and `Existing` (read only). Returns the outcome and the outbox row id.
+async fn create_ext_dm_core(
+    tx: &mut Transaction<'_, Postgres>,
+    caller: &Caller,
+    conversation_id: Uuid,
+    dm_key: &str,
+    target_org_id: Uuid,
+    target_user_id: Uuid,
+) -> Result<(ConversationOutcome, Option<Uuid>), MessageError> {
+    let inserted_id = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO conversations \
+         (id, org_id, kind, name, description, dm_key, created_by) \
+         VALUES ($1, NULL, 'ext_dm', NULL, '', $2, $3) \
+         ON CONFLICT (dm_key) DO NOTHING \
+         RETURNING id",
+    )
+    .bind(conversation_id)
+    .bind(dm_key)
+    .bind(caller.user_id)
+    .fetch_optional(&mut **tx)
+    .await?;
 
-            insert_outbox_event(
-                &mut tx,
-                NewOutboxEvent {
-                    id: Uuid::now_v7(),
-                    org_id: None,
-                    event_type: "conversation.created",
-                    conversation_id: id,
-                    target: None,
-                    payload: conversation_created_payload(id),
-                    timestamp_from_send_lock: false,
-                },
-            )
+    if let Some(id) = inserted_id {
+        sqlx::query("INSERT INTO chat_channel_counters (conversation_id, last_seq) VALUES ($1, 0)")
+            .bind(id)
+            .execute(&mut **tx)
             .await?;
 
-            let conv = fetch_conversation(&mut *tx, id, caller.org_id, caller.user_id)
-                .await?
-                .ok_or_else(|| {
-                    MessageError::Internal("created ext_dm not visible to creator".to_owned())
-                })?;
+        let mut pair = [
+            (caller.org_id, caller.user_id),
+            (target_org_id, target_user_id),
+        ];
+        pair.sort_unstable();
 
-            tx.commit().await?;
-            self.notify.notify_one();
-            Ok(ConversationOutcome::Created(conv))
-        } else {
-            let existing_id =
-                sqlx::query_scalar::<_, Uuid>("SELECT id FROM conversations WHERE dm_key = $1")
-                    .bind(&dm_key)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            let conv = fetch_conversation(&mut *tx, existing_id, caller.org_id, caller.user_id)
-                .await?
-                .ok_or(MessageError::NotFound)?;
-            tx.commit().await?;
-            Ok(ConversationOutcome::Existing(conv))
+        let conv_ref = conversation_object_ref(id)?;
+        let member_rel = member_relation()?;
+        let audit_ctx = caller.audit_context()?;
+
+        for (org_id, uid) in pair {
+            sqlx::query(
+                "INSERT INTO conversation_members \
+                 (id, conversation_id, org_id, user_id, last_read_seq) \
+                 VALUES ($1, $2, $3, $4, 0)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(org_id)
+            .bind(uid)
+            .execute(&mut **tx)
+            .await?;
+
+            let tuple = Tuple {
+                object: conv_ref.clone(),
+                relation: member_rel.clone(),
+                subject: TupleSubject::Subject(subject_for(uid, OrgRole::Member)?),
+            };
+            PgTupleWriter::write(&mut *tx, OrgId::new(org_id)?, &audit_ctx, &[tuple]).await?;
         }
+
+        let outbox_id = Uuid::now_v7();
+        insert_outbox_event(
+            tx,
+            NewOutboxEvent {
+                id: outbox_id,
+                org_id: None,
+                event_type: "conversation.created",
+                conversation_id: id,
+                target: None,
+                payload: conversation_created_payload(id),
+                timestamp_from_send_lock: false,
+            },
+        )
+        .await?;
+
+        let conv = fetch_conversation(&mut **tx, id, caller.org_id, caller.user_id)
+            .await?
+            .ok_or_else(|| {
+                MessageError::Internal("created ext_dm not visible to creator".to_owned())
+            })?;
+
+        Ok((ConversationOutcome::Created(conv), Some(outbox_id)))
+    } else {
+        let existing_id =
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM conversations WHERE dm_key = $1")
+                .bind(dm_key)
+                .fetch_one(&mut **tx)
+                .await?;
+        let conv = fetch_conversation(&mut **tx, existing_id, caller.org_id, caller.user_id)
+            .await?
+            .ok_or(MessageError::NotFound)?;
+        Ok((ConversationOutcome::Existing(conv), None))
     }
 }
