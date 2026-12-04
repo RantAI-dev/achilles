@@ -1,9 +1,9 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { FeatureKey } from './access';
+import { routeFeature, type FeatureKey } from './access';
 import { demoRuntime } from './demoRuntime';
 import { ApiError } from './errors';
 import { createFetchTransport, type Transport } from './http';
-import type { AppRuntime } from './runtime';
+import { createNotifyDemo, type AppRuntime } from './runtime';
 
 /**
  * What views need from the runtime: the per-feature transports, the demo persona hooks and, for chat
@@ -47,7 +47,12 @@ function fallbackRuntime(): RuntimeHandle {
             : () => Promise.reject(new ApiError({ status: 404, code: 'not_found', message: 'Not found.' })),
       },
       ws: demo?.ws,
-      notifyDemo: (draft) => demo?.notify?.(draft),
+      // The fallback runs on the demo door (see above), so notifications route to demo; the
+      // shared guard decides, exactly as in createAppRuntime.
+      notifyDemo: createNotifyDemo(
+        (key) => routeFeature(key, { mode: 'demo', hybrid: false, capabilities: [], migrated: [] }),
+        (draft) => demo?.notify?.(draft)
+      ),
       setActingUser: (userId) => demo?.fetch.setActingUser(userId),
       resetDemo: () => demo?.fetch.reset(),
     };
