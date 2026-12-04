@@ -55,3 +55,31 @@ export function onDemoConversationRead(
     upToSeq: lastReadSeq,
   });
 }
+
+/** `message.mentioned` and `message.buzzed` rows, as `on_targeted_message` in chat_source.rs. */
+export function onDemoTargetedMessage(
+  store: DemoStore,
+  kind: 'chat_mention' | 'chat_buzz',
+  event: {
+    conversationId: string;
+    messageId: string;
+    senderId: string;
+    recipientOrgId: string;
+    recipientId: string;
+    preview: string | null;
+    occurredAt: string;
+  }
+): void {
+  store.notifications.ingestDraft(store, {
+    recipientOrgId: event.recipientOrgId,
+    recipientUserId: event.recipientId,
+    kind,
+    source: 'chat',
+    actorId: event.senderId,
+    target: { type: 'message', id: event.messageId, parentId: event.conversationId },
+    preview: event.preview,
+    groupKey: null,
+    groupSeq: null,
+    occurredAt: event.occurredAt,
+  });
+}

@@ -13,6 +13,7 @@ import {
 } from '../chatStoreMessages';
 import { resolveMentionEventRecipients } from './chatMentions';
 import type { DemoStore } from '../store';
+import { onDemoTargetedMessage } from '../chatNotificationSource';
 
 export function publishConversationCreated(store: DemoStore, conv: ConversationRecord): void {
   const eventId = crypto.randomUUID();
@@ -225,6 +226,15 @@ export function publishMessageMentioned(
         preview,
       },
     });
+    onDemoTargetedMessage(store, 'chat_mention', {
+      conversationId: conv.id,
+      messageId: msg.id,
+      senderId: senderUserId,
+      recipientOrgId: member.orgId,
+      recipientId: member.userId,
+      preview,
+      occurredAt,
+    });
   }
 }
 
@@ -253,6 +263,15 @@ export function publishMessageBuzzed(
         recipientId: member.userId,
         preview,
       },
+    });
+    onDemoTargetedMessage(store, 'chat_buzz', {
+      conversationId: conv.id,
+      messageId: msg.id,
+      senderId: senderUserId,
+      recipientOrgId: member.orgId,
+      recipientId: member.userId,
+      preview,
+      occurredAt,
     });
   }
 }
