@@ -567,7 +567,7 @@ describe('createNotificationSync OS alerts without an injected notifier', () => 
     }
   });
 
-  it('two hidden tabs: the very first frame gives exactly one OS alert, with no flush after it', async () => {
+  it('two hidden tabs: the very first frame gives exactly one OS alert after the lock grant', async () => {
     FakeNotification.instances = [];
     const GLOBAL = globalThis as { Notification?: unknown };
     const realNotification = GLOBAL.Notification;

@@ -17,6 +17,11 @@ export class FakeBroadcastBus {
     this.channels.delete(channel);
   }
 
+  /** Number of channels currently open on the bus. */
+  size(): number {
+    return this.channels.size;
+  }
+
   peersOf(channel: FakeChannel): FakeChannel[] {
     return [...this.channels].filter((c) => c !== channel);
   }
