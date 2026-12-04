@@ -111,6 +111,21 @@ function createRoutedWs(options: {
   };
 }
 
+/**
+ * A `notifyDemo` that only writes when the `notifications` route is `demo`; every other route
+ * makes the write a no-op (docs/cutover.md, "Two doors"). Shared by the app runtime and the
+ * provider-less fallback in RuntimeProvider, which runs on the demo door.
+ */
+export function createNotifyDemo(
+  route: (key: FeatureKey) => FeatureRoute,
+  notify: ((draft: DemoNotifyDraft) => void) | undefined
+): (draft: DemoNotifyDraft) => void {
+  return (draft) => {
+    if (route('notifications') !== 'demo') return;
+    notify?.(draft);
+  };
+}
+
 function createHybridDataSource(demo: DemoRuntime, me: MeResponse): WorkspaceDataSource {
   return {
     id: `api-hybrid:${me.user.id}`,
@@ -230,10 +245,7 @@ export function createAppRuntime(
     resetDemo() {
       demo?.fetch.reset();
     },
-    notifyDemo(draft: DemoNotifyDraft) {
-      if (route('notifications') !== 'demo') return;
-      demo?.notify?.(draft);
-    },
+    notifyDemo: createNotifyDemo(route, demo?.notify),
     createDataSource(me: MeResponse): WorkspaceDataSource {
       if (config.mode === 'demo') {
         return demo!.seedDataSource;
