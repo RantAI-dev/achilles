@@ -1,0 +1,277 @@
+//! Wire DTOs and OpenAPI schemas for `/v1/conversations*`.
+
+use achilles_message::{
+    Attachment, Conversation, ConversationKind as DomainKind, Member, Message, Page, Peer,
+    ReadState,
+};
+use serde::{Deserialize, Serialize};
+
+/// Conversation kind on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ConversationKind {
+    Channel,
+    Dm,
+    ExtDm,
+}
+
+impl From<DomainKind> for ConversationKind {
+    fn from(kind: DomainKind) -> Self {
+        match kind {
+            DomainKind::Channel => Self::Channel,
+            DomainKind::Dm => Self::Dm,
+            DomainKind::ExtDm => Self::ExtDm,
+        }
+    }
+}
+
+/// The other member of a `dm` or `ext_dm` conversation.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PeerResponse {
+    pub user_id: String,
+    pub display_name: String,
+}
+
+impl From<Peer> for PeerResponse {
+    fn from(peer: Peer) -> Self {
+        Self {
+            user_id: peer.user_id.to_string(),
+            display_name: peer.display_name,
+        }
+    }
+}
+
+/// Conversation summary returned by list, get, create, and add-members endpoints.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ConversationResponse {
+    pub id: String,
+    pub kind: ConversationKind,
+    #[schema(required = true)]
+    pub name: Option<String>,
+    pub description: String,
+    #[schema(required = true)]
+    pub peer: Option<PeerResponse>,
+    pub has_external_guests: bool,
+    pub member_count: i64,
+    pub last_seq: i64,
+    pub last_read_seq: i64,
+    pub unread_count: i64,
+    #[schema(required = true)]
+    pub last_message_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<Conversation> for ConversationResponse {
+    fn from(conv: Conversation) -> Self {
+        Self {
+            id: conv.id.to_string(),
+            kind: ConversationKind::from(conv.kind),
+            name: conv.name,
+            description: conv.description,
+            peer: conv.peer.map(PeerResponse::from),
+            has_external_guests: conv.has_external_guests,
+            member_count: conv.member_count,
+            last_seq: conv.last_seq,
+            last_read_seq: conv.last_read_seq,
+            unread_count: conv.unread_count,
+            last_message_at: conv.last_message_at,
+            created_at: conv.created_at,
+            updated_at: conv.updated_at,
+        }
+    }
+}
+
+/// Page of conversations.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ConversationPageResponse {
+    pub data: Vec<ConversationResponse>,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<Conversation>> for ConversationPageResponse {
+    fn from(page: Page<Conversation>) -> Self {
+        Self {
+            data: page
+                .data
+                .into_iter()
+                .map(ConversationResponse::from)
+                .collect(),
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+/// Request body for `POST /v1/conversations`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(dead_code, reason = "used for OpenAPI schema generation")]
+pub(crate) enum CreateConversationRequest {
+    #[serde(rename_all = "camelCase")]
+    Channel {
+        name: String,
+        description: Option<String>,
+        member_ids: Option<Vec<String>>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Dm { user_id: String },
+    #[serde(rename_all = "camelCase")]
+    ExtDm { user_id: String },
+}
+
+/// Conversation roster member.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MemberResponse {
+    pub user_id: String,
+    pub display_name: String,
+    pub is_guest: bool,
+    pub is_external: bool,
+    pub is_active: bool,
+}
+
+impl From<Member> for MemberResponse {
+    fn from(member: Member) -> Self {
+        Self {
+            user_id: member.user_id.to_string(),
+            display_name: member.display_name,
+            is_guest: member.is_guest,
+            is_external: member.is_external,
+            is_active: member.is_active,
+        }
+    }
+}
+
+/// Page of conversation roster members.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MemberPageResponse {
+    pub data: Vec<MemberResponse>,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<Member>> for MemberPageResponse {
+    fn from(page: Page<Member>) -> Self {
+        Self {
+            data: page.data.into_iter().map(MemberResponse::from).collect(),
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+/// Request body for `POST /v1/conversations/{id}/members`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AddMembersRequest {
+    pub user_ids: Vec<String>,
+}
+
+/// Attachment metadata on a message.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AttachmentResponse {
+    pub blob_id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+}
+
+impl From<Attachment> for AttachmentResponse {
+    fn from(att: Attachment) -> Self {
+        Self {
+            blob_id: att.blob_id.to_string(),
+            filename: att.filename,
+            content_type: att.content_type,
+            size_bytes: att.size_bytes,
+        }
+    }
+}
+
+/// Chat message returned by send and history endpoints.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MessageResponse {
+    pub id: String,
+    pub conversation_id: String,
+    pub seq: i64,
+    pub sender_id: String,
+    pub body: String,
+    pub attachments: Vec<AttachmentResponse>,
+    pub created_at: String,
+}
+
+impl From<Message> for MessageResponse {
+    fn from(msg: Message) -> Self {
+        Self {
+            id: msg.id.to_string(),
+            conversation_id: msg.conversation_id.to_string(),
+            seq: msg.seq,
+            sender_id: msg.sender_id.to_string(),
+            body: msg.body,
+            attachments: msg
+                .attachments
+                .into_iter()
+                .map(AttachmentResponse::from)
+                .collect(),
+            created_at: msg.created_at,
+        }
+    }
+}
+
+/// Page of messages.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MessagePageResponse {
+    pub data: Vec<MessageResponse>,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<Message>> for MessagePageResponse {
+    fn from(page: Page<Message>) -> Self {
+        Self {
+            data: page.data.into_iter().map(MessageResponse::from).collect(),
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+/// Request body for `POST /v1/conversations/{id}/messages`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SendMessageRequest {
+    pub body: String,
+    pub attachment_ids: Option<Vec<String>>,
+}
+
+/// Request body for `PUT /v1/conversations/{id}/read`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code, reason = "used for OpenAPI schema generation")]
+pub(crate) struct MarkReadRequest {
+    pub last_read_seq: i64,
+}
+
+/// Response body for `PUT /v1/conversations/{id}/read`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarkReadResponse {
+    pub conversation_id: String,
+    pub last_read_seq: i64,
+    pub unread_count: i64,
+}
+
+impl From<ReadState> for MarkReadResponse {
+    fn from(state: ReadState) -> Self {
+        Self {
+            conversation_id: state.conversation_id.to_string(),
+            last_read_seq: state.last_read_seq,
+            unread_count: state.unread_count,
+        }
+    }
+}
