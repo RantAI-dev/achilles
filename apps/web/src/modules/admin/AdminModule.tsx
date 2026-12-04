@@ -42,6 +42,7 @@ import { UsersTab } from './UsersTab';
 import { AdminSectionHeader } from './AdminSectionHeader';
 import { DepartmentsTab } from './DepartmentsTab';
 import { UserGroupsTab } from './UserGroupsTab';
+import { ChatsTab } from './ChatsTab';
 
 const AUDIT_CATEGORY_OPTIONS = [
   { value: 'ALL', label: 'All Events' },
@@ -212,7 +213,7 @@ export const AdminModule: React.FC = () => {
           </>
         )}
 
-        {(activeTab === 'users' || activeTab === 'departments' || activeTab === 'groups') && <AdminSectionHeader tab={activeTab} />}
+        {(activeTab === 'users' || activeTab === 'departments' || activeTab === 'groups' || activeTab === 'chats') && <AdminSectionHeader tab={activeTab} />}
         {activeTab === 'dlp' && (
           <>
             <div className="flex items-center gap-2.5 min-w-0">
@@ -614,6 +615,7 @@ export const AdminModule: React.FC = () => {
           {activeTab === 'users' && <UsersTab />}
           {activeTab === 'departments' && <DepartmentsTab />}
           {activeTab === 'groups' && <UserGroupsTab />}
+          {activeTab === 'chats' && <ChatsTab />}
 
           {/* SECURITY & DLP */}
           {activeTab === 'dlp' && (

@@ -29,6 +29,7 @@ export const ADMIN_TABS: readonly AdminTab[] = [
   'users',
   'departments',
   'groups',
+  'chats',
 ];
 
 export type FeatureRoute = 'api' | 'demo' | 'hidden';
