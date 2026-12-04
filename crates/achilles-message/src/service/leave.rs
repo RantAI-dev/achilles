@@ -13,7 +13,9 @@ use crate::caller::Caller;
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::ownership::{HandoverReason, OwnerHandover, record_owner_handover};
-use crate::role_queries::{fetch_roster, fetch_roster_entry_locked, lock_roster, set_role};
+use crate::role_queries::{
+    fetch_roster, fetch_roster_entry, lock_member_status, lock_roster, set_role,
+};
 use crate::roles::GroupRole;
 use crate::types::ConversationKind;
 
@@ -68,6 +70,10 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
+        // A named successor's membership row comes before the roster, as in a deactivation.
+        if let Some(target) = transfer_to {
+            lock_member_status(&mut tx, conversation_id, target).await?;
+        }
         // Then the whole roster: a leave never interleaves with a transfer, a removal, another leave
         // or a deactivation hand-over on the same channel.
         lock_roster(&mut tx, conversation_id).await?;
@@ -189,7 +195,7 @@ async fn leave_successor(
     transfer_to: Option<Uuid>,
 ) -> Result<Option<Uuid>, MessageError> {
     if let Some(target) = transfer_to {
-        let entry = fetch_roster_entry_locked(conn, conversation_id, target)
+        let entry = fetch_roster_entry(conn, conversation_id, target)
             .await?
             .ok_or(MessageError::NotFound)?;
         if target == caller.user_id || !entry.is_eligible() {
