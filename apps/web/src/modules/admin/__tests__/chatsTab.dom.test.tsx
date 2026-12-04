@@ -159,6 +159,25 @@ describe('Admin Chats tab: row actions', () => {
   });
 });
 
+describe('Admin Chats tab: assign-owner dialog per row', () => {
+  it('preselects the caller again when the dialog opens for another row', async () => {
+    const user = userEvent.setup();
+    setup({
+      pages: { orphaned: { data: [row({ id: 'o1', name: 'Launch' }), row({ id: 'o2', name: 'Payroll' })], nextCursor: null } },
+    });
+    const [first, second] = await screen.findAllByRole('button', { name: 'Assign owner' });
+    await user.click(first);
+    const dialog = await screen.findByRole('dialog', { name: 'Assign an owner to Launch' });
+    await user.selectOptions(within(dialog).getByLabelText('New owner'), GRACE);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(second);
+    const next = await screen.findByRole('dialog', { name: 'Assign an owner to Payroll' });
+    expect((within(next).getByLabelText('New owner') as HTMLSelectElement).value).toBe(SELF);
+  });
+});
+
 describe('Admin Chats picker: eligible owners', () => {
   it('keeps active non-guest members and puts the caller first', () => {
     const choices = eligibleOwnerChoices(USERS as never, SELF).map((u) => u.id);
