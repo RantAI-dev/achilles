@@ -14,6 +14,15 @@ interface MessageRunViewProps {
   membersById: ReadonlyMap<string, Member>;
   usersById: Map<string, UserProfile>;
   timeZone: string;
+  selfUserId?: string;
+  isGuest?: boolean;
+  allowReply?: boolean;
+  allowPin?: boolean;
+  highlightedMessageId?: string | null;
+  nameOf?: (userId: string) => string;
+  onOpenThread?: (messageId: string) => void;
+  onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
+  onTogglePin?: (messageId: string, pinned: boolean) => void;
 }
 
 function positionFor(index: number, count: number): BubblePosition {
@@ -31,8 +40,18 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
   membersById,
   usersById,
   timeZone,
+  selfUserId,
+  isGuest = false,
+  allowReply,
+  allowPin = true,
+  highlightedMessageId,
+  nameOf,
+  onOpenThread,
+  onToggleReaction,
+  onTogglePin,
 }) => {
   const count = run.messages.length;
+  const canPin = allowPin && !isGuest;
 
   if (run.isSelf) {
     return (
@@ -48,6 +67,14 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
             members={members}
             timeZone={timeZone}
             showTimestamp={idx === count - 1}
+            selfUserId={selfUserId}
+            canReply={allowReply}
+            canPin={canPin}
+            nameOf={nameOf}
+            isHighlighted={highlightedMessageId === msg.id}
+            onOpenThread={onOpenThread}
+            onToggleReaction={onToggleReaction}
+            onTogglePin={onTogglePin}
           />
         ))}
       </div>
@@ -99,6 +126,14 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
               members={members}
               timeZone={timeZone}
               showTimestamp={isLast}
+              selfUserId={selfUserId}
+              canReply={allowReply}
+              canPin={canPin}
+              nameOf={nameOf}
+              isHighlighted={highlightedMessageId === msg.id}
+              onOpenThread={onOpenThread}
+              onToggleReaction={onToggleReaction}
+              onTogglePin={onTogglePin}
             />
           </div>
         );
