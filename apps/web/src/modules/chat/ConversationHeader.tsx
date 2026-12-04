@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
+import { toast } from 'sonner';
 import {
   ArrowLeft,
   Globe,
@@ -7,10 +8,10 @@ import {
   MoreHorizontal,
   Pin,
   ShieldCheck,
-  UserPlus,
   Users,
 } from 'lucide-react';
-import type { Conversation } from '../../api/clients/chat';
+import type { Conversation, Member } from '../../api/clients/chat';
+import { formatMutationError } from '../../api/errors';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
@@ -19,15 +20,21 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
 import { chatFeatures } from './chatFeatures';
 import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
+import { OwnerLeaveDialog } from './OwnerLeaveDialog';
+import { eligibleSuccessors } from './groupPermissions';
 
 interface ConversationHeaderProps {
   conversation: Conversation;
   memberCount: number;
-  isGuest: boolean;
   usersById: Map<string, UserProfile>;
   onBack: () => void;
-  onOpenAddMembers: () => void;
-  onLeave?: () => void;
+  onOpenGroupInfo: () => void;
+  groupInfoOpen?: boolean;
+  /** The roster, used to tell whether the caller is the owner who must hand over first. */
+  members?: readonly Member[];
+  currentUserId?: string;
+  /** Leaves the channel. An owner passes the successor's id; the promise rejects if the server refuses. */
+  onLeave?: (transferTo?: string) => Promise<void> | void;
   pinnedCount?: number;
   pinsOpen?: boolean;
   onTogglePins?: () => void;
@@ -36,21 +43,39 @@ interface ConversationHeaderProps {
 export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   conversation,
   memberCount,
-  isGuest,
   usersById,
   onBack,
-  onOpenAddMembers,
+  onOpenGroupInfo,
+  groupInfoOpen = false,
+  members = [],
+  currentUserId,
   onLeave,
   pinnedCount = 0,
   pinsOpen = false,
   onTogglePins,
 }) => {
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [handoverOpen, setHandoverOpen] = useState(false);
 
   const title = conversationDisplayName(conversation);
   const peerProfile =
     conversation.kind === 'channel' ? null : buildPeerUserProfile(conversation, usersById);
   const showLeaveMenu = Boolean(onLeave) && conversation.kind === 'channel';
+
+  const successors = currentUserId ? eligibleSuccessors(members, currentUserId) : [];
+  const callerIsOwner =
+    currentUserId !== undefined && members.some((m) => m.userId === currentUserId && m.role === 'owner');
+  // An owner with an eligible successor must hand over first; otherwise the plain confirm applies.
+  const needsHandover = callerIsOwner && successors.length > 0;
+
+  const handleSimpleLeave = async () => {
+    setLeaveConfirmOpen(false);
+    try {
+      await onLeave?.();
+    } catch (err) {
+      toast.error(formatMutationError(err));
+    }
+  };
 
   return (
     <header className="h-14 px-3 md:px-6 border-b border-border bg-card flex items-center justify-between gap-2 md:gap-3 shrink-0">
@@ -114,15 +139,16 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
           </Tooltip>
         )}
 
-        {conversation.kind === 'channel' && !isGuest ? (
-          <Tooltip content="Add members to this group">
+        {conversation.kind === 'channel' ? (
+          <Tooltip content="Group info">
             <Button
-              variant="outline"
+              variant={groupInfoOpen ? 'secondary' : 'outline'}
               size="sm"
-              aria-label="Add members"
-              onClick={onOpenAddMembers}
+              aria-label="Group info"
+              aria-pressed={groupInfoOpen}
+              onClick={onOpenGroupInfo}
             >
-              <UserPlus className="h-3.5 w-3.5" />
+              <Users className="h-3.5 w-3.5" />
               <span className="tabular-nums">{memberCount}</span>
             </Button>
           </Tooltip>
@@ -147,7 +173,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
               <Menu.Positioner sideOffset={6} align="end" className="z-50">
                 <Menu.Popup className="w-44 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
                   <Menu.Item
-                    onClick={() => setLeaveConfirmOpen(true)}
+                    onClick={() => (needsHandover ? setHandoverOpen(true) : setLeaveConfirmOpen(true))}
                     className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-rose-600 dark:text-rose-400 cursor-pointer outline-none data-[highlighted]:bg-rose-500/10"
                   >
                     <LogOut className="h-4 w-4" />
@@ -160,7 +186,20 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
         )}
       </div>
 
-      {showLeaveMenu && (
+      {showLeaveMenu && needsHandover && (
+        <OwnerLeaveDialog
+          open={handoverOpen}
+          groupName={title}
+          successors={successors}
+          usersById={usersById}
+          onOpenChange={setHandoverOpen}
+          onConfirm={async (transferTo) => {
+            await onLeave?.(transferTo);
+          }}
+        />
+      )}
+
+      {showLeaveMenu && !needsHandover && (
         <Dialog open={leaveConfirmOpen} onOpenChange={setLeaveConfirmOpen}>
           <DialogContent
             title="Leave group?"
@@ -180,10 +219,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
                 type="button"
                 variant="destructive"
                 size="sm"
-                onClick={() => {
-                  setLeaveConfirmOpen(false);
-                  onLeave?.();
-                }}
+                onClick={() => void handleSimpleLeave()}
               >
                 Leave group
               </Button>

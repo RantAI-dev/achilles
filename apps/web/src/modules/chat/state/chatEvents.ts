@@ -1,7 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import type { Conversation, Member, Message } from '../../../api/clients/chat';
 import type { PendingBuzz } from '../../../api/clients/chatBuzz';
 import { chatKeys } from '../../../api/queries/chatKeys';
+import { conversationDisplayName } from '../chatHelpers';
 import { chatNav } from './chatNav';
 import { applyMessageSummaryToConversation, upsertConversation } from './conversationList';
 import { applyCreated, type MessageLog } from './messageLog';
@@ -318,6 +320,20 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     void fetchAndUpsertConversation(conversationId).catch(() => {});
   }
 
+  /** A role or ownership change: refetch the list, which carries every member's role. */
+  function handleRolesChanged(conversationId: string): void {
+    void track(
+      queryClient.invalidateQueries({ queryKey: chatKeys.members(epoch, conversationId) })
+    ).catch(() => {});
+  }
+
+  /** The removed user's room closes like a leave; they are told which group it was. */
+  function notifyRemoved(conversationId: string): void {
+    const conv = getConversations()?.find((c) => c.id === conversationId);
+    const name = conv ? conversationDisplayName(conv) : 'a group';
+    toast(`You were removed from ${name}`);
+  }
+
   function handleMemberUpdated(conversationId: string, userId: string, isActive: boolean): void {
     patchMember(conversationId, userId, (m) => (m.isActive === isActive ? m : { ...m, isActive }));
   }
@@ -360,7 +376,11 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
         handleMembersAdded(parsed.conversationId);
         break;
       case 'conversation.left':
+        if (parsed.reason === 'removed') notifyRemoved(parsed.conversationId);
         evictConversation(parsed.conversationId);
+        break;
+      case 'conversation.roles_changed':
+        handleRolesChanged(parsed.conversationId);
         break;
       case 'conversation.members_removed':
         handleMembersRemoved(parsed.conversationId, parsed.userIds);
