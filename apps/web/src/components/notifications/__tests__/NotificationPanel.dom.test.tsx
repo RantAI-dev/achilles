@@ -86,6 +86,21 @@ describe('NotificationPanel', () => {
     expect(screen.getByText('New mentions and messages appear here.')).toBeTruthy();
   });
 
+  it('passes onMarkRead through to the list rows', async () => {
+    const user = userEvent.setup();
+    const onMarkRead = mock(() => {});
+
+    render(
+      <NotificationPanel
+        {...makeProps({ items: [makeNotification()], unreadCount: 1, onMarkRead })}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Mark as read' }));
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+    expect(onMarkRead.mock.calls[0][0].id).toBe('n-1');
+  });
+
   it('renders grouped notifications, Load more button, and DND menu choices', async () => {
     const user = userEvent.setup();
     const onLoadMore = mock(() => {});

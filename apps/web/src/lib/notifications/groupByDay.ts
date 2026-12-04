@@ -47,20 +47,39 @@ function compareItemsDescending(a: NotificationView, b: NotificationView): numbe
   return b.id > a.id ? 1 : -1;
 }
 
+// Date keys are `YYYY-MM-DD`, so this key cannot collide with a real day bucket.
+const UNKNOWN_KEY = 'unknown';
+
 /**
  * Group notifications by local calendar day (newest day first), sorting items
- * within each day by `occurredAt` descending then `id` descending.
+ * within each day by `occurredAt` descending then `id` descending. Rows whose
+ * `occurredAt` and `createdAt` are both invalid land in one trailing
+ * "Unknown date" group.
  */
 export function groupByDay(items: NotificationView[], now: Date): NotificationDayGroup[] {
   const todayKey = toLocalDateKey(now);
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   const yesterdayKey = toLocalDateKey(yesterday);
 
-  const buckets = new Map<string, { dayStartMs: number; dayDate: Date; items: NotificationView[] }>();
+  const buckets = new Map<
+    string,
+    { dayStartMs: number; dayDate: Date | null; items: NotificationView[] }
+  >();
 
   for (const item of items) {
-    const parsed = new Date(item.occurredAt);
-    const localDate = Number.isNaN(parsed.getTime()) ? new Date(item.createdAt) : parsed;
+    let localDate = new Date(item.occurredAt);
+    if (Number.isNaN(localDate.getTime())) {
+      localDate = new Date(item.createdAt);
+    }
+    if (Number.isNaN(localDate.getTime())) {
+      let bucket = buckets.get(UNKNOWN_KEY);
+      if (!bucket) {
+        bucket = { dayStartMs: Number.NEGATIVE_INFINITY, dayDate: null, items: [] };
+        buckets.set(UNKNOWN_KEY, bucket);
+      }
+      bucket.items.push(item);
+      continue;
+    }
     const dayDate = new Date(localDate.getFullYear(), localDate.getMonth(), localDate.getDate());
     const key = toLocalDateKey(dayDate);
     let bucket = buckets.get(key);
@@ -75,7 +94,10 @@ export function groupByDay(items: NotificationView[], now: Date): NotificationDa
     .sort(([, a], [, b]) => b.dayStartMs - a.dayStartMs)
     .map(([key, bucket]) => ({
       key,
-      label: formatDayLabel(bucket.dayDate, key, now, todayKey, yesterdayKey),
+      label:
+        key === UNKNOWN_KEY
+          ? 'Unknown date'
+          : formatDayLabel(bucket.dayDate as Date, key, now, todayKey, yesterdayKey),
       items: [...bucket.items].sort(compareItemsDescending),
     }));
 }

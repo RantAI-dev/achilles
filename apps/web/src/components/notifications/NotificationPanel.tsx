@@ -20,6 +20,7 @@ export interface NotificationPanelProps {
   resolveActor: (id: string) => ActorView | null;
   onOpenItem: (n: NotificationView) => void;
   onMarkAllRead: () => void;
+  onMarkRead?: (n: NotificationView) => void;
   settings: NotificationSettingsView | null;
   onChangeDnd: (next: { isDndEnabled: boolean; dndEndsAt: string | null }) => void;
   now?: Date;
@@ -39,13 +40,13 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
   resolveActor,
   onOpenItem,
   onMarkAllRead,
+  onMarkRead,
   settings,
   onChangeDnd,
   now,
 }) => {
   return (
     <div className="flex flex-col min-h-0 flex-1 bg-popover text-popover-foreground">
-      {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5 shrink-0">
         <h2 className="text-sm font-semibold tracking-tight text-foreground">
           Notifications
@@ -64,7 +65,6 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
         </div>
       </div>
 
-      {/* Body */}
       {isLoading ? (
         <div
           role="status"
@@ -115,6 +115,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
             now={now}
             resolveActor={resolveActor}
             onOpen={onOpenItem}
+            onMarkRead={onMarkRead}
             hasMore={hasMore}
             isLoadingMore={isLoadingMore}
             onLoadMore={onLoadMore}
