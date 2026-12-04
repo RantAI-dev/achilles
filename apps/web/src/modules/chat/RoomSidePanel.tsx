@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Conversation, Member } from '../../api/clients/chat';
 import type { UserProfile } from '../../types/achilles';
+import { ArchivedComposerNotice, useRoomArchived } from './ArchivedRoom';
 import { Composer } from './Composer';
 import { GroupInfoPanel } from './GroupInfoPanel';
 import { PinnedPanel } from './PinnedPanel';
@@ -55,6 +56,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
 }) => {
   const thread = useThread(conversation.id, openThreadRootId);
   const pins = usePins(conversation.id, pinsOpen && !openThreadRootId);
+  const archived = useRoomArchived();
 
   if (openThreadRootId) {
     return (
@@ -76,15 +78,19 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
         onBuzz={onBuzz}
         getBuzzReceipts={getBuzzReceipts}
         onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
-        renderComposer={(rootId) => (
-          <Composer
-            conversation={conversation}
-            threadRootId={rootId}
-            mentionCandidates={mentionCandidates}
-            canMentionAll={!isGuest}
-            onSend={(body, ids, mentions) => thread.send(body, ids, mentions)}
-          />
-        )}
+        renderComposer={(rootId) =>
+          archived ? (
+            <ArchivedComposerNotice />
+          ) : (
+            <Composer
+              conversation={conversation}
+              threadRootId={rootId}
+              mentionCandidates={mentionCandidates}
+              canMentionAll={!isGuest}
+              onSend={(body, ids, mentions) => thread.send(body, ids, mentions)}
+            />
+          )
+        }
       />
     );
   }

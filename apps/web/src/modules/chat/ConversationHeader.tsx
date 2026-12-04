@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { toast } from 'sonner';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   Globe,
   LogOut,
@@ -20,6 +22,7 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
 import { chatFeatures } from './chatFeatures';
 import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
+import { ArchiveConfirmDialog } from './ArchiveConfirmDialog';
 import { OwnerLeaveDialog } from './OwnerLeaveDialog';
 import { eligibleSuccessors } from './groupPermissions';
 
@@ -40,6 +43,10 @@ interface ConversationHeaderProps {
   pinnedCount?: number;
   pinsOpen?: boolean;
   onTogglePins?: () => void;
+  /** The caller may archive or unarchive this group: its owner or admin, or an org admin. */
+  canArchive?: boolean;
+  onArchive?: () => void;
+  onUnarchive?: () => void;
 }
 
 export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
@@ -56,14 +63,21 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   pinnedCount = 0,
   pinsOpen = false,
   onTogglePins,
+  canArchive = false,
+  onArchive,
+  onUnarchive,
 }) => {
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [handoverOpen, setHandoverOpen] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
 
   const title = conversationDisplayName(conversation);
   const peerProfile =
     conversation.kind === 'channel' ? null : buildPeerUserProfile(conversation, usersById);
   const showLeaveMenu = Boolean(onLeave) && conversation.kind === 'channel';
+  const archived = conversation.archivedAt !== null;
+  const showArchiveItem = canArchive && conversation.kind === 'channel';
+  const showOptionsMenu = showLeaveMenu || showArchiveItem;
 
   const successors = currentUserId ? eligibleSuccessors(members, currentUserId) : [];
   const callerIsOwner =
@@ -162,7 +176,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
           </span>
         )}
 
-        {showLeaveMenu && (
+        {showOptionsMenu && (
           <Menu.Root>
             <Tooltip content="Conversation options">
               <Menu.Trigger
@@ -175,20 +189,43 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
             <Menu.Portal>
               <Menu.Positioner sideOffset={6} align="end" className="z-50">
                 <Menu.Popup className="w-44 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                  <Menu.Item
-                    disabled={!membersLoaded}
-                    onClick={() => (needsHandover ? setHandoverOpen(true) : setLeaveConfirmOpen(true))}
-                    className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-rose-600 dark:text-rose-400 cursor-pointer outline-none data-[highlighted]:bg-rose-500/10 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50"
-                  >
-                    <LogOut className="h-4 w-4" />
-                    <span>Leave group</span>
-                  </Menu.Item>
+                  {showArchiveItem && (
+                    <Menu.Item
+                      onClick={() => (archived ? onUnarchive?.() : setArchiveConfirmOpen(true))}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                    >
+                      {archived ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+                      <span>{archived ? 'Unarchive group' : 'Archive group'}</span>
+                    </Menu.Item>
+                  )}
+                  {showLeaveMenu && (
+                    <Menu.Item
+                      disabled={!membersLoaded}
+                      onClick={() => (needsHandover ? setHandoverOpen(true) : setLeaveConfirmOpen(true))}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-rose-600 dark:text-rose-400 cursor-pointer outline-none data-[highlighted]:bg-rose-500/10 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      <span>Leave group</span>
+                    </Menu.Item>
+                  )}
                 </Menu.Popup>
               </Menu.Positioner>
             </Menu.Portal>
           </Menu.Root>
         )}
       </div>
+
+      {showArchiveItem && (
+        <ArchiveConfirmDialog
+          open={archiveConfirmOpen}
+          groupName={title}
+          onOpenChange={setArchiveConfirmOpen}
+          onConfirm={() => {
+            setArchiveConfirmOpen(false);
+            onArchive?.();
+          }}
+        />
+      )}
 
       {showLeaveMenu && needsHandover && (
         <OwnerLeaveDialog
