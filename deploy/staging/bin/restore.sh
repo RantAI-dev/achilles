@@ -60,7 +60,9 @@ fi
 stg_log "swapping $SCRATCH_DB in as achilles"
 psql_db "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'achilles' AND pid <> pg_backend_pid();" \
   || restore_failed "failed to disconnect from achilles"
-prev_db="achilles_prev_$(date -u +%Y%m%dT%H%M%SZ)"
+# The name goes into ALTER DATABASE unquoted below, so PostgreSQL stores it folded to lowercase:
+# build it lowercase here, or the cleanup loop's comparison would miss it and drop this run's copy.
+prev_db="achilles_prev_$(date -u +%Y%m%dt%H%M%Sz)"
 psql_db "ALTER DATABASE achilles RENAME TO $prev_db;" || restore_failed "failed to rename achilles to $prev_db"
 if ! psql_db "ALTER DATABASE $SCRATCH_DB RENAME TO achilles;"; then
   # The live data is in $prev_db now; put it back under its own name before failing.
