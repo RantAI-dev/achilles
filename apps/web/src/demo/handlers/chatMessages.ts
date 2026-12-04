@@ -38,6 +38,7 @@ import {
   parseChatJsonBody,
   parseChatLimit,
   requireConversationMember,
+  sameStringArray,
 } from './chatShared';
 
 const MAX_MESSAGE_LIMIT = 100;
@@ -108,14 +109,6 @@ function parseMessageCursor(raw: string, conversationId: string): MessageCursor 
   if (obj.dir !== 'forward' && obj.dir !== 'backward') return null;
   if (typeof obj.seq !== 'number' || !Number.isSafeInteger(obj.seq) || obj.seq < 0) return null;
   return { v: 1, cid: conversationId, dir: obj.dir, seq: obj.seq };
-}
-
-function sameAttachmentIds(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
 }
 
 export async function handleSendMessage(ctx: RequestContext): Promise<Response> {
@@ -282,7 +275,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   if (existing) {
     if (
       existing.storedBody !== storedBody ||
-      !sameAttachmentIds(existing.attachmentIds, attachmentIds) ||
+      !sameStringArray(existing.attachmentIds, attachmentIds) ||
       existing.threadRootId !== threadRootId ||
       !sameMentionsHash(existing.mentionsHash, mentionsHash)
     ) {

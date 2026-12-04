@@ -5,6 +5,7 @@ import {
 } from '../chatStore';
 import { type FieldError, fieldError, parseUuid } from '../http';
 import type { DemoStore } from '../store';
+import { sameStringArray } from './chatShared';
 
 export const MAX_MENTIONS_PER_MESSAGE = 50;
 
@@ -26,7 +27,7 @@ export function parseSendMentions(
   if ('mentionUserIds' in obj && obj.mentionUserIds !== null && obj.mentionUserIds !== undefined) {
     if (!Array.isArray(obj.mentionUserIds)) {
       errors.push(
-        fieldError('/mentionUserIds', 'invalid_type', 'mentionUserIds must be an array of UUID strings.')
+        fieldError('/mentionUserIds', 'invalid', 'mentionUserIds must be an array of UUID strings.')
       );
     } else if (obj.mentionUserIds.length > MAX_MENTIONS_PER_MESSAGE) {
       errors.push(
@@ -37,7 +38,7 @@ export function parseSendMentions(
         const item = obj.mentionUserIds[i];
         if (typeof item !== 'string') {
           errors.push(
-            fieldError(`/mentionUserIds/${i}`, 'invalid_type', 'Mention id must be a UUID string.')
+            fieldError(`/mentionUserIds/${i}`, 'invalid', 'Mention id must be a UUID string.')
           );
           continue;
         }
@@ -54,7 +55,7 @@ export function parseSendMentions(
   let hasMentionAll = false;
   if ('hasMentionAll' in obj && obj.hasMentionAll !== null && obj.hasMentionAll !== undefined) {
     if (typeof obj.hasMentionAll !== 'boolean') {
-      errors.push(fieldError('/hasMentionAll', 'invalid_type', 'hasMentionAll must be a boolean.'));
+      errors.push(fieldError('/hasMentionAll', 'invalid', 'hasMentionAll must be a boolean.'));
     } else {
       hasMentionAll = obj.hasMentionAll;
     }
@@ -79,11 +80,7 @@ export function sameMentionsHash(a: MentionHashInput | null, b: MentionHashInput
   if (a === null && b === null) return true;
   if (a === null || b === null) return false;
   if (a.hasMentionAll !== b.hasMentionAll) return false;
-  if (a.mentionIdsKey.length !== b.mentionIdsKey.length) return false;
-  for (let i = 0; i < a.mentionIdsKey.length; i += 1) {
-    if (a.mentionIdsKey[i] !== b.mentionIdsKey[i]) return false;
-  }
-  return true;
+  return sameStringArray(a.mentionIdsKey, b.mentionIdsKey);
 }
 
 /** Keeps requested ids in request order, deduplicated, minus sender, intersected with active members. */

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { sendMessage, type Conversation, type Member, type Message } from '../../../api/clients/chat';
@@ -18,6 +19,8 @@ import { chatKeys } from '../../../api/queries/chatKeys';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import type { WsState, WsTransport } from '../../../api/ws';
 import { resetAllStores } from '../../../store/resetRegistry';
+import type { MentionCandidate } from '../mentionBuzzTypes';
+import { useRoomBuzz } from '../useRoomBuzz';
 import { createChatSync } from '../state/chatSync';
 import { EMPTY_LOG, mergeLatest, type MessageLog } from '../state/messageLog';
 import { buzzReceiptsQueryKey, pendingBuzzesQueryKey } from '../state/pendingBuzzes';
@@ -614,5 +617,73 @@ describe('useBuzz hooks', () => {
       await triggerBuzz!();
     });
     expect(await screen.findByText('A message may be buzzed at most 5 times.')).toBeTruthy();
+  });
+
+  it('keeps the buzz dialog open with the selection when the buzz fails, closing only on success', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ws = fakeWs();
+    let buzzShouldFail = true;
+    const { runtime } = makeRuntime(async (req) => {
+      if (req.path.startsWith('/v1/buzzes')) return { data: [], nextCursor: null };
+      if (req.path.endsWith('/buzzes') && req.method === 'POST') {
+        if (buzzShouldFail) {
+          throw new ApiError({ status: 409, code: 'conflict', message: 'A message may be buzzed at most 5 times.' });
+        }
+        return {
+          id: 'bz-1',
+          conversationId: 'c1',
+          messageId: makeMsg(1).id,
+          senderId: SELF,
+          isAll: false,
+          createdAt: '2026-12-04T10:01:00.000Z',
+          recipients: [{ userId: OTHER, isRead: false, acknowledgedAt: null }],
+        };
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    }, ws);
+
+    let openBuzz: (() => void) | null = null;
+    function RoomProbe() {
+      const room = useRoomBuzz('c1', [{ userId: OTHER, displayName: 'Bob', isExternal: false }]);
+      openBuzz = () => room.listProps.onBuzz(makeMsg(1).id);
+      return <>{room.dialog}</>;
+    }
+
+    render(
+      <QueryClientProvider client={qc}>
+        <Toaster />
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
+            <ChatSyncProvider selfUserId={SELF}>
+              <RoomProbe />
+            </ChatSyncProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+
+    await act(async () => {
+      openBuzz!();
+    });
+    expect(screen.getByText('Send Urgent Buzz')).toBeTruthy();
+
+    const user = userEvent.setup();
+    // Pick Bob in the member checklist and submit; the buzz fails.
+    await user.click(screen.getByRole('radio', { name: /Select members/ }));
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Send Buzz' }));
+
+    // Earlier tests in this file fire the same toast, and sonner keeps them in its store.
+    const toasts = await screen.findAllByText('A message may be buzzed at most 5 times.');
+    expect(toasts.length).toBeGreaterThan(0);
+    // The dialog stays open and keeps the selection so it can be retried.
+    expect(screen.getByText('Send Urgent Buzz')).toBeTruthy();
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+
+    buzzShouldFail = false;
+    await user.click(screen.getByRole('button', { name: 'Send Buzz' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Send Urgent Buzz')).toBeNull();
+    });
   });
 });

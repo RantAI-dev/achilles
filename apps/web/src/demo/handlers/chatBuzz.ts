@@ -19,6 +19,7 @@ import {
   parseRawQuery,
   parseUuid,
 } from '../http';
+import { isActiveOrgMember } from './chatShared';
 import type { DemoStore } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import {
@@ -35,6 +36,7 @@ import {
   parseChatJsonBody,
   parseChatLimit,
   requireConversationMember,
+  sameStringArray,
 } from './chatShared';
 
 const MAX_BUZZES_PER_MESSAGE = 5;
@@ -49,14 +51,6 @@ interface PendingBuzzCursor {
   v: 1;
   order: number;
   id: string;
-}
-
-function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
 }
 
 function parsePendingCursor(raw: string): PendingBuzzCursor | null {
@@ -427,6 +421,30 @@ export function handleAckBuzz(ctx: RequestContext): Response {
   return jsonResponse(answer, 200, ctx.requestId);
 }
 
+/**
+ * Route-24 row selection, mirroring the server SQL (`list_pending_buzz_rows` in
+ * crates/achilles-message/src/buzz_queries.rs): the recipient row is unacknowledged, the caller is
+ * still an active org member (`om.deactivated_at IS NULL AND u.status = 'active'`), holds a roster
+ * row for the conversation (that row doubles as the `member` permission tuple here) created no
+ * later than the recipient row (`mbr.created_at >= cm.created_at`), and the message still exists.
+ */
+export function selectPendingBuzzRows(
+  store: DemoStore,
+  callerOrgId: string,
+  callerUserId: string,
+  rows: Array<{ buzz: BuzzRecord; recipient: BuzzRecipientRecord }>
+): Array<{ buzz: BuzzRecord; recipient: BuzzRecipientRecord }> {
+  if (!isActiveOrgMember(store, callerOrgId, callerUserId)) return [];
+  return rows.filter(({ recipient }) => {
+    if (recipient.acknowledgedAt !== null) return false;
+    const conv = store.chat.conversations.get(recipient.conversationId);
+    if (!conv) return false;
+    const member = store.chat.findMember(conv, callerOrgId, callerUserId);
+    if (!member || recipient.order < member.joinedOrder) return false;
+    return findMessageInConversation(store, recipient.conversationId, recipient.messageId) !== undefined;
+  });
+}
+
 export function handleListPendingBuzzes(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
@@ -449,16 +467,12 @@ export function handleListPendingBuzzes(ctx: RequestContext): Response {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
-  const candidateRows = ctx.store.chat.buzz
-    .listRecipientRowsForUser(caller.orgId, caller.userId)
-    .filter(({ recipient }) => {
-      if (recipient.acknowledgedAt !== null) return false;
-      const conv = ctx.store.chat.conversations.get(recipient.conversationId);
-      if (!conv) return false;
-      const member = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
-      if (!member || recipient.order < member.joinedOrder) return false;
-      return findMessageInConversation(ctx.store, recipient.conversationId, recipient.messageId) !== undefined;
-    });
+  const candidateRows = selectPendingBuzzRows(
+    ctx.store,
+    caller.orgId,
+    caller.userId,
+    ctx.store.chat.buzz.listRecipientRowsForUser(caller.orgId, caller.userId)
+  );
 
   candidateRows.sort((a, b) => {
     if (a.recipient.order !== b.recipient.order) {

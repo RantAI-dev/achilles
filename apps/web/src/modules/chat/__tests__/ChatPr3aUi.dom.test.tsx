@@ -702,3 +702,48 @@ describe('BuzzBanner & SystemMessageRow', () => {
     expect(bubbles.map((b) => b.getAttribute('data-position'))).toEqual(['single', 'single']);
   });
 });
+
+describe('Composer mention cap', () => {
+  it('stops offering the picker once 50 distinct mentions are picked; typing text still works', async () => {
+    const user = userEvent.setup();
+    const candidates: MentionCandidate[] = Array.from({ length: 51 }, (_, i) => ({
+      userId: `0193b2c4-0000-7000-8000-${String(i + 1).padStart(12, '0')}`,
+      displayName: `Buddy ${i + 1}`,
+      isExternal: false,
+    }));
+    const sent: Array<{ body: string; mentions?: ComposerMentions }> = [];
+
+    wrap(
+      <Composer
+        conversation={makeConv()}
+        mentionCandidates={candidates}
+        canMentionAll={false}
+        onSend={async (body, _ids, mentions) => {
+          sent.push({ body, mentions });
+        }}
+      />
+    );
+
+    const input = screen.getByLabelText('Message input') as HTMLInputElement;
+    const pick = async (name: string) => {
+      await user.type(input, '@');
+      const listbox = await screen.findByRole('listbox', { name: 'Mention suggestions' });
+      await user.click(within(listbox).getByText(name));
+      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    };
+
+    for (let i = 1; i <= 50; i += 1) {
+      await pick(`Buddy ${i}`);
+    }
+    expect(input.value.endsWith('@Buddy 50 ')).toBe(true);
+
+    // At the cap the picker no longer opens; the typed @ stays plain text.
+    await user.type(input, '@fin');
+    expect(screen.queryByRole('listbox', { name: 'Mention suggestions' })).toBeNull();
+    expect(input.value.endsWith('@Buddy 50 @fin')).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(sent).toHaveLength(1);
+    expect(sent[0].mentions?.mentionUserIds).toHaveLength(50);
+  }, 30000);
+});
