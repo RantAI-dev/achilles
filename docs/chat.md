@@ -387,9 +387,9 @@ message cannot be buzzed and carries no mentions.
 ### Rules for targeted rows
 
 - The tenant of a targeted outbox row is its `target_org_id`. `org_id` keeps its existing meaning.
-- Every path that removes a roster row (leave, and PR3b's remove) takes the conversation's counter
-  row `FOR UPDATE` first. So a targeted row written by a send or a buzz never names someone whose
-  leave committed before it.
+- Every path that removes a roster row (leave, W2-9's member removal, and PR3b's remove) takes the
+  conversation's counter row `FOR UPDATE` first. So a targeted row written by a send or a buzz never
+  names someone whose leave or removal committed before it.
 - A consumer (W2-2) still re-checks that the target is an active direct member when it consumes the
   row. That covers deactivation.
 - The lock order becomes: counter row, message row, the caller's roster row, the conversation, then
@@ -499,7 +499,7 @@ changes no role. The existing `conversation.member_updated` events still fire on
 
 ### Migration
 
-`migrations/20261205090000_chat_group_roles.sql` adds the column, the constraint, the unique owner
+`migrations/20261205150000_chat_group_roles.sql` adds the column, the constraint, the unique owner
 index and the backfill. The backfill makes the creator the owner while the creator is eligible,
 otherwise the first eligible member in joined order. A channel with no eligible member stays without
 an owner.

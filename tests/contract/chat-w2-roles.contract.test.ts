@@ -353,7 +353,7 @@ describeContract("chat", (target) => {
 
   test("G15 (server): the migration backfill picks the creator, else the oldest eligible member, else nobody", async () => {
     if (target().name !== "server") return;
-    const sqlText = await Bun.file(new URL("../../migrations/20261205090000_chat_group_roles.sql", import.meta.url)).text();
+    const sqlText = await Bun.file(new URL("../../migrations/20261205150000_chat_group_roles.sql", import.meta.url)).text();
     const backfill = sqlText.split("-- backfill:start")[1]?.split("-- backfill:end")[0];
     if (!backfill) throw new Error("the migration lost its backfill markers");
 
