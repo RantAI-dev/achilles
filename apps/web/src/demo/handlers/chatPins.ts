@@ -1,5 +1,5 @@
 import type { ConversationRecord, MessageRecord } from '../chatStore';
-import { archivedRefusal } from './chatArchive';
+import { unwritableRefusal } from './chatArchive';
 import { findMessageInConversation } from '../chatStoreMessages';
 import {
   errorResponse,
@@ -86,7 +86,8 @@ function validatePinMutation(ctx: RequestContext):
   if (conv.kind === 'ext_dm' && !isExtDmSendAllowed(ctx.store, conv, caller.orgId, caller.userId)) {
     return { ok: false, response: errorResponse('permission_denied', ctx.requestId) };
   }
-  if (conv.archivedAt !== null) return { ok: false, response: archivedRefusal(ctx) };
+  const unwritable = unwritableRefusal(ctx, conv);
+  if (unwritable) return { ok: false, response: unwritable };
   if (msg.kind === 'system') {
     return {
       ok: false,

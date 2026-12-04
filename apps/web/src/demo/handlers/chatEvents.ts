@@ -194,12 +194,13 @@ export function publishMemberRoleChanged(
   });
 }
 
+/** `fromUserId` is null when the group had no owner (assign-owner, W2-11). */
 export function publishOwnerTransferred(
   store: DemoStore,
   conv: ConversationRecord,
-  fromUserId: string,
+  fromUserId: string | null,
   toUserId: string,
-  reason: 'manual' | 'left' | 'deactivated'
+  reason: 'manual' | 'left' | 'deactivated' | 'assigned'
 ): void {
   publishConversationEvent(store, conv, 'conversation.owner_transferred', {
     conversationId: conv.id,
