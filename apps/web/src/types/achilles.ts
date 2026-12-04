@@ -187,33 +187,6 @@ export interface WorkspaceAsset {
   sheetCells?: Record<string, string>;
 }
 
-export interface ChatLinkPreview {
-  assetId: string;
-  title: string;
-  type: WorkspaceAssetType;
-  ownerName: string;
-  updatedAt: string;
-}
-
-export interface ChatMessage {
-  id: string;
-  channelId: string;
-  senderId: string;
-  senderAgentId?: string;
-  timestamp: string;
-  content: string;
-  urgent?: boolean;
-  isSystem?: boolean;
-  reactions?: { emoji: string; count: number; reacted?: boolean }[];
-  linkPreview?: ChatLinkPreview;
-  approvalId?: string;
-  convertedTaskId?: string;
-  threadReplies?: number;
-  citations?: CopilotCitation[];
-  proposedAction?: CopilotActionProposal;
-  rbacFilterNotice?: string;
-}
-
 export interface ChatChannel {
   id: string;
   name: string;
