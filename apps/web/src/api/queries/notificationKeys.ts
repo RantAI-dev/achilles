@@ -4,7 +4,6 @@ import { registerStoreReset } from '../../store/resetRegistry';
 
 /** Notification Center query keys; the session epoch isolates one persona's cache from the next. */
 export const notificationKeys = {
-  all: (epoch: number) => ['notifications', epoch] as const,
   lists: (epoch: number) => ['notifications', epoch, 'list'] as const,
   list: (epoch: number, unreadOnly = false) =>
     ['notifications', epoch, 'list', unreadOnly] as const,
