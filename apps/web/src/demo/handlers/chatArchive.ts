@@ -94,7 +94,7 @@ async function handleSetArchived(ctx: RequestContext, archive: boolean): Promise
     return errorResponse('conflict', ctx.requestId, { message: 'Only channels can be archived.' });
   }
   const ownerOrAdmin = member?.role === 'owner' || member?.role === 'admin';
-  if (!ownerOrAdmin && !isOrgAdmin(caller)) {
+  if (!ownerOrAdmin && !orgAdminOfChannel) {
     return errorResponse('permission_denied', ctx.requestId);
   }
 
