@@ -144,6 +144,8 @@ export function ChatsTab() {
                   rows.map((row) => {
                     const dissolved = row.dissolvedAt != null;
                     const archived = row.archivedAt != null && !dissolved;
+                    // The server's rule is "no eligible owner". Deactivation demotes an owner in the same
+                    // transaction, so a row with an owner who cannot run it is not reachable through the API.
                     const canAssign = !dissolved && (row.isOrphaned || row.ownerId == null);
                     return (
                       <tr key={row.id}>
@@ -221,6 +223,8 @@ export function ChatsTab() {
       />
 
       <AssignOwnerDialog
+        // A new key per row resets the picker, so every open starts on the caller.
+        key={assignTarget?.id ?? 'closed'}
         open={assignTarget !== null}
         groupName={assignTarget?.name ?? 'this group'}
         users={users}
