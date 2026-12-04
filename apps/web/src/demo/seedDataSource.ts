@@ -19,9 +19,7 @@ import {
   SEED_BASE_TEMPLATES,
   SEED_CALENDAR_EVENTS,
   SEED_COPILOT_SESSIONS,
-  SEED_DEPARTMENTS,
   SEED_EMAILS,
-  SEED_GROUPS,
   SEED_MEETINGS,
   SEED_MEETING_ROOMS,
   SEED_ORGANIZATION,
@@ -50,8 +48,6 @@ export const seedWorkspaceDataSource: WorkspaceDataSource = {
       managerIds: [...s.managerIds],
       memberIds: s.memberIds ? [...s.memberIds] : undefined,
     })),
-    departments: SEED_DEPARTMENTS.map((d) => ({ ...d })),
-    groups: SEED_GROUPS.map((g) => ({ ...g, memberIds: [...g.memberIds] })),
     projects: SEED_PROJECTS.map((p) => ({ ...p, memberIds: [...p.memberIds] })),
     sprints: SEED_SPRINTS.map((s) => ({ ...s })),
     assets: SEED_ASSETS.map((a) => ({
