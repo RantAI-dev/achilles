@@ -47,7 +47,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
 unicode-normalization = "0.1.26"
 utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
-uuid = { version = "1.29.3", default-features = false, features = ["v7", "std"] }
+uuid = { version = "1.29.3", default-features = false, features = ["v7", "std", "serde"] }
 webpki-roots = "1.0.12"
 
 # The contract suite (scripts/contract.sh) builds the server in the dev profile, and each login

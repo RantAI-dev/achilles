@@ -18,6 +18,10 @@ pub struct ParsedInstant {
 impl ParsedInstant {
     /// Parses a strict RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS(.frac)?(Z|[+-]HH:MM)`),
     /// rejecting leap second `:60` and out-of-PostgreSQL-range years outside `0001..=9999`.
+    #[allow(
+        clippy::result_unit_err,
+        reason = "unit error signals invalid input at the call site"
+    )]
     pub fn parse_rfc3339(raw: &str) -> Result<Self, ()> {
         if !raw.is_ascii() {
             return Err(());
@@ -169,6 +173,10 @@ pub(crate) const fn max_day_in_month(year: u32, month: u32) -> u32 {
     }
 }
 
+#[allow(
+    clippy::result_unit_err,
+    reason = "unit error signals invalid input at the call site"
+)]
 pub(crate) fn parse_digits(slice: &[u8]) -> Result<u32, ()> {
     let mut value = 0_u32;
     for &b in slice {
