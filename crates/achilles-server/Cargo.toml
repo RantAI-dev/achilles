@@ -49,5 +49,9 @@ required-features = ["pg-tests"]
 name = "seed_dev_chat_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "notifications_chat_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

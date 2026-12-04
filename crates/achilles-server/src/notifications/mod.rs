@@ -19,6 +19,14 @@ use sqlx::PgPool;
 pub(crate) use chat_source::ChatNotificationSource;
 pub(crate) use publisher::GatewayNotificationPublisher;
 
+/// Constructs the chat [`achilles_notify::NotificationSource`] for integration tests.
+#[must_use]
+pub fn chat_source_for_test(
+    perm: Arc<dyn achilles_perm::PermissionService>,
+) -> Arc<dyn achilles_notify::NotificationSource> {
+    Arc::new(ChatNotificationSource::new(perm))
+}
+
 use crate::auth::{AuthState, Session};
 
 const MAX_NOTIFY_BODY_BYTES: usize = 16 * 1024;
