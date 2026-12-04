@@ -30,3 +30,4 @@ unavailable	503	The service is temporarily unavailable. Try again later.
 timeout	504	The request took too long.
 invite_not_pending	409	This member has no pending invite.
 owner_transfer_required	409	Transfer ownership to another member before you leave.
+conversation_archived	409	This group is archived. Unarchive it to make changes.

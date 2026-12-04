@@ -20,6 +20,7 @@ pub enum ErrorCode {
     Timeout,
     InviteNotPending,
     OwnerTransferRequired,
+    ConversationArchived,
 }
 
 #[rustfmt::skip]
@@ -41,6 +42,7 @@ impl ErrorCode {
         ErrorCode::Timeout,
         ErrorCode::InviteNotPending,
         ErrorCode::OwnerTransferRequired,
+        ErrorCode::ConversationArchived,
     ];
 
     /// The string sent to clients.
@@ -62,6 +64,7 @@ impl ErrorCode {
             Self::Timeout => "timeout",
             Self::InviteNotPending => "invite_not_pending",
             Self::OwnerTransferRequired => "owner_transfer_required",
+            Self::ConversationArchived => "conversation_archived",
         }
     }
 
@@ -85,6 +88,7 @@ impl ErrorCode {
             Self::Timeout => 504,
             Self::InviteNotPending => 409,
             Self::OwnerTransferRequired => 409,
+            Self::ConversationArchived => 409,
         }
     }
 
@@ -108,6 +112,7 @@ impl ErrorCode {
             Self::Timeout => "The request took too long.",
             Self::InviteNotPending => "This member has no pending invite.",
             Self::OwnerTransferRequired => "Transfer ownership to another member before you leave.",
+            Self::ConversationArchived => "This group is archived. Unarchive it to make changes.",
         }
     }
 }

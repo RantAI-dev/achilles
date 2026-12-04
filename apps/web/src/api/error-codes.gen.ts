@@ -18,6 +18,7 @@ export const ERROR_CODES = {
   timeout: { status: 504, message: "The request took too long." },
   invite_not_pending: { status: 409, message: "This member has no pending invite." },
   owner_transfer_required: { status: 409, message: "Transfer ownership to another member before you leave." },
+  conversation_archived: { status: 409, message: "This group is archived. Unarchive it to make changes." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
