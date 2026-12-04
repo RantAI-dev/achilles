@@ -32,11 +32,9 @@ import type {
   CreateAgentInput,
   CreateProjectInput,
   CreateSpaceInput,
-  CreateTeamInput,
   DepartmentNode,
   DriveSection,
   EmailMessage,
-  ExternalContact,
   InboxNotification,
   MailFolder,
   MeetingRecord,
@@ -57,7 +55,6 @@ import type {
   UpdateAgentInput,
   UpdateProjectInput,
   UpdateSpaceInput,
-  UpdateTeamInput,
   UserGroup,
   UserProfile,
   WorkspaceAsset,
@@ -149,12 +146,8 @@ export interface AchillesContextValue {
     teams?: components['schemas']['TeamResponse'][]
   ) => void;
   setTeamDefaultSpace: (teamId: string, spaceId: string | null) => void;
-  createTeam: (input: CreateTeamInput) => { team: Team; space?: WorkspaceSpace };
-  updateTeam: (teamId: string, patch: UpdateTeamInput) => void;
-  deleteTeam: (teamId: string) => void;
   spaceCreationPolicy: SpaceCreationPolicy;
   setSpaceCreationPolicy: (policy: SpaceCreationPolicy) => void;
-  externalContacts: ExternalContact[];
   contactsTab: ContactsTab;
   setContactsTab: (tab: ContactsTab) => void;
   selectedDepartmentId: string;
