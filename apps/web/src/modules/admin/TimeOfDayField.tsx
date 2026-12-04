@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Combobox } from '@base-ui/react/combobox';
 import { INPUT_CLASS } from './adminFormStyles';
 import { filterTimeSteps, parseTimeOfDay, TIME_STEPS } from './timeOfDay';
@@ -21,6 +22,9 @@ interface TimeOfDayFieldProps {
 export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = false, placeholder }: TimeOfDayFieldProps) {
   // null while the person is not typing: the input then shows the committed value.
   const [query, setQuery] = useState<string | null>(null);
+  // The step Base UI highlights, and a flag set while Enter commits so its own selection is ignored.
+  const highlighted = useRef<string | undefined>(undefined);
+  const skipSelection = useRef(false);
   const steps = useMemo(() => (allowMidnight ? [...TIME_STEPS, '24:00'] : [...TIME_STEPS]), [allowMidnight]);
   const items = useMemo(() => filterTimeSteps(query ?? '', steps, allowMidnight), [query, steps, allowMidnight]);
 
@@ -32,13 +36,21 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
 
   return (
     <Combobox.Root
-      items={items}
+      items={steps}
+      // We filter here, so Base UI must not filter again on the same text (it would hide every step).
+      filter={null}
+      filteredItems={items}
       inputValue={query ?? value}
       onInputValueChange={(next, details) => {
         if (details.reason === 'input-change' || details.reason === 'input-clear') setQuery(next);
       }}
+      onItemHighlighted={(next) => {
+        highlighted.current = typeof next === 'string' ? next : undefined;
+      }}
       onValueChange={(next) => {
-        if (typeof next === 'string') commit(next);
+        // Enter commits on its own (see onKeyDown), so Base UI's selection for that key is ignored.
+        if (skipSelection.current) return;
+        if (typeof next === 'string' && items.includes(next)) commit(next);
       }}
       autoHighlight
     >
@@ -49,11 +61,19 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
         placeholder={placeholder}
         onBlur={() => commit(query ?? value)}
         onKeyDown={(e) => {
-          // Enter with no matching step must not submit the form with the old value.
-          if (e.key === 'Enter' && items.length === 0) {
-            e.preventDefault();
-            commit(query ?? value);
-          }
+          if (e.key !== 'Enter') return;
+          // Commit the typed time first, then submit the form, so the submit carries the new value
+          // and never the value from before the typing.
+          e.preventDefault();
+          // The highlighted step wins when it is on screen (arrow keys), otherwise the typed text.
+          const chosen = highlighted.current;
+          const text = chosen !== undefined && items.includes(chosen) ? chosen : (query ?? value);
+          skipSelection.current = true;
+          setTimeout(() => {
+            skipSelection.current = false;
+          }, 0);
+          flushSync(() => commit(text));
+          e.currentTarget.form?.requestSubmit();
         }}
         className={`${INPUT_CLASS} font-mono`}
       />

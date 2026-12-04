@@ -5,7 +5,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { TIME_ZONES } from './memberProfile';
 import { FIELD_ERROR_CLASS, LABEL_CLASS } from './adminFormStyles';
-import { buildTimeZoneRow, rowLabel, sortTimeZoneRows, type TimeZoneRow } from './timeZoneOptions';
+import { buildTimeZoneRow, rowLabel, sortTimeZoneRows, type TimeZoneRow, unknownZoneLabel } from './timeZoneOptions';
 
 interface TimeZoneFieldProps {
   value: string | null;
@@ -41,7 +41,10 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
     return sortTimeZoneRows(TIME_ZONES.map((zone) => buildTimeZoneRow(zone, now)));
   }, [open]);
 
-  const selected = value ? buildTimeZoneRow(value, new Date()) : null;
+  // A stored id outside the committed list has no offset we can trust, so it is shown as stored.
+  const selectedKnown = value !== null && TIME_ZONES.includes(value);
+  const selected = selectedKnown ? buildTimeZoneRow(value, new Date()) : null;
+  const selectedLabel = value === null ? null : selected ? rowLabel(selected) : unknownZoneLabel(value);
   const detected = detectedZone();
   const detectedRow = open && detected ? rows.find((row) => row.zone === detected) : undefined;
 
@@ -81,8 +84,8 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
             'w-full h-9 inline-flex items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm text-foreground text-left cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 aria-invalid:border-destructive disabled:opacity-60',
           )}
         >
-          <span className={cn('truncate flex-1 min-w-0', !selected && 'text-muted-foreground')}>
-            {selected ? rowLabel(selected) : 'No time zone'}
+          <span className={cn('truncate flex-1 min-w-0', selectedLabel === null && 'text-muted-foreground')}>
+            {selectedLabel ?? 'No time zone'}
           </span>
           <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         </Popover.Trigger>
@@ -129,7 +132,7 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
                     </Command.Group>
                   )}
                   <Command.Group heading="All time zones">
-                    {rows.map((row) => (
+                    {rows.filter((row) => row.zone !== detectedRow?.zone).map((row) => (
                       <TimeZoneItem key={row.zone} row={row} value={value} itemValue={row.zone} onChoose={choose} />
                     ))}
                   </Command.Group>

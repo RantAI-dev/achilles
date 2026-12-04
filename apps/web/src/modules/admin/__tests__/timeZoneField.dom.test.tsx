@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TimeZoneField } from '../TimeZoneField';
+import { TIME_ZONES } from '../memberProfile';
 
 function Harness({ initial, onSpy }: { initial: string | null; onSpy: (next: string | null) => void }) {
   const [value, setValue] = useState<string | null>(initial);
@@ -60,6 +61,33 @@ describe('TimeZoneField', () => {
     await userEvent.click(within(list).getByRole('option', { name: /No time zone/ }));
     expect(seen).toEqual([null]);
     expect(screen.getByText('No time zone', { selector: 'span' })).toBeTruthy();
+  });
+
+  it('shows a stored zone outside the list as its raw id, with no invented offset', async () => {
+    render(<Harness initial="Foo/Bar_Baz" onSpy={() => {}} />);
+    const trigger = document.querySelector('button[id$="-trigger"]') as HTMLElement;
+    expect(trigger.textContent).toContain('Foo/Bar_Baz (unknown zone)');
+    expect(trigger.textContent).not.toContain('UTC');
+  });
+
+  it('lists the detected zone once, under Detected, and not again under All time zones', async () => {
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    render(<Harness initial={null} onSpy={() => {}} />);
+    await openPicker();
+    const pinned = document.querySelectorAll(`[data-value="detected:${detected}"]`);
+    const inAll = document.querySelectorAll(`[data-value="${detected}"]`);
+    expect(pinned.length).toBe(TIME_ZONES.includes(detected) ? 1 : 0);
+    expect(inAll.length).toBe(0);
+  });
+
+  it('shows each zone once when searching the detected city', async () => {
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    render(<Harness initial={null} onSpy={() => {}} />);
+    await openPicker();
+    const city = detected.split('/').pop()!.replace(/_/g, ' ');
+    await userEvent.type(screen.getByRole('combobox', { name: 'Time zones' }), city);
+    const rows = document.querySelectorAll(`[data-value="${detected}"], [data-value="detected:${detected}"]`);
+    expect(rows.length).toBe(TIME_ZONES.includes(detected) ? 1 : 0);
   });
 
   it('marks the selected zone with a check', async () => {

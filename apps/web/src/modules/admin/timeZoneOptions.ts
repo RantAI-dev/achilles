@@ -91,6 +91,11 @@ export function sortTimeZoneRows(rows: readonly TimeZoneRow[]): TimeZoneRow[] {
   );
 }
 
+/** A stored zone outside the committed list. It is shown as stored, with no offset. */
+export function unknownZoneLabel(zone: string): string {
+  return `${zone} (unknown zone)`;
+}
+
 /** Text shown on a row: "(UTC+07:00) Jakarta". */
 export function rowLabel(row: TimeZoneRow): string {
   return `(${row.offsetLabel}) ${row.city}`;
