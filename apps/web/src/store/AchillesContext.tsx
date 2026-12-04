@@ -1,8 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useAccess } from '../api/AccessProvider';
-import { useRuntime, useRuntimeActions } from '../api/RuntimeProvider';
+import { useRuntime, useRuntimeActions, useSessionEpoch } from '../api/RuntimeProvider';
 import type { components } from '../api/schema.gen';
+import type { Conversation } from '../api/clients/chat';
+import { chatKeys, useChatQueryClient } from '../api/queries/chatKeys';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import { chatNav } from '../modules/chat/state/chatNav';
 import {
@@ -4680,6 +4682,11 @@ export const AchillesProvider: React.FC<{
     setActiveCopilotSessionId(id);
   }, []);
 
+  // The chat conversations cache (kept warm by the AppRail badge) is the membership source for chat
+  // citations: the W1-7 slice no longer lives in this store.
+  const chatQueryClient = useChatQueryClient();
+  const chatEpoch = useSessionEpoch();
+
   const startNewCopilotSession = useCallback(() => {
     const id = createUniqueId('cs');
     const fresh: CopilotSession = {
@@ -4776,6 +4783,8 @@ export const AchillesProvider: React.FC<{
         filterCopilotCitations(candidates, {
           currentUser, scopedProject, assets, spaces, teams, aiExcludedFolders,
           tasks, projects, emails, approvals, meetings,
+          conversations:
+            chatQueryClient.getQueryData<Conversation[]>(chatKeys.conversations(chatEpoch)) ?? [],
         });
 
       const accessibleScopedAssets = scopedAssets.filter(
@@ -5412,66 +5421,6 @@ export const AchillesProvider: React.FC<{
                 }
               : undefined,
           };
-        } else if (
-          lower.includes('summar') ||
-          lower.includes('chat') ||
-          lower.includes('thread') ||
-          lower.includes('product')
-        ) {
-          const viewableApprovals = approvals.filter((a) => canViewApproval(currentUser, a));
-          const relevantApproval = viewableApprovals[0];
-
-          const threadLines: string[] = [];
-          if (relevantApproval) {
-            threadLines.push(
-              `1. **${relevantApproval.title}** (${relevantApproval.code}) — ${relevantApproval.status}${relevantApproval.amount ? ` · ${relevantApproval.amount}` : ''}`
-            );
-          }
-
-          const threadCitations: CopilotCitation[] = [];
-          if (firstAccessibleAsset) {
-            threadCitations.push({
-              label: firstAccessibleAsset.title,
-              module: 'workspace',
-              entityId: firstAccessibleAsset.id,
-            });
-          }
-          if (relevantApproval) {
-            threadCitations.push({
-              label: relevantApproval.code,
-              module: 'approvals',
-              entityId: relevantApproval.id,
-            });
-          }
-
-          const channelTitle = 'Workspace Activity';
-          const actionTargetLabel = firstAccessibleAsset
-            ? `Review ${firstAccessibleAsset.title}`
-            : undefined;
-
-          reply = {
-            id: createUniqueId('cp-a'),
-            role: 'assistant',
-            timestamp: nowTimeStr(),
-            content:
-              (threadLines.length > 0
-                ? `**Thread Summary (\`${channelTitle}\`):**\n${threadLines.join('\n')}`
-                : `**Thread Summary (\`${channelTitle}\`):**\nNo recent messages in your accessible channels yet.`) +
-              projectNote,
-            citations: filterCitations(threadCitations),
-            actionProposal: actionTargetLabel
-              ? {
-                  id: createUniqueId('act'),
-                  kind: 'create_task',
-                  label: 'Create',
-                  description: `${actionTargetLabel} (Due Today)`,
-                  payload: {
-                    title: actionTargetLabel,
-                    dueDate: WORKSPACE_TODAY_ISO,
-                  },
-                }
-              : undefined,
-          };
         }
       }
 
@@ -5614,6 +5563,8 @@ export const AchillesProvider: React.FC<{
       organization.calendarSettings,
       meetingRooms,
       calendarEvents,
+      chatQueryClient,
+      chatEpoch,
     ]
   );
 
