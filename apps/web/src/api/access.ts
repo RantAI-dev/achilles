@@ -19,7 +19,16 @@ export type FeatureKey =
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */
-export const ADMIN_TABS: readonly AdminTab[] = ['dlp', 'sso', 'ai_gov', 'audit', 'teams', 'users'];
+export const ADMIN_TABS: readonly AdminTab[] = [
+  'dlp',
+  'sso',
+  'ai_gov',
+  'audit',
+  'teams',
+  'users',
+  'departments',
+  'groups',
+];
 
 export type FeatureRoute = 'api' | 'demo' | 'hidden';
 
