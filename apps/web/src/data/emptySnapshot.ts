@@ -65,8 +65,6 @@ export function emptyDataSource(me: MeResponse, origin = ''): WorkspaceDataSourc
       users: [meToUserProfile(me)],
       teams: [],
       spaces: [],
-      departments: [],
-      groups: [],
       projects: [],
       sprints: [],
       assets: [],
