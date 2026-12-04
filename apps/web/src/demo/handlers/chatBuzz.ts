@@ -355,14 +355,21 @@ export function handleListBuzzes(ctx: RequestContext): Response {
   const callerMember = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
   if (!callerMember) return errorResponse('not_found', ctx.requestId);
 
-  const buzzes = ctx.store.chat.buzz.getMessageBuzzes(msg.id);
   const isSender = msg.senderId === caller.userId;
-  const isRecipient = buzzes.some((b) =>
-    b.recipients.some(
-      (r) => r.orgId === caller.orgId && r.userId === caller.userId && r.order >= callerMember.joinedOrder
-    )
-  );
-  if (!isSender && !isRecipient) {
+  // A recipient sees only the buzzes that name them (docs/chat.md route 22).
+  const buzzes = ctx.store.chat.buzz
+    .getMessageBuzzes(msg.id)
+    .filter(
+      (b) =>
+        isSender ||
+        b.recipients.some(
+          (r) =>
+            r.orgId === caller.orgId &&
+            r.userId === caller.userId &&
+            r.order >= callerMember.joinedOrder
+        )
+    );
+  if (buzzes.length === 0 && !isSender) {
     return errorResponse('not_found', ctx.requestId);
   }
 

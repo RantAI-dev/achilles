@@ -427,4 +427,22 @@ describeContract("chat", (target) => {
     ).toBe(200);
     expect((await json<Page<PendingBuzz>>(await pendingBuzzes(target(), org.admin), 200)).data).toEqual([]);
   });
+
+  test("B22: a recipient reads only the buzzes that name them; the sender reads all", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createChannel(target(), org.member, [org.admin.userId, org.owner.userId]);
+    const msg = await say(target(), org.member, room.id, "two buzzes");
+    const toAdmin = await buzzOk(target(), org.member, room.id, msg.id, { recipientIds: [org.admin.userId] });
+    const toOwner = await buzzOk(target(), org.member, room.id, msg.id, { recipientIds: [org.owner.userId] });
+
+    const senderView = await json<Page<Buzz>>(await listBuzzes(target(), org.member, room.id, msg.id), 200);
+    expect(senderView.data.map((b) => b.id)).toEqual([toAdmin.id, toOwner.id]);
+
+    const adminView = await json<Page<Buzz>>(await listBuzzes(target(), org.admin, room.id, msg.id), 200);
+    expect(adminView.data.map((b) => b.id)).toEqual([toAdmin.id]);
+    expect(adminView.data[0].recipients.map((r) => r.userId)).toEqual([org.admin.userId]);
+
+    const ownerView = await json<Page<Buzz>>(await listBuzzes(target(), org.owner, room.id, msg.id), 200);
+    expect(ownerView.data.map((b) => b.id)).toEqual([toOwner.id]);
+  });
 });
