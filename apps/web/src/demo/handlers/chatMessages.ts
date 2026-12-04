@@ -35,6 +35,7 @@ const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]+$/;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
 const MESSAGE_KEYS = new Set(['body', 'attachmentIds']);
 const MESSAGE_CURSOR_KEYS = new Set(['v', 'cid', 'dir', 'seq']);
+const LAST_READ_SEQ_TOKEN_RE = /"lastReadSeq"\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/;
 
 interface MessageCursor {
   v: 1;
@@ -416,6 +417,15 @@ export async function handleMarkRead(ctx: RequestContext): Promise<Response> {
 
   const rawSeq = parsed.value.lastReadSeq;
   if (typeof rawSeq !== 'number' || !Number.isSafeInteger(rawSeq) || rawSeq < 0) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('/lastReadSeq', 'invalid', 'lastReadSeq must be a non-negative integer.')],
+    });
+  }
+  // The server parses the value with serde_json as_i64, so a float token such as 2.0 is a 400
+  // even though JS parses it into the same integer; by this point lastReadSeq is the body's only
+  // field with a number value, so the first raw token in the text is the field's token.
+  const token = LAST_READ_SEQ_TOKEN_RE.exec(typeof ctx.init.body === 'string' ? ctx.init.body : '');
+  if (token && !WHOLE_INT_RE.test(token[1])) {
     return errorResponse('invalid_request', ctx.requestId, {
       errors: [fieldError('/lastReadSeq', 'invalid', 'lastReadSeq must be a non-negative integer.')],
     });
