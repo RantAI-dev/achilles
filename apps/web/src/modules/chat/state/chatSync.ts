@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import {
   getConversation,
+  leaveConversation,
   listConversations,
   listMessages,
   markRead as markReadApi,
@@ -12,15 +13,11 @@ import { isApiError } from '../../../api/errors';
 import type { Transport } from '../../../api/http';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import type { WsTransport } from '../../../api/ws';
-import {
-  applyMessageSummaryToConversation,
-  mergeServerConversations,
-  upsertConversation,
-} from './conversationList';
+import { createChatEventHandler } from './chatEvents';
+import { mergeServerConversations, upsertConversation } from './conversationList';
 import {
   EMPTY_LOG,
   addPending,
-  applyCreated,
   failPending,
   mergeLatest,
   mergeNewer,
@@ -28,7 +25,6 @@ import {
   resolvePending,
   type MessageLog,
 } from './messageLog';
-import { parseChatWsFrame } from './wsFrame';
 
 export { compareConversationsDesc, dedupeAndSortConversations, upsertConversation } from './conversationList';
 
@@ -53,6 +49,7 @@ export interface ChatSync {
   send(id: string, body: string, attachmentIds?: string[]): Promise<Message | null>;
   retry(id: string, key: string): Promise<Message | null>;
   markRead(id: string): void;
+  leave(id: string): Promise<void>;
   idle(): Promise<void>;
 }
 
@@ -172,8 +169,9 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
   async function loadConversations(): Promise<Conversation[]> {
     return track(
       (async () => {
+        const startSnapshot = getConversations();
         const list = await listConversations(transport);
-        const merged = mergeServerConversations(getConversations(), list);
+        const merged = mergeServerConversations(startSnapshot, getConversations(), list);
         queryClient.setQueryData<Conversation[]>(chatKeys.conversations(epoch), merged);
         return merged;
       })()
@@ -348,88 +346,28 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     return promise;
   }
 
-  function applyMessageToConversationList(conversationId: string, message: Message): void {
-    const list = getConversations();
-    const existing = list?.find((c) => c.id === conversationId);
-    if (!existing) {
-      void fetchAndUpsertConversation(conversationId).catch(() => {});
-      return;
-    }
-    if (message.seq <= existing.lastSeq) return;
-
-    const updated = applyMessageSummaryToConversation(
-      existing,
-      message,
-      selfUserId,
-      isConversationActive?.(conversationId) ?? false
-    );
-    setConversations((prev) => upsertConversation(prev, updated));
-  }
-
-  function handleMessageCreated(conversationId: string, message: Message): void {
-    applyMessageToConversationList(conversationId, message);
-
-    const log = getLog(conversationId);
-    // No log, or one holding only own sends, was never loaded: it must not page history for a gap.
-    // If its initial load is in flight, mark it dirty so the load catches up past its page.
-    if (!log || !log.loaded) {
-      if (loadLatestLocks.has(conversationId)) latestDirty.add(conversationId);
-      return;
-    }
-
-    const applied = applyCreated(log, message);
-    if (applied.gap) {
-      void ensureCatchUp(conversationId).catch(() => {});
-    } else if (applied.log !== log) {
-      queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), applied.log);
-    }
-  }
-
-  function handleConversationRead(conversationId: string, lastReadSeq: number): void {
-    const existing = getConversations()?.find((c) => c.id === conversationId);
-    if (existing && lastReadSeq > existing.lastReadSeq) {
-      const nextRead = Math.max(existing.lastReadSeq, lastReadSeq);
-      setConversations((prev) =>
-        upsertConversation(prev, {
-          ...existing,
-          lastReadSeq: nextRead,
-          unreadCount: nextRead >= existing.lastSeq ? 0 : existing.unreadCount,
-        })
-      );
-    }
-    void fetchAndUpsertConversation(conversationId).catch(() => {});
-  }
-
-  function handleMembersAdded(conversationId: string): void {
-    void track(
-      queryClient.invalidateQueries({ queryKey: chatKeys.members(epoch, conversationId) })
-    ).catch(() => {});
-    void fetchAndUpsertConversation(conversationId).catch(() => {});
-  }
-
-  function handleFrame(frame: unknown): void {
-    if (stopped) return;
-    const parsed = parseChatWsFrame(frame);
-    if (!parsed) return;
-
-    switch (parsed.kind) {
-      case 'ready':
-        void refreshAndCatchUp();
-        break;
-      case 'message.created':
-        handleMessageCreated(parsed.conversationId, parsed.message);
-        break;
-      case 'conversation.created':
-        void fetchAndUpsertConversation(parsed.conversationId).catch(() => {});
-        break;
-      case 'conversation.read':
-        handleConversationRead(parsed.conversationId, parsed.lastReadSeq);
-        break;
-      case 'conversation.members_added':
-        handleMembersAdded(parsed.conversationId);
-        break;
-    }
-  }
+  const events = createChatEventHandler({
+    queryClient,
+    epoch,
+    selfUserId,
+    isStopped: () => stopped,
+    isConversationActive,
+    track,
+    fetchAndUpsertConversation,
+    ensureCatchUp,
+    refreshAndCatchUp,
+    hasLoadLatestInFlight: (id) => loadLatestLocks.has(id),
+    markLatestDirty: (id) => {
+      latestDirty.add(id);
+    },
+    clearMarkReadTimer: (id) => {
+      const timer = markReadTimers.get(id);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        markReadTimers.delete(id);
+      }
+    },
+  });
 
   async function performSendWithRetries(
     id: string,
@@ -451,7 +389,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         const prevLoadedSeq = beforeLog?.loadedSeq ?? 0;
 
         updateLog(id, (prev) => resolvePending(prev, key, msg));
-        applyMessageToConversationList(id, msg);
+        events.applyMessageToConversationList(id, msg);
+        events.applySenderReadToMembersCache(id, msg.senderId, msg.seq);
 
         if (hadLoadedLog && msg.seq > prevLoadedSeq + 1) {
           void ensureCatchUp(id).catch(() => {});
@@ -543,10 +482,19 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     markReadTimers.set(id, timer);
   }
 
+  async function leave(id: string): Promise<void> {
+    return track(
+      (async () => {
+        await leaveConversation(transport, id);
+        events.evictConversation(id);
+      })()
+    );
+  }
+
   function start(): void {
     stopped = false;
     if (unsubFrame === null) {
-      unsubFrame = ws.onFrame(handleFrame);
+      unsubFrame = ws.onFrame(events.handleFrame);
     }
     if (unsubResync === null) {
       unsubResync = ws.onResync(() => {
@@ -581,6 +529,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     send,
     retry,
     markRead,
+    leave,
     idle,
   };
 }

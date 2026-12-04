@@ -5,10 +5,12 @@ import {
   type FieldError,
   fieldError,
   jsonResponse,
+  noContentResponse,
   parseRawQuery,
   parseUuid,
 } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
+import { publishConversationEvent, publishLeaveEvents } from './chatEvents';
 import {
   checkBodyLimit,
   decodeJsonCursor,
@@ -18,7 +20,6 @@ import {
   NIL_UUID,
   parseChatJsonBody,
   parseChatLimit,
-  publishConversationEvent,
   requireConversationMember,
   resolveActiveOrgMemberIds,
 } from './chatShared';
@@ -217,4 +218,34 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
   const rendered = renderConversation(ctx.store, conv, caller.orgId, caller.userId);
   if (!rendered) return errorResponse('not_found', ctx.requestId);
   return jsonResponse(rendered, 200, ctx.requestId);
+}
+
+export function handleLeaveConversation(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const { caller } = auth;
+
+  const convId = parseUuid(ctx.params.id ?? '');
+  if (!convId) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('id', 'invalid_format', 'Use a valid UUID.')],
+    });
+  }
+
+  const conv = requireConversationMember(ctx.store, convId, caller.orgId, caller.userId);
+  if (!conv) return errorResponse('not_found', ctx.requestId);
+  if (conv.kind !== 'channel') {
+    return errorResponse('conflict', ctx.requestId, {
+      message: 'Direct messages cannot be left.',
+    });
+  }
+
+  conv.members = conv.members.filter(
+    (m) => !(m.orgId === caller.orgId && m.userId === caller.userId)
+  );
+  conv.updatedAt = ctx.store.nowIso();
+  ctx.store.audit(caller.orgId, 'conversation.member_left', 'conversation', conv.id);
+  publishLeaveEvents(ctx.store, conv, caller.orgId, caller.userId);
+
+  return noContentResponse(ctx.requestId);
 }

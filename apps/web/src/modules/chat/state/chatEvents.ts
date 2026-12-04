@@ -1,0 +1,244 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { Conversation, Member, Message } from '../../../api/clients/chat';
+import { chatKeys } from '../../../api/queries/chatKeys';
+import { chatNav } from './chatNav';
+import { applyMessageSummaryToConversation, upsertConversation } from './conversationList';
+import { applyCreated, type MessageLog } from './messageLog';
+import { parseChatWsFrame } from './wsFrame';
+
+export interface ChatEventsDeps {
+  queryClient: QueryClient;
+  epoch: number;
+  selfUserId: string;
+  isStopped: () => boolean;
+  isConversationActive?: (id: string) => boolean;
+  track: <T>(p: Promise<T>) => Promise<T>;
+  fetchAndUpsertConversation: (id: string) => Promise<Conversation | null>;
+  ensureCatchUp: (id: string) => Promise<void>;
+  refreshAndCatchUp: () => Promise<void>;
+  hasLoadLatestInFlight: (id: string) => boolean;
+  markLatestDirty: (id: string) => void;
+  clearMarkReadTimer: (id: string) => void;
+}
+
+export interface ChatEventHandler {
+  handleFrame(frame: unknown): void;
+  applyMessageToConversationList(conversationId: string, message: Message): void;
+  applySenderReadToMembersCache(conversationId: string, senderId: string, seq: number): void;
+  evictConversation(conversationId: string): void;
+}
+
+export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
+  const {
+    queryClient,
+    epoch,
+    selfUserId,
+    isStopped,
+    isConversationActive,
+    track,
+    fetchAndUpsertConversation,
+    ensureCatchUp,
+    refreshAndCatchUp,
+    hasLoadLatestInFlight,
+    markLatestDirty,
+    clearMarkReadTimer,
+  } = deps;
+
+  function getConversations(): Conversation[] | undefined {
+    return queryClient.getQueryData<Conversation[]>(chatKeys.conversations(epoch));
+  }
+
+  function setConversations(
+    updater: (prev: Conversation[] | undefined) => Conversation[]
+  ): Conversation[] {
+    const next = updater(getConversations());
+    queryClient.setQueryData<Conversation[]>(chatKeys.conversations(epoch), next);
+    return next;
+  }
+
+  function patchMember(
+    conversationId: string,
+    userId: string,
+    patch: (member: Member) => Member | null
+  ): void {
+    queryClient.setQueryData<Member[]>(chatKeys.members(epoch, conversationId), (prev) => {
+      if (!prev) return prev;
+      let changed = false;
+      const next: Member[] = [];
+      for (const m of prev) {
+        if (m.userId !== userId) {
+          next.push(m);
+          continue;
+        }
+        const updated = patch(m);
+        if (updated === null) {
+          changed = true;
+        } else {
+          if (updated !== m) changed = true;
+          next.push(updated);
+        }
+      }
+      return changed ? next : prev;
+    });
+  }
+
+  function applySenderReadToMembersCache(
+    conversationId: string,
+    senderId: string,
+    seq: number
+  ): void {
+    patchMember(conversationId, senderId, (m) => {
+      const nextSeq = Math.max(m.lastReadSeq, seq);
+      return nextSeq === m.lastReadSeq ? m : { ...m, lastReadSeq: nextSeq };
+    });
+  }
+
+  function applyMessageToConversationList(conversationId: string, message: Message): void {
+    const list = getConversations();
+    const existing = list?.find((c) => c.id === conversationId);
+    if (!existing) {
+      void fetchAndUpsertConversation(conversationId).catch(() => {});
+      return;
+    }
+    if (message.seq <= existing.lastSeq) return;
+
+    const senderDisplayName = queryClient
+      .getQueryData<Member[]>(chatKeys.members(epoch, conversationId))
+      ?.find((m) => m.userId === message.senderId)?.displayName;
+
+    const updated = applyMessageSummaryToConversation(
+      existing,
+      message,
+      selfUserId,
+      isConversationActive?.(conversationId) ?? false,
+      senderDisplayName
+    );
+    setConversations((prev) => upsertConversation(prev, updated));
+  }
+
+  function handleMessageCreated(conversationId: string, message: Message): void {
+    applyMessageToConversationList(conversationId, message);
+    applySenderReadToMembersCache(conversationId, message.senderId, message.seq);
+
+    const log = queryClient.getQueryData<MessageLog>(chatKeys.messages(epoch, conversationId));
+    // No log, or one holding only own sends, was never loaded: it must not page history for a gap.
+    // If its initial load is in flight, mark it dirty so the load catches up past its page.
+    if (!log || !log.loaded) {
+      if (hasLoadLatestInFlight(conversationId)) markLatestDirty(conversationId);
+      return;
+    }
+
+    const applied = applyCreated(log, message);
+    if (applied.gap) {
+      void ensureCatchUp(conversationId).catch(() => {});
+    } else if (applied.log !== log) {
+      queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), applied.log);
+    }
+  }
+
+  function handleConversationRead(
+    conversationId: string,
+    lastReadSeq: number,
+    eventUnreadCount: number | undefined
+  ): void {
+    const existing = getConversations()?.find((c) => c.id === conversationId);
+    if (!existing) {
+      void fetchAndUpsertConversation(conversationId).catch(() => {});
+      return;
+    }
+    if (lastReadSeq < existing.lastReadSeq) return;
+
+    const nextRead = Math.max(existing.lastReadSeq, lastReadSeq);
+    const unreadCount = Math.max(0, eventUnreadCount ?? 0, existing.lastSeq - nextRead);
+    setConversations((prev) =>
+      upsertConversation(prev, {
+        ...existing,
+        lastReadSeq: nextRead,
+        unreadCount,
+      })
+    );
+  }
+
+  function handleMembersAdded(conversationId: string): void {
+    void track(
+      queryClient.invalidateQueries({ queryKey: chatKeys.members(epoch, conversationId) })
+    ).catch(() => {});
+    void fetchAndUpsertConversation(conversationId).catch(() => {});
+  }
+
+  function evictConversation(conversationId: string): void {
+    clearMarkReadTimer(conversationId);
+    queryClient.setQueryData<Conversation[]>(chatKeys.conversations(epoch), (prev) =>
+      prev ? prev.filter((c) => c.id !== conversationId) : prev
+    );
+    queryClient.removeQueries({ queryKey: chatKeys.messages(epoch, conversationId), exact: true });
+    queryClient.removeQueries({ queryKey: chatKeys.members(epoch, conversationId), exact: true });
+    if (chatNav.getSnapshot().activeConversationId === conversationId) {
+      chatNav.setActiveConversationId(null);
+    }
+  }
+
+  function handleMembersRemoved(conversationId: string, userIds: string[]): void {
+    if (userIds.length > 0) {
+      const removed = new Set(userIds);
+      queryClient.setQueryData<Member[]>(chatKeys.members(epoch, conversationId), (prev) =>
+        prev ? prev.filter((m) => !removed.has(m.userId)) : prev
+      );
+    }
+    void fetchAndUpsertConversation(conversationId).catch(() => {});
+  }
+
+  function handleMemberUpdated(conversationId: string, userId: string, isActive: boolean): void {
+    patchMember(conversationId, userId, (m) => (m.isActive === isActive ? m : { ...m, isActive }));
+  }
+
+  function handleMemberRead(conversationId: string, userId: string, lastReadSeq: number): void {
+    patchMember(conversationId, userId, (m) => {
+      const nextSeq = Math.max(m.lastReadSeq, lastReadSeq);
+      return nextSeq === m.lastReadSeq ? m : { ...m, lastReadSeq: nextSeq };
+    });
+  }
+
+  function handleFrame(frame: unknown): void {
+    if (isStopped()) return;
+    const parsed = parseChatWsFrame(frame);
+    if (!parsed) return;
+
+    switch (parsed.kind) {
+      case 'ready':
+        void refreshAndCatchUp();
+        break;
+      case 'message.created':
+        handleMessageCreated(parsed.conversationId, parsed.message);
+        break;
+      case 'conversation.created':
+        void fetchAndUpsertConversation(parsed.conversationId).catch(() => {});
+        break;
+      case 'conversation.read':
+        handleConversationRead(parsed.conversationId, parsed.lastReadSeq, parsed.unreadCount);
+        break;
+      case 'conversation.members_added':
+        handleMembersAdded(parsed.conversationId);
+        break;
+      case 'conversation.left':
+        evictConversation(parsed.conversationId);
+        break;
+      case 'conversation.members_removed':
+        handleMembersRemoved(parsed.conversationId, parsed.userIds);
+        break;
+      case 'conversation.member_updated':
+        handleMemberUpdated(parsed.conversationId, parsed.userId, parsed.isActive);
+        break;
+      case 'conversation.member_read':
+        handleMemberRead(parsed.conversationId, parsed.userId, parsed.lastReadSeq);
+        break;
+    }
+  }
+
+  return {
+    handleFrame,
+    applyMessageToConversationList,
+    applySenderReadToMembersCache,
+    evictConversation,
+  };
+}

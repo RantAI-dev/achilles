@@ -17,6 +17,7 @@ import {
   trimWhitespace,
 } from '../http';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import { publishConversationCreated } from './chatEvents';
 import {
   decodeJsonCursor,
   encodeJsonCursor,
@@ -26,7 +27,6 @@ import {
   NIL_UUID,
   parseChatJsonBody,
   parseChatLimit,
-  publishConversationCreated,
   requireConversationMember,
   resolveActiveOrgMemberIds,
 } from './chatShared';

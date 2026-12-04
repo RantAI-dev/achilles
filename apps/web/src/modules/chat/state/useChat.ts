@@ -29,6 +29,7 @@ import type { Transport } from '../../../api/http';
 import { useSession } from '../../../auth/SessionContext';
 import { useUiStore } from '../../../store/uiStore';
 import { useChatNav } from './chatNav';
+import { setDraftUploadDeps } from './composerDrafts';
 import {
   createChatSync,
   upsertConversation,
@@ -47,6 +48,7 @@ const NOOP_CHAT_ACTIONS: ChatActions = {
   send: async () => null,
   retry: async () => null,
   markRead: () => {},
+  leave: async () => {},
   idle: async () => {},
 };
 
@@ -89,6 +91,12 @@ export function ChatSyncProvider({
 
   // Stabilize transport per runtime because router.forFeature returns a fresh wrapper per call.
   const transport = useMemo(() => runtime.router.forFeature('chat'), [runtime]);
+  const external = useMemo(() => runtime.router.external('chat'), [runtime]);
+
+  useEffect(() => {
+    if (!chatAllowed) return;
+    return setDraftUploadDeps({ transport, external });
+  }, [chatAllowed, transport, external]);
 
   const sync = useMemo(() => {
     if (!chatAllowed) return null;
@@ -124,6 +132,7 @@ export function ChatSyncProvider({
       send: (id, body, attachmentIds) => sync.send(id, body, attachmentIds),
       retry: (id, key) => sync.retry(id, key),
       markRead: (id) => sync.markRead(id),
+      leave: (id) => sync.leave(id),
       idle: () => sync.idle(),
     };
   }, [sync]);
@@ -145,8 +154,13 @@ export async function fetchConversations(
   epoch: number,
   signal?: AbortSignal
 ): Promise<Conversation[]> {
+  const startSnapshot = queryClient.getQueryData<Conversation[]>(chatKeys.conversations(epoch));
   const fresh = await listConversations(transport, signal);
-  return mergeServerConversations(queryClient.getQueryData<Conversation[]>(chatKeys.conversations(epoch)), fresh);
+  return mergeServerConversations(
+    startSnapshot,
+    queryClient.getQueryData<Conversation[]>(chatKeys.conversations(epoch)),
+    fresh
+  );
 }
 
 export function useConversations(options?: { enabled?: boolean }) {

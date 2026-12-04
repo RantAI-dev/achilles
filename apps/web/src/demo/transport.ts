@@ -24,6 +24,7 @@ import {
 import {
   handleCompleteBlob,
   handleCreateBlob,
+  handleDeleteBlob,
   handleDemoBlobDownload,
   handleDemoBlobUpload,
   handleDownloadBlob,
@@ -34,7 +35,7 @@ import {
   handleGetConversation,
   handleListConversations,
 } from './handlers/chat';
-import { handleAddMembers, handleListMembers } from './handlers/chatMembers';
+import { handleAddMembers, handleLeaveConversation, handleListMembers } from './handlers/chatMembers';
 import {
   handleDownloadAttachment,
   handleListMessages,
@@ -120,12 +121,13 @@ const ROUTES: RouteEntry[] = [
   route('/v1/contacts/external/:id/block', true, { POST: handleBlockExternalContact }),
   route('/v1/conversations', true, { GET: handleListConversations, POST: handleCreateConversation }),
   route('/v1/conversations/:id', true, { GET: handleGetConversation }),
+  route('/v1/conversations/:id/leave', true, { POST: handleLeaveConversation }),
   route('/v1/conversations/:id/members', true, { GET: handleListMembers, POST: handleAddMembers }),
   route('/v1/conversations/:id/messages', true, { GET: handleListMessages, POST: handleSendMessage }),
   route('/v1/conversations/:id/read', true, { PUT: handleMarkRead }),
   route('/v1/conversations/:id/attachments/:blobId/download', true, { GET: handleDownloadAttachment }),
   route('/v1/blobs', true, { POST: handleCreateBlob }),
-  route('/v1/blobs/:id', true, { GET: handleGetBlob }),
+  route('/v1/blobs/:id', true, { GET: handleGetBlob, DELETE: handleDeleteBlob }),
   route('/v1/blobs/:id/complete', true, { POST: handleCompleteBlob }),
   route('/v1/blobs/:id/download', true, { GET: handleDownloadBlob }),
   route('/v1/ws-ticket', true, { POST: handleWsTicket }),
@@ -164,6 +166,31 @@ function matchRoute(
       }
     }
     if (matched) return { entry, params };
+  }
+  return null;
+}
+
+const ALLOWED_ORIGINS = new Set([
+  'http://web.allowed.test',
+  'http://cors.allowed.test',
+  'http://localhost:5173',
+]);
+
+function checkDemoOrigin(headersInit: HeadersInit | undefined, method: string, requestId: string): Response | null {
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return null;
+  const rawOrigin = new Headers(headersInit).get('origin');
+  // In-process Door 1 calls carry no Origin header; only enforce when a caller explicitly supplies one.
+  if (rawOrigin === null) return null;
+  if (rawOrigin.includes(',')) {
+    return errorResponse('permission_denied', requestId, { message: 'The request origin is not allowed.' });
+  }
+  const lower = rawOrigin.trim().toLowerCase();
+  const pageOrigin =
+    typeof globalThis.location?.origin === 'string' && globalThis.location.origin !== 'null'
+      ? globalThis.location.origin.toLowerCase()
+      : null;
+  if (lower === '' || lower === 'null' || (!ALLOWED_ORIGINS.has(lower) && lower !== pageOrigin)) {
+    return errorResponse('permission_denied', requestId, { message: 'The request origin is not allowed.' });
   }
   return null;
 }
@@ -225,6 +252,11 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
       return errorResponse('method_not_allowed', requestId, {
         allow: Object.keys(matched.entry.methods),
       });
+    }
+
+    if (pathname.startsWith('/v1/')) {
+      const originDenied = checkDemoOrigin(init.headers, method, requestId);
+      if (originDenied) return originDenied;
     }
 
     // Axum runs the `OrgCaller` extractor before `Json`, so the session is checked before the

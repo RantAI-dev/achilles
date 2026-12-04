@@ -1,5 +1,10 @@
 import type { Conversation, Message } from '../../../api/clients/chat';
 
+/** Server rule (docs/chat.md, W2-1 additions): first 200 Unicode scalar values, no ellipsis. */
+export function previewBody(body: string): string {
+  return Array.from(body).slice(0, 200).join('');
+}
+
 /** Matches server order: `lastMessageAt DESC NULLS LAST, createdAt DESC, id DESC`. */
 export function compareConversationsDesc(a: Conversation, b: Conversation): number {
   if (a.lastMessageAt !== b.lastMessageAt) {
@@ -38,15 +43,29 @@ export function upsertConversation(
   return next;
 }
 
+/**
+ * Three-way merge of the cache when the fetch started, the cache now, and the server response:
+ * ids added meanwhile stay, ids removed meanwhile (e.g. via leave) stay removed, and the rest
+ * follow the server while preserving a local `lastSeq` that is ahead.
+ */
 export function mergeServerConversations(
-  existingList: readonly Conversation[] | undefined,
+  startSnapshot: readonly Conversation[] | undefined,
+  current: readonly Conversation[] | undefined,
   serverList: readonly Conversation[]
 ): Conversation[] {
-  const existingById = new Map((existingList ?? []).map((c) => [c.id, c]));
-  const merged = serverList.map((serverConv) => {
-    const local = existingById.get(serverConv.id);
+  const startIds = new Set((startSnapshot ?? []).map((c) => c.id));
+  const currentById = new Map((current ?? []).map((c) => [c.id, c]));
+  const serverIds = new Set(serverList.map((c) => c.id));
+  const merged: Conversation[] = [];
+
+  for (const serverConv of serverList) {
+    // Dropped locally while the fetch was in flight (conversation.left or leave).
+    if (startIds.has(serverConv.id) && !currentById.has(serverConv.id)) {
+      continue;
+    }
+    const local = currentById.get(serverConv.id);
     if (local && local.lastSeq > serverConv.lastSeq) {
-      return {
+      merged.push({
         ...serverConv,
         lastSeq: local.lastSeq,
         lastMessageAt:
@@ -54,18 +73,21 @@ export function mergeServerConversations(
           (local.lastMessageAt !== null && local.lastMessageAt > serverConv.lastMessageAt)
             ? local.lastMessageAt
             : serverConv.lastMessageAt,
+        lastMessage: local.lastMessage ?? serverConv.lastMessage,
         updatedAt: local.updatedAt > serverConv.updatedAt ? local.updatedAt : serverConv.updatedAt,
         unreadCount: Math.max(serverConv.unreadCount, local.unreadCount),
-      };
+      });
+    } else {
+      merged.push(serverConv);
     }
-    return serverConv;
-  });
-  // A conversation upserted while the list request was in flight (conversation.created, create
-  // hooks) is missing from the older server snapshot; chat has no delete, so keep it (docs/chat.md).
-  const serverIds = new Set(serverList.map((c) => c.id));
-  for (const [id, local] of existingById) {
-    if (!serverIds.has(id)) merged.push(local);
   }
+
+  for (const [id, local] of currentById) {
+    if (!startIds.has(id) && !serverIds.has(id)) {
+      merged.push(local);
+    }
+  }
+
   return dedupeAndSortConversations(merged);
 }
 
@@ -73,9 +95,17 @@ export function applyMessageSummaryToConversation(
   existing: Conversation,
   message: Message,
   selfUserId: string,
-  isActive: boolean
+  isActive: boolean,
+  senderDisplayName?: string
 ): Conversation {
   const isSelf = message.senderId === selfUserId;
+  const resolvedName =
+    senderDisplayName ??
+    (existing.peer?.userId === message.senderId ? existing.peer.displayName : undefined) ??
+    (existing.lastMessage?.senderId === message.senderId
+      ? existing.lastMessage.senderDisplayName
+      : undefined) ??
+    '';
   return {
     ...existing,
     lastSeq: message.seq,
@@ -83,6 +113,15 @@ export function applyMessageSummaryToConversation(
       existing.lastMessageAt === null || message.createdAt > existing.lastMessageAt
         ? message.createdAt
         : existing.lastMessageAt,
+    lastMessage: {
+      id: message.id,
+      seq: message.seq,
+      senderId: message.senderId,
+      senderDisplayName: resolvedName,
+      body: previewBody(message.body),
+      attachmentCount: message.attachments.length,
+      createdAt: message.createdAt,
+    },
     updatedAt: message.createdAt > existing.updatedAt ? message.createdAt : existing.updatedAt,
     lastReadSeq: isSelf ? Math.max(existing.lastReadSeq, message.seq) : existing.lastReadSeq,
     unreadCount: !isSelf && !isActive ? existing.unreadCount + 1 : existing.unreadCount,

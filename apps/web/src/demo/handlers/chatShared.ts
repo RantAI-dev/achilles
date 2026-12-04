@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema.gen';
-import { activeEligibleMembers, type ConversationRecord, renderConversation } from '../chatStore';
+import type { ConversationRecord } from '../chatStore';
 import {
   errorResponse,
   type FieldError,
@@ -254,39 +254,4 @@ export function requireConversationMember(
   if (!conv) return null;
   const member = store.chat.findMember(conv, callerOrgId, callerUserId);
   return member ? conv : null;
-}
-
-export function publishConversationCreated(store: DemoStore, conv: ConversationRecord): void {
-  const eventId = crypto.randomUUID();
-  const occurredAt = store.nowIso();
-  for (const member of activeEligibleMembers(store, conv)) {
-    const rendered = renderConversation(store, conv, member.orgId, member.userId);
-    if (!rendered) continue;
-    store.eventBus.publishToUser(member.orgId, member.userId, {
-      id: eventId,
-      type: 'conversation.created',
-      occurredAt,
-      tenantId: member.orgId,
-      data: { conversation: rendered },
-    });
-  }
-}
-
-export function publishConversationEvent(
-  store: DemoStore,
-  conv: ConversationRecord,
-  eventType: string,
-  data: unknown
-): void {
-  const eventId = crypto.randomUUID();
-  const occurredAt = store.nowIso();
-  for (const member of activeEligibleMembers(store, conv)) {
-    store.eventBus.publishToUser(member.orgId, member.userId, {
-      id: eventId,
-      type: eventType,
-      occurredAt,
-      tenantId: member.orgId,
-      data,
-    });
-  }
 }

@@ -5,6 +5,7 @@ import { fetchAllPages } from './pages';
 export type Conversation = components['schemas']['ConversationResponse'];
 export type ConversationKind = components['schemas']['ConversationKind'];
 export type Message = components['schemas']['MessageResponse'];
+export type MessagePreview = components['schemas']['MessagePreviewResponse'];
 export type Attachment = components['schemas']['AttachmentResponse'];
 export type Member = components['schemas']['MemberResponse'];
 export type ReadState = components['schemas']['MarkReadResponse'];
@@ -37,6 +38,13 @@ export function addMembers(t: Transport, id: string, userIds: string[]): Promise
     method: 'POST',
     path: `/v1/conversations/${enc(id)}/members`,
     body: { userIds },
+  });
+}
+
+export function leaveConversation(t: Transport, id: string): Promise<void> {
+  return t.request<void>({
+    method: 'POST',
+    path: `/v1/conversations/${enc(id)}/leave`,
   });
 }
 

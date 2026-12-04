@@ -24,6 +24,7 @@ import {
   type UserRecord,
 } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller, validateDisplayName } from './auth';
+import { publishMemberUpdatedForUser } from './chatEvents';
 
 type AdminUserResponse = components['schemas']['AdminUserResponse'];
 
@@ -260,6 +261,7 @@ export function handleDeactivateUser(ctx: RequestContext): Response {
   targetMembership.updatedAt = now;
   ctx.store.revokeOrgSessions(targetUser.id, caller.orgId);
   ctx.store.audit(caller.orgId, 'member.deactivated', 'user', targetUser.id);
+  publishMemberUpdatedForUser(ctx.store, caller.orgId, targetUser.id, false);
 
   return jsonResponse(toAdminUserResponse(targetUser, targetMembership), 200, ctx.requestId);
 }
@@ -286,6 +288,7 @@ export function handleReactivateUser(ctx: RequestContext): Response {
   targetMembership.deactivatedAt = null;
   targetMembership.updatedAt = ctx.store.nowIso();
   ctx.store.audit(caller.orgId, 'member.reactivated', 'user', targetUser.id);
+  publishMemberUpdatedForUser(ctx.store, caller.orgId, targetUser.id, true);
 
   return jsonResponse(toAdminUserResponse(targetUser, targetMembership), 200, ctx.requestId);
 }

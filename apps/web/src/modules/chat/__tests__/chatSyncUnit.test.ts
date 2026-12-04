@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
-import type { Conversation, Message, MessagePage, ReadState } from '../../../api/clients/chat';
+import type { Conversation, Member, Message, MessagePage, ReadState } from '../../../api/clients/chat';
 import { ApiError } from '../../../api/errors';
 import type { Transport, TransportRequest } from '../../../api/http';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import type { WsState, WsTransport } from '../../../api/ws';
+import { chatNav } from '../state/chatNav';
 import { createChatSync, upsertConversation } from '../state/chatSync';
 import { fetchConversations } from '../state/useChat';
 import type { MessageLog } from '../state/messageLog';
@@ -27,6 +28,7 @@ function makeConv(id: string, overrides: Partial<Conversation> = {}): Conversati
     lastReadSeq: 0,
     unreadCount: 0,
     lastMessageAt: null,
+    lastMessage: null,
     createdAt: AT,
     updatedAt: AT,
     ...overrides,
@@ -759,6 +761,209 @@ describe('chatSync (scripted transport & fake ws)', () => {
     await new Promise((r) => setTimeout(r, 25));
     expect(requests.filter((r) => r.method === 'PUT').length).toBe(putCountBefore);
 
+    sync.stop();
+  });
+
+  it('W2-1: message.created sets emoji-safe lastMessage preview and advances sender lastReadSeq in members cache', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const conv = makeConv('c1', { lastSeq: 0 });
+    const members: Member[] = [
+      { userId: SELF, displayName: 'Self User', isGuest: false, isExternal: false, isActive: true, lastReadSeq: 0 },
+      { userId: OTHER, displayName: 'Other User', isGuest: false, isExternal: false, isActive: true, lastReadSeq: 0 },
+    ];
+    qc.setQueryData(chatKeys.conversations(EPOCH), [conv]);
+    qc.setQueryData(chatKeys.members(EPOCH, 'c1'), members);
+
+    const { transport } = createScriptedTransport(() => {
+      throw new Error('unexpected request');
+    });
+    const sync = createChatSync({ transport, ws, queryClient: qc, epoch: EPOCH, selfUserId: SELF });
+    sync.start();
+
+    const longEmoji = '😀'.repeat(250);
+    const m1 = makeMsg('c1', 1, OTHER, longEmoji);
+    ws.emitFrame({ type: 'event', event: { id: 'e1', type: 'message.created', data: { conversationId: 'c1', message: m1 } } });
+
+    const updated = getConvs(qc).find((c) => c.id === 'c1');
+    expect(updated?.lastMessage).toEqual({
+      id: m1.id,
+      seq: 1,
+      senderId: OTHER,
+      senderDisplayName: 'Other User',
+      body: '😀'.repeat(200),
+      attachmentCount: 0,
+      createdAt: m1.createdAt,
+    });
+    expect(Array.from(updated?.lastMessage?.body ?? '')).toHaveLength(200);
+
+    const cachedMembers = qc.getQueryData<Member[]>(chatKeys.members(EPOCH, 'c1'));
+    expect(cachedMembers?.find((m) => m.userId === OTHER)?.lastReadSeq).toBe(1);
+    expect(cachedMembers?.find((m) => m.userId === SELF)?.lastReadSeq).toBe(0);
+
+    // Attachment-only message sets empty preview body and attachmentCount.
+    const m2: Message = {
+      ...makeMsg('c1', 2, SELF, ''),
+      attachments: [{ blobId: 'b1', filename: 'a.txt', contentType: 'text/plain', sizeBytes: 10 }],
+    };
+    ws.emitFrame({ type: 'event', event: { id: 'e2', type: 'message.created', data: { conversationId: 'c1', message: m2 } } });
+    const updated2 = getConvs(qc).find((c) => c.id === 'c1');
+    expect(updated2?.lastMessage).toMatchObject({ seq: 2, body: '', attachmentCount: 1, senderDisplayName: 'Self User' });
+    expect(qc.getQueryData<Member[]>(chatKeys.members(EPOCH, 'c1'))?.find((m) => m.userId === SELF)?.lastReadSeq).toBe(2);
+    sync.stop();
+  });
+
+  it('W2-1: stale conversation.read after message.created preserves unreadCount', () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    qc.setQueryData(chatKeys.conversations(EPOCH), [
+      makeConv('c1', { lastSeq: 2, lastReadSeq: 1, unreadCount: 1 }),
+    ]);
+
+    const { transport } = createScriptedTransport(() => {
+      throw new Error('unexpected request');
+    });
+    const sync = createChatSync({ transport, ws, queryClient: qc, epoch: EPOCH, selfUserId: SELF });
+    sync.start();
+
+    // New message arrives before a stale read event from seq 2.
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e3', type: 'message.created', data: { conversationId: 'c1', message: makeMsg('c1', 3, OTHER, 'hi') } },
+    });
+    expect(getConvs(qc)[0].lastSeq).toBe(3);
+    expect(getConvs(qc)[0].unreadCount).toBe(2);
+
+    // Stale read carries unreadCount: 0 from before seq 3; local.lastSeq - lastReadSeq = 1 keeps it unread.
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-r', type: 'conversation.read', data: { conversationId: 'c1', lastReadSeq: 2, unreadCount: 0 } },
+    });
+    expect(getConvs(qc)[0].lastReadSeq).toBe(2);
+    expect(getConvs(qc)[0].unreadCount).toBe(1);
+
+    // If event.unreadCount is higher than local diff, take event.unreadCount.
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-r2', type: 'conversation.read', data: { conversationId: 'c1', lastReadSeq: 3, unreadCount: 2 } },
+    });
+    expect(getConvs(qc)[0].lastReadSeq).toBe(3);
+    expect(getConvs(qc)[0].unreadCount).toBe(2);
+    sync.stop();
+  });
+
+  it('W2-1: handles conversation.left, members_removed, member_updated, member_read, and sync.leave', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let getC1Calls = 0;
+
+    const { transport, requests } = createScriptedTransport((req) => {
+      if (req.method === 'GET' && req.path === '/v1/conversations/c1') {
+        getC1Calls += 1;
+        return makeConv('c1', { memberCount: 2, hasExternalGuests: false });
+      }
+      if (req.method === 'POST' && req.path === '/v1/conversations/c2/leave') {
+        return undefined;
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    });
+
+    qc.setQueryData(chatKeys.conversations(EPOCH), [
+      makeConv('c1', { memberCount: 3, hasExternalGuests: true }),
+      makeConv('c2'),
+      makeConv('c3'),
+    ]);
+    qc.setQueryData<Member[]>(chatKeys.members(EPOCH, 'c1'), [
+      { userId: SELF, displayName: 'Self', isGuest: false, isExternal: false, isActive: true, lastReadSeq: 1 },
+      { userId: 'u-2', displayName: 'Two', isGuest: false, isExternal: false, isActive: true, lastReadSeq: 1 },
+      { userId: 'u-guest', displayName: 'Guest', isGuest: true, isExternal: false, isActive: true, lastReadSeq: 0 },
+    ]);
+    qc.setQueryData(chatKeys.messages(EPOCH, 'c2'), { messages: [makeMsg('c2', 1)], loaded: true, loadedSeq: 1, hasOlder: false, olderCursor: null, pending: [] });
+    qc.setQueryData(chatKeys.members(EPOCH, 'c2'), []);
+    qc.setQueryData(chatKeys.messages(EPOCH, 'c3'), { messages: [makeMsg('c3', 1)], loaded: true, loadedSeq: 1, hasOlder: false, olderCursor: null, pending: [] });
+    qc.setQueryData(chatKeys.members(EPOCH, 'c3'), []);
+
+    const sync = createChatSync({ transport, ws, queryClient: qc, epoch: EPOCH, selfUserId: SELF });
+    sync.start();
+
+    // member_updated patches isActive without refetch.
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-mu', type: 'conversation.member_updated', data: { conversationId: 'c1', userId: 'u-2', isActive: false } },
+    });
+    expect(qc.getQueryData<Member[]>(chatKeys.members(EPOCH, 'c1'))?.find((m) => m.userId === 'u-2')?.isActive).toBe(false);
+    expect(getC1Calls).toBe(0);
+
+    // member_read patches lastReadSeq forward without refetch.
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-mr', type: 'conversation.member_read', data: { conversationId: 'c1', userId: 'u-2', lastReadSeq: 4 } },
+    });
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-mr-old', type: 'conversation.member_read', data: { conversationId: 'c1', userId: 'u-2', lastReadSeq: 2 } },
+    });
+    expect(qc.getQueryData<Member[]>(chatKeys.members(EPOCH, 'c1'))?.find((m) => m.userId === 'u-2')?.lastReadSeq).toBe(4);
+    expect(getC1Calls).toBe(0);
+
+    // members_removed drops ids and refetches the conversation.
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-rem', type: 'conversation.members_removed', data: { conversationId: 'c1', userIds: ['u-guest'] } },
+    });
+    await sync.idle();
+    expect(qc.getQueryData<Member[]>(chatKeys.members(EPOCH, 'c1'))?.map((m) => m.userId)).toEqual([SELF, 'u-2']);
+    expect(getC1Calls).toBe(1);
+    expect(getConvs(qc).find((c) => c.id === 'c1')?.memberCount).toBe(2);
+
+    // conversation.left evicts c3 and closes activeConversationId when c3 is open.
+    chatNav.setActiveConversationId('c3');
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-left', type: 'conversation.left', data: { conversationId: 'c3', reason: 'left' } },
+    });
+    expect(getConvs(qc).map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+    expect(getLog(qc, 'c3')).toBeUndefined();
+    expect(qc.getQueryData(chatKeys.members(EPOCH, 'c3'))).toBeUndefined();
+    expect(chatNav.getSnapshot().activeConversationId).toBeNull();
+
+    // sync.leave calls POST /leave and evicts c2 + closes activeConversationId if open.
+    chatNav.setActiveConversationId('c2');
+    await sync.leave('c2');
+    expect(requests.some((r) => r.method === 'POST' && r.path === '/v1/conversations/c2/leave')).toBe(true);
+    expect(getConvs(qc).map((c) => c.id)).toEqual(['c1']);
+    expect(getLog(qc, 'c2')).toBeUndefined();
+    expect(qc.getQueryData(chatKeys.members(EPOCH, 'c2'))).toBeUndefined();
+    expect(chatNav.getSnapshot().activeConversationId).toBeNull();
+
+    sync.stop();
+  });
+
+  it('W2-1 R6b: a conversation left while a list fetch is in flight stays removed', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const c1 = makeConv('c1');
+    const c2 = makeConv('c2');
+    const { transport } = createScriptedTransport(async () => {
+      await gate;
+      return { data: [c1, c2], nextCursor: null };
+    });
+
+    qc.setQueryData(chatKeys.conversations(EPOCH), [c1, c2]);
+    const sync = createChatSync({ transport, ws, queryClient: qc, epoch: EPOCH, selfUserId: SELF });
+    sync.start();
+
+    const refetch = sync.loadConversations();
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-left', type: 'conversation.left', data: { conversationId: 'c2', reason: 'left' } },
+    });
+    release();
+    await refetch;
+
+    expect(getConvs(qc).map((c) => c.id)).toEqual(['c1']);
     sync.stop();
   });
 });
