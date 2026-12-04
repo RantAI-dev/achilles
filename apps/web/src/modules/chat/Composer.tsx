@@ -112,11 +112,13 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
   };
 
   const isUploading = attachments.some((a) => a.status === 'uploading');
+  const hasFailed = attachments.some((a) => a.status === 'failed');
   const readyIds = attachments
     .filter((a): a is DraftAttachment & { blob: BlobResource } => a.status === 'ready' && Boolean(a.blob))
     .map((a) => a.blob.id);
   const trimmed = draft.trim();
-  const canSend = !isUploading && (trimmed.length > 0 || readyIds.length > 0);
+  // A failed attachment must not be dropped silently: Send stays disabled until it is retried or removed.
+  const canSend = !isUploading && !hasFailed && (trimmed.length > 0 || readyIds.length > 0);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
