@@ -428,10 +428,13 @@ message cannot be buzzed and carries no mentions.
   `id` order, then read and write. The owner rule holds in SQL through a partial unique index: a
   handover demotes the old owner before it promotes the new one.
 - A route that promotes a named member (role change, transfer, leave with `transferTo`) locks that
-  member's `org_members` and `users` rows `FOR SHARE` before it reads eligibility, so a deactivation
+  member's `org_members` and `users` rows `FOR SHARE` before it locks the roster, the same order as an
+  admin deactivation (membership row first, roster in its hand-over). A deactivation of that member
   either commits first and is seen, or waits and then hands the channel over itself.
 - The deactivation hand-over re-reads the roster under the lock and skips a channel the user no
-  longer owns.
+  longer owns. It picks the successor only among members whose `org_members` and `users` rows it can
+  lock `FOR SHARE SKIP LOCKED`, then reads their eligibility again: a member whose row another
+  transaction holds, such as a deactivation in flight, is passed over instead of waited for.
 
 ### Check order
 

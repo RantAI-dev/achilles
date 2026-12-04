@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
-use crate::role_queries::{fetch_roster, lock_roster, set_role};
+use crate::role_queries::{fetch_roster, lock_roster, lockable_member_ids, set_role};
 use crate::roles::{GroupRole, pick_successor};
 
 /// Why the channel changed owner. Sent in the audit metadata and the event as `reason`.
@@ -139,7 +139,14 @@ pub(crate) async fn hand_over_owned_channels(
         }
         set_role(conn, conversation_id, user_id, GroupRole::Member).await?;
 
-        if let Some(successor) = pick_successor(&roster, user_id) {
+        let lockable = lockable_member_ids(conn, conversation_id, user_id).await?;
+        // Read eligibility again now that the candidates' rows are share-locked.
+        let candidates: Vec<_> = fetch_roster(conn, conversation_id, None)
+            .await?
+            .into_iter()
+            .filter(|entry| lockable.contains(&entry.user_id))
+            .collect();
+        if let Some(successor) = pick_successor(&candidates, user_id) {
             let to_user_id = successor.user_id;
             set_role(conn, conversation_id, to_user_id, GroupRole::Owner).await?;
             record_owner_handover(
