@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
+import { useRoomArchived } from './ArchivedRoom';
 import {
   buildMemberDisplayProfile,
   createConversationNameLookup,
@@ -53,6 +54,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
   usersById,
   timeZone,
 }) => {
+  const archived = useRoomArchived();
   const membersById = useMemo(() => {
     const map = new Map<string, Member>();
     for (const m of members) map.set(m.userId, m);
@@ -178,7 +180,7 @@ export const PinnedPanel: React.FC<PinnedPanelProps> = ({
                     </div>
                   </button>
 
-                  {canUnpin && onUnpin && (
+                  {canUnpin && onUnpin && !archived && (
                     <Tooltip content="Unpin message" side="left">
                       <button
                         type="button"

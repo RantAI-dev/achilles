@@ -166,6 +166,11 @@ export const ChatSidebarSection: React.FC = () => {
                           aria-label="External Contact"
                         />
                       )}
+                      {c.archivedAt && (
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
+                          Archived
+                        </span>
+                      )}
                     </span>
                     {timeLabel && (
                       <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
