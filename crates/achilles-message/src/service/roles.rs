@@ -13,7 +13,7 @@ use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::ownership::{HandoverReason, OwnerHandover, record_owner_handover};
 use crate::queries::list_members_page;
-use crate::role_queries::{fetch_roster_entry, lock_roster, set_role};
+use crate::role_queries::{fetch_roster_entry, fetch_roster_entry_locked, lock_roster, set_role};
 use crate::roles::{GroupRole, RosterEntry};
 use crate::types::{ConversationKind, Member};
 
@@ -61,7 +61,7 @@ impl MessageService {
         if caller_entry.role != GroupRole::Owner {
             return Err(MessageError::PermissionDenied);
         }
-        let target = fetch_roster_entry(&mut tx, conversation_id, target_user_id)
+        let target = fetch_roster_entry_locked(&mut tx, conversation_id, target_user_id)
             .await?
             .ok_or(MessageError::NotFound)?;
         if target.user_id == caller.user_id {
@@ -159,7 +159,7 @@ impl MessageService {
         if caller_entry.role != GroupRole::Owner {
             return Err(MessageError::PermissionDenied);
         }
-        let target = fetch_roster_entry(&mut tx, conversation_id, target_user_id)
+        let target = fetch_roster_entry_locked(&mut tx, conversation_id, target_user_id)
             .await?
             .ok_or(MessageError::NotFound)?;
         if target.user_id == caller.user_id {
