@@ -31,6 +31,15 @@ struct MembersAddedPayload {
     user_ids: Vec<String>,
 }
 
+/// Channel input validated and its members resolved against committed data, ready for
+/// [`MessageService::create_channel_with_id_in_tx`]; the seed prepares it before its
+/// transaction opens (decision 29).
+pub struct PreparedChannel {
+    name: String,
+    description: String,
+    member_roles: Vec<(Uuid, OrgRole)>,
+}
+
 impl MessageService {
     /// Lists conversations the caller is a member of, newest activity first.
     pub async fn list_conversations(
@@ -122,18 +131,39 @@ impl MessageService {
         Ok(conv)
     }
 
-    /// Seed-only form of [`Self::create_channel_with_id`] inside the caller's transaction: the
-    /// same validation, SQL, tuples, and outbox insert; no commit and no `Notify`. Returns the
-    /// conversation and the outbox row id.
+    /// Validates channel input for a seed-created channel and resolves its members against
+    /// committed data. Runs with no transaction open (decision 29): the write transaction that
+    /// consumes the result never waits on a second pool connection.
+    pub async fn prepare_channel_with_id(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        input: CreateChannelInput,
+    ) -> Result<PreparedChannel, MessageError> {
+        let (name, description, member_roles) =
+            self.prepare_channel(caller, conversation_id, input).await?;
+        Ok(PreparedChannel {
+            name,
+            description,
+            member_roles,
+        })
+    }
+
+    /// Seed-only channel write set inside the caller's transaction, from data prepared by
+    /// [`Self::prepare_channel_with_id`]: the same SQL, tuples, and outbox insert; no commit, no
+    /// `Notify`, and no pool read. Returns the conversation and the outbox row id.
     pub async fn create_channel_with_id_in_tx(
         &self,
         tx: &mut Transaction<'_, Postgres>,
         caller: &Caller,
         conversation_id: Uuid,
-        input: CreateChannelInput,
+        prepared: PreparedChannel,
     ) -> Result<(Conversation, Uuid), MessageError> {
-        let (name, description, member_roles) =
-            self.prepare_channel(caller, conversation_id, input).await?;
+        let PreparedChannel {
+            name,
+            description,
+            member_roles,
+        } = prepared;
         create_channel_core(tx, caller, conversation_id, name, description, member_roles).await
     }
 
