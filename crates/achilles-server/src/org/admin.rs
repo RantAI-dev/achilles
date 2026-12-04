@@ -417,7 +417,7 @@ pub(crate) async fn resend_invite(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
+    let service = admin_service(&state);
     match service.resend_invite(&caller, target_user_id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
