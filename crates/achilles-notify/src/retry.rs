@@ -111,6 +111,17 @@ pub(crate) async fn delete_failure(
     Ok(())
 }
 
+/// Whether the consumer is retrying this event after an earlier failed ingest. A source uses it to
+/// skip work that state changed since the first attempt has already made stale.
+pub async fn is_retry(conn: &mut PgConnection, event_id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM notification_ingest_failures WHERE event_id = $1)",
+    )
+    .bind(event_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
