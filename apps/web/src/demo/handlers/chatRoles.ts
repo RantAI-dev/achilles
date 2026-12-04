@@ -17,7 +17,7 @@ import {
 import type { DemoStore } from '../store';
 import { type RequestContext, resolveCaller } from './auth';
 import { publishLeaveEvents, publishMemberRoleChanged, publishOwnerTransferred } from './chatEvents';
-import { isPlainObject, parseChatJsonBody, requireConversationMember } from './chatShared';
+import { isPlainObject, NIL_UUID, parseChatJsonBody, requireConversationMember } from './chatShared';
 
 const ROLE_BODY_KEYS = new Set(['role']);
 const TRANSFER_BODY_KEYS = new Set(['userId']);
@@ -186,7 +186,9 @@ export async function handleTransferOwnership(ctx: RequestContext): Promise<Resp
   }
   const shapeErrors = collectUnknownFields(parsed.value, TRANSFER_BODY_KEYS);
   const rawUserId = parsed.value.userId;
-  const targetId = typeof rawUserId === 'string' ? parseUuid(rawUserId) : null;
+  const parsedId = typeof rawUserId === 'string' ? parseUuid(rawUserId) : null;
+  // The server refuses the nil UUID as a body id with 400, like any other malformed id.
+  const targetId = parsedId === NIL_UUID ? null : parsedId;
   if (!targetId) {
     shapeErrors.push(fieldError('/userId', 'invalid', 'userId must be a valid UUID.'));
   }
