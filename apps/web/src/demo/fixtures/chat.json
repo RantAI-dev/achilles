@@ -1,0 +1,441 @@
+{
+  "conversations": [
+    {
+      "id": "6a88a4ca-4c60-5e81-9089-5dd04144f953",
+      "kind": "channel",
+      "name": "Product Team",
+      "description": "Product launch coordination, roadmap updates, and weekly team check-ins.",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+        "784de967-6af3-5f40-9bb5-287dd2f528e8",
+        "cfee272a-fb45-51e4-ae97-94771712ebae",
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+        "1e061d35-5269-5635-b4d2-b8f0f04352ba"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 3,
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e": 1,
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2": 1
+      }
+    },
+    {
+      "id": "7927d6b8-8bfc-52dc-9f78-785828ac8df8",
+      "kind": "channel",
+      "name": "General",
+      "description": "Company-wide announcements and team updates for RantAI.",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+        "784de967-6af3-5f40-9bb5-287dd2f528e8",
+        "cfee272a-fb45-51e4-ae97-94771712ebae",
+        "d4cc8050-8209-5c02-b950-b6469d957f36",
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+        "1e061d35-5269-5635-b4d2-b8f0f04352ba"
+      ],
+      "unreadByUser": {}
+    },
+    {
+      "id": "16d1348c-2252-598e-a452-1b4906fa3353",
+      "kind": "channel",
+      "name": "Engineering",
+      "description": "Release readiness, PR reviews, frontend QA, and mobile beta deployments.",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 1,
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e": 2,
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2": 2
+      }
+    },
+    {
+      "id": "60f6d686-a3cb-522a-b9ee-14691a1b8d0e",
+      "kind": "channel",
+      "name": "Design",
+      "description": "Design reviews, brand assets, and slide deck feedback.",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "784de967-6af3-5f40-9bb5-287dd2f528e8",
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+        "1e061d35-5269-5635-b4d2-b8f0f04352ba"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 1,
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2": 1
+      }
+    },
+    {
+      "id": "21c23daf-a284-57d7-97fe-1eea586dc77c",
+      "kind": "channel",
+      "name": "Marketing",
+      "description": "Campaign budgets, customer newsletters, and launch announcements.",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "1e061d35-5269-5635-b4d2-b8f0f04352ba",
+        "d4cc8050-8209-5c02-b950-b6469d957f36",
+        "cfee272a-fb45-51e4-ae97-94771712ebae"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 2,
+        "d4cc8050-8209-5c02-b950-b6469d957f36": 1
+      }
+    },
+    {
+      "id": "8f857cbb-457a-5ace-b26e-bbb69d149fd7",
+      "kind": "channel",
+      "name": "Finance & Ops",
+      "description": "Private channel for budget reconciliations, vendor contracts, and quarterly close.",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "d4cc8050-8209-5c02-b950-b6469d957f36",
+        "cfee272a-fb45-51e4-ae97-94771712ebae"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 1,
+        "d4cc8050-8209-5c02-b950-b6469d957f36": 2
+      }
+    },
+    {
+      "id": "87e3a0e5-ea9a-5db4-9a2d-6ce6ae7a612e",
+      "kind": "channel",
+      "name": "Leadership Sync",
+      "description": "Private channel for leads coordinating quarterly goals, security reviews, and headcount.",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+        "d4cc8050-8209-5c02-b950-b6469d957f36",
+        "cfee272a-fb45-51e4-ae97-94771712ebae"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 1,
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e": 1,
+        "d4cc8050-8209-5c02-b950-b6469d957f36": 1
+      }
+    },
+    {
+      "id": "3b1754f2-7a01-5923-8db6-0faa95ec8022",
+      "kind": "channel",
+      "name": "Enterprise Pilot · External",
+      "description": "External partner group with Northstar Studio for SAML SSO pilot milestones.",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+        "fa369b35-6fe9-5689-bddb-96773dfb0a6c"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 1,
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e": 1,
+        "fa369b35-6fe9-5689-bddb-96773dfb0a6c": 2
+      }
+    },
+    {
+      "id": "d9fc901a-613e-54f3-ac3d-43fb3ddd4412",
+      "kind": "dm",
+      "name": null,
+      "description": "",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 1,
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e": 0
+      }
+    },
+    {
+      "id": "fc351c0d-1074-5ba2-81da-3b31e03c8d9d",
+      "kind": "dm",
+      "name": null,
+      "description": "",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "784de967-6af3-5f40-9bb5-287dd2f528e8"
+      ],
+      "unreadByUser": {}
+    },
+    {
+      "id": "4c96b777-3d24-50b9-8219-c523e815037e",
+      "kind": "dm",
+      "name": null,
+      "description": "",
+      "createdBy": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "memberIds": [
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2"
+      ],
+      "unreadByUser": {
+        "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e": 1,
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2": 0
+      }
+    },
+    {
+      "id": "4f8d5a06-3a5a-5b64-9d2e-a1a97481b0aa",
+      "kind": "dm",
+      "name": null,
+      "description": "",
+      "createdBy": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "memberIds": [
+        "d4cc8050-8209-5c02-b950-b6469d957f36",
+        "cfee272a-fb45-51e4-ae97-94771712ebae"
+      ],
+      "unreadByUser": {
+        "d4cc8050-8209-5c02-b950-b6469d957f36": 1,
+        "cfee272a-fb45-51e4-ae97-94771712ebae": 0
+      }
+    },
+    {
+      "id": "ef478d41-bf86-547b-a15a-9450fbf4c200",
+      "kind": "dm",
+      "name": null,
+      "description": "",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "d4cc8050-8209-5c02-b950-b6469d957f36"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 0,
+        "d4cc8050-8209-5c02-b950-b6469d957f36": 0
+      }
+    },
+    {
+      "id": "6690397d-6cc1-5959-996d-de4d8d2ec25e",
+      "kind": "dm",
+      "name": null,
+      "description": "",
+      "createdBy": "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+      "memberIds": [
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+        "784de967-6af3-5f40-9bb5-287dd2f528e8"
+      ],
+      "unreadByUser": {
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2": 1,
+        "784de967-6af3-5f40-9bb5-287dd2f528e8": 0
+      }
+    },
+    {
+      "id": "7f228966-4637-57e7-bedb-16c5bdf92a76",
+      "kind": "dm",
+      "name": null,
+      "description": "",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "fa369b35-6fe9-5689-bddb-96773dfb0a6c"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 0,
+        "fa369b35-6fe9-5689-bddb-96773dfb0a6c": 1
+      }
+    },
+    {
+      "id": "1c622450-8b6e-5666-a4a6-82ddb08f995b",
+      "kind": "ext_dm",
+      "name": null,
+      "description": "",
+      "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "memberIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "e0fb0203-5286-5dd5-bbbd-d46cec32ebd9"
+      ],
+      "unreadByUser": {
+        "94bcde57-5863-5a56-8dac-48bc39c90cef": 1
+      }
+    }
+  ],
+  "messages": [
+    {
+      "id": "c7a5e15d-1f00-5585-9c1c-fe09a9b389ee",
+      "conversationId": "6a88a4ca-4c60-5e81-9089-5dd04144f953",
+      "senderId": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+      "body": "Morning team! I updated the Q4 Team Kickoff Deck with fresh numbers from our Product Roadmap Base. Can everyone take a look before this afternoon?"
+    },
+    {
+      "id": "d76b7add-b989-560f-bd1f-e26a214c1e30",
+      "conversationId": "6a88a4ca-4c60-5e81-9089-5dd04144f953",
+      "senderId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "body": "Looks clean! I added our engineering milestones to the Q4 Product Launch Plan doc so everything stays in one place."
+    },
+    {
+      "id": "9acfbe73-f3f6-597e-8207-34ccca732c75",
+      "conversationId": "6a88a4ca-4c60-5e81-9089-5dd04144f953",
+      "senderId": "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+      "body": "Quick check: I submitted a request for a 27\" monitor for my desk setup. Could you review when you have a minute?"
+    },
+    {
+      "id": "0a8cbd8e-7a53-5281-ba07-f650fd8d6988",
+      "conversationId": "6a88a4ca-4c60-5e81-9089-5dd04144f953",
+      "senderId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "body": "Customer Feedback Survey responses are already flowing straight into Customer Feedback Tracker in Base. No manual CSV imports needed anymore."
+    },
+    {
+      "id": "67ddc7c2-6cfc-5511-8031-7c48f8398c4c",
+      "conversationId": "6a88a4ca-4c60-5e81-9089-5dd04144f953",
+      "senderId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "body": "@meeting-followup can you summarize the key launch action items from Weekly Product Sync and draft a release sign-off task?"
+    },
+    {
+      "id": "069a8a38-d456-5583-bc83-a777ed401d91",
+      "conversationId": "16d1348c-2252-598e-a452-1b4906fa3353",
+      "senderId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "body": "Release candidate `v2.14.0-rc2` is green on staging. @David can we double-check the mobile checkout sticky bar before 14:00?"
+    },
+    {
+      "id": "e57f9bb9-0693-5388-9fe3-ac473a25adcf",
+      "conversationId": "16d1348c-2252-598e-a452-1b4906fa3353",
+      "senderId": "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+      "body": "On it! Also submitted the staging GPU runner upgrade request so CI visual regression tests stop queuing:"
+    },
+    {
+      "id": "9bee9a3d-1443-5706-8702-28bde10cb0a4",
+      "conversationId": "16d1348c-2252-598e-a452-1b4906fa3353",
+      "senderId": "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+      "body": "@sprint-triage what are our top high-priority Q4 Launch items before Friday's code freeze?"
+    },
+    {
+      "id": "db795120-9b1e-5f55-aec8-91567e1ea050",
+      "conversationId": "60f6d686-a3cb-522a-b9ee-14691a1b8d0e",
+      "senderId": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+      "body": "Shared the updated checkout flow mockups in #design. Ready for feedback before we lock the sprint scope."
+    },
+    {
+      "id": "c2895b97-6064-5f53-b1d2-010cb05a2e56",
+      "conversationId": "21c23daf-a284-57d7-97fe-1eea586dc77c",
+      "senderId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "body": "Updated the Q4 Marketing Budget sheet with October actuals and remaining Q4 spend."
+    },
+    {
+      "id": "018f5a40-4c21-51c8-ab62-c91ad594049c",
+      "conversationId": "21c23daf-a284-57d7-97fe-1eea586dc77c",
+      "senderId": "1e061d35-5269-5635-b4d2-b8f0f04352ba",
+      "body": "Submitted my December annual leave dates for approval:"
+    },
+    {
+      "id": "94cc82c1-7f6d-53b6-9519-169ade52ac92",
+      "conversationId": "8f857cbb-457a-5ace-b26e-bbb69d149fd7",
+      "senderId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "body": "CloudHost sent over the Q4 hosting renewal invoice ($3,840). Routed it to Approvals for Finance sign-off:"
+    },
+    {
+      "id": "0448b9b5-19bb-515c-a8bd-8211c7a30240",
+      "conversationId": "8f857cbb-457a-5ace-b26e-bbb69d149fd7",
+      "senderId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "body": "Got it — checking against our Q4 Marketing & Infra forecast now. Also uploaded the board variance draft to Executive & HR Confidential."
+    },
+    {
+      "id": "c32846a2-6055-5878-bdcd-e39df107e19d",
+      "conversationId": "87e3a0e5-ea9a-5db4-9a2d-6ce6ae7a612e",
+      "senderId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "body": "Quick heads-up for leads: Enterprise Pilot (ENT) security review is scheduled with Jordan this Wednesday. Please keep board compensation notes inside the Private Exec Space."
+    },
+    {
+      "id": "ecbd5e92-0ef7-5ad6-be5c-bbd6a7329c3c",
+      "conversationId": "87e3a0e5-ea9a-5db4-9a2d-6ce6ae7a612e",
+      "senderId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "body": "Confirmed — Finance & Exec docs are locked down and excluded from general workspace search."
+    },
+    {
+      "id": "bc6587f6-9099-580e-a3dc-20d42bc3a7f7",
+      "conversationId": "7927d6b8-8bfc-52dc-9f78-785828ac8df8",
+      "senderId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "body": "Welcome to RantAI! All Docs, Sheets, Slides, Forms, and Base tables live inside Workspace, and you can press Cmd+J anytime to ask Copilot."
+    },
+    {
+      "id": "ff1f3972-c9ef-5bf9-abab-78232c041733",
+      "conversationId": "d9fc901a-613e-54f3-ac3d-43fb3ddd4412",
+      "senderId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "body": "Hey Alex, are we good to finalize the mobile app beta checklist during today’s sync?"
+    },
+    {
+      "id": "61c43bf4-d075-5318-9ac3-5779bb3a4cf3",
+      "conversationId": "fc351c0d-1074-5ba2-81da-3b31e03c8d9d",
+      "senderId": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+      "body": "Just finished the updated onboarding guide illustrations—let me know if you want another slide added to the kickoff deck."
+    },
+    {
+      "id": "5e334b1b-86c8-5f24-8fc9-b56c46b31f40",
+      "conversationId": "4c96b777-3d24-50b9-8219-c523e815037e",
+      "senderId": "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+      "body": "Hey Jordan, PR #418 for the mobile checkout breakpoints is ready whenever you have 10 minutes to review."
+    },
+    {
+      "id": "c2c8fb42-d515-5454-9950-036055f34beb",
+      "conversationId": "4c96b777-3d24-50b9-8219-c523e815037e",
+      "senderId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "body": "Nice, I will review right after standup and sign off on your staging runner approval too."
+    },
+    {
+      "id": "0c9189c5-d6e2-59fe-9e46-98dde5750d58",
+      "conversationId": "4f8d5a06-3a5a-5b64-9d2e-a1a97481b0aa",
+      "senderId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "body": "Elena, Sam from Brightline Legal sent redlines on the vendor contract — can we align before Tuesday’s audit call?"
+    },
+    {
+      "id": "075a4d33-c2e6-5815-af11-6e976a8d0e35",
+      "conversationId": "ef478d41-bf86-547b-a15a-9450fbf4c200",
+      "senderId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "body": "Hi Alex, Q4 spend is $6,300 under plan so far. Let me know once you sign off on APR-2026-041 so Finance can close the PO."
+    },
+    {
+      "id": "70c577ba-5944-5172-848a-f0b71c664114",
+      "conversationId": "6690397d-6cc1-5959-996d-de4d8d2ec25e",
+      "senderId": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+      "body": "Hey David! I updated the card padding and button radii in Figma for the checkout review—ping me if anything looks off in dark mode."
+    },
+    {
+      "id": "a0d2f404-36ff-5a5a-955d-8a00873b796c",
+      "conversationId": "3b1754f2-7a01-5923-8db6-0faa95ec8022",
+      "senderId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "body": "Welcome to the Enterprise Pilot external group, Taylor! We shared the SAML Guide in the Enterprise Pilot space so your team can validate SSO staging."
+    },
+    {
+      "id": "bab58a71-c5d7-5957-aa96-b182db8ec578",
+      "conversationId": "3b1754f2-7a01-5923-8db6-0faa95ec8022",
+      "senderId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "body": "Staging ACS URL and metadata certificate are live. Ping us here once Northstar Studio uploads the IdP XML so we can run a test login together."
+    },
+    {
+      "id": "08bfc92b-782c-55db-890b-96570a9fe165",
+      "conversationId": "3b1754f2-7a01-5923-8db6-0faa95ec8022",
+      "senderId": "fa369b35-6fe9-5689-bddb-96773dfb0a6c",
+      "body": "@pilot-assistant can you recap our Enterprise Pilot deliverables and current milestones?"
+    },
+    {
+      "id": "4fd57249-8adb-5112-bb2c-1cf6f78b0a02",
+      "conversationId": "7f228966-4637-57e7-bedb-16c5bdf92a76",
+      "senderId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "body": "Hi Taylor — thanks for reviewing the Q4 Team Kickoff Deck too! Everything for the Northstar pilot lives in the Enterprise Pilot space."
+    },
+    {
+      "id": "0895e266-6bc0-5498-99fd-6b429bd669f9",
+      "conversationId": "1c622450-8b6e-5666-a4a6-82ddb08f995b",
+      "senderId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "body": "Hi Sam, thanks for accepting. I shared the pilot scope document with you this morning."
+    },
+    {
+      "id": "09f30650-ca41-568d-854d-273a473ce44b",
+      "conversationId": "1c622450-8b6e-5666-a4a6-82ddb08f995b",
+      "senderId": "e0fb0203-5286-5dd5-bbbd-d46cec32ebd9",
+      "body": "Got it, Alex. Our legal team will review the data processing terms by Friday."
+    },
+    {
+      "id": "88861cce-bb86-5aa7-9b68-18b0126339a8",
+      "conversationId": "1c622450-8b6e-5666-a4a6-82ddb08f995b",
+      "senderId": "e0fb0203-5286-5dd5-bbbd-d46cec32ebd9",
+      "body": "One question: does the pilot include the meeting transcription module?"
+    }
+  ]
+}
