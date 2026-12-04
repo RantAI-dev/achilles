@@ -2,13 +2,24 @@ import { describe, expect, it } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
 import { demoNotify, setDemoNotifyStore } from '../notifyBridge';
 import { DemoStore } from '../store';
-import { contractFetch, contractFixtures, contractSocket } from '../transport';
+import {
+  contractFetch,
+  contractFixtures,
+  contractSocket,
+  createDemoFetchWithStore,
+} from '../transport';
 
 const COOKIE_NAME = 'achilles_session';
 const ORIGIN = 'http://web.allowed.test';
 
-async function login(email: string, password: string): Promise<string> {
-  const res = await contractFetch('/v1/auth/login', {
+type FetchFn = (path: string, init?: RequestInit) => Promise<Response>;
+
+async function login(
+  fetchFn: FetchFn,
+  email: string,
+  password: string
+): Promise<string> {
+  const res = await fetchFn('/v1/auth/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password }),
@@ -24,8 +35,8 @@ describe('demo notifications routes and chat source', () => {
     const orgId = await contractFixtures.createOrg();
     const sender = await contractFixtures.createUser({ orgId, role: 'member' });
     const recipient = await contractFixtures.createUser({ orgId, role: 'member' });
-    const senderCookie = await login(sender.email, sender.password);
-    const recipientCookie = await login(recipient.email, recipient.password);
+    const senderCookie = await login(contractFetch, sender.email, sender.password);
+    const recipientCookie = await login(contractFetch, recipient.email, recipient.password);
 
     const settingsRes = await contractFetch('/v1/notification-settings', {
       headers: { cookie: `${COOKIE_NAME}=${recipientCookie}` },
@@ -132,7 +143,7 @@ describe('demo notifications routes and chat source', () => {
 
     const orgId = await contractFixtures.createOrg();
     const user = await contractFixtures.createUser({ orgId, role: 'member' });
-    const cookie = await login(user.email, user.password);
+    const cookie = await login(contractFetch, user.email, user.password);
 
     const badPut = await contractFetch('/v1/notification-settings', {
       method: 'PUT',
@@ -159,8 +170,8 @@ describe('demo notifications routes and chat source', () => {
     const orgId = await contractFixtures.createOrg();
     const sender = await contractFixtures.createUser({ orgId, role: 'member' });
     const recipient = await contractFixtures.createUser({ orgId, role: 'member' });
-    const senderCookie = await login(sender.email, sender.password);
-    const recipientCookie = await login(recipient.email, recipient.password);
+    const senderCookie = await login(contractFetch, sender.email, sender.password);
+    const recipientCookie = await login(contractFetch, recipient.email, recipient.password);
 
     const putDnd = await contractFetch('/v1/notification-settings', {
       method: 'PUT',
@@ -250,5 +261,152 @@ describe('demo notifications routes and chat source', () => {
     } finally {
       setDemoNotifyStore(null);
     }
+  });
+
+  it('restricts a chat row after the viewer leaves the conversation and isolates reads by recipient', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, {
+      capabilities: ['admin', 'chat', 'contacts', 'notifications'],
+      browserSession: false,
+    });
+    const fixtures = store.contractFixtures();
+
+    const orgId = await fixtures.createOrg();
+    const memberA = await fixtures.createUser({ orgId, role: 'member' });
+    const memberB = await fixtures.createUser({ orgId, role: 'member' });
+    const guest = await fixtures.createUser({ orgId, role: 'guest' });
+
+    const memberACookie = await login(fetch, memberA.email, memberA.password);
+    const memberBCookie = await login(fetch, memberB.email, memberB.password);
+    const guestCookie = await login(fetch, guest.email, guest.password);
+
+    // member A opens a DM with the guest and sends a message.
+    const dmRes = await fetch('/v1/conversations', {
+      method: 'POST',
+      headers: {
+        cookie: `${COOKIE_NAME}=${memberACookie}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ kind: 'dm', userId: guest.userId }),
+    });
+    expect(dmRes.status).toBe(201);
+    const dm = (await dmRes.json()) as { id: string };
+
+    const msgRes = await fetch(`/v1/conversations/${dm.id}/messages`, {
+      method: 'POST',
+      headers: {
+        cookie: `${COOKIE_NAME}=${memberACookie}`,
+        'content-type': 'application/json',
+        'Idempotency-Key': 'restricted-guest-1',
+      },
+      body: JSON.stringify({ body: 'secret plans' }),
+    });
+    expect(msgRes.status).toBe(201);
+
+    interface Row {
+      id: string;
+      kind: string;
+      source: string;
+      recipientId: string;
+      actorId: string | null;
+      target: unknown;
+      preview: string | null;
+      isRead: boolean;
+      isRestricted: boolean;
+    }
+    const listAs = async (cookie: string): Promise<Row[]> => {
+      const res = await fetch('/v1/notifications', {
+        headers: { cookie: `${COOKIE_NAME}=${cookie}` },
+      });
+      expect(res.status).toBe(200);
+      const page = (await res.json()) as { data: Row[]; nextCursor: string | null };
+      return page.data;
+    };
+    const unreadAs = async (cookie: string): Promise<number> => {
+      const res = await fetch('/v1/notifications/unread-count', {
+        headers: { cookie: `${COOKIE_NAME}=${cookie}` },
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { unreadCount: number }).unreadCount;
+    };
+
+    const before = await listAs(guestCookie);
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({
+      kind: 'chat_dm',
+      source: 'chat',
+      recipientId: guest.userId,
+      actorId: memberA.userId,
+      isRestricted: false,
+      preview: 'secret plans',
+    });
+
+    // The demo door has no leave endpoint; removing the membership leaves the conversation.
+    const conv = store.chat.conversations.get(dm.id);
+    expect(conv).toBeDefined();
+    conv!.members = conv!.members.filter((m) => m.userId !== guest.userId);
+
+    const after = await listAs(guestCookie);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({
+      id: before[0].id,
+      recipientId: guest.userId,
+      kind: 'chat_dm',
+      isRestricted: true,
+      actorId: null,
+      target: null,
+      preview: null,
+      isRead: false,
+    });
+    expect(JSON.stringify(after[0])).not.toContain(dm.id);
+    expect(await unreadAs(guestCookie)).toBe(1);
+
+    // member B cannot read the guest's notification.
+    const readRes = await fetch(`/v1/notifications/${before[0].id}/read`, {
+      method: 'POST',
+      headers: { cookie: `${COOKIE_NAME}=${memberBCookie}` },
+    });
+    expect(readRes.status).toBe(404);
+    const readErr = (await readRes.json()) as { error: { code: string; message: string; requestId: string } };
+    expect(readErr.error.code).toBe('not_found');
+
+    // The guest's read-all leaves member B's rows alone: A writes to B too.
+    const dmBRes = await fetch('/v1/conversations', {
+      method: 'POST',
+      headers: {
+        cookie: `${COOKIE_NAME}=${memberACookie}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ kind: 'dm', userId: memberB.userId }),
+    });
+    expect(dmBRes.status).toBe(201);
+    const dmB = (await dmBRes.json()) as { id: string };
+    const msgBRes = await fetch(`/v1/conversations/${dmB.id}/messages`, {
+      method: 'POST',
+      headers: {
+        cookie: `${COOKIE_NAME}=${memberACookie}`,
+        'content-type': 'application/json',
+        'Idempotency-Key': 'restricted-member-b-1',
+      },
+      body: JSON.stringify({ body: 'for member B' }),
+    });
+    expect(msgBRes.status).toBe(201);
+    expect(await listAs(memberBCookie)).toHaveLength(1);
+
+    const readAllRes = await fetch('/v1/notifications/read-all', {
+      method: 'POST',
+      headers: {
+        cookie: `${COOKIE_NAME}=${guestCookie}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ upToOccurredAt: null }),
+    });
+    expect(readAllRes.status).toBe(200);
+    expect(await readAllRes.json()).toEqual({ unreadCount: 0 });
+
+    const bRows = await listAs(memberBCookie);
+    expect(bRows).toHaveLength(1);
+    expect(bRows[0].isRead).toBe(false);
+    expect(await unreadAs(memberBCookie)).toBe(1);
   });
 });
