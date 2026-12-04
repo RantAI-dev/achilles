@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   Pin,
   ShieldCheck,
+  Trash2,
   Users,
 } from 'lucide-react';
 import type { Conversation, Member } from '../../api/clients/chat';
@@ -23,6 +24,7 @@ import type { UserProfile } from '../../types/achilles';
 import { chatFeatures } from './chatFeatures';
 import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
 import { ArchiveConfirmDialog } from './ArchiveConfirmDialog';
+import { DissolveConfirmDialog } from './DissolveConfirmDialog';
 import { OwnerLeaveDialog } from './OwnerLeaveDialog';
 import { eligibleSuccessors } from './groupPermissions';
 
@@ -48,6 +50,10 @@ interface ConversationHeaderProps {
   /** Resolves to `false` when the archive request failed, which keeps the confirm dialog open. */
   onArchive?: () => Promise<boolean> | void;
   onUnarchive?: () => void;
+  /** The caller may dissolve this group: its owner, or an org owner or admin of its org (docs/chat.md). */
+  canDissolve?: boolean;
+  /** Resolves to `false` when the dissolve request failed, which keeps the confirm dialog open. */
+  onDissolve?: () => Promise<boolean> | void;
 }
 
 export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
@@ -67,11 +73,15 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   canArchive = false,
   onArchive,
   onUnarchive,
+  canDissolve = false,
+  onDissolve,
 }) => {
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const [archivePending, setArchivePending] = useState(false);
+  const [dissolveConfirmOpen, setDissolveConfirmOpen] = useState(false);
+  const [dissolvePending, setDissolvePending] = useState(false);
 
   const title = conversationDisplayName(conversation);
   const peerProfile =
@@ -79,7 +89,8 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   const showLeaveMenu = Boolean(onLeave) && conversation.kind === 'channel';
   const archived = conversation.archivedAt !== null;
   const showArchiveItem = canArchive && conversation.kind === 'channel';
-  const showOptionsMenu = showLeaveMenu || showArchiveItem;
+  const showDissolveItem = canDissolve && conversation.kind === 'channel';
+  const showOptionsMenu = showLeaveMenu || showArchiveItem || showDissolveItem;
 
   const successors = currentUserId ? eligibleSuccessors(members, currentUserId) : [];
   const callerIsOwner =
@@ -206,6 +217,16 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
                       <span>{archived ? 'Unarchive group' : 'Archive group'}</span>
                     </Menu.Item>
                   )}
+                  {showDissolveItem && (
+                    <Menu.Item
+                      disabled={!membersLoaded}
+                      onClick={() => setDissolveConfirmOpen(true)}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-rose-600 dark:text-rose-400 cursor-pointer outline-none data-[highlighted]:bg-rose-500/10 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      <span>Dissolve group</span>
+                    </Menu.Item>
+                  )}
                   {showLeaveMenu && (
                     <Menu.Item
                       disabled={!membersLoaded}
@@ -236,6 +257,23 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
                 if (ok !== false) setArchiveConfirmOpen(false);
               })
               .finally(() => setArchivePending(false));
+          }}
+        />
+      )}
+
+      {showDissolveItem && (
+        <DissolveConfirmDialog
+          open={dissolveConfirmOpen}
+          groupName={title}
+          pending={dissolvePending}
+          onOpenChange={setDissolveConfirmOpen}
+          onConfirm={() => {
+            setDissolvePending(true);
+            void Promise.resolve(onDissolve?.())
+              .then((ok) => {
+                if (ok !== false) setDissolveConfirmOpen(false);
+              })
+              .finally(() => setDissolvePending(false));
           }}
         />
       )}
