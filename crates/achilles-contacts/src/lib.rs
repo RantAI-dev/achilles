@@ -9,12 +9,16 @@
 pub mod admin;
 pub mod bootstrap;
 mod caller;
+pub mod departments;
 pub mod directory;
 mod error;
 pub mod external;
 mod members;
 mod page;
+pub mod profile;
 pub mod teams;
+pub mod time_zones;
+pub mod user_groups;
 
 pub use crate::caller::Caller;
 pub use crate::error::ContactsError;
