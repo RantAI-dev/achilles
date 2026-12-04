@@ -1,22 +1,10 @@
 import type { NotificationView } from '../../components/notifications/types';
+import { formatDayHeader, toIsoDate } from '../schedule';
 
 export interface NotificationDayGroup {
   key: string;
   label: string;
   items: NotificationView[];
-}
-
-const DAY_FORMATTER = new Intl.DateTimeFormat('en-GB', {
-  weekday: 'short',
-  day: 'numeric',
-  month: 'short',
-});
-
-function toLocalDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
 }
 
 function formatDayLabel(
@@ -28,7 +16,9 @@ function formatDayLabel(
 ): string {
   if (key === todayKey) return 'Today';
   if (key === yesterdayKey) return 'Yesterday';
-  const base = DAY_FORMATTER.format(dayDate);
+  // Built from parts, not Intl: ICU versions differ on the comma after the weekday.
+  const { weekdayShort, dayNumber, monthShort } = formatDayHeader(key);
+  const base = `${weekdayShort}, ${dayNumber} ${monthShort}`;
   return dayDate.getFullYear() !== now.getFullYear()
     ? `${base}, ${dayDate.getFullYear()}`
     : base;
@@ -57,9 +47,9 @@ const UNKNOWN_KEY = 'unknown';
  * "Unknown date" group.
  */
 export function groupByDay(items: NotificationView[], now: Date): NotificationDayGroup[] {
-  const todayKey = toLocalDateKey(now);
+  const todayKey = toIsoDate(now);
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  const yesterdayKey = toLocalDateKey(yesterday);
+  const yesterdayKey = toIsoDate(yesterday);
 
   const buckets = new Map<
     string,
@@ -81,7 +71,7 @@ export function groupByDay(items: NotificationView[], now: Date): NotificationDa
       continue;
     }
     const dayDate = new Date(localDate.getFullYear(), localDate.getMonth(), localDate.getDate());
-    const key = toLocalDateKey(dayDate);
+    const key = toIsoDate(dayDate);
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = { dayStartMs: dayDate.getTime(), dayDate, items: [] };
