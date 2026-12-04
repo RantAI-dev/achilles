@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect } from 'react';
 import { Toaster } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
+import { ChatSyncProvider } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
 import { AgentDialog } from '../overlays/AgentDialog';
 import { BaseTemplateModal } from '../overlays/BaseTemplateModal';
@@ -66,7 +67,7 @@ const ModuleLoadingFallback: React.FC = () => (
 );
 
 export const AchillesShell: React.FC = () => {
-  const { appMode, setAppMode, activeModule, setActiveModule, darkMode } = useAchilles();
+  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
 
@@ -95,6 +96,7 @@ export const AchillesShell: React.FC = () => {
   const canDlp = canAccess('dlp');
 
   return (
+    <ChatSyncProvider selfUserId={currentUser.id}>
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
       <TopBar />
 
@@ -151,5 +153,6 @@ export const AchillesShell: React.FC = () => {
         closeButton
       />
     </div>
+    </ChatSyncProvider>
   );
 };

@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useExternalContacts } from '../../api/queries/useContacts';
+import { chatNav } from '../chat/state/chatNav';
+import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 import { useAchilles } from '../../store/AchillesContext';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
 import { Button } from '../../components/ui/button';
@@ -18,7 +20,6 @@ import {
   canManageTeam,
   canViewAgent,
   canViewSpace,
-  getCollaboratorIdsForGuest,
 } from '../../lib/permissions';
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
 import { effectiveContactsTab } from './contactsAccess';
@@ -32,14 +33,13 @@ export const ContactsModule: React.FC = () => {
     departments,
     selectedDepartmentId,
     users,
-    channels,
     projects,
     teams,
     spaces,
     groups,
     agents,
     getUserById,
-    openCreateGroupModal,
+    setAppMode,
     setActiveModule,
     setSelectedSpaceId,
     setDriveSection,
@@ -67,13 +67,7 @@ export const ContactsModule: React.FC = () => {
     [managingTeamId, teams]
   );
 
-  const guestCollaboratorIds = useMemo(
-    () =>
-      isGuest
-        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
-        : null,
-    [isGuest, currentUser, channels, projects, spaces, teams]
-  );
+  const guestCollaboratorIds = useGuestCollaboratorIds();
 
   const filteredTeams = useMemo(() => {
     if (isGuest) return [];
@@ -191,7 +185,7 @@ export const ContactsModule: React.FC = () => {
             <Button
               variant="default"
               size="md"
-              onClick={() => openCreateGroupModal([])}
+              onClick={() => { setAppMode('prototype'); setActiveModule('chat'); chatNav.openGroupDialog([]); }}
               className="shrink-0"
             >
               <Plus className="h-4 w-4" />
@@ -388,7 +382,7 @@ export const ContactsModule: React.FC = () => {
                         variant="outline"
                         size="sm"
                         className="w-full"
-                        onClick={() => openCreateGroupModal(g.memberIds)}
+                        onClick={() => { setAppMode('prototype'); setActiveModule('chat'); chatNav.openGroupDialog(g.memberIds); }}
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
                         Start Group Chat

@@ -18,6 +18,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
+import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 import { useAchilles } from '../../store/AchillesContext';
 import type {
   CalendarEvent,
@@ -30,7 +31,6 @@ import {
   canViewAsset,
   canViewMeeting,
   getCalendarEventVisibility,
-  getCollaboratorIdsForGuest,
   isTeamMember,
   type CalendarEventVisibility,
 } from '../../lib/permissions';
@@ -141,8 +141,6 @@ export const CalendarModule: React.FC = () => {
     currentUser,
     users,
     teams,
-    channels,
-    projects,
     meetings,
     assets,
     spaces,
@@ -283,19 +281,13 @@ export const CalendarModule: React.FC = () => {
     return base;
   }, [isGuest]);
 
+  const guestCollaboratorIds = useGuestCollaboratorIds();
   const permittedAttendees = useMemo(() => {
-    if (isGuest) {
-      const collabIds = getCollaboratorIdsForGuest(
-        currentUser,
-        channels,
-        projects,
-        spaces,
-        teams
-      );
-      return users.filter((u) => u.id !== currentUser.id && collabIds.has(u.id));
+    if (guestCollaboratorIds) {
+      return users.filter((u) => u.id !== currentUser.id && guestCollaboratorIds.has(u.id));
     }
     return users.filter((u) => u.id !== currentUser.id);
-  }, [isGuest, currentUser, channels, projects, spaces, teams, users]);
+  }, [guestCollaboratorIds, currentUser.id, users]);
 
   const userTeams = useMemo(
     () => teams.filter((t) => isTeamMember(currentUser.id, t)),
@@ -538,11 +530,8 @@ export const CalendarModule: React.FC = () => {
     );
 
     let attendeeIds: string[];
-    if (isGuest) {
-      const collaborators = Array.from(
-        getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
-      );
-      const primaryContact = collaborators[0];
+    if (guestCollaboratorIds) {
+      const primaryContact = Array.from(guestCollaboratorIds)[0];
       attendeeIds = primaryContact ? [currentUser.id, primaryContact] : [currentUser.id];
     } else {
       const teammateIds = Array.from(

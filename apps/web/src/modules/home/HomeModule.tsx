@@ -24,6 +24,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { chatNav } from '../chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CopilotScope, WorkspaceAssetType } from '../../types/achilles';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
@@ -92,7 +93,6 @@ export const HomeModule: React.FC = () => {
     openWorkspaceAsset,
     createWorkspaceAsset,
     openBaseTemplateModal,
-    openCreateGroupModal,
     approvals,
     decideApproval,
     tasks,
@@ -551,7 +551,7 @@ export const HomeModule: React.FC = () => {
               <>
                 <div className="my-1 border-t border-border" />
                 <Menu.Item
-                  onClick={() => openCreateGroupModal([])}
+                  onClick={() => { setActiveModule('chat'); chatNav.openGroupDialog([]); }}
                   className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
                 >
                   <MessageSquarePlus className="h-4 w-4 text-primary" />

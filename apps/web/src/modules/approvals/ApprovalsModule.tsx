@@ -11,13 +11,13 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { useConversations } from '../chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
 import { resolveApprovalRoute } from '../../data/dataSource';
 import {
   canDecideApproval,
   canViewApproval,
   canViewAsset,
-  canViewChannel,
   isApprovalPendingForUser,
 } from '../../lib/permissions';
 import type { ApprovalRequest } from '../../types/achilles';
@@ -56,10 +56,10 @@ export const ApprovalsModule: React.FC = () => {
     navigateToEntity,
     openWorkspaceAsset,
     assets,
-    channels,
     spaces,
     teams,
   } = useAchilles();
+  const { data: conversations = [] } = useConversations();
 
   const [note, setNote] = useState('');
   const [reqTitle, setReqTitle] = useState('');
@@ -94,12 +94,9 @@ export const ApprovalsModule: React.FC = () => {
   const canActOnActive = active ? canDecideApproval(currentUser, active) : false;
   const activeCurrentStep = active?.chain.find((s) => s.state === 'current');
 
-  const activeChatChannel = active?.chatChannelId
-    ? channels.find((c) => c.id === active.chatChannelId)
-    : undefined;
-  const canViewActiveChat = activeChatChannel
-    ? canViewChannel(currentUser, activeChatChannel)
-    : false;
+  const canViewActiveChat = Boolean(
+    active?.chatChannelId && conversations.some((c) => c.id === active.chatChannelId)
+  );
   const archiveBaseId = active
     ? active.archiveBaseId ??
       assets.find(
@@ -119,7 +116,6 @@ export const ApprovalsModule: React.FC = () => {
       category: reqCategory,
       users,
       teams,
-      channels,
       assets,
       spaces,
     });
@@ -135,7 +131,7 @@ export const ApprovalsModule: React.FC = () => {
               ? '2nd Approver'
               : `Step ${idx}`,
     }));
-  }, [currentUser, reqCategory, users, teams, channels, assets, spaces, getUserById]);
+  }, [currentUser, reqCategory, users, teams, assets, spaces, getUserById]);
 
   const handleOpenCreate = () => {
     setCreateApprovalModalOpen(true);

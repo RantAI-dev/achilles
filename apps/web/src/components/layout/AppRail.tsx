@@ -18,6 +18,7 @@ import {
   Video,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { useConversations } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ModuleId } from '../../types/achilles';
 import { Tooltip } from '../ui/tooltip';
@@ -56,13 +57,14 @@ export const AppRail: React.FC = () => {
     toggleDarkMode,
     organization,
     setSearchOpen,
-    unreadChatCount,
     unreadMailCount,
     openTasksCount,
     pendingApprovalsCount,
   } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
+  const { data: conversations = [] } = useConversations();
+  const unreadChatCount = conversations.reduce((sum, c) => sum + c.unreadCount, 0);
 
   const canSearch = canAccess('search');
   const visiblePrimaryItems = PRIMARY_ITEMS.filter((item) => shellModules.includes(item.id));
