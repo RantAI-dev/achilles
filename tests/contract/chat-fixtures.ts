@@ -28,6 +28,9 @@ export interface Conversation {
   lastMessage: MessagePreview | null;
   createdAt: string;
   updatedAt: string;
+  /** W2-10: set while the group is archived; `archivedBy` is null when the system archived it. */
+  archivedAt: string | null;
+  archivedBy: string | null;
 }
 
 export type MessageKind = "text" | "system" | "card";
@@ -48,6 +51,8 @@ export interface MessagePreview {
 }
 
 export const CONVERSATION_KEYS = [
+  "archivedAt",
+  "archivedBy",
   "createdAt",
   "description",
   "hasExternalGuests",

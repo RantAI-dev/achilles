@@ -32,6 +32,8 @@ export interface ContractFixtures {
   auditActions(orgId: string): Promise<string[]>;
   /** External-contact rows owned by `userId`, real or shadow. */
   contactRowCount(userId: string): Promise<number>;
+  /** W2-10: a conversation's archive state, readable even when nobody is left on its roster. */
+  conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }>;
 }
 
 const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
@@ -43,6 +45,7 @@ const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
   "addPendingOutgoingContact",
   "auditActions",
   "contactRowCount",
+  "conversationArchive",
 ];
 
 /** Opens a WebSocket to `url` with `headers` (Bun's client accepts headers; browsers set Origin themselves). */
