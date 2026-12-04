@@ -1,14 +1,13 @@
 import React, { useMemo } from 'react';
-import { Building2, MessageSquare } from 'lucide-react';
-import { useAccess } from '../../api/AccessProvider';
+import { Building2 } from 'lucide-react';
 import { useDepartments } from '../../api/queries/useDepartments';
 import { useDirectory } from '../../api/queries/useContacts';
 import type { DirectoryEntryResponse } from '../../api/clients/contacts';
 import type { DepartmentResponse } from '../../api/clients/departments';
 import { PersonAvatar } from '../../components/profile/PersonAvatar';
-import { ProfileCardTrigger } from '../../components/profile/ProfileCardTrigger';
-import { Button } from '../../components/ui/button';
-import { useOpenChatDm } from '../chat/useOpenChatDm';
+import { formatWorkingHours } from '../../lib/workingHours';
+import { useAchilles } from '../../store/AchillesContext';
+import { ContactMemberRow } from './ContactMemberRow';
 import { buildDepartmentForest, type DepartmentNode } from './departmentTree';
 import { useContactsStore } from './contactsStore';
 
@@ -33,11 +32,12 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({ search }) => {
   const { data: directory = [] } = useDirectory();
   const selectedId = useContactsStore((s) => s.selectedDepartmentId);
   const setSelectedId = useContactsStore((s) => s.setSelectedDepartmentId);
-  const { canAccess } = useAccess();
-  const openChatDm = useOpenChatDm();
+  const { users } = useAchilles();
 
   const forest = useMemo(() => buildDepartmentForest(departments), [departments]);
   const entryById = useMemo(() => new Map(directory.map((e) => [e.id, e] as const)), [directory]);
+  // Presence comes from the shell's user list; the directory does not carry it.
+  const statusById = useMemo(() => new Map(users.map((u) => [u.id, u.status] as const)), [users]);
 
   const activeId =
     selectedId && departments.some((d) => d.id === selectedId) ? selectedId : (forest[0]?.department.id ?? null);
@@ -111,11 +111,17 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({ search }) => {
           <div className="rounded-lg border border-border bg-card overflow-hidden">
             <div className="divide-y divide-border">
               {members.map((entry) => (
-                <MemberRow
+                <ContactMemberRow
                   key={entry.id}
-                  entry={entry}
-                  showMessage={canAccess('chat')}
-                  onMessage={() => void openChatDm(entry.id, 'dm')}
+                  userId={entry.id}
+                  name={entry.displayName}
+                  email={entry.email}
+                  title={entry.jobTitle}
+                  status={statusById.get(entry.id)}
+                  scheduleText={[formatWorkingHours(entry.workingHours), entry.timeZone].filter(Boolean).join(' · ')}
+                  managerName={entry.managerId ? entryById.get(entry.managerId)?.displayName : undefined}
+                  isGuest={false}
+                  profileCard
                 />
               ))}
               {members.length === 0 && (
@@ -148,31 +154,6 @@ const DepartmentHeader: React.FC<{ dept: DepartmentResponse; head: DirectoryEntr
       <span className="text-xs text-muted-foreground">
         Head: <strong className="font-medium text-foreground">{head.displayName}</strong>
       </span>
-    )}
-  </div>
-);
-
-const MemberRow: React.FC<{ entry: DirectoryEntryResponse; showMessage: boolean; onMessage: () => void }> = ({
-  entry,
-  showMessage,
-  onMessage,
-}) => (
-  <div className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-muted/35 transition-colors">
-    <ProfileCardTrigger userId={entry.id} className="flex items-center gap-3 min-w-0 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <PersonAvatar userId={entry.id} name={entry.displayName} size="md" />
-      <span className="min-w-0">
-        <span className="block text-sm font-semibold text-foreground truncate">{entry.displayName}</span>
-        <span className="block text-xs text-muted-foreground truncate">
-          {entry.jobTitle ? `${entry.jobTitle} · ` : ''}
-          <span className="font-mono">{entry.email}</span>
-        </span>
-      </span>
-    </ProfileCardTrigger>
-    {showMessage && (
-      <Button variant="outline" size="sm" onClick={onMessage}>
-        <MessageSquare className="h-3.5 w-3.5" />
-        Message
-      </Button>
     )}
   </div>
 );
