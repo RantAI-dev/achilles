@@ -161,6 +161,7 @@ export interface Member {
   isExternal: boolean;
   isActive: boolean;
   lastReadSeq: number;
+  role: "owner" | "admin" | "member";
 }
 
 export interface Page<T> {
