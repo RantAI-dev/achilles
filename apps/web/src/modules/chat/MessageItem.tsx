@@ -5,7 +5,6 @@ import { formatMutationError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
-import { CHAT_FEATURES } from './chatFeatures';
 import { buildMemberDisplayProfile, formatFileSize, formatMessageTime } from './chatHelpers';
 import type { PendingMessage } from './state/messageLog';
 import { useAttachmentDownload } from './state/useChat';
@@ -114,9 +113,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               {formatMessageTime(message.createdAt)}
             </span>
           </div>
-          {CHAT_FEATURES.reactions && null}
-          {CHAT_FEATURES.convertToTask && null}
-          {CHAT_FEATURES.reportIssue && null}
         </div>
 
         {message.body && (
@@ -144,11 +140,6 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             ))}
           </div>
         )}
-
-        {CHAT_FEATURES.agentProposalCards && null}
-        {CHAT_FEATURES.linkPreviews && null}
-        {CHAT_FEATURES.approvalCards && null}
-        {CHAT_FEATURES.reactions && null}
       </div>
     </div>
   );

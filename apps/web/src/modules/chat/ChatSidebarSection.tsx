@@ -9,7 +9,6 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
-import { CHAT_FEATURES } from './chatFeatures';
 import {
   buildPeerUserProfile,
   conversationDisplayName,
@@ -179,8 +178,6 @@ export const ChatSidebarSection: React.FC = () => {
             );
           })
         )}
-
-        {CHAT_FEATURES.agentDms && null}
       </div>
     </div>
   );
