@@ -371,7 +371,8 @@ describeContract("admin", (target) => {
     expect(ids).not.toContain(invited.userId);
     expect(ids).not.toContain(other.member.userId);
     for (const r of rows) {
-      expect(Object.keys(r).sort()).toEqual(["displayName", "email", "id", "managerId", "role", "teamIds"]);
+      // W2-7 added departmentId, jobTitle, timeZone and workingHours (directory-profile.contract.test.ts).
+      expect(Object.keys(r).sort()).toEqual(["departmentId", "displayName", "email", "id", "jobTitle", "managerId", "role", "teamIds", "timeZone", "workingHours"]);
       expectCamelCaseKeys(r);
     }
     await expectErrorEnvelope(await api(target(), "GET", `/v1/contacts/directory/${gone.userId}`, { cookie: org.member.cookie }), "not_found");
@@ -397,6 +398,7 @@ describeContract("admin", (target) => {
     const org = await orgWithRoles(target());
     const me = await json<{ capabilities: string[] }>(await api(target(), "GET", "/v1/auth/me", { cookie: org.member.cookie }), 200);
     // The server serves chat since W1-7; the demo transport since W1-9. Notifications since W2-2.
-    expect([...me.capabilities].sort()).toEqual(["admin", "chat", "contacts", "notifications"]);
+    // W2-7 added the department tree and user groups, in Contacts and as Admin tabs.
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.departments", "admin.groups", "chat", "contacts", "contacts.departments", "contacts.groups", "notifications"]);
   });
 });

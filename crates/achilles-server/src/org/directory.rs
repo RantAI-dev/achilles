@@ -12,6 +12,7 @@ use axum::{Json, Router};
 use serde::Serialize;
 use sqlx::types::Uuid;
 
+use super::profile::WorkingHours;
 use super::{OrgCaller, OrgState};
 use crate::auth::handlers::OrgRole;
 use crate::middleware::ErrorEnvelope;
@@ -39,6 +40,14 @@ pub(crate) struct DirectoryEntryResponse {
     pub role: OrgRole,
     pub manager_id: Option<String>,
     pub team_ids: Vec<String>,
+    /// W2-7. `null` when unassigned, and always `null` for a guest caller.
+    pub department_id: Option<String>,
+    /// W2-7. `""` when unset, and always `""` for a guest caller.
+    pub job_title: String,
+    /// W2-7. An IANA name, `null` when unset, and always `null` for a guest caller.
+    pub time_zone: Option<String>,
+    /// W2-7. `null` when unset, and always `null` for a guest caller.
+    pub working_hours: Option<WorkingHours>,
 }
 
 impl From<DirectoryEntry> for DirectoryEntryResponse {
@@ -54,6 +63,11 @@ impl From<DirectoryEntry> for DirectoryEntryResponse {
                 .into_iter()
                 .map(|id| id.to_string())
                 .collect(),
+            // W2-7 contract stub: slice A fills these from the directory entry.
+            department_id: None,
+            job_title: String::new(),
+            time_zone: None,
+            working_hours: None,
         }
     }
 }

@@ -19,8 +19,18 @@ use axum::routing::{get, post};
 pub use extract::{Session, SessionCookie};
 
 /// The module names this server backs, returned as `capabilities` by `/me`, sign-in and invite
-/// acceptance. Module tickets append to it; W1-4 added `admin` and `contacts`.
-pub const CAPABILITIES: &[&str] = &["admin", "chat", "contacts", "notifications"];
+/// acceptance. Module tickets append to it; W1-4 added `admin` and `contacts`, W2-7 the department
+/// tree and user groups, in Contacts and as Admin tabs.
+pub const CAPABILITIES: &[&str] = &[
+    "admin",
+    "chat",
+    "contacts",
+    "notifications",
+    "contacts.departments",
+    "contacts.groups",
+    "admin.departments",
+    "admin.groups",
+];
 
 /// Everything the auth endpoints and their middleware need.
 #[derive(Clone)]

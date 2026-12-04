@@ -7,6 +7,8 @@ export type ExternalContact = components['schemas']['ExternalContact'];
 export type ExternalContactStatus = components['schemas']['ExternalContactStatus'];
 export type ExternalContactDirection = components['schemas']['ExternalContactDirection'];
 export type CreateExternalContactRequest = components['schemas']['CreateExternalContactRequest'];
+export type PatchMemberProfileRequest = components['schemas']['PatchMemberProfileRequest'];
+export type WorkingHours = components['schemas']['WorkingHours'];
 
 export function listDirectory(
   t: Transport,
@@ -24,6 +26,19 @@ export function getDirectoryEntry(
     method: 'GET',
     path: `/v1/contacts/directory/${encodeURIComponent(userId)}`,
     signal,
+  });
+}
+
+/** Sets a member's department, job title, time zone and working hours (org admins and owners). */
+export function updateMemberProfile(
+  t: Transport,
+  userId: string,
+  body: PatchMemberProfileRequest
+): Promise<DirectoryEntryResponse> {
+  return t.request<DirectoryEntryResponse>({
+    method: 'PATCH',
+    path: `/v1/admin/users/${encodeURIComponent(userId)}/profile`,
+    body,
   });
 }
 
