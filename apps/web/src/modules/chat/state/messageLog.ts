@@ -14,6 +14,8 @@ export interface MessageLog {
   olderCursor: string | null;
   hasOlder: boolean;
   pending: PendingMessage[];
+  /** True once a latest page was merged; an unloaded log only holds pending/resolved sends. */
+  loaded: boolean;
 }
 
 export const EMPTY_LOG: MessageLog = {
@@ -22,6 +24,7 @@ export const EMPTY_LOG: MessageLog = {
   olderCursor: null,
   hasOlder: false,
   pending: [],
+  loaded: false,
 };
 
 function mergeDedupeAndSort(existing: readonly Message[], incoming: readonly Message[]): Message[] {
@@ -78,7 +81,8 @@ export function applyCreated(log: MessageLog, msg: Message): { log: MessageLog; 
 }
 
 /**
- * Replaces the initial/latest window with `page` and sets `loadedSeq` to `max(loadedSeq, max seq of page)`.
+ * Replaces the initial/latest window with `page`, sets `loadedSeq` to `max(loadedSeq, max seq of page)`,
+ * and marks the log loaded (only `mergeLatest` does).
  */
 export function mergeLatest(
   log: MessageLog,
@@ -98,6 +102,7 @@ export function mergeLatest(
     loadedSeq,
     olderCursor: nextCursor,
     hasOlder: nextCursor !== null,
+    loaded: true,
   };
 }
 
