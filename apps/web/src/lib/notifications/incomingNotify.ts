@@ -19,7 +19,7 @@ export interface IncomingNotifyOptions {
   /** Sibling-tab presence. Without it this tab decides alone. */
   tabs?: Pick<TabPresence, 'siblingFocused'> | null;
   /** Elects one background tab to create OS notifications. Without it every tab may. */
-  leader?: Pick<OsAlertLeader, 'isLeader'> | null;
+  leader?: Pick<OsAlertLeader, 'role'> | null;
 }
 
 /**
@@ -29,8 +29,9 @@ export interface IncomingNotifyOptions {
  * A hidden tab with a visible, focused sibling shows nothing: the sibling already shows the
  * alert. Otherwise the OS notification needs all of: this tab is not the one the user is looking
  * at (hidden or unfocused), the browser permission is granted, the recipient opted in, and this
- * tab is the elected leader. A background tab that is not the leader shows nothing, because the
- * leader alerts. Anything else shows the in-app toast. If the browser refuses to construct the OS
+ * tab is the elected leader. A background tab that another tab is known to lead shows nothing,
+ * because that tab alerts. Anything else, including a lock request still in flight, shows the
+ * in-app toast, so no message ends without an alert. If the browser refuses to construct the OS
  * notification, the toast is shown instead. The stacked message count is the
  * server's `count`, so this module keeps no state between alerts.
  */
@@ -70,12 +71,17 @@ export function notifyIncoming(
     isDesktopNotifyEnabled(n.recipientId);
 
   if (osPathOpen) {
-    if (!(opts.leader?.isLeader(n.recipientId) ?? true)) {
-      // Another background tab alerts for this user; a toast here would only appear on return.
+    const role = opts.leader?.role(n.recipientId) ?? 'leader';
+    if (role === 'other') {
+      // Another tab is known to hold the OS alert for this user; a toast here would only appear
+      // on return.
       return null;
     }
-    const shown = showDesktopNotification(n, actor, onOpen, { NotificationCtor: Ctor });
-    if (shown) return shown;
+    if (role === 'leader') {
+      const shown = showDesktopNotification(n, actor, onOpen, { NotificationCtor: Ctor });
+      if (shown) return shown;
+    }
+    // `pending`: this tab's answer is not known yet, so the toast is the alert for now.
   }
 
   showNotificationToast(n, actor, onOpen, {
