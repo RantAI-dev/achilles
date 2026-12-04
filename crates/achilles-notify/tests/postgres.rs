@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use achilles_notify::{
     BoxFuture, Caller, Draft, ListParams, NotificationEvent, NotificationPublisher,
-    NotificationRegistry, NotificationService, NotificationSource, Recipient, SourceAction,
-    SourceError, SourceEvent, TargetRef, Viewer, poll_once,
+    NotificationRegistry, NotificationService, NotificationSource, SourceAction, SourceError,
+    SourceEvent, TargetRef, Viewer, poll_once,
 };
 use pg::TestDb;
 use serde_json::{Value, json};
