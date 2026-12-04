@@ -39,6 +39,8 @@ export interface ConversationRecord {
   createdAt: string;
   createdOrder: number;
   updatedAt: string;
+  archivedAt: string | null;
+  archivedBy: string | null;
   members: ConversationMemberRecord[];
 }
 
@@ -197,6 +199,8 @@ export class ChatStore {
         createdAt: now,
         createdOrder: this.nextOrder(),
         updatedAt: now,
+        archivedAt: null,
+        archivedBy: null,
         members,
       };
       if (kind === 'channel') {
@@ -398,9 +402,8 @@ export function renderConversation(
     lastReadSeq: me.lastReadSeq,
     unreadCount: Math.max(0, conv.lastSeq - me.lastReadSeq),
     lastMessageAt: conv.lastMessageAt,
-    // W2-10: the demo slice stores the real archive state; until then nothing is archived.
-    archivedAt: null,
-    archivedBy: null,
+    archivedAt: conv.archivedAt,
+    archivedBy: conv.archivedBy,
     lastMessage: lastMessagePreview(store, conv),
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
