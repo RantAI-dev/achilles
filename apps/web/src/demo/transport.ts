@@ -21,6 +21,26 @@ import {
   resolveCaller,
 } from './handlers/auth';
 import {
+  handleCompleteBlob,
+  handleCreateBlob,
+  handleDemoBlobDownload,
+  handleDemoBlobUpload,
+  handleDownloadBlob,
+  handleGetBlob,
+} from './handlers/blobs';
+import {
+  handleCreateConversation,
+  handleGetConversation,
+  handleListConversations,
+} from './handlers/chat';
+import { handleAddMembers, handleListMembers } from './handlers/chatMembers';
+import {
+  handleDownloadAttachment,
+  handleListMessages,
+  handleMarkRead,
+  handleSendMessage,
+} from './handlers/chatMessages';
+import {
   handleAcceptExternalContact,
   handleBlockExternalContact,
   handleDeleteExternalContact,
@@ -39,7 +59,9 @@ import {
   handleRemoveTeamMember,
   handleUpdateTeam,
 } from './handlers/teams';
+import { handleWsTicket } from './handlers/wsTicket';
 import { errorResponse, rejectBody, resolveRequestId } from './http';
+import { createContractSocketClass } from './socket';
 import { type ContractFixturesApi, DemoStore } from './store';
 
 export type { DemoFetch, DemoFetchOptions };
@@ -94,6 +116,19 @@ const ROUTES: RouteEntry[] = [
   route('/v1/contacts/external/:id', true, { DELETE: handleDeleteExternalContact }),
   route('/v1/contacts/external/:id/accept', true, { POST: handleAcceptExternalContact }),
   route('/v1/contacts/external/:id/block', true, { POST: handleBlockExternalContact }),
+  route('/v1/conversations', true, { GET: handleListConversations, POST: handleCreateConversation }),
+  route('/v1/conversations/:id', true, { GET: handleGetConversation }),
+  route('/v1/conversations/:id/members', true, { GET: handleListMembers, POST: handleAddMembers }),
+  route('/v1/conversations/:id/messages', true, { GET: handleListMessages, POST: handleSendMessage }),
+  route('/v1/conversations/:id/read', true, { PUT: handleMarkRead }),
+  route('/v1/conversations/:id/attachments/:blobId/download', true, { GET: handleDownloadAttachment }),
+  route('/v1/blobs', true, { POST: handleCreateBlob }),
+  route('/v1/blobs/:id', true, { GET: handleGetBlob }),
+  route('/v1/blobs/:id/complete', true, { POST: handleCompleteBlob }),
+  route('/v1/blobs/:id/download', true, { GET: handleDownloadBlob }),
+  route('/v1/ws-ticket', true, { POST: handleWsTicket }),
+  route('/demo-uploads/:blobId', false, { PUT: handleDemoBlobUpload }),
+  route('/demo-downloads/:blobId', false, { GET: handleDemoBlobDownload }),
 ];
 
 function route(pattern: string, caller: boolean, methods: Record<string, MethodSpec>): RouteEntry {
@@ -163,7 +198,7 @@ export function buildDemoMe(user: FixtureUser, capabilities: readonly string[] =
 
 export const DEFAULT_DEMO_USER: FixtureUser = usersFixture[0];
 
-function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOptions = {}): DemoFetch {
+export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOptions = {}): DemoFetch {
   const capabilities = [...(options.capabilities ?? [])];
   const browserSessionEnabled = options.browserSession ?? true;
   const browserSession: BrowserSessionState = {
@@ -242,9 +277,11 @@ export function createDemoFetch(options: DemoFetchOptions = {}): DemoFetch {
 const contractStore = new DemoStore();
 
 export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, {
-  capabilities: ['admin', 'contacts'],
+  capabilities: ['admin', 'chat', 'contacts'],
   browserSession: false,
 });
+
+export const contractSocket = createContractSocketClass(contractStore);
 
 /**
  * The contract harness's fixtures for the demo target (tests/contract/harness.ts `ContractFixtures`),

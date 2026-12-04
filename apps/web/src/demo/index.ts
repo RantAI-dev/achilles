@@ -1,13 +1,18 @@
 import type { DemoRuntime } from '../api/demoRuntimeTypes';
 import { seedWorkspaceDataSource } from './seedDataSource';
-import { buildDemoMe, createDemoFetch, DEFAULT_DEMO_USER } from './transport';
+import { createContractSocketClass } from './socket';
+import { DemoStore } from './store';
+import { buildDemoMe, createDemoFetchWithStore, DEFAULT_DEMO_USER } from './transport';
 import { createDemoWs } from './ws';
 
 export function createDemoRuntime(): DemoRuntime {
+  const store = new DemoStore();
+  const fetch = createDemoFetchWithStore(store);
+  const WebSocketImpl = createContractSocketClass(store);
   return {
     seedDataSource: seedWorkspaceDataSource,
-    fetch: createDemoFetch(),
+    fetch,
     initialMe: buildDemoMe(DEFAULT_DEMO_USER),
-    ws: createDemoWs(),
+    ws: createDemoWs({ fetch, WebSocketImpl }),
   };
 }
