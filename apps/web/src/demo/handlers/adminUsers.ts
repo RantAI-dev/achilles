@@ -326,6 +326,42 @@ export function handleIssuePasswordReset(ctx: RequestContext): Response {
   return noContentResponse(ctx.requestId);
 }
 
+export function handleResendInvite(ctx: RequestContext): Response {
+  const resolved = resolveAdminTarget(ctx);
+  if (!resolved.ok) return resolved.response;
+  const { caller, targetUser, targetMembership } = resolved;
+
+  if (!canManageTargetRole(caller.role, targetMembership.role)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+  if (computeMembershipStatus(targetUser, targetMembership) !== 'invited') {
+    return errorResponse('invite_not_pending', ctx.requestId);
+  }
+
+  const inAnotherOrg = ctx.store.memberships.some(
+    (m) => m.userId === targetUser.id && m.orgId !== caller.orgId
+  );
+  if (inAnotherOrg) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const limit = ctx.store.attemptInviteResend(targetUser.id);
+  if (!limit.ok) {
+    return errorResponse('rate_limited', ctx.requestId, { retryAfter: limit.retryAfterSeconds });
+  }
+
+  const now = ctx.store.nowIso();
+  for (const token of ctx.store.authTokens) {
+    if (token.userId === targetUser.id && token.kind === 'invite' && token.consumedAt === null) {
+      token.consumedAt = now;
+    }
+  }
+  ctx.store.createAuthToken(targetUser.id, 'invite', generateToken());
+  ctx.store.audit(caller.orgId, 'member.invite_resent', 'user', targetUser.id);
+
+  return noContentResponse(ctx.requestId);
+}
+
 export async function handleSetManager(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;

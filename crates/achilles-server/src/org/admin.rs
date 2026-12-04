@@ -30,6 +30,7 @@ use crate::web_guard::percent_decode_lossy;
         deactivate_user,
         reactivate_user,
         issue_password_reset,
+        resend_invite,
     ),
     components(schemas(
         AdminUserResponse,
@@ -171,6 +172,10 @@ pub(super) fn router() -> Router<OrgState> {
         .route(
             "/v1/admin/users/{userId}/password-reset",
             post(issue_password_reset),
+        )
+        .route(
+            "/v1/admin/users/{userId}/resend-invite",
+            post(resend_invite),
         )
 }
 
@@ -375,6 +380,37 @@ pub(crate) async fn issue_password_reset(
     };
     let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
     match service.issue_password_reset(&caller, target_user_id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Replaces any unused invite links for a pending member and emails a new one.
+#[utoipa::path(
+    post,
+    path = "/v1/admin/users/{userId}/resend-invite",
+    params(("userId" = String, Path, description = "Target user id")),
+    responses(
+        (status = 204, description = "Fresh invite link issued"),
+        (status = 400, description = "Invalid user id", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Caller may not resend to this user or user belongs to another org", body = ErrorEnvelope),
+        (status = 404, description = "User is not a member of this organization", body = ErrorEnvelope),
+        (status = 409, description = "Member has no pending invite", body = ErrorEnvelope),
+        (status = 429, description = "Too many resend attempts for this user", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn resend_invite(
+    OrgCaller(caller): OrgCaller,
+    State(state): State<OrgState>,
+    Path(raw_user_id): Path<String>,
+) -> Response {
+    let target_user_id = match parse_user_id(&raw_user_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
+    match service.resend_invite(&caller, target_user_id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }

@@ -50,3 +50,10 @@ export function issuePasswordReset(t: Transport, userId: string): Promise<void> 
     path: `/v1/admin/users/${encodeURIComponent(userId)}/password-reset`,
   });
 }
+
+export function resendInvite(t: Transport, userId: string): Promise<void> {
+  return t.request<void>({
+    method: 'POST',
+    path: `/v1/admin/users/${encodeURIComponent(userId)}/resend-invite`,
+  });
+}

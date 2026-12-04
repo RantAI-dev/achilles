@@ -18,6 +18,8 @@ export const CONTRACT_PASSWORD = 'correct horse battery';
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 60 * 60 * 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const INVITE_RESEND_WINDOW_MS = 15 * 60 * 1000;
+const INVITE_RESEND_LIMIT = 3;
 
 export interface OrgRecord {
   id: string;
@@ -146,6 +148,7 @@ export class DemoStore {
   teamMembers: TeamMemberRecord[] = [];
   externalContacts: ExternalContactRecord[] = [];
   auditLogs: AuditRecord[] = [];
+  inviteResendWindows = new Map<string, { windowStart: number; count: number }>();
   readonly chat = new ChatStore();
   readonly eventBus = new DemoEventBus();
 
@@ -176,6 +179,7 @@ export class DemoStore {
     this.teamMembers = [];
     this.externalContacts = [];
     this.auditLogs = [];
+    this.inviteResendWindows.clear();
     this.seq = 0;
     this.eventBus.reset();
     this.seedFixtures();
@@ -395,6 +399,24 @@ export class DemoStore {
     };
     this.authTokens.push(rec);
     return rec;
+  }
+
+  attemptInviteResend(
+    userId: string,
+    now = Date.now()
+  ): { ok: true } | { ok: false; retryAfterSeconds: number } {
+    const entry = this.inviteResendWindows.get(userId);
+    if (entry && now < entry.windowStart + INVITE_RESEND_WINDOW_MS) {
+      if (entry.count >= INVITE_RESEND_LIMIT) {
+        const remainingMs = entry.windowStart + INVITE_RESEND_WINDOW_MS - now;
+        const retryAfterSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
+        return { ok: false, retryAfterSeconds };
+      }
+      entry.count += 1;
+      return { ok: true };
+    }
+    this.inviteResendWindows.set(userId, { windowStart: now, count: 1 });
+    return { ok: true };
   }
 
   audit(orgId: string, action: string, objectType: string, objectId: string): void {
