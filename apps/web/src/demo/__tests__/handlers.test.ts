@@ -303,6 +303,42 @@ describe('demo answers what the rust server answers', () => {
     }
   });
 
+  it('parses admin path ids and page queries before the role check', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    fetch.setActingUser(MEMBER.id);
+    // org/admin.rs parses the path id and the page in the handler, before require_org_admin.
+    for (const action of ['deactivate', 'reactivate', 'password-reset']) {
+      const res = await fetch(`/v1/admin/users/not-a-uuid/${action}`, { method: 'POST' });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('invalid_request');
+    }
+    const list = await fetch('/v1/admin/users?limit=abc');
+    expect(list.status).toBe(400);
+    expect((await list.json()).error.code).toBe('invalid_request');
+  });
+
+  it('treats only the White_Space set as whitespace in an email', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    // char::is_whitespace (achilles_auth email.rs) excludes U+FEFF, so the server accepts it.
+    const res = await fetch('/v1/admin/users/invites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'a\uFEFFb@x.test', displayName: 'A', role: 'member' }),
+    });
+    expect(res.status).toBe(201);
+  });
+
+  it('rejects a body that names a top-level field twice, like serde', async () => {
+    const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
+    const res = await fetch(`/v1/teams/${crypto.randomUUID()}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"name":"a","name":"b"}',
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe('invalid_request');
+  });
+
   it('trims exactly the Unicode White_Space set in team names', async () => {
     const fetch = createDemoFetch({ capabilities: ['admin', 'contacts'] });
     // U+FEFF is not White_Space for Rust's str::trim, so a BOM-only name is kept, not rejected.
