@@ -184,13 +184,29 @@ async fn on_message_created(
     let preview = trim_preview(&payload.message.body);
     let group_key = payload.conversation_id.to_string();
 
+    // Only a retry checks last_read_seq: on the first pass a recipient's own later reply also
+    // raises it without a conversation.read, and that must not swallow the incoming message.
+    let retry = achilles_notify::is_retry(&mut *conn, event.id)
+        .await
+        .map_err(|err| SourceError::Other(err.to_string()))?;
+
     let mut actions = Vec::new();
     for (org_id, user_id) in recipients {
         if user_id == payload.message.sender_id {
             continue;
         }
-        // A read that already covered this seq (for example the retry of an earlier failure)
-        // must not recreate an unread group that no later conversation.read will close.
+        if !retry {
+            actions.push(dm_draft(
+                &payload,
+                org_id,
+                user_id,
+                preview.as_deref(),
+                &group_key,
+            ));
+            continue;
+        }
+        // On a retry, a read that already covered this seq must not recreate an unread group
+        // that no later conversation.read will close.
         let last_read_seq: i64 = sqlx::query_scalar(
             "SELECT last_read_seq \
              FROM conversation_members \
@@ -204,22 +220,38 @@ async fn on_message_created(
         if last_read_seq >= payload.message.seq {
             continue;
         }
-        actions.push(SourceAction::Notify(Draft {
-            recipient: Recipient { org_id, user_id },
-            kind: "chat_dm",
-            actor_id: Some(payload.message.sender_id),
-            target: TargetRef {
-                target_type: "conversation".to_owned(),
-                id: payload.conversation_id,
-                parent_id: None,
-            },
-            preview: preview.clone(),
-            group_key: Some(group_key.clone()),
-            group_seq: Some(payload.message.seq),
-        }));
+        actions.push(dm_draft(
+            &payload,
+            org_id,
+            user_id,
+            preview.as_deref(),
+            &group_key,
+        ));
     }
 
     Ok(actions)
+}
+
+fn dm_draft(
+    payload: &MessageCreatedPayload,
+    org_id: Uuid,
+    user_id: Uuid,
+    preview: Option<&str>,
+    group_key: &str,
+) -> SourceAction {
+    SourceAction::Notify(Draft {
+        recipient: Recipient { org_id, user_id },
+        kind: "chat_dm",
+        actor_id: Some(payload.message.sender_id),
+        target: TargetRef {
+            target_type: "conversation".to_owned(),
+            id: payload.conversation_id,
+            parent_id: None,
+        },
+        preview: preview.map(str::to_owned),
+        group_key: Some(group_key.to_owned()),
+        group_seq: Some(payload.message.seq),
+    })
 }
 
 fn on_targeted_message(
