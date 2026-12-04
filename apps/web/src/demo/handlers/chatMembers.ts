@@ -202,7 +202,12 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
   const addedIds: string[] = [];
   for (const uid of resolvedIds) {
     if (!ctx.store.chat.findMember(conv, caller.orgId, uid)) {
-      conv.members.push({ orgId: caller.orgId, userId: uid, lastReadSeq: 0 });
+      conv.members.push({
+        orgId: caller.orgId,
+        userId: uid,
+        lastReadSeq: 0,
+        joinedOrder: ctx.store.chat.nextOrder(),
+      });
       addedIds.push(uid);
     }
   }

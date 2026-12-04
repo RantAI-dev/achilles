@@ -1,6 +1,7 @@
 import type { Message } from '../../api/clients/chat';
 import {
   activeEligibleMembers,
+  type ConversationMemberRecord,
   type ConversationRecord,
   type MessageRecord,
   renderConversation,
@@ -10,6 +11,7 @@ import {
   collectThreadRecipients,
   findActiveEligibleMember,
 } from '../chatStoreMessages';
+import { resolveMentionEventRecipients } from './chatMentions';
 import type { DemoStore } from '../store';
 
 export function publishConversationCreated(store: DemoStore, conv: ConversationRecord): void {
@@ -189,4 +191,107 @@ export function publishMemberUpdatedForUser(
       isActive,
     });
   }
+}
+
+export function publishMessageMentioned(
+  store: DemoStore,
+  conv: ConversationRecord,
+  msg: MessageRecord,
+  senderUserId: string,
+  storedMentionUserIds: readonly string[],
+  hasMentionAll: boolean
+): void {
+  const recipients = resolveMentionEventRecipients(
+    store,
+    conv,
+    senderUserId,
+    storedMentionUserIds,
+    hasMentionAll
+  );
+  if (recipients.length === 0) return;
+  const occurredAt = store.nowIso();
+  const preview = buildEventPreview(msg.body);
+  for (const member of recipients) {
+    store.eventBus.publishToUser(member.orgId, member.userId, {
+      id: crypto.randomUUID(),
+      type: 'message.mentioned',
+      occurredAt,
+      tenantId: member.orgId,
+      data: {
+        conversationId: conv.id,
+        messageId: msg.id,
+        senderId: senderUserId,
+        recipientId: member.userId,
+        preview,
+      },
+    });
+  }
+}
+
+export function publishMessageBuzzed(
+  store: DemoStore,
+  conv: ConversationRecord,
+  msg: MessageRecord,
+  buzzId: string,
+  senderUserId: string,
+  recipients: readonly ConversationMemberRecord[]
+): void {
+  if (recipients.length === 0) return;
+  const occurredAt = store.nowIso();
+  const preview = buildEventPreview(msg.body);
+  for (const member of recipients) {
+    store.eventBus.publishToUser(member.orgId, member.userId, {
+      id: crypto.randomUUID(),
+      type: 'message.buzzed',
+      occurredAt,
+      tenantId: member.orgId,
+      data: {
+        conversationId: conv.id,
+        messageId: msg.id,
+        senderId: senderUserId,
+        buzzId,
+        recipientId: member.userId,
+        preview,
+      },
+    });
+  }
+}
+
+export function publishMessageBuzzAcknowledged(
+  store: DemoStore,
+  conv: ConversationRecord,
+  msg: MessageRecord,
+  buzzId: string,
+  acknowledgerOrgId: string,
+  acknowledgerUserId: string,
+  acknowledgedAt: string
+): void {
+  const occurredAt = store.nowIso();
+  const data = {
+    conversationId: conv.id,
+    messageId: msg.id,
+    buzzId,
+    userId: acknowledgerUserId,
+    acknowledgedAt,
+  };
+  const senderMember = findActiveEligibleMember(store, conv, msg.senderId);
+  if (
+    senderMember &&
+    !(senderMember.orgId === acknowledgerOrgId && senderMember.userId === acknowledgerUserId)
+  ) {
+    store.eventBus.publishToUser(senderMember.orgId, senderMember.userId, {
+      id: crypto.randomUUID(),
+      type: 'message.buzz_acknowledged',
+      occurredAt,
+      tenantId: senderMember.orgId,
+      data,
+    });
+  }
+  store.eventBus.publishToUser(acknowledgerOrgId, acknowledgerUserId, {
+    id: crypto.randomUUID(),
+    type: 'message.buzz_acknowledged',
+    occurredAt,
+    tenantId: acknowledgerOrgId,
+    data,
+  });
 }

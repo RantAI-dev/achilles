@@ -16,10 +16,17 @@ import { type RequestContext, resolveCaller } from './auth';
 import { issueDemoBlobDownload } from './blobs';
 import {
   publishMessageCreated,
+  publishMessageMentioned,
   publishMessageReplied,
   publishMessageUpdated,
   publishReadEvents,
 } from './chatEvents';
+import {
+  filterStoredMentionUserIds,
+  normalizeMentionsForHash,
+  parseSendMentions,
+  sameMentionsHash,
+} from './chatMentions';
 import {
   checkBodyLimit,
   decodeJsonCursor,
@@ -40,7 +47,13 @@ const MAX_IDEMPOTENCY_KEY_LEN = 128;
 
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]+$/;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
-const MESSAGE_KEYS = new Set(['body', 'attachmentIds', 'threadRootId']);
+const MESSAGE_KEYS = new Set([
+  'body',
+  'attachmentIds',
+  'threadRootId',
+  'mentionUserIds',
+  'hasMentionAll',
+]);
 const MESSAGE_CURSOR_KEYS = new Set(['v', 'cid', 'dir', 'seq']);
 const LAST_READ_SEQ_TOKEN_RE = /"lastReadSeq"\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/;
 
@@ -132,7 +145,15 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     return errorResponse('invalid_request', ctx.requestId, { message: 'The request body is not valid.' });
   }
 
-  const shapeErrors = collectUnknownFields(parsed.value, MESSAGE_KEYS);
+  const unknownErrors = collectUnknownFields(parsed.value, MESSAGE_KEYS);
+  if (unknownErrors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: unknownErrors });
+  }
+  if (caller.role === 'guest' && parsed.value.hasMentionAll === true) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const shapeErrors: FieldError[] = [];
   if (!('body' in parsed.value) || typeof parsed.value.body !== 'string') {
     shapeErrors.push(fieldError('/body', 'invalid_type', 'body must be a string.'));
   }
@@ -155,7 +176,8 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     rawKey !== null &&
     rawKey.length >= 1 &&
     rawKey.length <= MAX_IDEMPOTENCY_KEY_LEN &&
-    IDEMPOTENCY_KEY_RE.test(rawKey)
+    IDEMPOTENCY_KEY_RE.test(rawKey) &&
+    !rawKey.startsWith('sys.')
   ) {
     idempotencyKey = rawKey;
   } else {
@@ -163,7 +185,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
       fieldError(
         'Idempotency-Key',
         'invalid',
-        'Provide an Idempotency-Key header of 1 to 128 [A-Za-z0-9._-] characters.'
+        'Provide an Idempotency-Key header of 1 to 128 [A-Za-z0-9._-] characters not starting with sys..'
       )
     );
   }
@@ -235,6 +257,8 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
           errors.push(fieldError('/threadRootId', 'invalid', 'threadRootId must reference a message in this conversation.'));
         } else if (ctx.store.chat.extras.threadRootId(candidate.id) !== null) {
           errors.push(fieldError('/threadRootId', 'invalid', 'Cannot reply to a reply.'));
+        } else if (candidate.kind === 'system') {
+          errors.push(fieldError('/threadRootId', 'invalid', 'Cannot reply to a system message.'));
         } else {
           rootMsg = candidate;
           threadRootId = candidate.id;
@@ -243,17 +267,24 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     }
   }
 
+  const parsedMentions = parseSendMentions(parsed.value, errors);
+
   if (errors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
+  const mentionsHash = normalizeMentionsForHash(
+    parsedMentions.rawMentionIds,
+    parsedMentions.hasMentionAll
+  );
   const attachmentIds = attachments.map((a) => a.blobId);
   const existing = ctx.store.chat.getIdempotency(convId, caller.userId, idempotencyKey);
   if (existing) {
     if (
       existing.storedBody !== storedBody ||
       !sameAttachmentIds(existing.attachmentIds, attachmentIds) ||
-      existing.threadRootId !== threadRootId
+      existing.threadRootId !== threadRootId ||
+      !sameMentionsHash(existing.mentionsHash, mentionsHash)
     ) {
       return errorResponse('conflict', ctx.requestId, {
         message: 'Idempotency-Key was already used for a different message.',
@@ -264,6 +295,13 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     return jsonResponse(replayMsg, 201, ctx.requestId);
   }
 
+  const storedMentionUserIds = filterStoredMentionUserIds(
+    ctx.store,
+    conv,
+    caller.userId,
+    parsedMentions.rawMentionIds
+  );
+
   conv.lastSeq += 1;
   const seq = conv.lastSeq;
   const now = ctx.store.nowIso();
@@ -272,6 +310,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     conversationId: convId,
     seq,
     senderId: caller.userId,
+    kind: 'text',
     body: storedBody,
     attachments,
     createdAt: now,
@@ -282,7 +321,10 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     list = [];
     ctx.store.chat.messagesByConversation.set(convId, list);
   }
-  ctx.store.chat.extras.initMessage(record.id, threadRootId);
+  ctx.store.chat.extras.initMessage(record.id, threadRootId, {
+    mentionUserIds: storedMentionUserIds,
+    hasMentionAll: parsedMentions.hasMentionAll,
+  });
   if (rootMsg) {
     ctx.store.chat.extras.recordReply(rootMsg.id, now);
   }
@@ -293,6 +335,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     storedBody,
     attachmentIds,
     threadRootId,
+    mentionsHash,
     messageId: record.id,
     message: wireMsg,
   });
@@ -311,6 +354,14 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     publishMessageReplied(ctx.store, conv, rootMsg, record, caller.userId);
   }
   onDemoMessageCreated(ctx.store, conv, record);
+  publishMessageMentioned(
+    ctx.store,
+    conv,
+    record,
+    caller.userId,
+    storedMentionUserIds,
+    parsedMentions.hasMentionAll
+  );
 
   return jsonResponse(wireMsg, 201, ctx.requestId);
 }

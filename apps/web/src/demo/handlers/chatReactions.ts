@@ -66,6 +66,14 @@ function validateReactionRequest(ctx: RequestContext):
       }),
     };
   }
+  if (msg.kind === 'system') {
+    return {
+      ok: false,
+      response: errorResponse('conflict', ctx.requestId, {
+        message: 'System messages cannot be reacted to.',
+      }),
+    };
+  }
 
   return { ok: true, caller, conv, msg, emoji };
 }

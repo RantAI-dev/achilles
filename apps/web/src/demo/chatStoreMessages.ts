@@ -28,10 +28,17 @@ export interface MessagePr2State {
   pinnedAt: string | null;
   pinnedBy: string | null;
   pinnedOrder: number | null;
+  mentionUserIds: string[];
+  hasMentionAll: boolean;
+  buzzedAt: string | null;
   rev: number;
 }
 
-function emptyState(threadRootId: string | null = null): MessagePr2State {
+function emptyState(
+  threadRootId: string | null = null,
+  mentionUserIds: string[] = [],
+  hasMentionAll = false
+): MessagePr2State {
   return {
     threadRootId,
     replyCount: 0,
@@ -40,6 +47,9 @@ function emptyState(threadRootId: string | null = null): MessagePr2State {
     pinnedAt: null,
     pinnedBy: null,
     pinnedOrder: null,
+    mentionUserIds,
+    hasMentionAll,
+    buzzedAt: null,
     rev: 0,
   };
 }
@@ -61,8 +71,19 @@ export class ChatMessageExtrasStore {
     return this.reactionOrder;
   }
 
-  initMessage(messageId: string, threadRootId: string | null): void {
-    this.states.set(messageId, emptyState(threadRootId));
+  initMessage(
+    messageId: string,
+    threadRootId: string | null,
+    mentions?: { mentionUserIds: string[]; hasMentionAll: boolean }
+  ): void {
+    this.states.set(
+      messageId,
+      emptyState(
+        threadRootId,
+        mentions ? [...mentions.mentionUserIds] : [],
+        mentions?.hasMentionAll ?? false
+      )
+    );
   }
 
   get(messageId: string): MessagePr2State {
@@ -111,6 +132,7 @@ export class ChatMessageExtrasStore {
       conversationId: msg.conversationId,
       seq: msg.seq,
       senderId: msg.senderId,
+      kind: msg.kind,
       body: msg.body,
       attachments: msg.attachments.map((a) => ({ ...a })),
       createdAt: msg.createdAt,
@@ -120,8 +142,17 @@ export class ChatMessageExtrasStore {
       reactions: this.formatReactions(msg.id),
       pinnedAt: state.pinnedAt,
       pinnedBy: state.pinnedBy,
+      mentionUserIds: [...state.mentionUserIds],
+      hasMentionAll: state.hasMentionAll,
+      buzzedAt: state.buzzedAt,
       rev: state.rev,
     };
+  }
+
+  recordBuzz(messageId: string, buzzedAt: string): void {
+    const state = this.get(messageId);
+    state.buzzedAt = buzzedAt;
+    state.rev += 1;
   }
 
   recordReply(rootId: string, replyCreatedAt: string): void {
