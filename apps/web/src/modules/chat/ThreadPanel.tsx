@@ -11,6 +11,7 @@ import { MessageBubble } from './MessageBubble';
 import { MessageRunView } from './MessageRunView';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
+import { useGroupNameLookup } from './state/useMentionGroups';
 
 export interface ThreadPanelProps {
   conversationId: string;
@@ -80,6 +81,8 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     () => createConversationNameLookup(members, usersById),
     [members, usersById]
   );
+  const threadMessages = useMemo(() => (root ? [root, ...replies] : replies), [root, replies]);
+  const groupNameOf = useGroupNameLookup(threadMessages, isGuest);
 
   const timeZone = useMemo(
     () => resolveIanaTimeZone(currentUser.timezone),
@@ -181,6 +184,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                 canPin={!isGuest}
                 canBuzz={!isGuest}
                 nameOf={nameOf}
+                groupNameOf={groupNameOf}
                 onToggleReaction={onToggleReaction}
                 onTogglePin={onTogglePin}
                 onBuzz={onBuzz}
@@ -256,6 +260,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                         allowPin={false}
                         allowBuzz={!isGuest}
                         nameOf={nameOf}
+                        groupNameOf={groupNameOf}
                         onToggleReaction={onToggleReaction}
                         onBuzz={onBuzz}
                         getBuzzReceipts={getBuzzReceipts}

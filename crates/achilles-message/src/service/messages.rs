@@ -105,6 +105,20 @@ impl MessageService {
             .map(|outcome| outcome.message)
     }
 
+    /// The active direct member user ids of a conversation. The HTTP handler reads them before a
+    /// send to resolve mentioned groups in one query (W2-12). A non-member gets the same error a
+    /// send would.
+    pub async fn conversation_member_user_ids(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+    ) -> Result<Vec<Uuid>, MessageError> {
+        self.require_member(caller, conversation_id).await?;
+        let mut conn = self.pool.acquire().await?;
+        let members = active_direct_members(&mut conn, conversation_id).await?;
+        Ok(members.into_iter().map(|(_, user_id)| user_id).collect())
+    }
+
     /// The HTTP send: the committed message plus the sender-only group hints (W2-12).
     pub async fn send_message_with_pre_errors_outcome(
         &self,
@@ -567,7 +581,7 @@ pub(super) async fn send_core(
     let message_id = fixed_message_id.unwrap_or_else(Uuid::now_v7);
 
     let needs_members =
-        !mention_user_ids.is_empty() || has_mention_all || !mention_groups.is_empty();
+        !mention_user_ids.is_empty() || has_mention_all || mention_groups.iter().any(|g| g.visible);
     let (active_members, stored_mentions) = if needs_members {
         let active = active_direct_members(conn, conversation_id).await?;
         let stored = resolve_stored_mentions(&active, caller.user_id, &mention_user_ids);
@@ -577,7 +591,11 @@ pub(super) async fn send_core(
     };
     let (group_recipients, group_mention_notices) =
         plan_group_mentions(&active_members, caller.user_id, &mention_groups);
-    let stored_group_ids: Vec<Uuid> = mention_groups.iter().map(|g| g.group_id).collect();
+    let stored_group_ids: Vec<Uuid> = mention_groups
+        .iter()
+        .filter(|g| g.visible)
+        .map(|g| g.group_id)
+        .collect();
 
     let created_at = sqlx::query_scalar::<_, String>(
         "INSERT INTO messages \

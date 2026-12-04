@@ -802,10 +802,12 @@ conversation, buzz recipient rows), then a card handler's own rows:
 `mentionUserIds`. Each id is an `@GroupName` the composer picked. Error `too_many` on `/mentionGroupIds` above
 10, and `invalid` on `/mentionGroupIds/{i}` for a value that is not a UUID.
 
-The server resolves each id through `UserGroupService::resolve_member_ids`. A group the sender cannot see is
-plain text and notifies nobody: a guest sender sees no group, and a deleted group or one in another
-organization is dropped without an error. The message stores the resolved ids in `mentionGroupIds`, so the
-client renders each `@GroupName` as a chip.
+The server reads the conversation's active members once, then resolves every named group in one query through
+`UserGroupService::resolve_mention_groups`. The query returns, per visible group, its active non-guest members who
+are in the conversation and a count of those outside it, so the cost follows the conversation size, not the group
+size. A group the sender cannot see is plain text and notifies nobody: a guest sender sees no group, and a deleted
+group or one in another organization is dropped without an error. The message stores the visible ids in
+`mentionGroupIds`, so the client renders each `@GroupName` as a chip.
 
 A group notifies its members who are active in the conversation. The sender is never notified, and a person
 named again by a direct mention or by `@all` gets one `message.mentioned` row. A group member outside the
@@ -813,5 +815,7 @@ conversation is not added. The send response carries `groupMentionNotices`: one 
 per group with such members, so the composer can say how many were not notified. The notices are never stored,
 so an idempotent replay returns the message without them.
 
-The idempotency hash covers the resolved group ids, as `group:{id}` entries next to the user ids. A send
-without groups hashes as before. The demo transport follows the same rules.
+The idempotency hash covers the group ids the client sent, after parsing and deduplication and before
+visibility, as `group:{id}` entries next to the user ids. A replay after a group is deleted or a sender is
+demoted therefore returns the first response, as the conventions require. A send without groups hashes as before.
+The demo transport follows the same rules.
