@@ -60,6 +60,12 @@ export function mergeServerConversations(
     }
     return serverConv;
   });
+  // A conversation upserted while the list request was in flight (conversation.created, create
+  // hooks) is missing from the older server snapshot; chat has no delete, so keep it (docs/chat.md).
+  const serverIds = new Set(serverList.map((c) => c.id));
+  for (const [id, local] of existingById) {
+    if (!serverIds.has(id)) merged.push(local);
+  }
   return dedupeAndSortConversations(merged);
 }
 

@@ -455,6 +455,48 @@ describe('chatSync (scripted transport & fake ws)', () => {
     sync.stop();
   });
 
+  it('R2: a conversation created during an in-flight list refresh survives the refresh', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const LATER = '2026-12-04T09:00:00.000Z';
+    let releaseList!: (page: { data: Conversation[]; nextCursor: null }) => void;
+
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path.startsWith('/v1/conversations?')) {
+        return new Promise((resolve) => {
+          releaseList = resolve;
+        });
+      }
+      if (req.path === '/v1/conversations/c2') return makeConv('c2', { createdAt: LATER });
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    });
+
+    qc.setQueryData(chatKeys.conversations(EPOCH), [makeConv('c1')]);
+    const sync = createChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      selfUserId: SELF,
+    });
+    sync.start();
+
+    // ready starts the list refresh; c2 is created while GET /v1/conversations is in flight.
+    ws.emitFrame({ type: 'ready', userId: SELF, orgId: 'org-1' });
+    ws.emitFrame({
+      type: 'event',
+      event: { id: 'e-cc', type: 'conversation.created', data: { conversation: makeConv('c2', { createdAt: LATER }) } },
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(getConvs(qc).map((c) => c.id)).toEqual(['c2', 'c1']);
+
+    // The refresh's snapshot only ever held c1; the mid-flight c2 upsert must not be dropped.
+    releaseList({ data: [makeConv('c1')], nextCursor: null });
+    await sync.idle();
+    expect(getConvs(qc).map((c) => c.id)).toEqual(['c2', 'c1']);
+    sync.stop();
+  });
+
   it('B5 & conversation.read & members_added & loadOlder & debounced markRead', async () => {
     const qc = new QueryClient();
     const ws = createFakeWs();
