@@ -166,4 +166,11 @@ export const serverFixtures = {
     }[];
     return { archivedAt: row.archived_at === null ? null : row.archived_at.toISOString(), archivedBy: row.archived_by };
   },
+  async conversationDissolve(conversationId: string): Promise<{ dissolvedAt: string | null; dissolvedBy: string | null }> {
+    const [row] = (await sql().unsafe("SELECT dissolved_at, dissolved_by FROM conversations WHERE id = $1", [conversationId])) as {
+      dissolved_at: Date | null;
+      dissolved_by: string | null;
+    }[];
+    return { dissolvedAt: row.dissolved_at === null ? null : row.dissolved_at.toISOString(), dissolvedBy: row.dissolved_by };
+  },
 };
