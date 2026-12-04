@@ -204,10 +204,20 @@ export function useNotificationSettings(options?: { enabled?: boolean }) {
       void queryClient.invalidateQueries({ queryKey: notificationKeys.settings(epoch) });
       return;
     }
-    if (delayMs > MAX_TIMEOUT_MS) return;
-    const timer = setTimeout(() => {
-      void queryClient.invalidateQueries({ queryKey: notificationKeys.settings(epoch) });
-    }, delayMs + 50);
+    // setTimeout cannot wait past MAX_TIMEOUT_MS, so a DND end further out is reached in hops:
+    // each hop is clamped to MAX_TIMEOUT_MS and rescheduled until the end time has passed.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const delayMs = Math.min(endsMs - Date.now() + 50, MAX_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        if (Date.now() >= endsMs) {
+          void queryClient.invalidateQueries({ queryKey: notificationKeys.settings(epoch) });
+        } else {
+          schedule();
+        }
+      }, delayMs);
+    };
+    schedule();
     return () => clearTimeout(timer);
   }, [isDndActive, dndEndsAt, queryClient, epoch]);
 

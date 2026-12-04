@@ -338,3 +338,119 @@ describe('createNotificationSync realtime and toast rules', () => {
     sync.stop();
   });
 });
+
+describe('useNotificationSettings DND end timer', () => {
+  it('clamps a DND end beyond the timer limit, reschedules, and refetches once DND ends', async () => {
+    const MAX_TIMEOUT_MS = 2147483647;
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const realDateNow = Date.now;
+    let nowMs = Date.parse('2026-12-04T09:00:00.000Z');
+    const endsMs = nowMs + 100 * 24 * 60 * 60 * 1000;
+    const timers: Array<{ id: number; run: () => void; delay: number }> = [];
+    let nextId = 1;
+
+    Date.now = () => nowMs;
+    // Capture only the clamped DND hop; every other timer (query batching, GC) runs for real.
+    globalThis.setTimeout = ((
+      run: (...args: unknown[]) => void,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      const ms = delay ?? 0;
+      if (ms < MAX_TIMEOUT_MS) {
+        return realSetTimeout(
+          run as (...args: never[]) => void,
+          ms,
+          ...args
+        );
+      }
+      const id = nextId++;
+      timers.push({ id, run: () => run(...args), delay: ms });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((handle: unknown) => {
+      const idx = timers.findIndex((t) => t.id === handle);
+      if (idx >= 0) {
+        timers.splice(idx, 1);
+      } else {
+        realClearTimeout(handle);
+      }
+    }) as typeof clearTimeout;
+
+    try {
+      let fetches = 0;
+      const { runtime } = scriptedRuntime(
+        {
+          'GET /v1/notification-settings': () => {
+            fetches += 1;
+            if (fetches === 1) {
+              return Response.json({
+                isDndEnabled: true,
+                dndEndsAt: new Date(endsMs).toISOString(),
+                isDndActive: true,
+              });
+            }
+            return Response.json({ isDndEnabled: true, dndEndsAt: null, isDndActive: false });
+          },
+        },
+        { migrated: ['notifications'] }
+      );
+      runtime.setCapabilities(['notifications']);
+
+      let active: boolean | undefined;
+      function Probe() {
+        const settings = useNotificationSettings();
+        active = settings.data?.isDndActive;
+        return null;
+      }
+      render(
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider
+            config={API_ONLY}
+            capabilities={['notifications']}
+            migrated={['notifications']}
+          >
+            <Probe />
+          </AccessProvider>
+        </RuntimeProvider>
+      );
+
+      await act(async () => {
+        await tick(20);
+      });
+      expect(active).toBe(true);
+
+      const fireDndTimer = () => {
+        const idx = timers.findIndex((t) => t.delay === MAX_TIMEOUT_MS);
+        expect(idx).toBeGreaterThanOrEqual(0);
+        const [timer] = timers.splice(idx, 1);
+        act(() => {
+          timer.run();
+        });
+      };
+
+      // The DND end is ~100 days out, so the timer must be clamped instead of never set.
+      expect(timers.some((t) => t.delay === MAX_TIMEOUT_MS)).toBe(true);
+      expect(timers.some((t) => t.delay === endsMs - nowMs + 50)).toBe(false);
+
+      // The clamped timer fires while DND is still active: a new timer must follow.
+      fireDndTimer();
+      expect(timers.some((t) => t.delay === MAX_TIMEOUT_MS)).toBe(true);
+      expect(fetches).toBe(1);
+
+      // Past the DND end, the rescheduled timer refetches the settings.
+      nowMs = endsMs + 1000;
+      fireDndTimer();
+      await act(async () => {
+        await tick(20);
+      });
+      expect(fetches).toBe(2);
+      expect(active).toBe(false);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+      Date.now = realDateNow;
+    }
+  });
+});
