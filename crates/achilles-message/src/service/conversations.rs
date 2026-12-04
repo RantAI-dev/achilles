@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::ext_group::{CONTACT_RESOLUTION_MESSAGE, GroupScope, RosterMember};
 use super::{MessageService, conversation_object_ref, conversation_object_type, member_relation};
-use crate::archive::ensure_not_archived;
+use crate::archive::ensure_writable;
 use crate::caller::{Caller, subject_for};
 use crate::cursor::{
     ConversationCursor, MemberCursor, encode_cursor, parse_conversation_page, parse_member_page,
@@ -374,7 +374,7 @@ impl MessageService {
         if caller_on_roster.is_none() {
             return Err(MessageError::NotFound);
         }
-        ensure_not_archived(&mut tx, conversation_id).await?;
+        ensure_writable(&mut tx, conversation_id).await?;
 
         let roles = active_org_members_map(&mut *tx, caller.org_id, &sorted_ids).await?;
         let conv_ref = conversation_object_ref(conversation_id)?;

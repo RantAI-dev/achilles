@@ -35,6 +35,13 @@ impl Caller {
         self.role == OrgRole::Guest
     }
 
+    /// Returns `true` if the caller's org role is `owner` or `admin`. Org admins reach channels of
+    /// their own org without being on the roster (docs/chat.md, "W2-10 additions" and "W2-11 additions").
+    #[must_use]
+    pub fn is_org_admin(&self) -> bool {
+        matches!(self.role, OrgRole::Owner | OrgRole::Admin)
+    }
+
     pub(crate) fn org(&self) -> Result<OrgId, MessageError> {
         OrgId::new(self.org_id).map_err(MessageError::from)
     }

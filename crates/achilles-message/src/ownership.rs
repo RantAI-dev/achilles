@@ -49,7 +49,8 @@ pub(crate) struct OwnerHandover {
 #[serde(rename_all = "camelCase")]
 struct OwnerTransferredPayload {
     conversation_id: String,
-    from_user_id: String,
+    /// `None` when the channel had no owner before, as an assign-owner on an ownerless group.
+    from_user_id: Option<String>,
     to_user_id: String,
     reason: &'static str,
 }
@@ -84,10 +85,32 @@ pub(crate) async fn record_owner_handover(
     )
     .await?;
 
+    insert_owner_transferred_event(
+        conn,
+        handover.conversation_id,
+        handover.conversation_org_id,
+        Some(handover.from_user_id),
+        handover.to_user_id,
+        reason,
+    )
+    .await
+}
+
+/// Writes only the `conversation.owner_transferred` outbox event, for a path that writes its own audit
+/// row (assign-owner writes `conversation.owner_assigned`). `from_user_id` is `None` when no owner
+/// existed before.
+pub(crate) async fn insert_owner_transferred_event(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    conversation_org_id: Option<Uuid>,
+    from_user_id: Option<Uuid>,
+    to_user_id: Uuid,
+    reason: &'static str,
+) -> Result<(), MessageError> {
     let payload = serde_json::to_value(OwnerTransferredPayload {
-        conversation_id,
-        from_user_id,
-        to_user_id,
+        conversation_id: conversation_id.hyphenated().to_string(),
+        from_user_id: from_user_id.map(|id| id.hyphenated().to_string()),
+        to_user_id: to_user_id.hyphenated().to_string(),
         reason,
     })
     .map_err(|err| MessageError::Internal(format!("serialize owner_transferred: {err}")))?;
@@ -96,9 +119,9 @@ pub(crate) async fn record_owner_handover(
         conn,
         NewOutboxEvent {
             id: Uuid::now_v7(),
-            org_id: handover.conversation_org_id,
+            org_id: conversation_org_id,
             event_type: "conversation.owner_transferred",
-            conversation_id: handover.conversation_id,
+            conversation_id,
             target: None,
             payload,
             timestamp_from_send_lock: false,

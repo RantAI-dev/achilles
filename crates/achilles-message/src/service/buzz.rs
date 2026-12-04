@@ -9,7 +9,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::MessageService;
-use crate::archive::ensure_not_archived;
+use crate::archive::ensure_writable;
 use crate::buzz_queries::{fetch_buzz_by_id, list_message_buzzes, list_pending_buzz_rows};
 use crate::caller::Caller;
 use crate::cursor::encode_cursor;
@@ -279,7 +279,7 @@ impl MessageService {
                 Err(err @ MessageError::Invalid(_)) => return Err(err),
                 other => other,
             };
-        ensure_not_archived(&mut tx, conversation_id).await?;
+        ensure_writable(&mut tx, conversation_id).await?;
         let targets = targets?;
 
         // Step 13: at most 5 buzzes per message.
