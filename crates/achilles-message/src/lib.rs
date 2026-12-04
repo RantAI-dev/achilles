@@ -8,8 +8,11 @@ mod cursor_w2;
 mod error;
 mod membership;
 mod outbox;
+mod ownership;
 mod queries;
 pub mod reactions;
+mod role_queries;
+mod roles;
 pub mod roster;
 mod service;
 mod types;
@@ -19,6 +22,7 @@ pub use caller::Caller;
 pub use error::MessageError;
 pub use membership::ChatMembershipHook;
 pub use outbox::{Fanout, RealtimeEvent, process_one_outbox_row, run_dispatcher};
+pub use roles::{GroupRole, parse_assignable_role, parse_user_id_field};
 pub use service::{MessageService, PreparedChannel, PreparedDm, PreparedExtDm, PreparedSend};
 pub use types::{
     Attachment, AttachmentTarget, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind,

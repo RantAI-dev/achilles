@@ -3,6 +3,8 @@
 use serde::{Serialize, Serializer};
 use uuid::Uuid;
 
+use crate::roles::GroupRole;
+
 /// Kind of conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -239,6 +241,8 @@ pub struct Member {
     pub is_external: bool,
     pub is_active: bool,
     pub last_read_seq: i64,
+    /// The member's role in the channel: `member` in a dm or ext_dm.
+    pub role: GroupRole,
 }
 
 /// Result of updating a caller's read cursor.
