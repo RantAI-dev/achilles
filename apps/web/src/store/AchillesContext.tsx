@@ -107,11 +107,9 @@ import type {
   CreateAgentInput,
   CreateProjectInput,
   CreateSpaceInput,
-  CreateTeamInput,
   DepartmentNode,
   DriveSection,
   EmailMessage,
-  ExternalContact,
   InboxNotification,
   MailFolder,
   MeetingRecord,
@@ -133,7 +131,6 @@ import type {
   UpdateAgentInput,
   UpdateProjectInput,
   UpdateSpaceInput,
-  UpdateTeamInput,
   UserGroup,
   UserProfile,
   WorkspaceAsset,
@@ -148,7 +145,6 @@ import {
   buildUniqueAgentHandle,
   createUniqueId,
   filterCopilotCitations,
-  normalizeTeamHandle,
   nowTimeStr,
   snapshotsEqual,
 } from './helpers';
@@ -228,7 +224,6 @@ export const AchillesProvider: React.FC<{
   const [currentUserId, setCurrentUserId] = useState<string>(initialUserId);
   const [departments, setDepartments] = useState<DepartmentNode[]>(initialSnapshot.departments);
   const [groups, setGroups] = useState<UserGroup[]>(initialSnapshot.groups);
-  const [externalContacts, setExternalContacts] = useState<ExternalContact[]>(initialSnapshot.externalContacts);
   const [spaceCreationPolicy, setSpaceCreationPolicyState] =
     useState<SpaceCreationPolicy>('admins_and_leads');
   const [contactsTab, setContactsTab] = useState<ContactsTab>('org');
@@ -3536,159 +3531,6 @@ export const AchillesProvider: React.FC<{
       prev.map((t) => (t.id === teamId ? { ...t, defaultSpaceId: spaceId || undefined } : t))
     );
   }, []);
-
-  const createTeam = useCallback(
-    (input: CreateTeamInput): { team: Team; space?: WorkspaceSpace } => {
-      const id = createUniqueId('team');
-      const name = input.name.trim() || 'New Team';
-      const cleanHandle = normalizeTeamHandle(input.handle, name);
-      const leadId = input.leadId || currentUserId;
-      const memberIds = Array.from(
-        new Set([leadId, ...(input.memberIds ?? [])])
-      );
-
-      let createdSpace: WorkspaceSpace | undefined;
-      if (input.autoCreateSpace) {
-        const spaceId = createUniqueId('space');
-        createdSpace = {
-          id: spaceId,
-          name,
-          description:
-            input.description.trim() ||
-            `Dedicated workspace space for ${name} (@${cleanHandle}).`,
-          visibility: 'team',
-          defaultAccess: 'edit',
-          teamId: id,
-          managerIds: [leadId],
-          icon: 'users',
-        };
-        setSpaces((prev) => [...prev, createdSpace!]);
-      }
-
-      const team: Team = {
-        id,
-        name,
-        handle: cleanHandle,
-        description:
-          input.description.trim() ||
-          `People & permissions group for ${name}.`,
-        leadId,
-        memberIds,
-        defaultSpaceId: createdSpace?.id,
-      };
-      setTeams((prev) => [...prev, team]);
-
-      appendAudit(
-        'PERMISSION',
-        createdSpace ? 'TEAM_AND_SPACE_CREATED' : 'TEAM_CREATED',
-        `${team.name} (@${team.handle})`,
-        createdSpace
-          ? `Created team and auto-provisioned linked Space "${createdSpace.name}".`
-          : `Created team led by ${getUserById(leadId).name}.`,
-        'ALLOWED'
-      );
-
-      if (createdSpace) {
-        showToast(
-          'Team & linked Space created',
-          `"${team.name}" (@${team.handle}) + "${createdSpace.name}" Space ready in Workspace.`,
-          'success'
-        );
-      } else {
-        showToast(
-          'Team created',
-          `"${team.name}" (@${team.handle}) added to Organization.`,
-          'success'
-        );
-      }
-
-      return { team, space: createdSpace };
-    },
-    [currentUserId, appendAudit, getUserById, showToast]
-  );
-
-  const updateTeam = useCallback(
-    (teamId: string, patch: UpdateTeamInput) => {
-      const existing = teams.find((t) => t.id === teamId);
-      if (!existing) return;
-
-      const nextName = patch.name !== undefined ? patch.name.trim() || existing.name : existing.name;
-      const nextHandle =
-        patch.handle !== undefined
-          ? normalizeTeamHandle(patch.handle, nextName)
-          : existing.handle;
-      const nextDescription =
-        patch.description !== undefined ? patch.description.trim() : existing.description;
-      const nextLeadId = patch.leadId || existing.leadId;
-      const baseMembers = patch.memberIds ?? existing.memberIds;
-      const nextMemberIds = Array.from(new Set([nextLeadId, ...baseMembers]));
-      const nextDefaultSpaceId =
-        'defaultSpaceId' in patch
-          ? patch.defaultSpaceId || undefined
-          : existing.defaultSpaceId;
-
-      setTeams((prev) =>
-        prev.map((t) =>
-          t.id === teamId
-            ? {
-                ...t,
-                name: nextName,
-                handle: nextHandle,
-                description: nextDescription,
-                leadId: nextLeadId,
-                memberIds: nextMemberIds,
-                defaultSpaceId: nextDefaultSpaceId,
-              }
-            : t
-        )
-      );
-
-      appendAudit(
-        'PERMISSION',
-        'TEAM_UPDATED',
-        `${nextName} (@${nextHandle})`,
-        `Updated team (${nextMemberIds.length} members · Lead: ${getUserById(nextLeadId).name}).`,
-        'ALLOWED'
-      );
-      showToast('Team updated', `"${nextName}" (@${nextHandle}) changes saved.`, 'success');
-    },
-    [teams, appendAudit, getUserById, showToast]
-  );
-
-  const deleteTeam = useCallback(
-    (teamId: string) => {
-      const existing = teams.find((t) => t.id === teamId);
-      if (!existing) return;
-
-      setProjects((prev) =>
-        prev.map((p) => (p.ownerTeamId === teamId ? { ...p, ownerTeamId: undefined } : p))
-      );
-
-      setSpaces((prev) =>
-        prev.map((s) =>
-          s.teamId === teamId
-            ? { ...s, visibility: 'company', teamId: undefined }
-            : s
-        )
-      );
-
-      setTeams((prev) => prev.filter((t) => t.id !== teamId));
-
-      appendAudit(
-        'PERMISSION',
-        'TEAM_DELETED',
-        `${existing.name} (@${existing.handle})`,
-        'Deleted team; linked Projects unassigned and Team Spaces converted to Company visibility.',
-        'RECORDED'
-      );
-      showToast(
-        'Team deleted',
-        `"${existing.name}" removed. Projects and Spaces remain intact.`,
-        'info'
-      );
-    },
-    [teams, appendAudit, showToast]
-  );
 
   const openWorkspaceAsset = useCallback(
     (assetId: string) => {
@@ -8329,7 +8171,6 @@ export const AchillesProvider: React.FC<{
           auditLogs,
           aiExcludedFolders,
           copilotSessions,
-          externalContacts,
           defaultUserId: initialSnapshot.defaultUserId,
         },
         {
@@ -8374,7 +8215,6 @@ export const AchillesProvider: React.FC<{
     auditLogs,
     aiExcludedFolders,
     copilotSessions,
-    externalContacts,
     initialSnapshot.defaultUserId,
     currentUserId,
     darkMode,
@@ -8402,7 +8242,6 @@ export const AchillesProvider: React.FC<{
     setCurrentUserId(nextUserId);
     setDepartments(fresh.departments);
     setGroups(fresh.groups);
-    setExternalContacts(fresh.externalContacts);
     setTeams(fresh.teams);
     setSpaces(fresh.spaces);
     setChannels(fresh.channels);
@@ -8575,12 +8414,8 @@ export const AchillesProvider: React.FC<{
     teams,
     applyDirectory,
     setTeamDefaultSpace,
-    createTeam,
-    updateTeam,
-    deleteTeam,
     spaceCreationPolicy,
     setSpaceCreationPolicy,
-    externalContacts,
     contactsTab,
     setContactsTab,
     selectedDepartmentId,

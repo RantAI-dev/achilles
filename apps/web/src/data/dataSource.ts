@@ -19,7 +19,6 @@ import type {
   CopilotSession,
   DepartmentNode,
   EmailMessage,
-  ExternalContact,
   InboxNotification,
   MeetingRecord,
   MeetingRoom,
@@ -65,7 +64,6 @@ export interface WorkspaceSnapshot {
   auditLogs: AuditLogEntry[];
   aiExcludedFolders: AiExcludedFolder[];
   copilotSessions: CopilotSession[];
-  externalContacts: ExternalContact[];
   defaultUserId: string;
 }
 
