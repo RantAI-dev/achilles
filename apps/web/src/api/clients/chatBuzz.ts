@@ -1,44 +1,13 @@
 import type { Transport } from '../http';
+import type { components } from '../schema.gen';
 
-export interface BuzzRecipient {
-  userId: string;
-  isRead: boolean;
-  acknowledgedAt: string | null;
-}
-
-export interface Buzz {
-  id: string;
-  conversationId: string;
-  messageId: string;
-  senderId: string;
-  isAll: boolean;
-  createdAt: string;
-  recipients: BuzzRecipient[];
-}
-
-export interface BuzzPage {
-  data: Buzz[];
-  nextCursor: string | null;
-}
-
-export interface PendingBuzz {
-  buzzId: string;
-  conversationId: string;
-  messageId: string;
-  senderId: string;
-  preview: string | null;
-  createdAt: string;
-}
-
-export interface PendingBuzzPage {
-  data: PendingBuzz[];
-  nextCursor: string | null;
-}
-
-export interface BuzzAck {
-  messageId: string;
-  acknowledgedAt: string;
-}
+type Schemas = components['schemas'];
+export type BuzzRecipient = Schemas['BuzzRecipientResponse'];
+export type Buzz = Schemas['BuzzResponse'];
+export type BuzzPage = Schemas['BuzzPageResponse'];
+export type PendingBuzz = Schemas['PendingBuzzResponse'];
+export type PendingBuzzPage = Schemas['PendingBuzzPageResponse'];
+export type BuzzAck = Schemas['BuzzAckResponse'];
 
 export interface BuzzTargetBody {
   recipientIds?: string[];

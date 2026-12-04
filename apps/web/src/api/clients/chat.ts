@@ -4,20 +4,9 @@ import { fetchAllPages } from './pages';
 
 export type ConversationKind = components['schemas']['ConversationKind'];
 
-// Goes away once scripts/gen-api.sh picks up the server's PR3a message fields.
-type MessagePr3aFields = {
-  kind: 'text' | 'system' | 'card';
-  mentionUserIds: string[];
-  hasMentionAll: boolean;
-  buzzedAt: string | null;
-};
-
-export type Message = components['schemas']['MessageResponse'] & MessagePr3aFields;
-export type MessagePreview = components['schemas']['MessagePreviewResponse'] &
-  Pick<MessagePr3aFields, 'kind'>;
-export type Conversation = Omit<components['schemas']['ConversationResponse'], 'lastMessage'> & {
-  lastMessage: MessagePreview | null;
-};
+export type Message = components['schemas']['MessageResponse'];
+export type MessagePreview = components['schemas']['MessagePreviewResponse'];
+export type Conversation = components['schemas']['ConversationResponse'];
 export type Attachment = components['schemas']['AttachmentResponse'];
 export type Member = components['schemas']['MemberResponse'];
 export type ReadState = components['schemas']['MarkReadResponse'];
