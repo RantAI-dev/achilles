@@ -7,9 +7,11 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::cursor::{ConversationCursor, MemberCursor};
+use crate::cursor_w2::PinCursor;
 use crate::error::MessageError;
+use crate::reactions::MAX_LISTED_REACTORS;
 use crate::types::{
-    Attachment, Conversation, ConversationKind, Member, Message, MessagePreview, Peer,
+    Attachment, Conversation, ConversationKind, Member, Message, MessagePreview, Peer, Reaction,
 };
 
 /// Shared `SELECT` projection for reading [`Conversation`] rows from a viewer's perspective.
@@ -48,6 +50,7 @@ macro_rules! select_conversation_sql {
                     WHERE lma.message_id = lm.id \
                 ) AS lm_attachment_count, \
                 to_char(lm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS lm_created_at, \
+                lm.thread_root_id AS lm_thread_root_id, \
                 to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_lma, \
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
          FROM conversations c \
@@ -125,6 +128,7 @@ fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, 
         body: row.try_get("lm_body")?,
         attachment_count: row.try_get("lm_attachment_count")?,
         created_at: row.try_get("lm_created_at")?,
+        thread_root_id: row.try_get("lm_thread_root_id")?,
     }))
 }
 
@@ -443,6 +447,39 @@ pub(crate) async fn is_ext_dm_send_allowed(
     Ok(allowed)
 }
 
+/// Active roster members who also hold a direct `member` tuple in their own org.
+/// Guests never match a userset tuple; `subject_relation IS NULL` enforces direct membership.
+pub(crate) async fn active_direct_members(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+) -> Result<Vec<(Uuid, Uuid)>, MessageError> {
+    let rows = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT cm.org_id, cm.user_id \
+         FROM conversation_members cm \
+         JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
+         JOIN users u ON u.id = cm.user_id \
+         WHERE cm.conversation_id = $1 \
+           AND om.deactivated_at IS NULL \
+           AND u.status = 'active' \
+           AND EXISTS ( \
+               SELECT 1 FROM permission_tuples pt \
+               WHERE pt.org_id = cm.org_id \
+                 AND pt.object_type = 'conversation' \
+                 AND pt.object_id = cm.conversation_id \
+                 AND pt.relation = 'member' \
+                 AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
+                 AND pt.subject_id = cm.user_id \
+                 AND pt.subject_relation IS NULL \
+           ) \
+         ORDER BY cm.org_id ASC, cm.user_id ASC",
+    )
+    .bind(conversation_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    Ok(rows)
+}
+
 pub(crate) async fn hydrate_attachments<'e, E>(
     executor: E,
     message_ids: &[Uuid],
@@ -477,6 +514,67 @@ where
     Ok(map)
 }
 
+/// Loads all reactions for `message_ids` in a single batched query ordered by each emoji's first
+/// reaction row id (UUID v7), capping `user_ids` at [`MAX_LISTED_REACTORS`] while keeping `count`
+/// exact.
+pub(crate) async fn hydrate_reactions<'e, E>(
+    executor: E,
+    message_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Reaction>>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let mut map: HashMap<Uuid, Vec<Reaction>> = HashMap::new();
+    if message_ids.is_empty() {
+        return Ok(map);
+    }
+
+    let max_listed = i64::try_from(MAX_LISTED_REACTORS).unwrap_or(50);
+    let rows = sqlx::query_as::<_, (Uuid, String, i64, Vec<Uuid>)>(
+        "SELECT message_id, \
+                emoji, \
+                COUNT(*)::bigint AS total_count, \
+                ARRAY_AGG(user_id ORDER BY id ASC) FILTER (WHERE rn <= $2) AS user_ids \
+         FROM ( \
+             SELECT message_id, \
+                    emoji, \
+                    user_id, \
+                    id, \
+                    ROW_NUMBER() OVER (PARTITION BY message_id, emoji ORDER BY id ASC) AS rn \
+             FROM message_reactions \
+             WHERE message_id = ANY($1) \
+         ) sub \
+         GROUP BY message_id, emoji \
+         ORDER BY message_id, MIN(id::text) ASC, emoji ASC",
+    )
+    .bind(message_ids)
+    .bind(max_listed)
+    .fetch_all(executor)
+    .await?;
+
+    for (message_id, emoji, count, user_ids) in rows {
+        map.entry(message_id).or_default().push(Reaction {
+            emoji,
+            count,
+            user_ids,
+        });
+    }
+    Ok(map)
+}
+
+macro_rules! message_select_cols {
+    () => {
+        "id, conversation_id, seq, sender_id, body, \
+         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+         thread_root_id, \
+         reply_count::bigint AS reply_count, \
+         to_char(last_reply_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_reply_at, \
+         to_char(pinned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS pinned_at, \
+         pinned_by, \
+         rev"
+    };
+}
+
 pub(crate) struct RawMessageRow {
     pub id: Uuid,
     pub conversation_id: Uuid,
@@ -484,10 +582,16 @@ pub(crate) struct RawMessageRow {
     pub sender_id: Uuid,
     pub body: String,
     pub created_at: String,
+    pub thread_root_id: Option<Uuid>,
+    pub reply_count: i64,
+    pub last_reply_at: Option<String>,
+    pub pinned_at: Option<String>,
+    pub pinned_by: Option<Uuid>,
+    pub rev: i64,
 }
 
 impl RawMessageRow {
-    pub fn into_message(self, attachments: Vec<Attachment>) -> Message {
+    pub fn into_message(self, attachments: Vec<Attachment>, reactions: Vec<Reaction>) -> Message {
         Message {
             id: self.id,
             conversation_id: self.conversation_id,
@@ -496,8 +600,85 @@ impl RawMessageRow {
             body: self.body,
             attachments,
             created_at: self.created_at,
+            thread_root_id: self.thread_root_id,
+            reply_count: self.reply_count,
+            last_reply_at: self.last_reply_at,
+            reactions,
+            pinned_at: self.pinned_at,
+            pinned_by: self.pinned_by,
+            rev: self.rev,
         }
     }
+}
+
+pub(crate) fn parse_raw_message_row(
+    row: &sqlx::postgres::PgRow,
+) -> Result<RawMessageRow, MessageError> {
+    Ok(RawMessageRow {
+        id: row.try_get("id")?,
+        conversation_id: row.try_get("conversation_id")?,
+        seq: row.try_get("seq")?,
+        sender_id: row.try_get("sender_id")?,
+        body: row.try_get("body")?,
+        created_at: row.try_get("created_at")?,
+        thread_root_id: row.try_get("thread_root_id")?,
+        reply_count: row.try_get("reply_count")?,
+        last_reply_at: row.try_get("last_reply_at")?,
+        pinned_at: row.try_get("pinned_at")?,
+        pinned_by: row.try_get("pinned_by")?,
+        rev: row.try_get("rev")?,
+    })
+}
+
+pub(crate) async fn hydrate_one_message(
+    conn: &mut PgConnection,
+    row: RawMessageRow,
+) -> Result<Message, MessageError> {
+    let ids = [row.id];
+    let mut atts = hydrate_attachments(&mut *conn, &ids).await?;
+    let mut rxns = hydrate_reactions(&mut *conn, &ids).await?;
+    Ok(row.into_message(
+        atts.remove(&ids[0]).unwrap_or_default(),
+        rxns.remove(&ids[0]).unwrap_or_default(),
+    ))
+}
+
+pub(crate) async fn hydrate_page_messages(
+    pool: &sqlx::PgPool,
+    rows: Vec<RawMessageRow>,
+) -> Result<Vec<Message>, MessageError> {
+    let message_ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+    let mut att_map = hydrate_attachments(pool, &message_ids).await?;
+    let mut rxn_map = hydrate_reactions(pool, &message_ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let atts = att_map.remove(&r.id).unwrap_or_default();
+            let rxns = rxn_map.remove(&r.id).unwrap_or_default();
+            r.into_message(atts, rxns)
+        })
+        .collect())
+}
+
+pub(crate) async fn fetch_message_by_id<'e, E>(
+    executor: E,
+    conversation_id: Uuid,
+    message_id: Uuid,
+) -> Result<Option<RawMessageRow>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let maybe_row = sqlx::query(concat!(
+        "SELECT ",
+        message_select_cols!(),
+        " FROM messages WHERE conversation_id = $1 AND id = $2"
+    ))
+    .bind(conversation_id)
+    .bind(message_id)
+    .fetch_optional(executor)
+    .await?;
+
+    maybe_row.as_ref().map(parse_raw_message_row).transpose()
 }
 
 pub(crate) async fn fetch_message_rows<'e, E>(
@@ -511,19 +692,23 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
     let sql = if ascending {
-        "SELECT id, conversation_id, seq, sender_id, body, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
-         FROM messages \
-         WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq > $2) \
-         ORDER BY seq ASC \
-         LIMIT $3"
+        concat!(
+            "SELECT ",
+            message_select_cols!(),
+            " FROM messages \
+             WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq > $2) \
+             ORDER BY seq ASC \
+             LIMIT $3"
+        )
     } else {
-        "SELECT id, conversation_id, seq, sender_id, body, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
-         FROM messages \
-         WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) \
-         ORDER BY seq DESC \
-         LIMIT $3"
+        concat!(
+            "SELECT ",
+            message_select_cols!(),
+            " FROM messages \
+             WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) \
+             ORDER BY seq DESC \
+             LIMIT $3"
+        )
     };
 
     let rows = sqlx::query(sql)
@@ -533,16 +718,82 @@ where
         .fetch_all(executor)
         .await?;
 
-    rows.into_iter()
-        .map(|row| {
-            Ok(RawMessageRow {
-                id: row.try_get("id")?,
-                conversation_id: row.try_get("conversation_id")?,
-                seq: row.try_get("seq")?,
-                sender_id: row.try_get("sender_id")?,
-                body: row.try_get("body")?,
-                created_at: row.try_get("created_at")?,
-            })
-        })
+    rows.iter().map(parse_raw_message_row).collect()
+}
+
+pub(crate) async fn fetch_reply_rows<'e, E>(
+    executor: E,
+    conversation_id: Uuid,
+    root_id: Uuid,
+    ascending: bool,
+    cmp_seq: Option<i64>,
+    fetch_limit: i64,
+) -> Result<Vec<RawMessageRow>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let sql = if ascending {
+        concat!(
+            "SELECT ",
+            message_select_cols!(),
+            " FROM messages \
+             WHERE conversation_id = $1 AND thread_root_id = $4 AND ($2::bigint IS NULL OR seq > $2) \
+             ORDER BY seq ASC \
+             LIMIT $3"
+        )
+    } else {
+        concat!(
+            "SELECT ",
+            message_select_cols!(),
+            " FROM messages \
+             WHERE conversation_id = $1 AND thread_root_id = $4 AND ($2::bigint IS NULL OR seq < $2) \
+             ORDER BY seq DESC \
+             LIMIT $3"
+        )
+    };
+
+    let rows = sqlx::query(sql)
+        .bind(conversation_id)
+        .bind(cmp_seq)
+        .bind(fetch_limit)
+        .bind(root_id)
+        .fetch_all(executor)
+        .await?;
+
+    rows.iter().map(parse_raw_message_row).collect()
+}
+
+pub(crate) async fn fetch_pin_rows<'e, E>(
+    executor: E,
+    conversation_id: Uuid,
+    cursor: Option<&PinCursor>,
+    fetch_limit: i64,
+) -> Result<Vec<(RawMessageRow, String)>, MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let cursor_pa = cursor.map(|c| c.pa.as_str());
+    let cursor_id = cursor.map(|c| c.id);
+
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        message_select_cols!(),
+        ", to_char(pinned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_pa \
+         FROM messages \
+         WHERE conversation_id = $1 \
+           AND pinned_at IS NOT NULL \
+           AND ($2::timestamptz IS NULL OR (pinned_at, id) < ($2::timestamptz, $3::uuid)) \
+         ORDER BY pinned_at DESC, id DESC \
+         LIMIT $4"
+    ))
+    .bind(conversation_id)
+    .bind(cursor_pa)
+    .bind(cursor_id)
+    .bind(fetch_limit)
+    .fetch_all(executor)
+    .await?;
+
+    rows.iter()
+        .map(|row| Ok((parse_raw_message_row(row)?, row.try_get("cursor_pa")?)))
         .collect()
 }

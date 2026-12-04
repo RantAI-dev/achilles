@@ -76,6 +76,8 @@ pub struct MessagePreview {
     pub body: String,
     pub attachment_count: i64,
     pub created_at: String,
+    #[serde(serialize_with = "opt_uuid_string")]
+    pub thread_root_id: Option<Uuid>,
 }
 
 /// Length of [`MessagePreview::body`] in Unicode scalar values, not bytes or graphemes.
@@ -87,6 +89,20 @@ pub fn preview_body(body: &str) -> String {
     body.chars().take(PREVIEW_BODY_CHARS).collect()
 }
 
+/// Length of an event `preview` field in Unicode scalar values.
+pub(crate) const EVENT_PREVIEW_CHARS: usize = 140;
+
+/// Trims `body` and cuts it to [`EVENT_PREVIEW_CHARS`] chars, returning `None` when empty.
+#[must_use]
+pub(crate) fn event_preview(body: &str) -> Option<String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.chars().take(EVENT_PREVIEW_CHARS).collect())
+    }
+}
+
 /// Hydrated attachment metadata on a message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +112,24 @@ pub struct Attachment {
     pub filename: String,
     pub content_type: String,
     pub size_bytes: i64,
+}
+
+/// Hydrated reaction summary for a single emoji on a message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: i64,
+    #[serde(serialize_with = "uuid_vec_strings")]
+    pub user_ids: Vec<Uuid>,
+}
+
+/// Reaction state returned by `PUT` / `DELETE` reaction endpoints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReactionSet {
+    pub message_id: Uuid,
+    pub reactions: Vec<Reaction>,
+    pub rev: i64,
 }
 
 /// A message in a conversation.
@@ -112,6 +146,15 @@ pub struct Message {
     pub body: String,
     pub attachments: Vec<Attachment>,
     pub created_at: String,
+    #[serde(serialize_with = "opt_uuid_string")]
+    pub thread_root_id: Option<Uuid>,
+    pub reply_count: i64,
+    pub last_reply_at: Option<String>,
+    pub reactions: Vec<Reaction>,
+    pub pinned_at: Option<String>,
+    #[serde(serialize_with = "opt_uuid_string")]
+    pub pinned_by: Option<Uuid>,
+    pub rev: i64,
 }
 
 /// One member of a conversation's roster from a caller's perspective.
@@ -154,6 +197,7 @@ pub struct SendMessageInput {
     pub body: String,
     pub attachment_ids: Vec<String>,
     pub idempotency_key: Option<String>,
+    pub thread_root_id: Option<String>,
 }
 
 /// Outcome of `create_dm` or `create_ext_dm`: `201 Created` or `200 Existing`.
@@ -191,4 +235,20 @@ pub struct MessageListParams {
 
 fn uuid_string<S: Serializer>(id: &Uuid, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(id)
+}
+
+fn opt_uuid_string<S: Serializer>(id: &Option<Uuid>, serializer: S) -> Result<S::Ok, S::Error> {
+    match id {
+        Some(id) => serializer.collect_str(id),
+        None => serializer.serialize_none(),
+    }
+}
+
+fn uuid_vec_strings<S: Serializer>(ids: &[Uuid], serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq as _;
+    let mut seq = serializer.serialize_seq(Some(ids.len()))?;
+    for id in ids {
+        seq.serialize_element(&id.hyphenated().to_string())?;
+    }
+    seq.end()
 }

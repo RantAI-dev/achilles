@@ -5,6 +5,9 @@
 mod conversations;
 mod members;
 mod messages;
+mod pins;
+mod reactions;
+mod threads;
 mod types;
 
 use std::sync::Arc;
@@ -146,6 +149,9 @@ pub(crate) fn router() -> Router<ChatState> {
         .merge(conversations::router())
         .merge(members::router())
         .merge(messages::router())
+        .merge(threads::router())
+        .merge(reactions::router())
+        .merge(pins::router())
         .layer(DefaultBodyLimit::max(MAX_CHAT_BODY_BYTES))
 }
 
@@ -155,6 +161,9 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = conversations::ConversationsDoc::openapi();
     doc.merge(members::MembersDoc::openapi());
     doc.merge(messages::MessagesDoc::openapi());
+    doc.merge(threads::ThreadsDoc::openapi());
+    doc.merge(reactions::ReactionsDoc::openapi());
+    doc.merge(pins::PinsDoc::openapi());
     doc
 }
 
@@ -232,7 +241,7 @@ fn decode_query_value(raw: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
 }
 
-fn hex_val(byte: u8) -> Option<u8> {
+pub(crate) fn hex_val(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),

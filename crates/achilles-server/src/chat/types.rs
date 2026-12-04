@@ -2,7 +2,7 @@
 
 use achilles_message::{
     Attachment, Conversation, ConversationKind as DomainKind, Member, Message, MessagePreview,
-    Page, Peer, ReadState,
+    Page, Peer, Reaction, ReactionSet, ReadState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +78,8 @@ pub(crate) struct MessagePreviewResponse {
     pub body: String,
     pub attachment_count: i64,
     pub created_at: String,
+    #[schema(required = true)]
+    pub thread_root_id: Option<String>,
 }
 
 impl From<MessagePreview> for MessagePreviewResponse {
@@ -90,6 +92,7 @@ impl From<MessagePreview> for MessagePreviewResponse {
             body: p.body,
             attachment_count: p.attachment_count,
             created_at: p.created_at,
+            thread_root_id: p.thread_root_id.map(|id| id.to_string()),
         }
     }
 }
@@ -226,7 +229,49 @@ impl From<Attachment> for AttachmentResponse {
     }
 }
 
-/// Chat message returned by send and history endpoints.
+/// Emoji reaction summary on a message.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReactionResponse {
+    pub emoji: String,
+    pub count: i64,
+    pub user_ids: Vec<String>,
+}
+
+impl From<Reaction> for ReactionResponse {
+    fn from(rxn: Reaction) -> Self {
+        Self {
+            emoji: rxn.emoji,
+            count: rxn.count,
+            user_ids: rxn.user_ids.into_iter().map(|id| id.to_string()).collect(),
+        }
+    }
+}
+
+/// Reaction set returned by `PUT` and `DELETE` reaction endpoints.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReactionSetResponse {
+    pub message_id: String,
+    pub reactions: Vec<ReactionResponse>,
+    pub rev: i64,
+}
+
+impl From<ReactionSet> for ReactionSetResponse {
+    fn from(set: ReactionSet) -> Self {
+        Self {
+            message_id: set.message_id.to_string(),
+            reactions: set
+                .reactions
+                .into_iter()
+                .map(ReactionResponse::from)
+                .collect(),
+            rev: set.rev,
+        }
+    }
+}
+
+/// Chat message returned by send, single fetch, history, reply, and pin endpoints.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MessageResponse {
@@ -237,6 +282,17 @@ pub(crate) struct MessageResponse {
     pub body: String,
     pub attachments: Vec<AttachmentResponse>,
     pub created_at: String,
+    #[schema(required = true)]
+    pub thread_root_id: Option<String>,
+    pub reply_count: i64,
+    #[schema(required = true)]
+    pub last_reply_at: Option<String>,
+    pub reactions: Vec<ReactionResponse>,
+    #[schema(required = true)]
+    pub pinned_at: Option<String>,
+    #[schema(required = true)]
+    pub pinned_by: Option<String>,
+    pub rev: i64,
 }
 
 impl From<Message> for MessageResponse {
@@ -253,6 +309,17 @@ impl From<Message> for MessageResponse {
                 .map(AttachmentResponse::from)
                 .collect(),
             created_at: msg.created_at,
+            thread_root_id: msg.thread_root_id.map(|id| id.to_string()),
+            reply_count: msg.reply_count,
+            last_reply_at: msg.last_reply_at,
+            reactions: msg
+                .reactions
+                .into_iter()
+                .map(ReactionResponse::from)
+                .collect(),
+            pinned_at: msg.pinned_at,
+            pinned_by: msg.pinned_by.map(|id| id.to_string()),
+            rev: msg.rev,
         }
     }
 }
@@ -278,9 +345,11 @@ impl From<Page<Message>> for MessagePageResponse {
 /// Request body for `POST /v1/conversations/{id}/messages`.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code, reason = "used for OpenAPI schema generation")]
 pub(crate) struct SendMessageRequest {
     pub body: String,
     pub attachment_ids: Option<Vec<String>>,
+    pub thread_root_id: Option<String>,
 }
 
 /// Request body for `PUT /v1/conversations/{id}/read`.
