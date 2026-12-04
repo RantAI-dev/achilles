@@ -3,6 +3,10 @@
 -- permission_tuples (group:{id}#member@user:{id}), written by PgTupleWriter in the same transaction;
 -- user_group_members is the roster for listing.
 
+-- The ALTERs below take ACCESS EXCLUSIVE on org_members and permission_tuples; fail fast instead of
+-- queueing every permission check behind a long transaction. SET LOCAL ends with the migration.
+SET LOCAL lock_timeout = '5s';
+
 -- A forest per org: parent_id NULL is a root. Every reference stays inside one org through the
 -- composite keys. The service keeps the tree acyclic and at most 10 levels deep under an advisory
 -- lock; the database cannot check a cycle on its own.
