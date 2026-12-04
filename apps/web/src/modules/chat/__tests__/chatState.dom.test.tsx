@@ -7,6 +7,7 @@ import { RuntimeProvider, useRuntimeActions, type RuntimeHandle } from '../../..
 import type { FetchLike, Transport, TransportRequest } from '../../../api/http';
 import type { WsState, WsTransport } from '../../../api/ws';
 import { resetAllStores } from '../../../store/resetRegistry';
+import { useUiStore } from '../../../store/uiStore';
 import { chatNav, useChatNav } from '../state/chatNav';
 import {
   ChatSyncProvider,
@@ -26,6 +27,7 @@ function fakeWs() {
   let state: WsState = 'idle';
   let connects = 0;
   let disconnects = 0;
+  const frameHandlers = new Set<(frame: unknown) => void>();
   const ws: WsTransport = {
     connect() {
       connects += 1;
@@ -36,8 +38,9 @@ function fakeWs() {
       state = 'closed';
     },
     send() {},
-    onFrame() {
-      return () => {};
+    onFrame(handler) {
+      frameHandlers.add(handler);
+      return () => frameHandlers.delete(handler);
     },
     onResync() {
       return () => {};
@@ -46,7 +49,13 @@ function fakeWs() {
       return state;
     },
   };
-  return { ws, counts: () => ({ connects, disconnects }) };
+  return {
+    ws,
+    counts: () => ({ connects, disconnects }),
+    emitFrame: (frame: unknown) => {
+      for (const handler of [...frameHandlers]) handler(frame);
+    },
+  };
 }
 
 function makeRuntime(
@@ -177,6 +186,109 @@ describe('ChatSyncProvider & hooks', () => {
 
     liveView.unmount();
     expect(counts()).toEqual({ connects: 2, disconnects: 2 });
+  });
+
+  it('counts an arriving message as unread unless the Chat module is open and the tab is visible', async () => {
+    const { ws, emitFrame } = fakeWs();
+    const AT = '2026-12-04T08:30:00.000Z';
+    const conv = {
+      id: 'c1',
+      kind: 'channel',
+      name: 'General',
+      description: '',
+      peer: null,
+      hasExternalGuests: false,
+      memberCount: 2,
+      lastSeq: 0,
+      lastReadSeq: 0,
+      unreadCount: 0,
+      lastMessageAt: AT,
+      createdAt: AT,
+      updatedAt: AT,
+    };
+    const { runtime } = makeRuntime(
+      (req) => {
+        if (req.path.startsWith('/v1/conversations?')) return { data: [conv], nextCursor: null };
+        if (req.path.startsWith('/v1/conversations/c1/messages')) return { data: [], nextCursor: null };
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+      undefined,
+      ws
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Probe() {
+      const convs = useConversations();
+      const unread = (convs.data ?? []).find((c) => c.id === 'c1')?.unreadCount ?? -1;
+      return <span data-testid="unread">{unread}</span>;
+    }
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
+            <ChatSyncProvider selfUserId="u-1">
+              <Probe />
+            </ChatSyncProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('unread').textContent).toBe('0');
+    });
+    act(() => chatNav.setActiveConversationId('c1'));
+
+    const makeMsg = (seq: number, id: string) => ({
+      id,
+      conversationId: 'c1',
+      seq,
+      senderId: 'u-2',
+      body: `m${seq}`,
+      attachments: [],
+      createdAt: `2026-12-04T08:31:${String(seq).padStart(2, '0')}.000Z`,
+    });
+    const emit = async (seq: number, id: string) => {
+      await act(async () => {
+        emitFrame({
+          type: 'event',
+          event: { id, type: 'message.created', data: { conversationId: 'c1', message: makeMsg(seq, id) } },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+
+    // Home is the active module (happy-dom route '/'), so the message counts as unread.
+    await emit(1, 'e1');
+    expect(screen.getByTestId('unread').textContent).toBe('1');
+
+    // Chat open and tab visible: the message does not count as unread.
+    act(() => useUiStore.setState({ activeModule: 'chat' }));
+    await emit(2, 'e2');
+    expect(screen.getByTestId('unread').textContent).toBe('1');
+
+    // Hidden tab while Chat is open: it counts as unread again.
+    // happy-dom defines visibilityState on the prototype; shadow it with an own property and drop it after.
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    try {
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await emit(3, 'e3');
+      expect(screen.getByTestId('unread').textContent).toBe('2');
+
+      // Visible again: back to not counting.
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await emit(4, 'e4');
+      expect(screen.getByTestId('unread').textContent).toBe('2');
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+    }
+
+    view.unmount();
   });
 
   it('works with missing ws (noopWs) and resolves dm vs ext_dm, peerIds, upload and download', async () => {
