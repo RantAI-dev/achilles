@@ -1060,7 +1060,12 @@ async fn leave_channel_removes_roster_and_tuples_audits_and_fans_out_left_and_re
     fanout.take();
 
     // Non-member receives NotFound on a DM before kind check; member receives Conflict.
-    let dm = match f.service.create_dm(&c_owner, member).await.unwrap() {
+    let dm = match f
+        .service
+        .create_dm_with_id(&c_owner, Uuid::now_v7(), member)
+        .await
+        .unwrap()
+    {
         ConversationOutcome::Created(c) | ConversationOutcome::Existing(c) => c,
     };
     assert!(matches!(
@@ -1263,7 +1268,12 @@ async fn mark_read_emits_unread_count_and_member_read_only_when_advancing() {
     let ca = caller(org_a, ua, OrgRole::Member);
     let cb = caller(org_b, ub, OrgRole::Member);
 
-    let dm = match f.service.create_ext_dm(&ca, ub).await.unwrap() {
+    let dm = match f
+        .service
+        .create_ext_dm_with_id(&ca, Uuid::now_v7(), ub)
+        .await
+        .unwrap()
+    {
         ConversationOutcome::Created(c) | ConversationOutcome::Existing(c) => c,
     };
     for i in 1..=3 {
@@ -1316,7 +1326,7 @@ async fn mark_read_emits_unread_count_and_member_read_only_when_advancing() {
         .map(|(o, u, ev)| (*o, *u, ev.tenant_id, ev.data.clone()))
         .collect();
     member_read_events.sort_by_key(|(_, u, _, _)| *u);
-    let mut expected_users = vec![(org_a, ua), (org_b, ub)];
+    let mut expected_users = [(org_a, ua), (org_b, ub)];
     expected_users.sort_by_key(|(_, u)| *u);
     let expected_payload = serde_json::json!({
         "conversationId": dm.id.to_string(),
@@ -1378,7 +1388,12 @@ async fn chat_membership_hook_emits_member_updated_without_locking_counters() {
         )
         .await
         .unwrap();
-    let ext_dm = match f.service.create_ext_dm(&ca, u_b).await.unwrap() {
+    let ext_dm = match f
+        .service
+        .create_ext_dm_with_id(&ca, Uuid::now_v7(), u_b)
+        .await
+        .unwrap()
+    {
         ConversationOutcome::Created(c) | ConversationOutcome::Existing(c) => c,
     };
     let unrelated_ch = f
