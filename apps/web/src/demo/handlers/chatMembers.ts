@@ -228,7 +228,8 @@ async function parseLeaveBody(
   requestId: string
 ): Promise<{ ok: true; transferTo: string | null } | { ok: false; response: Response }> {
   const body = init.body;
-  if (body === undefined || body === null || (typeof body === 'string' && body.trim() === '')) {
+  // Only a body with no bytes counts as absent, as on the server; whitespace is a JSON error.
+  if (body === undefined || body === null || (typeof body === 'string' && body === '')) {
     return { ok: true, transferTo: null };
   }
   const parsed = await parseChatJsonBody(init, requestId);
@@ -241,6 +242,7 @@ async function parseLeaveBody(
   const raw = parsed.value.transferTo;
   if (raw !== undefined && raw !== null) {
     transferTo = typeof raw === 'string' ? parseUuid(raw) : null;
+    if (transferTo === NIL_UUID) transferTo = null;
     if (!transferTo) errors.push(fieldError('/transferTo', 'invalid', 'transferTo must be a valid userId.'));
   }
   if (errors.length > 0) {
