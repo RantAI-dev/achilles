@@ -1,0 +1,133 @@
+# Chat engine (W1-7)
+
+Real-time conversations and messages over HTTP (`/v1/conversations*`) and the W1-6 WebSocket
+([docs/realtime.md](realtime.md)).
+
+## Conversations and tenancy
+
+- `channel` and `dm` belong to the creator's organization (`conversations.org_id`).
+- `ext_dm` joins two accepted external contacts across two organizations (`conversations.org_id` is
+  `NULL`). Each member's `conversation_members` row and `permission_tuples` row live in that
+  member's own organization. Because a user may belong to multiple organizations, `ext_dm` is keyed
+  by both `(org_id, user_id)` pairs.
+- Single-conversation access is decided by `PermissionService::check` on `conversation:{id}` for
+  `member`. Guests hold a direct `guest:{userId}` tuple only and never gain access through a
+  userset tuple.
+
+## Wire shapes
+
+All payloads are `camelCase`; timestamps are UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`.
+
+- `Conversation`:
+  `{ id, kind ("channel" | "dm" | "ext_dm"), name (string | null), description, peer ({ userId, displayName } | null), hasExternalGuests, memberCount, lastSeq, lastReadSeq, unreadCount, lastMessageAt (string | null), createdAt, updatedAt }`
+  (`lastReadSeq`, `unreadCount`, and `peer` are computed for the caller).
+- `Message`:
+  `{ id, conversationId, seq, senderId, body, attachments: [{ blobId, filename, contentType, sizeBytes }], createdAt }`
+- `Member`:
+  `{ userId, displayName, isGuest, isExternal, isActive }`
+- `ReadState`:
+  `{ conversationId, lastReadSeq, unreadCount }`
+
+## HTTP contract
+
+Every endpoint requires an authenticated session (`achilles_session` cookie) and mutating routes pass
+the `Origin` guard. Requests use a 64 KiB body limit and reject unknown JSON fields (`400
+invalid_request`). On `/v1/conversations/{id}*`, authorization and `PermissionService::check` run
+before request body validation so non-members receive `404 not_found` without learning anything
+about the conversation.
+
+Body text is trimmed of leading and trailing whitespace; `\n` and `\t` are allowed, any other
+control character is `400` on `/body`, and length over 4,000 characters is `400`.
+
+1. `GET /v1/conversations?limit&cursor` -> `200 { data: Conversation[], nextCursor }`
+   Lists only the caller's conversations, ordered by `lastMessageAt` desc `NULLS LAST`, `createdAt`
+   desc, `id` desc (opaque keyset cursor). `limit` defaults to `50` and is capped at `200`;
+   `< 1` or non-integer is `400` on `limit`. Bad `cursor` is `400` on `cursor`.
+2. `POST /v1/conversations` with `{ kind: "channel", name, description?, memberIds? }` -> `201 Conversation`
+   Guests receive `403 permission_denied`. `name` is trimmed (`1..=80`, no control characters);
+   `description` is at most `500` characters without control characters. `memberIds` defaults to
+   `[]` (max `499`); duplicates and the caller's own id are ignored, and each other entry must be
+   an active member of the caller's org (guests allowed), otherwise `400` on `/memberIds/<i>`.
+3. `POST /v1/conversations` with `{ kind: "dm", userId }` -> `201` (new) or `200` (existing) `Conversation`
+   `userId` missing, malformed, or equal to caller -> `400 /userId`; nil or non-member -> `404`.
+   A guest caller may start a DM only with an active non-guest member of the same org who already
+   shares a conversation with the guest; any other target is `404`.
+4. `POST /v1/conversations` with `{ kind: "ext_dm", userId }` -> `201` (new) or `200` (existing) `Conversation`
+   Guests receive `403 permission_denied` (checked before `userId`). Requires mutually accepted
+   `contact_connections` rows between `(caller.orgId, caller.userId)` and `(peer.orgId, userId)`
+   with both memberships active and non-guest; otherwise `404`.
+5. `GET /v1/conversations/{id}` -> `200 Conversation` (`404` if unknown or not a member).
+6. `GET /v1/conversations/{id}/members?limit&cursor` -> `200 { data: Member[], nextCursor }`
+   Lists every roster row (deactivated included), sorted by `lower(displayName)` asc, `userId` asc.
+   `limit` default `50`, max `200`. Cursor is bound to `id`; a foreign or malformed cursor is `400`
+   on `cursor`.
+7. `POST /v1/conversations/{id}/members` with `{ userIds }` -> `200 Conversation`
+   Guests receive `403 permission_denied`; `dm` and `ext_dm` receive `409 conflict`. `userIds` must
+   have `1..=100` active members of the caller's org (`400` on `/userIds` or `/userIds/<i>`).
+   Existing members are ignored; newly added ids emit `conversation.members_added`.
+8. `POST /v1/conversations/{id}/messages` with header `Idempotency-Key` and `{ body, attachmentIds? }` -> `201 Message`
+   `Idempotency-Key` must be `1..=128` chars of `[A-Za-z0-9._-]`. Empty trimmed body with no
+   attachments is `400 /body`. `attachmentIds` allows at most `10` distinct `ready` blobs in the
+   caller's org on which the caller holds `viewer`. Same `Idempotency-Key` and identical
+   `(storedBody, attachmentIds)` replays the original `201 Message` without writing or emitting an
+   event; same key with a different payload returns `409 conflict`. Sending in an `ext_dm` whose
+   contact pair or either membership is no longer active returns `403 permission_denied` (history
+   remains readable). Updates the sender's `last_read_seq = GREATEST(last_read_seq, seq)` and the
+   conversation's `last_message_at`.
+9. `GET /v1/conversations/{id}/messages?afterSeq=N|beforeSeq=N|cursor=C&limit` -> `200 { data: Message[], nextCursor }`
+   `data` is always ascending by `seq`. At most one of `afterSeq` (`seq > N`), `beforeSeq`
+   (`seq < N`), or `cursor` may be given (`400` otherwise). With none, returns the latest `limit`
+   messages ascending. `limit` default `50`, max `100`. Cursor is bound to `id` and direction.
+10. `PUT /v1/conversations/{id}/read` with `{ lastReadSeq }` -> `200 ReadState`
+    `lastReadSeq` must be a JSON integer `>= 0` (floats, strings, `null`, negative, or missing ->
+    `400 /lastReadSeq`). Stored as `GREATEST(current, LEAST(lastReadSeq, lastSeq))`. Emits
+    `conversation.read` only when the stored value advances.
+11. `GET /v1/conversations/{id}/attachments/{blobId}/download` -> `200 { blob, download }` (`Cache-Control: no-store`)
+    Verifies conversation membership and that `blobId` is attached to a message in `id`, then
+    presigns a download URL and audits `blob.download_issued` in the downloader's org without
+    requiring a per-blob tuple. Returns `503 unavailable` with `Retry-After: 60` when S3 is not
+    configured.
+
+## WebSocket events
+
+Events are persisted in `outbox_events` inside the write transaction and published after commit to
+each eligible active member's `(org_id, user_id)` topic via the standard `event` frame
+(`{ "type": "event", "event": { id, type, occurredAt, tenantId, data } }`):
+
+- `message.created`: `data = { conversationId, message }` -> every active member with a direct
+  `conversation:C#member` tuple (`tenantId` = that member's own `orgId`).
+- `conversation.created`: `data = { conversation }` -> every active member with a direct tuple, with
+  `conversation` rendered per recipient (`peer`, `lastReadSeq`, `unreadCount`).
+- `conversation.members_added`: `data = { conversationId, userIds }` -> every active member with a
+  direct tuple (including newly added members); `userIds` names only newly added members.
+- `conversation.read`: `data = { conversationId, lastReadSeq }` -> the reader's own
+  `(orgId, userId)` only.
+
+## Client rule (`loadedSeq`)
+
+Clients (W1-9) keep `loadedSeq` per conversation, initialized to `0` before messages are loaded and
+updated only from loaded message pages or applied `message.created` events. Never seed `loadedSeq`
+from `Conversation.lastSeq`.
+
+- On `message.created`:
+  - `seq <= loadedSeq`: duplicate, ignore.
+  - `seq == loadedSeq + 1`: append to the message list and set `loadedSeq = seq`.
+  - `seq > loadedSeq + 1`: gap detected; fetch `GET /v1/conversations/{id}/messages?afterSeq={loadedSeq}`
+    following `nextCursor` until `nextCursor` is `null`, merging by `seq` and advancing `loadedSeq`.
+- On `conversation.created` or an event naming an unknown `conversationId`: insert or fetch
+  `GET /v1/conversations/{id}` and deduplicate the conversation list by `id`.
+- Because sending a message moves a conversation to the front of `GET /v1/conversations`, always
+  deduplicate paged conversation lists by `id` and update order/unread state from events.
+- On `resync` or a fresh `ready` frame after reconnect: refetch `GET /v1/conversations`, and for each
+  conversation whose messages are loaded with `Conversation.lastSeq > loadedSeq`, catch up via
+  `afterSeq={loadedSeq}` until `nextCursor` is `null`.
+
+## Deviations from `docs/ARCHITECTURE.md` §4.3
+
+- `ext_dm` `dm_key` encodes both `(org_id, user_id)` pairs (`ext:{orgA}/{userA}:{orgB}/{userB}`) so
+  the same two users connecting from different org pairs receive distinct conversations.
+- Idempotency uniqueness is `(conversation_id, sender_id, client_msg_id)` rather than
+  `(conversation_id, client_msg_id)` so one user's key never collides with another's.
+- Event types are `message.created` and `conversation.read` (matching W1-6's `<noun>.<past_tense>`
+  convention) instead of `message.new` and `read.cursor`.
+- Query parameters are `camelCase` (`afterSeq`, `beforeSeq`) rather than `snake_case`.

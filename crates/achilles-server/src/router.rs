@@ -9,6 +9,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::auth;
 use crate::blobs;
+use crate::chat::{self, ChatState};
 use crate::middleware;
 use crate::org::{self, OrgState};
 use crate::ready::{self, AppState};
@@ -73,6 +74,22 @@ pub fn build_app_with_realtime(
     let extra = Router::new()
         .merge(org::router().with_state(org))
         .merge(ws::router().with_state(ws));
+    layered(state, auth, blobs, extra)
+}
+
+/// The full application including W1-7 chat routes under `/v1/conversations*`.
+pub fn build_app_with_chat(
+    state: AppState,
+    org: OrgState,
+    blobs: Option<Arc<BlobService>>,
+    ws: WsState,
+    chat: ChatState,
+) -> Router {
+    let auth = org.auth.clone();
+    let extra = Router::new()
+        .merge(org::router().with_state(org))
+        .merge(ws::router().with_state(ws))
+        .merge(chat::router().with_state(chat));
     layered(state, auth, blobs, extra)
 }
 

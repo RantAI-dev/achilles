@@ -12,12 +12,13 @@ use achilles_realtime::clock::SystemClock;
 use achilles_realtime::gateway::{Gateway, GatewaySettings};
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, watch};
 
 use crate::auth::AuthState;
+use crate::chat::{ChatState, GatewayFanout};
 use crate::org::OrgState;
 use crate::ready::AppState;
-use crate::router::build_app_with_realtime;
+use crate::router::build_app_with_chat;
 use crate::ws::WsState;
 use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
 
@@ -89,16 +90,25 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         }
         None => None,
     };
-    let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
-    let org =
-        OrgState::new(auth.clone(), db.pool().clone(), perm).with_gateway(Arc::clone(&gateway));
+    let perm: Arc<dyn achilles_perm::PermissionService> =
+        Arc::new(PgPermissionService::new(db.pool().clone()));
+    let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
+        .with_gateway(Arc::clone(&gateway));
+    let notify = Arc::new(Notify::new());
+    let chat = ChatState::new(
+        auth.clone(),
+        db.pool().clone(),
+        perm,
+        Arc::clone(&notify),
+        blobs.clone(),
+    );
     let ws = WsState::new(
         auth,
         Arc::clone(&gateway),
         tickets,
         config.ws.allowed_origins.clone(),
     );
-    let router = build_app_with_realtime(state, org, blobs, ws);
+    let router = build_app_with_chat(state, org, blobs, ws, chat);
 
     let addr = SocketAddr::from((config.host, config.port));
     let listener = TcpListener::bind(addr).await.map_err(ServerError::Bind)?;
@@ -110,28 +120,42 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         "server started"
     );
 
-    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let dispatcher_handle = tokio::spawn(achilles_message::run_dispatcher(
+        db.pool().clone(),
+        notify,
+        Arc::new(GatewayFanout::new(Arc::clone(&gateway))),
+        shutdown_tx.subscribe(),
+    ));
+
     let mut server = std::pin::pin!(
         axum::serve(
             listener,
             router.into_make_service_with_connect_info::<SocketAddr>()
         )
         .with_graceful_shutdown(async move {
-            let _ = shutdown_rx.await;
+            while !*shutdown_rx.borrow() {
+                if shutdown_rx.changed().await.is_err() {
+                    break;
+                }
+            }
         })
         .into_future()
     );
 
     tokio::select! {
         result = &mut server => {
+            let _ = shutdown_tx.send(true);
+            let _ = dispatcher_handle.await;
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
-            let _ = shutdown_tx.send(());
+            let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, ()) = tokio::join!(
+                let (server_res, (), _) = tokio::join!(
                     &mut server,
                     gateway.shutdown(config.shutdown_timeout),
+                    dispatcher_handle,
                 );
                 server_res
             };

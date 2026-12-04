@@ -21,6 +21,7 @@ achilles-blobs.workspace = true
 achilles-contacts.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-db.workspace = true
+achilles-message.workspace = true
 achilles-perm.workspace = true
 achilles-realtime.workspace = true
 axum = { workspace = true, features = ["ws"] }
