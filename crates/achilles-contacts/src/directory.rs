@@ -1,12 +1,13 @@
 //! The internal directory: who a caller may see in their own org (W1-4 plan behaviours 21 to 23).
 
 use achilles_auth::OrgRole;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::caller::Caller;
 use crate::error::ContactsError;
 use crate::page::{Page, PageRequest};
+use crate::profile::{WorkingHours, decode_working_hours};
 
 /// One active member visible in the caller's organization directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +18,10 @@ pub struct DirectoryEntry {
     pub role: OrgRole,
     pub manager_id: Option<Uuid>,
     pub team_ids: Vec<Uuid>,
+    pub department_id: Option<Uuid>,
+    pub job_title: String,
+    pub time_zone: Option<String>,
+    pub working_hours: Option<WorkingHours>,
 }
 
 /// Internal directory queries scoped to the caller's organization and role visibility.
@@ -25,7 +30,20 @@ pub struct DirectoryService {
     pool: PgPool,
 }
 
-type DirectoryRow = (Uuid, String, String, String, Option<Uuid>, Vec<Uuid>);
+pub(crate) type DirectoryRow = (
+    Uuid,
+    String,
+    String,
+    String,
+    Option<Uuid>,
+    Vec<Uuid>,
+    Option<Uuid>,
+    String,
+    Option<String>,
+    Option<i16>,
+    Option<i16>,
+    Option<i16>,
+);
 
 impl DirectoryService {
     #[must_use]
@@ -42,7 +60,10 @@ impl DirectoryService {
         let rows = if caller.is_guest() {
             sqlx::query_as::<_, DirectoryRow>(
                 "SELECT om.user_id, u.display_name, e.email, om.role, \
-                        NULL::uuid AS manager_id, ARRAY[]::uuid[] AS team_ids \
+                        NULL::uuid AS manager_id, ARRAY[]::uuid[] AS team_ids, \
+                        NULL::uuid AS department_id, ''::text AS job_title, \
+                        NULL::text AS time_zone, NULL::smallint AS work_days, \
+                        NULL::smallint AS work_start_min, NULL::smallint AS work_end_min \
                  FROM org_members om \
                  JOIN users u ON u.id = om.user_id \
                  JOIN user_emails e ON e.user_id = u.id AND e.is_primary \
@@ -71,7 +92,9 @@ impl DirectoryService {
                                 ORDER BY tm.team_id ASC \
                             ), \
                             ARRAY[]::uuid[] \
-                        ) AS team_ids \
+                        ) AS team_ids, \
+                        om.department_id, om.job_title, om.time_zone, \
+                        om.work_days, om.work_start_min, om.work_end_min \
                  FROM org_members om \
                  JOIN users u ON u.id = om.user_id \
                  JOIN user_emails e ON e.user_id = u.id AND e.is_primary \
@@ -109,7 +132,10 @@ impl DirectoryService {
         let row = if caller.is_guest() {
             sqlx::query_as::<_, DirectoryRow>(
                 "SELECT om.user_id, u.display_name, e.email, om.role, \
-                        NULL::uuid AS manager_id, ARRAY[]::uuid[] AS team_ids \
+                        NULL::uuid AS manager_id, ARRAY[]::uuid[] AS team_ids, \
+                        NULL::uuid AS department_id, ''::text AS job_title, \
+                        NULL::text AS time_zone, NULL::smallint AS work_days, \
+                        NULL::smallint AS work_start_min, NULL::smallint AS work_end_min \
                  FROM org_members om \
                  JOIN users u ON u.id = om.user_id \
                  JOIN user_emails e ON e.user_id = u.id AND e.is_primary \
@@ -133,7 +159,9 @@ impl DirectoryService {
                                 ORDER BY tm.team_id ASC \
                             ), \
                             ARRAY[]::uuid[] \
-                        ) AS team_ids \
+                        ) AS team_ids, \
+                        om.department_id, om.job_title, om.time_zone, \
+                        om.work_days, om.work_start_min, om.work_end_min \
                  FROM org_members om \
                  JOIN users u ON u.id = om.user_id \
                  JOIN user_emails e ON e.user_id = u.id AND e.is_primary \
@@ -155,8 +183,56 @@ impl DirectoryService {
     }
 }
 
-fn entry_from_row(
-    (id, display_name, email, role, manager_id, team_ids): DirectoryRow,
+/// Fetches a non-guest member's directory entry (active or invited) on `conn`.
+pub(crate) async fn fetch_eligible_entry(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<DirectoryEntry>, ContactsError> {
+    let row = sqlx::query_as::<_, DirectoryRow>(
+        "SELECT om.user_id, u.display_name, e.email, om.role, om.manager_id, \
+                COALESCE( \
+                    ARRAY( \
+                        SELECT tm.team_id \
+                        FROM team_members tm \
+                        WHERE tm.org_id = om.org_id AND tm.user_id = om.user_id \
+                        ORDER BY tm.team_id ASC \
+                    ), \
+                    ARRAY[]::uuid[] \
+                ) AS team_ids, \
+                om.department_id, om.job_title, om.time_zone, \
+                om.work_days, om.work_start_min, om.work_end_min \
+         FROM org_members om \
+         JOIN users u ON u.id = om.user_id \
+         JOIN user_emails e ON e.user_id = u.id AND e.is_primary \
+         WHERE om.org_id = $1 \
+           AND om.user_id = $2 \
+           AND u.status IN ('active', 'invited') \
+           AND om.deactivated_at IS NULL \
+           AND om.role <> 'guest'",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(entry_from_row).transpose()
+}
+
+pub(crate) fn entry_from_row(
+    (
+        id,
+        display_name,
+        email,
+        role,
+        manager_id,
+        team_ids,
+        department_id,
+        job_title,
+        time_zone,
+        work_days,
+        work_start_min,
+        work_end_min,
+    ): DirectoryRow,
 ) -> Result<DirectoryEntry, ContactsError> {
     let role = role
         .parse::<OrgRole>()
@@ -168,6 +244,10 @@ fn entry_from_row(
         role,
         manager_id,
         team_ids,
+        department_id,
+        job_title,
+        time_zone,
+        working_hours: decode_working_hours(work_days, work_start_min, work_end_min),
     })
 }
 
@@ -177,10 +257,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn entry_row_mapping_parses_role_and_keeps_team_ids() {
+    fn entry_row_mapping_parses_role_and_keeps_profile_fields() {
         let id = Uuid::now_v7();
         let mgr = Uuid::now_v7();
         let team = Uuid::now_v7();
+        let dept = Uuid::now_v7();
         let entry = entry_from_row((
             id,
             "Ada".to_owned(),
@@ -188,12 +269,29 @@ mod tests {
             "admin".to_owned(),
             Some(mgr),
             vec![team],
+            Some(dept),
+            "Staff Engineer".to_owned(),
+            Some("Asia/Jakarta".to_owned()),
+            Some(0b001_1111),
+            Some(540),
+            Some(1080),
         ))
         .unwrap();
         assert_eq!(entry.id, id);
         assert_eq!(entry.role, OrgRole::Admin);
         assert_eq!(entry.manager_id, Some(mgr));
         assert_eq!(entry.team_ids, vec![team]);
+        assert_eq!(entry.department_id, Some(dept));
+        assert_eq!(entry.job_title, "Staff Engineer");
+        assert_eq!(entry.time_zone.as_deref(), Some("Asia/Jakarta"));
+        assert_eq!(
+            entry.working_hours,
+            Some(WorkingHours {
+                days: vec![1, 2, 3, 4, 5],
+                start: "09:00".to_owned(),
+                end: "18:00".to_owned(),
+            })
+        );
     }
 
     #[test]
@@ -205,6 +303,12 @@ mod tests {
             "root".to_owned(),
             None,
             vec![],
+            None,
+            String::new(),
+            None,
+            None,
+            None,
+            None,
         ));
         assert!(matches!(res, Err(ContactsError::Database(_))));
     }

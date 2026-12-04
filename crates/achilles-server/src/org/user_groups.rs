@@ -1,18 +1,13 @@
 //! User groups that span departments, under `/v1/user-groups*` (W2-7).
-//!
-//! Contract first: the lead committed these shapes and paths before the build. Slice A replaces
-//! every `not_built()` with a call into `achilles_contacts::user_groups`.
 
-// Slice A reads every field and then deletes this line; `expect` fails the build if it forgets.
-#![expect(
-    dead_code,
-    reason = "W2-7 contract stubs until slice A wires the service"
-)]
-
+use achilles_contacts::PageRequest;
+use achilles_contacts::teams::parse_path_uuid;
+use achilles_contacts::user_groups::{
+    CreateUserGroup, UpdateUserGroup, UserGroup, UserGroupService,
+};
 use achilles_core::error::ApiError;
-use achilles_core::error_codes::ErrorCode;
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -82,6 +77,20 @@ pub(crate) struct UserGroupResponse {
     pub updated_at: String,
 }
 
+impl From<UserGroup> for UserGroupResponse {
+    fn from(group: UserGroup) -> Self {
+        Self {
+            id: group.id.to_string(),
+            handle: group.handle,
+            name: group.name,
+            description: group.description,
+            member_count: group.member_count,
+            created_at: group.created_at,
+            updated_at: group.updated_at,
+        }
+    }
+}
+
 /// A page of user groups.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -123,10 +132,6 @@ pub(crate) struct AddUserGroupMemberRequest {
     pub user_id: String,
 }
 
-fn not_built() -> Response {
-    ApiError::new(ErrorCode::Unavailable).into_response()
-}
-
 /// Lists the user groups of the caller's organization in id order.
 #[utoipa::path(
     get,
@@ -143,11 +148,30 @@ fn not_built() -> Response {
     )
 )]
 pub(crate) async fn list_user_groups(
-    OrgCaller(_caller): OrgCaller,
-    State(_state): State<OrgState>,
-    _uri: Uri,
+    OrgCaller(caller): OrgCaller,
+    State(state): State<OrgState>,
+    uri: Uri,
 ) -> Response {
-    not_built()
+    let (limit, cursor) = super::admin::parse_list_query(&uri);
+    let page = match PageRequest::parse(limit.as_deref(), cursor.as_deref()) {
+        Ok(page) => page,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let service = UserGroupService::new(state.pool().clone());
+    match service.list(&caller, page).await {
+        Ok(page) => {
+            let page = page.map(UserGroupResponse::from);
+            (
+                StatusCode::OK,
+                Json(UserGroupPage {
+                    data: page.data,
+                    next_cursor: page.next_cursor,
+                }),
+            )
+                .into_response()
+        }
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Creates a user group and its initial members.
@@ -164,11 +188,21 @@ pub(crate) async fn list_user_groups(
     )
 )]
 pub(crate) async fn create_user_group(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Json(_request): Json<CreateUserGroupRequest>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Json(request): Json<CreateUserGroupRequest>,
 ) -> Response {
-    not_built()
+    let input = CreateUserGroup {
+        handle: request.handle,
+        name: request.name,
+        description: request.description.unwrap_or_default(),
+        member_ids: request.member_ids.unwrap_or_default(),
+    };
+    let service = UserGroupService::new(state.pool().clone());
+    match service.create(&caller, input).await {
+        Ok(group) => (StatusCode::CREATED, Json(UserGroupResponse::from(group))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Returns one user group.
@@ -185,11 +219,19 @@ pub(crate) async fn create_user_group(
     )
 )]
 pub(crate) async fn get_user_group(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Path(_raw_id): Path<String>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_id): Path<String>,
 ) -> Response {
-    not_built()
+    let group_id = match parse_path_uuid("groupId", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let service = UserGroupService::new(state.pool().clone());
+    match service.get(&caller, group_id).await {
+        Ok(group) => (StatusCode::OK, Json(UserGroupResponse::from(group))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Changes a user group's handle, name or description.
@@ -208,12 +250,25 @@ pub(crate) async fn get_user_group(
     )
 )]
 pub(crate) async fn update_user_group(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Path(_raw_id): Path<String>,
-    Json(_request): Json<PatchUserGroupRequest>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_id): Path<String>,
+    Json(request): Json<PatchUserGroupRequest>,
 ) -> Response {
-    not_built()
+    let group_id = match parse_path_uuid("groupId", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let input = UpdateUserGroup {
+        handle: request.handle,
+        name: request.name,
+        description: request.description,
+    };
+    let service = UserGroupService::new(state.pool().clone());
+    match service.update(&caller, group_id, input).await {
+        Ok(group) => (StatusCode::OK, Json(UserGroupResponse::from(group))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Deletes a user group, its roster and its permission tuples.
@@ -230,11 +285,19 @@ pub(crate) async fn update_user_group(
     )
 )]
 pub(crate) async fn delete_user_group(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Path(_raw_id): Path<String>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_id): Path<String>,
 ) -> Response {
-    not_built()
+    let group_id = match parse_path_uuid("groupId", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let service = UserGroupService::new(state.pool().clone());
+    match service.delete(&caller, group_id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Resolves a user group to its active members, in id order: the set an `@mention` or a bulk grant
@@ -256,12 +319,35 @@ pub(crate) async fn delete_user_group(
     )
 )]
 pub(crate) async fn list_user_group_members(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Path(_raw_id): Path<String>,
-    _uri: Uri,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_id): Path<String>,
+    uri: Uri,
 ) -> Response {
-    not_built()
+    let group_id = match parse_path_uuid("groupId", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let (limit, cursor) = super::admin::parse_list_query(&uri);
+    let page = match PageRequest::parse(limit.as_deref(), cursor.as_deref()) {
+        Ok(page) => page,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let service = UserGroupService::new(state.pool().clone());
+    match service.list_members(&caller, group_id, page).await {
+        Ok(page) => {
+            let page = page.map(DirectoryEntryResponse::from);
+            (
+                StatusCode::OK,
+                Json(DirectoryPage {
+                    data: page.data,
+                    next_cursor: page.next_cursor,
+                }),
+            )
+                .into_response()
+        }
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Adds a member to a user group.
@@ -280,12 +366,27 @@ pub(crate) async fn list_user_group_members(
     )
 )]
 pub(crate) async fn add_user_group_member(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Path(_raw_id): Path<String>,
-    Json(_request): Json<AddUserGroupMemberRequest>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_id): Path<String>,
+    Json(request): Json<AddUserGroupMemberRequest>,
 ) -> Response {
-    not_built()
+    let group_id = match parse_path_uuid("groupId", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let service = UserGroupService::new(state.pool().clone());
+    match service
+        .add_member(&caller, group_id, &request.user_id)
+        .await
+    {
+        Ok(entry) => (
+            StatusCode::CREATED,
+            Json(DirectoryEntryResponse::from(entry)),
+        )
+            .into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Removes a member from a user group.
@@ -305,9 +406,21 @@ pub(crate) async fn add_user_group_member(
     )
 )]
 pub(crate) async fn remove_user_group_member(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Path(_ids): Path<(String, String)>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path((raw_group_id, raw_user_id)): Path<(String, String)>,
 ) -> Response {
-    not_built()
+    let group_id = match parse_path_uuid("groupId", &raw_group_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let user_id = match parse_path_uuid("userId", &raw_user_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let service = UserGroupService::new(state.pool().clone());
+    match service.remove_member(&caller, group_id, user_id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
