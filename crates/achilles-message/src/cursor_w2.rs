@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::cursor::{
-    DEFAULT_LIMIT, MAX_MESSAGE_LIMIT, MessageDirection, MessagePageRequest, decode_cursor,
-    is_pg_timestamp, parse_limit, parse_nonneg_seq, uuid_serde,
+    MAX_MESSAGE_LIMIT, MessageDirection, MessagePageRequest, decode_cursor, is_pg_timestamp,
+    parse_limit, parse_nonneg_seq, uuid_serde,
 };
 use crate::error::MessageError;
 use crate::types::MessageListParams;
@@ -119,7 +119,7 @@ pub(crate) fn parse_pin_page(
     cursor: Option<&str>,
 ) -> Result<PinPageRequest, MessageError> {
     let mut errors = Vec::new();
-    let limit = parse_strict_pin_limit(limit, &mut errors);
+    let limit = parse_limit(limit, MAX_MESSAGE_LIMIT, &mut errors);
     let cursor = match cursor {
         None => None,
         Some(raw) => match decode_cursor::<PinCursor>(raw) {
@@ -146,23 +146,6 @@ pub(crate) fn parse_pin_page(
         Ok(PinPageRequest { limit, cursor })
     } else {
         Err(MessageError::Invalid(errors))
-    }
-}
-
-fn parse_strict_pin_limit(raw: Option<&str>, errors: &mut Vec<FieldError>) -> u32 {
-    match raw {
-        None => DEFAULT_LIMIT,
-        Some(value) => match value.trim().parse::<u32>() {
-            Ok(n) if (1..=MAX_MESSAGE_LIMIT).contains(&n) => n,
-            _ => {
-                errors.push(field_error(
-                    "limit",
-                    "invalid",
-                    "Use a whole number between 1 and 100.",
-                ));
-                DEFAULT_LIMIT
-            }
-        },
     }
 }
 
@@ -260,7 +243,8 @@ mod tests {
         assert_eq!(ok.limit, 100);
         assert_eq!(ok.cursor, Some(cur));
 
-        for bad_limit in ["0", "-1", "101", "abc"] {
+        assert_eq!(parse_pin_page(cid, Some("101"), None).unwrap().limit, 100);
+        for bad_limit in ["0", "-1", "abc"] {
             let err = parse_pin_page(cid, Some(bad_limit), None).unwrap_err();
             match err {
                 MessageError::Invalid(errs) => assert_eq!(errs[0].field, "limit"),

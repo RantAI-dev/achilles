@@ -229,7 +229,7 @@ the list `400` on `emoji` (a bad `%` sequence too) -> pinning a reply `409 confl
 19. `DELETE /v1/conversations/{id}/messages/{messageId}/pin` -> `200 Message`. Not pinned: `200`,
     nothing written. Audits `message.unpinned` in the caller's org.
 20. `GET /v1/conversations/{id}/pins?limit&cursor` -> `200 { data: Message[], nextCursor }`, by
-    `pinnedAt` desc then `id` desc. `limit` default `50`, max `100`; the cursor is bound to `{id}`.
+    `pinnedAt` desc then `id` desc. `limit` default `50`, max `100` (a larger value is lowered to `100`); the cursor is bound to `{id}`.
 
 Reaction and pin writes re-check the caller's roster row inside their transaction, so a write racing
 a leave either commits first or returns `404`. Writes take rows in one order: the conversation's
