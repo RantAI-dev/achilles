@@ -179,9 +179,13 @@ a rollback puts the schema back to what the older server expects.
 
 Only Caddy publishes ports, on `192.168.18.171`: 8443 and 8444. PostgreSQL, SeaweedFS and the
 server have no published port. Docker's published ports skip `ufw`, so
-`achilles-staging-firewall.service` keeps a chain `ACHILLES-STAGING` in `DOCKER-USER` that drops
-traffic to those two ports unless it comes from `192.168.18.0/24`. Ports 80 and 443 stay free for
-another project's staging. Check the rules with `sudo /opt/achilles-staging/bin/firewall.sh --check`.
+`achilles-staging-firewall.service` keeps a chain `ACHILLES-STAGING` in `DOCKER-USER` for traffic to
+those two ports. The jump matches every interface, so traffic arriving on a future VPN or a second
+NIC is filtered too, and inside the chain only established or related traffic, `192.168.18.0/24`,
+and the compose network's own subnet `10.203.71.0/24` (containers reaching Caddy through the host,
+such as the server dialing the S3 public endpoint) are allowed; everything else is dropped. Ports 80
+and 443 stay free for another project's staging, and SSH never matches the jump. Check the rules
+with `sudo /opt/achilles-staging/bin/firewall.sh --check`.
 
 Browsers send a cookie to every port of a host, so another project served from the same IP would
 receive `achilles_session`. Give a second project its own host name before it shares this VM.
