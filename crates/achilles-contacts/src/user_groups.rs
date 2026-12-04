@@ -68,6 +68,16 @@ pub struct UpdateUserGroup {
     pub description: Option<Option<String>>,
 }
 
+/// The members of one mentioned group that a chat send needs (W2-12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MentionGroupMembers {
+    pub group_id: Uuid,
+    /// Active non-guest members who are in the conversation, ascending, excluding the caller.
+    pub member_ids: Vec<Uuid>,
+    /// Active non-guest members outside the conversation, excluding the caller.
+    pub outside_count: i64,
+}
+
 /// User groups, rosters, and `group:{id}#member@user:{uid}` permission tuples.
 #[derive(Clone, Debug)]
 pub struct UserGroupService {
@@ -442,35 +452,72 @@ impl UserGroupService {
         Ok(Page::from_rows(page, entries, |e| e.id))
     }
 
-    /// Resolves a user group to the ordered list of active non-guest user ids (for in-process
-    /// callers such as `@mention` fanout and bulk permission grants).
-    pub async fn resolve_member_ids(
+    /// Resolves the groups a chat send mentions (W2-12) in one query, bounded by the conversation
+    /// size. Returns one entry per group the caller can see, in request order: the active non-guest
+    /// members who are in `conversation_member_ids` (ascending), and how many active non-guest
+    /// members are outside it, excluding the caller. A deleted or other-organization group has no
+    /// entry; a guest caller gets `PermissionDenied`.
+    pub async fn resolve_mention_groups(
         &self,
         caller: &Caller,
-        group_id: Uuid,
-    ) -> Result<Vec<Uuid>, ContactsError> {
+        group_ids: &[Uuid],
+        conversation_member_ids: &[Uuid],
+    ) -> Result<Vec<MentionGroupMembers>, ContactsError> {
         caller.require_not_guest()?;
-        if !group_exists(&self.pool, caller.org_id, group_id).await? {
-            return Err(ContactsError::NotFound);
+        if group_ids.is_empty() {
+            return Ok(Vec::new());
         }
 
-        let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT gm.user_id \
+        let visible: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM user_groups WHERE org_id = $1 AND id = ANY($2)")
+                .bind(caller.org_id)
+                .bind(group_ids.to_vec())
+                .fetch_all(&self.pool)
+                .await?;
+        if visible.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let rows: Vec<(Uuid, Vec<Uuid>, i64)> = sqlx::query_as(
+            "SELECT gm.group_id, \
+                    COALESCE(array_agg(gm.user_id ORDER BY gm.user_id) \
+                             FILTER (WHERE gm.user_id = ANY($3)), '{}'), \
+                    COUNT(*) FILTER (WHERE NOT (gm.user_id = ANY($3)))::bigint \
              FROM user_group_members gm \
              JOIN org_members om ON om.org_id = gm.org_id AND om.user_id = gm.user_id \
              JOIN users u ON u.id = om.user_id \
              WHERE gm.org_id = $1 \
-               AND gm.group_id = $2 \
+               AND gm.group_id = ANY($2) \
                AND u.status = 'active' \
                AND om.deactivated_at IS NULL \
                AND om.role <> 'guest' \
-             ORDER BY gm.user_id ASC",
+               AND gm.user_id <> $4 \
+             GROUP BY gm.group_id",
         )
         .bind(caller.org_id)
-        .bind(group_id)
+        .bind(visible.clone())
+        .bind(conversation_member_ids.to_vec())
+        .bind(caller.user_id)
         .fetch_all(&self.pool)
         .await?;
-        Ok(ids)
+
+        let mut out = Vec::with_capacity(visible.len());
+        for group_id in group_ids {
+            if !visible.contains(group_id) {
+                continue;
+            }
+            let (member_ids, outside_count) = rows
+                .iter()
+                .find(|(id, _, _)| id == group_id)
+                .map(|(_, members, outside)| (members.clone(), *outside))
+                .unwrap_or_default();
+            out.push(MentionGroupMembers {
+                group_id: *group_id,
+                member_ids,
+                outside_count,
+            });
+        }
+        Ok(out)
     }
 
     /// Adds an eligible member to a user group and writes their `group:{id}#member` tuple.

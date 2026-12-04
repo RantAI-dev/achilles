@@ -866,7 +866,8 @@ async fn w2_12_group_mention_notifies_conversation_members_once_and_never_the_se
     let u_sender = f.create_user(org_id, "member", "Sender").await;
     let u_a = f.create_user(org_id, "member", "Ann").await;
     let u_b = f.create_user(org_id, "member", "Ben").await;
-    let u_outside = f.create_user(org_id, "member", "Cy").await;
+    // Cy is in the group but not in the room: the resolver reports them in `outside_count`.
+    f.create_user(org_id, "member", "Cy").await;
     let c_sender = caller(org_id, u_sender, OrgRole::Member);
 
     let room = f
@@ -892,9 +893,12 @@ async fn w2_12_group_mention_notifies_conversation_members_once_and_never_the_se
         thread_root_id: None,
         mention_user_ids: vec![u_a.to_string()],
         has_mention_all: false,
+        // The sender is listed on purpose: the planner must still skip them.
         mention_groups: vec![ResolvedMentionGroup {
             group_id,
-            member_ids: vec![u_sender, u_a, u_b, u_outside],
+            visible: true,
+            member_ids: vec![u_sender, u_a, u_b],
+            outside_count: 1,
         }],
     };
     let outcome = f
@@ -957,7 +961,9 @@ async fn w2_12_group_mention_dedupes_with_mention_all_and_checks_the_hash() {
             .into_iter()
             .map(|group_id| ResolvedMentionGroup {
                 group_id,
+                visible: true,
                 member_ids: vec![u_a, u_b],
+                outside_count: 0,
             })
             .collect(),
     };

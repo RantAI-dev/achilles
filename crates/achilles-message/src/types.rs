@@ -357,16 +357,24 @@ pub struct SendMessageInput {
     pub thread_root_id: Option<String>,
     pub mention_user_ids: Vec<String>,
     pub has_mention_all: bool,
-    /// Groups the sender may see, already resolved to their active non-guest members by the
-    /// caller. A group the sender cannot see, or that was deleted, is not listed here.
+    /// One entry per group the client named, deduplicated, in request order. The idempotency hash
+    /// covers every `group_id`, so a replay matches even after a group is deleted. The HTTP handler
+    /// is the only resolver: it sets `visible` and the members from the caller's view. Any new
+    /// caller must resolve visibility itself, because this struct trusts what it is given.
     pub mention_groups: Vec<ResolvedMentionGroup>,
 }
 
-/// A user group mentioned by a send, with its active non-guest members in the organization.
+/// A user group a send named, with the members the sender's view allows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedMentionGroup {
     pub group_id: Uuid,
+    /// False for a group the sender cannot see or that was deleted. Such a group is plain text:
+    /// it is not stored, notifies nobody, and yields no hint.
+    pub visible: bool,
+    /// Active non-guest members who are in the conversation, excluding the sender.
     pub member_ids: Vec<Uuid>,
+    /// Active non-guest members outside the conversation, excluding the sender.
+    pub outside_count: i64,
 }
 
 /// Sender-only hint for a group mention: members of the group who are not in the conversation,
