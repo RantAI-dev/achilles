@@ -24,6 +24,9 @@ pub enum ContactsError {
     /// no internal detail.
     #[error("conflict: {0}")]
     Conflict(&'static str),
+    /// Target user is not awaiting invite acceptance.
+    #[error("invite not pending")]
+    InviteNotPending,
     /// One entry per bad field.
     #[error("invalid input")]
     Invalid(Vec<FieldError>),
@@ -59,6 +62,7 @@ impl From<ContactsError> for ApiError {
             ContactsError::Conflict(message) => {
                 Self::new(ErrorCode::Conflict).with_message(message)
             }
+            ContactsError::InviteNotPending => Self::new(ErrorCode::InviteNotPending),
             ContactsError::Invalid(errors) => Self::invalid(errors),
             ContactsError::Auth(err) => Self::from(err),
             ContactsError::Perm(err) => Self::from(err),
@@ -76,7 +80,7 @@ mod tests {
 
     #[test]
     fn statuses_and_codes() {
-        let cases: [(ContactsError, ErrorCode); 7] = [
+        let cases: [(ContactsError, ErrorCode); 8] = [
             (ContactsError::Unauthenticated, ErrorCode::Unauthenticated),
             (ContactsError::PermissionDenied, ErrorCode::PermissionDenied),
             (ContactsError::NotFound, ErrorCode::NotFound),
@@ -84,6 +88,7 @@ mod tests {
                 ContactsError::Conflict("The handle is taken."),
                 ErrorCode::Conflict,
             ),
+            (ContactsError::InviteNotPending, ErrorCode::InviteNotPending),
             (
                 ContactsError::field("/handle", "invalid", "Use a valid handle."),
                 ErrorCode::InvalidRequest,

@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
+import { toast } from 'sonner';
 import type { AdminUserResponse } from '../../api/clients/adminUsers';
 import {
   useDeactivateUser,
   useIssuePasswordReset,
   useReactivateUser,
+  useResendInvite,
   useSetUserManager,
 } from '../../api/queries/useAdminUsers';
 import { Button } from '../../components/ui/button';
@@ -31,6 +33,7 @@ export const UserRow: React.FC<UserRowProps> = ({
   const deactivateMutation = useDeactivateUser();
   const reactivateMutation = useReactivateUser();
   const resetMutation = useIssuePasswordReset();
+  const resendMutation = useResendInvite();
   const setManagerMutation = useSetUserManager();
 
   const [rowError, setRowError] = useState<string | null>(null);
@@ -42,6 +45,7 @@ export const UserRow: React.FC<UserRowProps> = ({
     deactivateMutation.isPending ||
     reactivateMutation.isPending ||
     resetMutation.isPending ||
+    resendMutation.isPending ||
     setManagerMutation.isPending;
 
   const managerOptions = eligibleManagers.filter((candidate) => candidate.id !== user.id);
@@ -91,6 +95,16 @@ export const UserRow: React.FC<UserRowProps> = ({
       setResetIssued(true);
     } catch (err) {
       setRowError(formatMutationError(err));
+    }
+  };
+
+  const handleResendInvite = async () => {
+    setRowError(null);
+    try {
+      await resendMutation.mutateAsync(user.id);
+      toast.success(`Invite sent to ${user.email}`);
+    } catch (err) {
+      toast.error(formatMutationError(err));
     }
   };
 
@@ -150,6 +164,11 @@ export const UserRow: React.FC<UserRowProps> = ({
                 Send password reset
               </Button>
             </>
+          )}
+          {user.status === 'invited' && (
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleResendInvite}>
+              Resend invite
+            </Button>
           )}
           {user.status === 'deactivated' && !isSelf && (
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleReactivate}>

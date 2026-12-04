@@ -7,6 +7,7 @@ import {
   issuePasswordReset,
   listAdminUsers,
   reactivateUser,
+  resendInvite,
   setUserManager,
   type AdminUserResponse,
   type InviteUserRequest,
@@ -88,6 +89,18 @@ export function useIssuePasswordReset() {
   return useMutation(
     {
       mutationFn: (userId: string) => issuePasswordReset(transport, userId),
+    },
+    queryClient
+  );
+}
+
+export function useResendInvite() {
+  const transport = useFeatureTransport('admin.users');
+  const queryClient = useDirectoryQueryClient();
+
+  return useMutation(
+    {
+      mutationFn: (userId: string) => resendInvite(transport, userId),
     },
     queryClient
   );

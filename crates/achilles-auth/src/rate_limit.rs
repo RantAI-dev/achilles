@@ -10,6 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use buckets::Buckets;
 
@@ -21,6 +22,9 @@ pub const IP_LIMIT: u32 = 30;
 
 /// Failed logins allowed per normalized email, per window.
 pub const EMAIL_LIMIT: u32 = 10;
+
+/// Invite resends allowed per target user id, per window.
+pub const INVITE_RESEND_LIMIT: u32 = 3;
 
 /// Keys a limiter keeps at most. A new key at the cap evicts the entry with the oldest window
 /// start, which is also the first to expire.
@@ -42,11 +46,12 @@ impl EmailKey {
     }
 }
 
-/// One limiter bucket: a client IP or an email digest.
+/// One limiter bucket: a client IP, an email digest, or an invite resend target user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     Ip(IpAddr),
     Email(EmailKey),
+    InviteResend(Uuid),
 }
 
 /// Tracks failures per IP and per email digest in fixed 15 minute windows.
@@ -126,6 +131,22 @@ impl LoginLimiter {
         }
         let ip_window = count(&mut entries, ip_key, now, self.max_keys);
         Ok(Attempt { ip_window })
+    }
+
+    /// One invite resend for `user_id`, checked and counted under one lock. Blocked attempts are
+    /// not counted; counted attempts are never refunded.
+    pub fn attempt_invite_resend(
+        &self,
+        user_id: Uuid,
+        now: Instant,
+    ) -> Result<(), RetryAfterSeconds> {
+        let key = Key::InviteResend(user_id);
+        let mut entries = self.lock();
+        if let Some(seconds) = blocked(&entries, &key, INVITE_RESEND_LIMIT, now) {
+            return Err(seconds);
+        }
+        count(&mut entries, key, now, self.max_keys);
+        Ok(())
     }
 
     /// A successful sign-in: forgets one email's failures and gives back the one IP attempt the
@@ -564,5 +585,43 @@ mod tests {
         assert_eq!(limiter.failure_count(Key::Ip(first), start), 0);
         assert_eq!(limiter.failure_count(Key::Ip(second), start), 1);
         assert_eq!(limiter.failure_count(Key::Ip(third), start), 1);
+    }
+
+    #[test]
+    fn invite_resend_allows_three_per_window_per_user_then_blocks_until_window_end() {
+        let limiter = LoginLimiter::new();
+        let start = Instant::now();
+        let target = Uuid::now_v7();
+        let other = Uuid::now_v7();
+
+        for _ in 0..INVITE_RESEND_LIMIT {
+            limiter
+                .attempt_invite_resend(target, start)
+                .expect("within limit");
+        }
+
+        let retry_after = limiter
+            .attempt_invite_resend(target, start + Duration::from_secs(10))
+            .unwrap_err();
+        assert!((1..=900).contains(&retry_after), "{retry_after}");
+        assert_eq!(retry_after, 890);
+        assert_eq!(
+            limiter.failure_count(Key::InviteResend(target), start),
+            INVITE_RESEND_LIMIT,
+            "blocked attempt is not counted"
+        );
+
+        limiter
+            .attempt_invite_resend(other, start)
+            .expect("another user id is unaffected");
+
+        assert!(
+            limiter
+                .attempt_invite_resend(target, start + WINDOW - Duration::from_secs(1))
+                .is_err()
+        );
+        limiter
+            .attempt_invite_resend(target, start + WINDOW)
+            .expect("window end resets the limiter");
     }
 }

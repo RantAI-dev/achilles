@@ -361,6 +361,71 @@ impl OrgAdminService {
         Ok(())
     }
 
+    /// Replaces any unused invite links for a pending single-org member and emails a fresh link.
+    pub async fn resend_invite(
+        &self,
+        caller: &Caller,
+        target_user_id: Uuid,
+    ) -> Result<(), ContactsError> {
+        caller.require_org_admin()?;
+
+        let mut tx = self.pool.begin().await?;
+        recheck_caller(&mut tx, caller).await?;
+        let Some(target) =
+            find_membership_for_update(&mut tx, caller.org_id, target_user_id).await?
+        else {
+            return Err(ContactsError::NotFound);
+        };
+
+        if !can_manage_target_role(caller.role, target.role) {
+            return Err(ContactsError::PermissionDenied);
+        }
+        if target.status != MembershipStatus::Invited {
+            return Err(ContactsError::InviteNotPending);
+        }
+
+        // Accepting the invite sets a password that opens every org the user belongs to.
+        let in_another_org: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM org_members WHERE user_id = $1 AND org_id <> $2)",
+        )
+        .bind(target_user_id)
+        .bind(caller.org_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if in_another_org {
+            return Err(ContactsError::PermissionDenied);
+        }
+
+        let prepared = match self
+            .auth
+            .prepare_invite_resend(&mut tx, target_user_id, Some(caller.user_id))
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(achilles_auth::AuthError::NotFound) => {
+                return Err(ContactsError::InviteNotPending);
+            }
+            Err(err) => return Err(ContactsError::from(err)),
+        };
+
+        caller
+            .audit(
+                &mut tx,
+                "member.invite_resent",
+                "user",
+                target_user_id,
+                serde_json::json!({
+                    "userId": target_user_id.to_string(),
+                    "role": target.role.as_str(),
+                }),
+            )
+            .await?;
+
+        tx.commit().await?;
+        self.auth.deliver_invite(prepared).await?;
+        Ok(())
+    }
+
     /// Sets or clears a member's reporting line (`manager_id`), guarding against cycles.
     pub async fn set_manager(
         &self,
