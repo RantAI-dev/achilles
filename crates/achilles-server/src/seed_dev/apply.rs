@@ -8,8 +8,11 @@ use achilles_auth::{AuthService, ClientInfo, NoopMembershipHook, OrgRole};
 use achilles_contacts::Caller;
 use achilles_contacts::admin::{InviteUserInput, OrgAdminService};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
+use achilles_contacts::departments::{CreateDepartment, DepartmentService};
 use achilles_contacts::external::{ContactId, ExternalContactService};
+use achilles_contacts::profile::{ProfileService, UpdateMemberProfile};
 use achilles_contacts::teams::{CreateTeam, TeamService};
+use achilles_contacts::user_groups::{CreateUserGroup, UserGroupService};
 use achilles_message::{
     Caller as MessageCaller, ConversationKind, CreateChannelInput, MessageService, PreparedChannel,
     PreparedDm, PreparedExtDm, PreparedSend,
@@ -22,7 +25,8 @@ use tokio::sync::Notify;
 use super::DEV_PASSWORD;
 use super::fixtures::{OrgSpec, UserSpec, ValidatedFixtures};
 use super::plan::{
-    ContactAction, ConversationAction, MessageAction, OrgAction, SeedPlan, TeamAction, UserAction,
+    ContactAction, ConversationAction, DepartmentAction, GroupAction, MessageAction, OrgAction,
+    ProfileAction, SeedPlan, TeamAction, UserAction,
 };
 
 /// A fixture conversation's validated write input, resolved against committed data before the
@@ -57,6 +61,7 @@ pub(super) async fn execute(
     create_teams(pool, fixtures, plan, &owners_by_org).await?;
     apply_contacts(pool, fixtures, plan).await?;
     apply_chat(pool, fixtures, plan).await?;
+    apply_directory(pool, fixtures, plan, &owners_by_org).await?;
 
     Ok(())
 }
@@ -429,6 +434,82 @@ async fn apply_chat(
         .map_err(|err| err.to_string())?;
 
     tx.commit().await.map_err(|err| err.to_string())?;
+
+    Ok(())
+}
+
+/// Creates the W2-7 directory rows through the domain services: departments (parents before
+/// children), then user groups, then the member profiles that may reference both.
+async fn apply_directory(
+    pool: &PgPool,
+    fixtures: &ValidatedFixtures,
+    plan: &SeedPlan,
+    owners_by_org: &HashMap<Uuid, &UserSpec>,
+) -> Result<(), String> {
+    let departments = DepartmentService::new(pool.clone());
+    for (dept, &action) in fixtures.departments.iter().zip(plan.departments.iter()) {
+        if action != DepartmentAction::Create {
+            continue;
+        }
+        let caller = owner_caller(owners_by_org, dept.org_id)?;
+        departments
+            .create_with_id(
+                &caller,
+                dept.id,
+                CreateDepartment {
+                    name: dept.name.clone(),
+                    parent_id: dept.parent_id.map(|id| id.to_string()),
+                    head_id: dept.head_id.map(|id| id.to_string()),
+                },
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+
+    let groups = UserGroupService::new(pool.clone());
+    for (group, &action) in fixtures.groups.iter().zip(plan.groups.iter()) {
+        if action != GroupAction::Create {
+            continue;
+        }
+        let caller = owner_caller(owners_by_org, group.org_id)?;
+        groups
+            .create_with_id(
+                &caller,
+                group.id,
+                CreateUserGroup {
+                    handle: group.handle.clone(),
+                    name: group.name.clone(),
+                    description: group.description.clone(),
+                    member_ids: group.member_ids.iter().map(Uuid::to_string).collect(),
+                },
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+
+    let profiles = ProfileService::new(pool.clone());
+    for (user, &action) in fixtures.users.iter().zip(plan.profiles.iter()) {
+        let Some(profile) = user.profile.as_ref() else {
+            continue;
+        };
+        if action != ProfileAction::Set {
+            continue;
+        }
+        let caller = owner_caller(owners_by_org, user.org_id)?;
+        profiles
+            .update(
+                &caller,
+                user.id,
+                UpdateMemberProfile {
+                    department_id: Some(profile.department_id.map(|id| id.to_string())),
+                    job_title: Some(Some(profile.job_title.clone())),
+                    time_zone: Some(profile.time_zone.clone()),
+                    working_hours: Some(profile.work_hours.clone()),
+                },
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+    }
 
     Ok(())
 }
