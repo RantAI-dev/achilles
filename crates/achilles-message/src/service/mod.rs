@@ -1,9 +1,12 @@
 //! Chat domain service split across conversation/roster operations and messaging/read state.
 
+mod admin_chats;
+mod admin_list;
 mod archive;
 mod buzz;
 mod cards;
 mod conversations;
+mod dissolve;
 mod dm;
 mod ext_group;
 mod leave;

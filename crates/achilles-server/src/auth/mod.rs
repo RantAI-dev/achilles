@@ -30,6 +30,7 @@ pub const CAPABILITIES: &[&str] = &[
     "contacts.groups",
     "admin.departments",
     "admin.groups",
+    "admin.chats",
 ];
 
 /// Everything the auth endpoints and their middleware need.

@@ -23,6 +23,9 @@ mod ext_groups_cards;
 #[path = "postgres/ext_groups_races.rs"]
 mod ext_groups_races;
 
+#[path = "postgres/admin_chats.rs"]
+mod admin_chats;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};
