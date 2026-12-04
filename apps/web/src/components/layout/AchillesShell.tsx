@@ -3,7 +3,7 @@ import { Toaster } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
 import { useChatNav } from '../../modules/chat/state/chatNav';
 import type { NotificationResponse } from '../../api/clients/notifications';
-import { NotificationSyncBridge, useMarkNotificationRead } from '../../api/queries/useNotifications';
+import { useMarkNotificationRead } from '../../api/queries/useNotifications';
 import { openNotificationTarget } from '../../lib/notifications/targetNav';
 import { ChatSyncProvider } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
@@ -18,8 +18,10 @@ import { WatermarkOverlay } from '../overlays/WatermarkOverlay';
 import { AppRail } from './AppRail';
 import { ContextSidebar } from './ContextSidebar';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
+import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { TopBar } from './TopBar';
 import { useShellModules } from './useShellModules';
+import { useViewedConversation } from './useViewedConversation';
 
 const AdminModule = lazy(() =>
   import('../../modules/admin/AdminModule').then((m) => ({ default: m.AdminModule }))
@@ -86,6 +88,7 @@ export const AchillesShell: React.FC = () => {
   const { activeConversationId } = useChatNav();
   const shellModules = useShellModules();
   const markOneRead = useMarkNotificationRead();
+  const getActiveConversationId = useViewedConversation();
 
   const actorsById = useMemo(() => {
     const map = new Map<string, ActorView>();
@@ -144,67 +147,68 @@ export const AchillesShell: React.FC = () => {
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>
-    <NotificationSyncBridge
-      resolveActor={resolveActor}
-      onOpenNotification={handleOpenToastNotification}
-    >
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
-      <TopBar />
-
-      <div className="flex-1 flex min-h-0 overflow-hidden relative">
-        {effectiveAppMode === 'prototype' ? (
-          <>
-            <AppRail />
-            <ContextSidebar className={chatSidebarClass} />
-            <div className={`relative flex-1 min-w-0 h-full overflow-hidden flex flex-col ${chatMainHiddenClass}`}>
-              <main className="flex-1 min-w-0 h-full overflow-hidden">
-                {effectiveModule === null ? (
-                  <EmptyWorkspaceState />
-                ) : (
-                  <Suspense fallback={<ModuleLoadingFallback />}>
-                    {effectiveModule === 'home' && <HomeModule />}
-                    {effectiveModule === 'agents' && <AgentsModule />}
-                    {effectiveModule === 'chat' && <ChatModule />}
-                    {effectiveModule === 'calendar' && <CalendarModule />}
-                    {effectiveModule === 'meetings' && <MeetingsModule />}
-                    {effectiveModule === 'workspace' && <WorkspaceModule />}
-                    {effectiveModule === 'tasks' && <TasksModule />}
-                    {effectiveModule === 'approvals' && <ApprovalsModule />}
-                    {effectiveModule === 'contacts' && <ContactsModule />}
-                    {effectiveModule === 'mail' && <MailModule />}
-                    {effectiveModule === 'admin' && <AdminModule />}
-                  </Suspense>
-                )}
-              </main>
-              {canCopilot && <CopilotDrawer dockLayer="bottom" />}
-            </div>
-          </>
-        ) : (
-          <div className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
-            <Suspense fallback={<ModuleLoadingFallback />}>
-              <DocsViewerModule />
-            </Suspense>
-            {canCopilot && <CopilotDrawer dockLayer="bottom" />}
+      <NotificationSyncBridge
+        resolveActor={resolveActor}
+        onOpenNotification={handleOpenToastNotification}
+        getActiveConversationId={getActiveConversationId}
+      >
+        <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
+          <TopBar />
+    
+          <div className="flex-1 flex min-h-0 overflow-hidden relative">
+            {effectiveAppMode === 'prototype' ? (
+              <>
+                <AppRail />
+                <ContextSidebar className={chatSidebarClass} />
+                <div className={`relative flex-1 min-w-0 h-full overflow-hidden flex flex-col ${chatMainHiddenClass}`}>
+                  <main className="flex-1 min-w-0 h-full overflow-hidden">
+                    {effectiveModule === null ? (
+                      <EmptyWorkspaceState />
+                    ) : (
+                      <Suspense fallback={<ModuleLoadingFallback />}>
+                        {effectiveModule === 'home' && <HomeModule />}
+                        {effectiveModule === 'agents' && <AgentsModule />}
+                        {effectiveModule === 'chat' && <ChatModule />}
+                        {effectiveModule === 'calendar' && <CalendarModule />}
+                        {effectiveModule === 'meetings' && <MeetingsModule />}
+                        {effectiveModule === 'workspace' && <WorkspaceModule />}
+                        {effectiveModule === 'tasks' && <TasksModule />}
+                        {effectiveModule === 'approvals' && <ApprovalsModule />}
+                        {effectiveModule === 'contacts' && <ContactsModule />}
+                        {effectiveModule === 'mail' && <MailModule />}
+                        {effectiveModule === 'admin' && <AdminModule />}
+                      </Suspense>
+                    )}
+                  </main>
+                  {canCopilot && <CopilotDrawer dockLayer="bottom" />}
+                </div>
+              </>
+            ) : (
+              <div className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
+                <Suspense fallback={<ModuleLoadingFallback />}>
+                  <DocsViewerModule />
+                </Suspense>
+                {canCopilot && <CopilotDrawer dockLayer="bottom" />}
+              </div>
+            )}
+    
+            {canCopilot && <CopilotDrawer dockLayer="right" />}
           </div>
-        )}
-
-        {canCopilot && <CopilotDrawer dockLayer="right" />}
-      </div>
-
-      {canSearch && <CommandPalette />}
-      {canWorkspace && <GuestShareModal />}
-      {canWorkspace && <BaseTemplateModal />}
-      {canTasks && <ProjectDialog />}
-      {canAgents && <AgentDialog />}
-      {canDlp && <WatermarkOverlay />}
-      <Toaster
-        position="bottom-right"
-        theme={darkMode ? 'dark' : 'light'}
-        richColors
-        closeButton
-      />
-    </div>
-    </NotificationSyncBridge>
+    
+          {canSearch && <CommandPalette />}
+          {canWorkspace && <GuestShareModal />}
+          {canWorkspace && <BaseTemplateModal />}
+          {canTasks && <ProjectDialog />}
+          {canAgents && <AgentDialog />}
+          {canDlp && <WatermarkOverlay />}
+          <Toaster
+            position="bottom-right"
+            theme={darkMode ? 'dark' : 'light'}
+            richColors
+            closeButton
+          />
+        </div>
+      </NotificationSyncBridge>
     </ChatSyncProvider>
   );
 };
