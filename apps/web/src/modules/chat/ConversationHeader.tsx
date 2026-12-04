@@ -32,6 +32,8 @@ interface ConversationHeaderProps {
   groupInfoOpen?: boolean;
   /** The roster, used to tell whether the caller is the owner who must hand over first. */
   members?: readonly Member[];
+  /** False while the roster is loading: the owner's leave flow depends on it, so Leave waits. */
+  membersLoaded?: boolean;
   currentUserId?: string;
   /** Leaves the channel. An owner passes the successor's id; the promise rejects if the server refuses. */
   onLeave?: (transferTo?: string) => Promise<void> | void;
@@ -48,6 +50,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   onOpenGroupInfo,
   groupInfoOpen = false,
   members = [],
+  membersLoaded = true,
   currentUserId,
   onLeave,
   pinnedCount = 0,
@@ -173,8 +176,9 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
               <Menu.Positioner sideOffset={6} align="end" className="z-50">
                 <Menu.Popup className="w-44 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
                   <Menu.Item
+                    disabled={!membersLoaded}
                     onClick={() => (needsHandover ? setHandoverOpen(true) : setLeaveConfirmOpen(true))}
-                    className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-rose-600 dark:text-rose-400 cursor-pointer outline-none data-[highlighted]:bg-rose-500/10"
+                    className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-rose-600 dark:text-rose-400 cursor-pointer outline-none data-[highlighted]:bg-rose-500/10 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50"
                   >
                     <LogOut className="h-4 w-4" />
                     <span>Leave group</span>
