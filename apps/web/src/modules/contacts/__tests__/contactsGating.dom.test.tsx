@@ -189,8 +189,7 @@ describe('ExternalContactsTab mutation error alerts', () => {
 
 describe('ContactsModule feature gating and tab fallbacks', () => {
   it('hides departments, card actions, presence, working hours, New Group Chat and inline agents when unbacked', async () => {
-    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
-    const childDept = snap.departments.find((d) => Boolean(d.parentId))!;
+    const childDept = departmentFixtures.find((d) => Boolean(d.parentId))!;
 
     mountGatedContacts({
       capabilities: ['contacts'],
