@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::MessageService;
 use super::messages::{PreparedSend, send_core};
-use crate::archive::ensure_not_archived;
+use crate::archive::ensure_writable;
 use crate::caller::Caller;
 use crate::cards::{
     CardActionContext, CardActionInput, CardCreateContext, CardError, CardOutcome,
@@ -245,9 +245,10 @@ impl MessageService {
         let handler = self.cards.get(&card_type).ok_or(MessageError::Conflict(
             "No handler is registered for this card type.",
         ))?;
-        // An action changes the card's content, which an archived group refuses (W2-10): after the
-        // access checks and `/actionId`, before the handler reads or writes anything.
-        ensure_not_archived(&mut tx, conversation_id).await?;
+        // An action changes the card's content, which an archived (W2-10) or dissolved (W2-11) group
+        // refuses: after the access checks and `/actionId`, before the handler reads or writes
+        // anything.
+        ensure_writable(&mut tx, conversation_id).await?;
 
         let host_org_id: Option<Uuid> =
             sqlx::query_scalar("SELECT org_id FROM conversations WHERE id = $1")
