@@ -37,10 +37,17 @@ fake_docker() {
         # The live database. Every query prints $FAKE_DIR/live-psql (default 1); a row count query
         # fails when "livecount" is in the fail file.
         log "db $tag"
+        if [[ "$args" == *"DROP DATABASE"* ]]; then log "drop-database"
+        elif [[ "$args" == *"CREATE DATABASE"* ]]; then log "create-database"; fi
         if [[ "$args" == *"count(*) FROM public."* ]] && fails livecount; then exit 1; fi
         cat "$FAKE_DIR/live-psql" 2>/dev/null || echo 1; exit 0
       elif [[ "$args" == *" pg_restore "* ]]; then
-        log "db $tag"; exit 0
+        # `pg_restore --list` is restore.sh's dump validation; it fails when "validate" is in the
+        # fail file. The real restore reads the dump on stdin.
+        if [[ "$args" == *" --list "* ]]; then
+          log "validate $tag"; fails validate && exit 1; exit 0
+        fi
+        log "restore $tag"; exit 0
       elif [[ "$args" == *" migrate "* ]]; then
         log "migrate $tag"; fails migrate && exit 1; exit 0
       elif [[ "$args" == *" up "* ]]; then
