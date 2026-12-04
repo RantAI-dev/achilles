@@ -81,7 +81,9 @@ pub(crate) async fn record_retry_failure(
         .execute(&mut *conn)
         .await?;
     } else {
-        let backoff_secs = retry_backoff_secs(next_attempts);
+        // Attempts counted before the increment: after the first failed retry (attempts was 1)
+        // the next try waits another 2 s, matching the initial failure's 2 s delay.
+        let backoff_secs = retry_backoff_secs(current_attempts);
         sqlx::query(
             "UPDATE notification_ingest_failures \
              SET attempts = $2, \
@@ -114,7 +116,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn backoff_is_exponential_and_capped_at_60_seconds() {
+    fn first_retry_waits_2_seconds_because_attempts_count_before_the_increment() {
         assert_eq!(retry_backoff_secs(1), 2);
         assert_eq!(retry_backoff_secs(2), 4);
         assert_eq!(retry_backoff_secs(3), 8);
