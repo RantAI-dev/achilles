@@ -9,7 +9,7 @@ export function isContactsTabVisible(
 ): boolean {
   if (tab === 'org') return true;
   if (tab === 'teams' || tab === 'external') return !isGuest;
-  if (tab === 'groups') return !isGuest && canAccess('chat');
+  if (tab === 'groups') return !isGuest && canAccess('contacts.groups');
   return canAccess('agents');
 }
 

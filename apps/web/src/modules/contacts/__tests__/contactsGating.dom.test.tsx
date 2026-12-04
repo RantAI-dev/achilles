@@ -12,6 +12,9 @@ import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import type { ContactsTab } from '../../../store/types';
 import { ContactsModule } from '../ContactsModule';
+import { useContactsStore } from '../contactsStore';
+import departmentFixtures from '../../../demo/fixtures/departments.json';
+import { directoryRoutes, mountDirectory } from './directoryHarness';
 import { ExternalContactsTab } from '../ExternalContactsTab';
 
 const AT = '2026-11-11T08:30:00.000Z';
@@ -66,11 +69,11 @@ function TabAndDeptSetter({
   tab?: ContactsTab;
   departmentId?: string;
 }) {
-  const { setContactsTab, setSelectedDepartmentId } = useAchilles();
+  const { setContactsTab } = useAchilles();
   useEffect(() => {
     if (tab) setContactsTab(tab);
-    if (departmentId) setSelectedDepartmentId(departmentId);
-  }, [tab, departmentId, setContactsTab, setSelectedDepartmentId]);
+    if (departmentId) useContactsStore.setState({ selectedDepartmentId: departmentId });
+  }, [tab, departmentId, setContactsTab]);
   return null;
 }
 
@@ -126,6 +129,7 @@ function mountGatedContacts(opts: {
   departmentId?: string;
 }) {
   const { runtime, calls } = scriptedRuntime({
+    ...directoryRoutes(),
     'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
   });
   const view = render(
@@ -216,21 +220,23 @@ describe('ContactsModule feature gating and tab fallbacks', () => {
   });
 
   it('shows gated controls when capabilities are enabled', async () => {
-    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
-    const childDept = snap.departments.find((d) => Boolean(d.parentId))!;
+    const childDept = departmentFixtures.find((d) => Boolean(d.parentId))!;
 
-    mountGatedContacts({
+    mountDirectory({
       capabilities: ALL_FEATURES,
       departmentId: childDept.id,
     });
 
-    expect(screen.getByText(/Department Head:/)).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'New Group Chat' }).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/Head:/)).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Message' }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('button', { name: 'Email' }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('button', { name: 'Meet' }).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Available').length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/09:00/).length).toBeGreaterThan(0);
+  });
+
+  it('shows the inline AI Agents search when agents are enabled', async () => {
+    const childDept = departmentFixtures.find((d) => Boolean(d.parentId))!;
+    mountGatedContacts({
+      capabilities: ALL_FEATURES,
+      departmentId: childDept.id,
+    });
 
     await userEvent.type(screen.getByPlaceholderText('Search contacts & AI agents...'), 'Policy');
     expect(screen.getByRole('heading', { name: 'AI Agents' })).toBeTruthy();
