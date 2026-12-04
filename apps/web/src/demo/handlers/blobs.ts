@@ -9,6 +9,7 @@ import {
   hasControlChars,
   jsonResponse,
   MAX_BODY_BYTES,
+  noContentResponse,
   parseRawQuery,
   parseUuid,
   trimWhitespace,
@@ -247,6 +248,36 @@ export function handleGetBlob(ctx: RequestContext): Response {
     return errorResponse('permission_denied', ctx.requestId);
   }
   return jsonResponse({ blob: toBlobResource(blob) }, 200, ctx.requestId);
+}
+
+export function handleDeleteBlob(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+
+  const id = parseUuid(ctx.params.id ?? '');
+  if (!id) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('id', 'invalid_format', 'Must be a valid UUID.')],
+    });
+  }
+
+  const blob = ctx.store.chat.blobs.get(id);
+  if (!blob || blob.orgId !== auth.caller.orgId) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (blob.ownerUserId !== auth.caller.userId) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+  if (blob.status !== 'pending') {
+    return errorResponse('conflict', ctx.requestId);
+  }
+
+  ctx.store.chat.blobs.delete(id);
+  for (const [token, rec] of ctx.store.chat.uploadTokens) {
+    if (rec.blobId === id) ctx.store.chat.uploadTokens.delete(token);
+  }
+  ctx.store.audit(auth.caller.orgId, 'blob.cancelled', 'blob', id);
+  return noContentResponse(ctx.requestId);
 }
 
 export async function handleCompleteBlob(ctx: RequestContext): Promise<Response> {

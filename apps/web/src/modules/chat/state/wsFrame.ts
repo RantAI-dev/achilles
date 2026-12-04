@@ -4,11 +4,19 @@ export type ChatWsFrame =
   | { kind: 'ready' }
   | { kind: 'message.created'; conversationId: string; message: Message }
   | { kind: 'conversation.created'; conversationId: string }
-  | { kind: 'conversation.read'; conversationId: string; lastReadSeq: number }
-  | { kind: 'conversation.members_added'; conversationId: string; userIds: string[] };
+  | { kind: 'conversation.read'; conversationId: string; lastReadSeq: number; unreadCount?: number }
+  | { kind: 'conversation.members_added'; conversationId: string; userIds: string[] }
+  | { kind: 'conversation.left'; conversationId: string; reason: string }
+  | { kind: 'conversation.members_removed'; conversationId: string; userIds: string[] }
+  | { kind: 'conversation.member_updated'; conversationId: string; userId: string; isActive: boolean }
+  | { kind: 'conversation.member_read'; conversationId: string; userId: string; lastReadSeq: number };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 }
 
 /** Parses an incoming WebSocket frame into a typed chat event, or `null` if unrelated/malformed. */
@@ -26,34 +34,50 @@ export function parseChatWsFrame(frame: unknown): ChatWsFrame | null {
   const data = asRecord(event.data);
   if (!data) return null;
 
+  const conversationId = typeof data.conversationId === 'string' ? data.conversationId : null;
+
   switch (event.type) {
     case 'message.created': {
-      const conversationId = typeof data.conversationId === 'string' ? data.conversationId : null;
       const message = asRecord(data.message) as Message | null;
       if (!conversationId || !message || typeof message.seq !== 'number') return null;
       return { kind: 'message.created', conversationId, message };
     }
     case 'conversation.created': {
       const conv = asRecord(data.conversation) as Partial<Conversation> | null;
-      const conversationId =
-        (conv && typeof conv.id === 'string' ? conv.id : null) ??
-        (typeof data.conversationId === 'string' ? data.conversationId : null);
-      if (!conversationId) return null;
-      return { kind: 'conversation.created', conversationId };
+      const resolvedId = (conv && typeof conv.id === 'string' ? conv.id : null) ?? conversationId;
+      if (!resolvedId) return null;
+      return { kind: 'conversation.created', conversationId: resolvedId };
     }
     case 'conversation.read': {
-      const conversationId = typeof data.conversationId === 'string' ? data.conversationId : null;
       const lastReadSeq = typeof data.lastReadSeq === 'number' ? data.lastReadSeq : null;
       if (!conversationId || lastReadSeq === null) return null;
-      return { kind: 'conversation.read', conversationId, lastReadSeq };
+      const unreadCount = typeof data.unreadCount === 'number' ? data.unreadCount : undefined;
+      return { kind: 'conversation.read', conversationId, lastReadSeq, unreadCount };
     }
     case 'conversation.members_added': {
-      const conversationId = typeof data.conversationId === 'string' ? data.conversationId : null;
       if (!conversationId) return null;
-      const userIds = Array.isArray(data.userIds)
-        ? data.userIds.filter((id): id is string => typeof id === 'string')
-        : [];
-      return { kind: 'conversation.members_added', conversationId, userIds };
+      return { kind: 'conversation.members_added', conversationId, userIds: stringList(data.userIds) };
+    }
+    case 'conversation.left': {
+      if (!conversationId) return null;
+      const reason = typeof data.reason === 'string' ? data.reason : 'left';
+      return { kind: 'conversation.left', conversationId, reason };
+    }
+    case 'conversation.members_removed': {
+      if (!conversationId) return null;
+      return { kind: 'conversation.members_removed', conversationId, userIds: stringList(data.userIds) };
+    }
+    case 'conversation.member_updated': {
+      const userId = typeof data.userId === 'string' ? data.userId : null;
+      const isActive = typeof data.isActive === 'boolean' ? data.isActive : null;
+      if (!conversationId || !userId || isActive === null) return null;
+      return { kind: 'conversation.member_updated', conversationId, userId, isActive };
+    }
+    case 'conversation.member_read': {
+      const userId = typeof data.userId === 'string' ? data.userId : null;
+      const lastReadSeq = typeof data.lastReadSeq === 'number' ? data.lastReadSeq : null;
+      if (!conversationId || !userId || lastReadSeq === null) return null;
+      return { kind: 'conversation.member_read', conversationId, userId, lastReadSeq };
     }
     default:
       return null;

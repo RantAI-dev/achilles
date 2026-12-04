@@ -203,6 +203,7 @@ describe('ChatSyncProvider & hooks', () => {
       lastReadSeq: 0,
       unreadCount: 0,
       lastMessageAt: AT,
+      lastMessage: null,
       createdAt: AT,
       updatedAt: AT,
     };
@@ -324,6 +325,7 @@ describe('ChatSyncProvider & hooks', () => {
                   lastReadSeq: 1,
                   unreadCount: 0,
                   lastMessageAt: AT,
+                  lastMessage: null,
                   createdAt: AT,
                   updatedAt: AT,
                 },
@@ -334,8 +336,8 @@ describe('ChatSyncProvider & hooks', () => {
           if (req.path.startsWith('/v1/conversations/c1/members')) {
             return {
               data: [
-                { userId: 'u-1', displayName: 'One', isGuest: false, isExternal: false, isActive: true },
-                { userId: 'u-2', displayName: 'Two', isGuest: false, isExternal: false, isActive: true },
+                { userId: 'u-1', displayName: 'One', isGuest: false, isExternal: false, isActive: true, lastReadSeq: 0 },
+                { userId: 'u-2', displayName: 'Two', isGuest: false, isExternal: false, isActive: true, lastReadSeq: 0 },
               ],
               nextCursor: null,
             };
@@ -378,6 +380,7 @@ describe('ChatSyncProvider & hooks', () => {
               lastReadSeq: 0,
               unreadCount: 0,
               lastMessageAt: null,
+              lastMessage: null,
               createdAt: AT,
               updatedAt: AT,
             };
@@ -395,9 +398,13 @@ describe('ChatSyncProvider & hooks', () => {
               lastReadSeq: 1,
               unreadCount: 0,
               lastMessageAt: AT,
+              lastMessage: null,
               createdAt: AT,
               updatedAt: AT,
             };
+          }
+          if (req.method === 'POST' && req.path === '/v1/conversations/c1/leave') {
+            return undefined;
           }
           if (req.method === 'POST' && req.path === '/v1/blobs') {
             return {
@@ -508,6 +515,14 @@ describe('ChatSyncProvider & hooks', () => {
         { kind: 'dm', userId: 'u-org' },
         { kind: 'channel', name: 'design' },
       ]);
+
+      act(() => chatNav.setActiveConversationId('c1'));
+      await act(async () => {
+        await capturedActions.leave('c1');
+      });
+      expect(requests.some((r) => r.method === 'POST' && r.path === '/v1/conversations/c1/leave')).toBe(true);
+      expect(chatNav.getSnapshot().activeConversationId).toBeNull();
+      expect(screen.getByTestId('convs').textContent).not.toContain('c1');
 
       view.unmount();
       expect(revokedUrls).toEqual(['blob:test-1']);
