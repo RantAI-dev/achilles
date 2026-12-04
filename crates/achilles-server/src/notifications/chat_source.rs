@@ -188,25 +188,40 @@ async fn on_message_created(
     let preview = trim_preview(&payload.message.body);
     let group_key = payload.conversation_id.to_string();
 
-    let actions = recipients
-        .into_iter()
-        .filter(|(_, user_id)| *user_id != payload.message.sender_id)
-        .map(|(org_id, user_id)| {
-            SourceAction::Notify(Draft {
-                recipient: Recipient { org_id, user_id },
-                kind: "chat_dm",
-                actor_id: Some(payload.message.sender_id),
-                target: TargetRef {
-                    target_type: "conversation".to_owned(),
-                    id: payload.conversation_id,
-                    parent_id: None,
-                },
-                preview: preview.clone(),
-                group_key: Some(group_key.clone()),
-                group_seq: Some(payload.message.seq),
-            })
-        })
-        .collect();
+    let mut actions = Vec::new();
+    for (org_id, user_id) in recipients {
+        if user_id == payload.message.sender_id {
+            continue;
+        }
+        // A read that already covered this seq (for example the retry of an earlier failure)
+        // must not recreate an unread group that no later conversation.read will close.
+        let last_read_seq: i64 = sqlx::query_scalar(
+            "SELECT last_read_seq \
+             FROM conversation_members \
+             WHERE conversation_id = $1 AND user_id = $2",
+        )
+        .bind(payload.conversation_id)
+        .bind(user_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|err| SourceError::Other(err.to_string()))?;
+        if last_read_seq >= payload.message.seq {
+            continue;
+        }
+        actions.push(SourceAction::Notify(Draft {
+            recipient: Recipient { org_id, user_id },
+            kind: "chat_dm",
+            actor_id: Some(payload.message.sender_id),
+            target: TargetRef {
+                target_type: "conversation".to_owned(),
+                id: payload.conversation_id,
+                parent_id: None,
+            },
+            preview: preview.clone(),
+            group_key: Some(group_key.clone()),
+            group_seq: Some(payload.message.seq),
+        }));
+    }
 
     Ok(actions)
 }
