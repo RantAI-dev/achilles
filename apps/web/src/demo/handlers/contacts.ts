@@ -41,10 +41,19 @@ function requireNotGuest(caller: CallerContext, requestId: string): Response | n
 
 const EMPTY_PROFILE = { departmentId: null, jobTitle: '', timeZone: null, workingHours: null } as const;
 
-function buildDirectoryEntry(store: DemoStore, caller: CallerContext, targetUserId: string): DirectoryEntryResponse | null {
+export function buildDirectoryEntry(
+  store: DemoStore,
+  caller: CallerContext,
+  targetUserId: string,
+  options?: { includeInvited?: boolean }
+): DirectoryEntryResponse | null {
   const membership = store.findMembership(caller.orgId, targetUserId);
   const user = store.users.get(targetUserId);
-  if (!membership || !user || computeMembershipStatus(user, membership) !== 'active') {
+  if (!membership || !user) {
+    return null;
+  }
+  const status = computeMembershipStatus(user, membership);
+  if (status === 'deactivated' || (!options?.includeInvited && status !== 'active')) {
     return null;
   }
   if (caller.role === 'guest') {
@@ -62,6 +71,7 @@ function buildDirectoryEntry(store: DemoStore, caller: CallerContext, targetUser
     .filter((tm) => tm.orgId === caller.orgId && tm.userId === targetUserId)
     .map((tm) => tm.teamId)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const profile = store.directory.getProfile(caller.orgId, targetUserId);
 
   return {
     id: user.id,
@@ -70,8 +80,10 @@ function buildDirectoryEntry(store: DemoStore, caller: CallerContext, targetUser
     role: membership.role,
     managerId: membership.managerId,
     teamIds,
-    // W2-7 contract stub: slice B fills these from the membership's profile.
-    ...EMPTY_PROFILE,
+    departmentId: profile.departmentId,
+    jobTitle: profile.jobTitle,
+    timeZone: profile.timeZone,
+    workingHours: profile.workingHours,
   };
 }
 

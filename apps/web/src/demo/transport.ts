@@ -50,6 +50,13 @@ import {
   handleRequestExternalContact,
 } from './handlers/contacts';
 import {
+  handleCreateDepartment,
+  handleDeleteDepartment,
+  handleListDepartments,
+  handleUpdateDepartment,
+} from './handlers/departments';
+import { handleUpdateMemberProfile } from './handlers/profile';
+import {
   handleAddTeamMember,
   handleCreateTeam,
   handleDeleteTeam,
@@ -59,6 +66,16 @@ import {
   handleRemoveTeamMember,
   handleUpdateTeam,
 } from './handlers/teams';
+import {
+  handleAddUserGroupMember,
+  handleCreateUserGroup,
+  handleDeleteUserGroup,
+  handleGetUserGroup,
+  handleListUserGroupMembers,
+  handleListUserGroups,
+  handleRemoveUserGroupMember,
+  handleUpdateUserGroup,
+} from './handlers/userGroups';
 import { handleWsTicket } from './handlers/wsTicket';
 import { errorResponse, rejectBody, resolveRequestId } from './http';
 import { createContractSocketClass } from './socket';
@@ -96,9 +113,26 @@ const ROUTES: RouteEntry[] = [
   route('/v1/admin/users', true, { GET: handleListAdminUsers }),
   route('/v1/admin/users/invites', true, { POST: [handleInviteUser, 'json'] }),
   route('/v1/admin/users/:userId', true, { PATCH: [handleSetManager, 'json'] }),
+  route('/v1/admin/users/:userId/profile', true, { PATCH: [handleUpdateMemberProfile, 'json'] }),
   route('/v1/admin/users/:userId/deactivate', true, { POST: handleDeactivateUser }),
   route('/v1/admin/users/:userId/reactivate', true, { POST: handleReactivateUser }),
   route('/v1/admin/users/:userId/password-reset', true, { POST: handleIssuePasswordReset }),
+  route('/v1/departments', true, { GET: handleListDepartments, POST: [handleCreateDepartment, 'json'] }),
+  route('/v1/departments/:departmentId', true, {
+    PATCH: [handleUpdateDepartment, 'json'],
+    DELETE: handleDeleteDepartment,
+  }),
+  route('/v1/user-groups', true, { GET: handleListUserGroups, POST: [handleCreateUserGroup, 'json'] }),
+  route('/v1/user-groups/:groupId', true, {
+    GET: handleGetUserGroup,
+    PATCH: [handleUpdateUserGroup, 'json'],
+    DELETE: handleDeleteUserGroup,
+  }),
+  route('/v1/user-groups/:groupId/members', true, {
+    GET: handleListUserGroupMembers,
+    POST: [handleAddUserGroupMember, 'json'],
+  }),
+  route('/v1/user-groups/:groupId/members/:userId', true, { DELETE: handleRemoveUserGroupMember }),
   route('/v1/teams', true, { GET: handleListTeams, POST: [handleCreateTeam, 'json'] }),
   route('/v1/teams/:teamId', true, {
     GET: handleGetTeam,
@@ -277,7 +311,15 @@ export function createDemoFetch(options: DemoFetchOptions = {}): DemoFetch {
 const contractStore = new DemoStore();
 
 export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, {
-  capabilities: ['admin', 'chat', 'contacts'],
+  capabilities: [
+    'admin',
+    'admin.departments',
+    'admin.groups',
+    'chat',
+    'contacts',
+    'contacts.departments',
+    'contacts.groups',
+  ],
   browserSession: false,
 });
 
