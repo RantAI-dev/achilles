@@ -13,7 +13,7 @@ import { connect, type Frame, type Socket } from "./ws-fixtures.ts";
 setDefaultTimeout(60_000);
 
 type GroupRole = "owner" | "admin" | "member";
-type RoleMember = Member & { role: GroupRole };
+type RoleMember = Member;
 
 interface ChatEvent {
   type: string;
