@@ -237,10 +237,7 @@ export async function handleLogin(ctx: RequestContext): Promise<Response> {
 export function handleLogout(ctx: RequestContext): Response {
   const cookie = getSessionCookie(ctx.init.headers);
   if (cookie.present) {
-    const session = ctx.store.sessions.get(cookie.value);
-    if (session && session.revokedAt === null) {
-      session.revokedAt = ctx.store.nowIso();
-    }
+    ctx.store.revokeSession(cookie.value);
   } else if (ctx.browserSession.enabled) {
     ctx.browserSession.current = null;
   }

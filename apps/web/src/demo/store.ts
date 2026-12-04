@@ -1,4 +1,6 @@
 import type { components } from '../api/schema.gen';
+import { ChatStore } from './chatStore';
+import { DemoEventBus } from './eventBus';
 import externalFixture from './fixtures/external.json';
 import orgFixture from './fixtures/org.json';
 import teamsFixture from './fixtures/teams.json';
@@ -144,11 +146,14 @@ export class DemoStore {
   teamMembers: TeamMemberRecord[] = [];
   externalContacts: ExternalContactRecord[] = [];
   auditLogs: AuditRecord[] = [];
+  readonly chat = new ChatStore();
+  readonly eventBus = new DemoEventBus();
 
   private seq = 0;
 
   constructor() {
     this.seedFixtures();
+    this.chat.reset(this);
   }
 
   nowIso(): string {
@@ -172,7 +177,9 @@ export class DemoStore {
     this.externalContacts = [];
     this.auditLogs = [];
     this.seq = 0;
+    this.eventBus.reset();
     this.seedFixtures();
+    this.chat.reset(this);
   }
 
   private seedFixtures(): void {
@@ -348,6 +355,14 @@ export class DemoStore {
     return session;
   }
 
+  revokeSession(token: string): void {
+    const session = this.sessions.get(token);
+    if (session && session.revokedAt === null) {
+      session.revokedAt = this.nowIso();
+    }
+    this.eventBus.disconnectSession(token);
+  }
+
   revokeOrgSessions(userId: string, orgId: string): void {
     const now = this.nowIso();
     for (const s of this.sessions.values()) {
@@ -355,6 +370,7 @@ export class DemoStore {
         s.revokedAt = now;
       }
     }
+    this.eventBus.disconnectUser(userId, orgId);
   }
 
   revokeAllUserSessions(userId: string): void {
@@ -364,6 +380,7 @@ export class DemoStore {
         s.revokedAt = now;
       }
     }
+    this.eventBus.disconnectUser(userId);
   }
 
   createAuthToken(userId: string, kind: 'invite' | 'password_reset', token: string): AuthTokenRecord {

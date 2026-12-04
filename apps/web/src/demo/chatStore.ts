@@ -1,0 +1,380 @@
+import type { components } from '../api/schema.gen';
+import chatFixture from './fixtures/chat.json';
+import { trimWhitespace } from './http';
+import type { DemoStore } from './store';
+
+export type ConversationKind = components['schemas']['ConversationKind'];
+export type ConversationResponse = components['schemas']['ConversationResponse'];
+export type MessageResponse = components['schemas']['MessageResponse'];
+export type AttachmentResponse = components['schemas']['AttachmentResponse'];
+export type MemberResponse = components['schemas']['MemberResponse'];
+export type BlobResource = components['schemas']['BlobResource'];
+export type BlobStatus = components['schemas']['BlobStatus'];
+
+export interface ConversationMemberRecord {
+  orgId: string;
+  userId: string;
+  lastReadSeq: number;
+}
+
+export interface ConversationRecord {
+  id: string;
+  orgId: string | null;
+  kind: ConversationKind;
+  name: string | null;
+  description: string;
+  dmKey: string | null;
+  createdBy: string;
+  lastSeq: number;
+  lastMessageAt: string | null;
+  lastMessageOrder: number | null;
+  createdAt: string;
+  createdOrder: number;
+  updatedAt: string;
+  members: ConversationMemberRecord[];
+}
+
+export interface MessageRecord {
+  id: string;
+  conversationId: string;
+  seq: number;
+  senderId: string;
+  body: string;
+  attachments: AttachmentResponse[];
+  createdAt: string;
+}
+
+export interface IdempotencyRecord {
+  storedBody: string;
+  attachmentIds: string[];
+  message: MessageResponse;
+}
+
+export interface BlobRecord {
+  id: string;
+  orgId: string;
+  ownerUserId: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  status: BlobStatus;
+  createdAt: string;
+  uploadedAt: string | null;
+  expiresAt: string;
+  expiresAtMs: number;
+  stagedBytes: Uint8Array | null;
+  finalBytes: Uint8Array | null;
+}
+
+export interface UploadTokenRecord {
+  token: string;
+  blobId: string;
+  expiresAtMs: number;
+}
+
+export interface DownloadTokenRecord {
+  token: string;
+  blobId: string;
+  expiresAtMs: number;
+}
+
+export interface WsTicketRecord {
+  token: string;
+  userId: string;
+  orgId: string;
+  sessionKey: string;
+  sessionToken: string | null;
+  origin: string | null;
+  expiresAtMs: number;
+}
+
+export const MAX_TICKETS_PER_SESSION = 8;
+export const WS_TICKET_TTL_MS = 30_000;
+
+export function orgDmKey(orgId: string, userA: string, userB: string): string {
+  const [minU, maxU] = userA <= userB ? [userA, userB] : [userB, userA];
+  return `org:${orgId}:${minU}:${maxU}`;
+}
+
+export function extDmKey(orgA: string, userA: string, orgB: string, userB: string): string {
+  const pairA = `${orgA}/${userA}`;
+  const pairB = `${orgB}/${userB}`;
+  const [minP, maxP] = pairA <= pairB ? [pairA, pairB] : [pairB, pairA];
+  return `ext:${minP}:${maxP}`;
+}
+
+function idempotencyMapKey(conversationId: string, senderId: string, key: string): string {
+  return `${conversationId}:${senderId}:${key}`;
+}
+
+export class ChatStore {
+  conversations = new Map<string, ConversationRecord>();
+  conversationsByDmKey = new Map<string, string>();
+  messagesByConversation = new Map<string, MessageRecord[]>();
+  idempotency = new Map<string, IdempotencyRecord>();
+  blobs = new Map<string, BlobRecord>();
+  uploadTokens = new Map<string, UploadTokenRecord>();
+  downloadTokens = new Map<string, DownloadTokenRecord>();
+  wsTickets = new Map<string, WsTicketRecord>();
+  private ticketsBySession = new Map<string, string[]>();
+  private orderCounter = 0;
+
+  nextOrder(): number {
+    this.orderCounter += 1;
+    return this.orderCounter;
+  }
+
+  reset(store: DemoStore): void {
+    this.conversations.clear();
+    this.conversationsByDmKey.clear();
+    this.messagesByConversation.clear();
+    this.idempotency.clear();
+    this.blobs.clear();
+    this.uploadTokens.clear();
+    this.downloadTokens.clear();
+    this.wsTickets.clear();
+    this.ticketsBySession.clear();
+    this.orderCounter = 0;
+    this.seedFixtures(store);
+  }
+
+  private seedFixtures(store: DemoStore): void {
+    const now = store.nowIso();
+
+    for (const c of chatFixture.conversations) {
+      const kind = c.kind as ConversationKind;
+      const creatorMem = store.oldestActiveMembership(c.createdBy);
+      const convOrgId = kind === 'ext_dm' ? null : (creatorMem?.orgId ?? null);
+
+      const members: ConversationMemberRecord[] = [];
+      for (const uid of c.memberIds) {
+        const memOrgId =
+          kind === 'ext_dm' ? store.oldestActiveMembership(uid)?.orgId : convOrgId;
+        if (!memOrgId) continue;
+        members.push({ orgId: memOrgId, userId: uid, lastReadSeq: 0 });
+      }
+
+      let dmKey: string | null = null;
+      if (kind === 'dm' && convOrgId && members.length >= 2) {
+        dmKey = orgDmKey(convOrgId, members[0].userId, members[1].userId);
+      } else if (kind === 'ext_dm' && members.length >= 2) {
+        dmKey = extDmKey(
+          members[0].orgId,
+          members[0].userId,
+          members[1].orgId,
+          members[1].userId
+        );
+      }
+
+      const conv: ConversationRecord = {
+        id: c.id,
+        orgId: convOrgId,
+        kind,
+        name: c.name,
+        description: c.description,
+        dmKey,
+        createdBy: c.createdBy,
+        lastSeq: 0,
+        lastMessageAt: null,
+        lastMessageOrder: null,
+        createdAt: now,
+        createdOrder: this.nextOrder(),
+        updatedAt: now,
+        members,
+      };
+      this.conversations.set(conv.id, conv);
+      if (dmKey) {
+        this.conversationsByDmKey.set(dmKey, conv.id);
+      }
+      this.messagesByConversation.set(conv.id, []);
+    }
+
+    for (const m of chatFixture.messages) {
+      const conv = this.conversations.get(m.conversationId);
+      if (!conv) continue;
+      conv.lastSeq += 1;
+      const seq = conv.lastSeq;
+      const body = trimWhitespace(m.body);
+      const msg: MessageRecord = {
+        id: m.id,
+        conversationId: m.conversationId,
+        seq,
+        senderId: m.senderId,
+        body,
+        attachments: [],
+        createdAt: now,
+      };
+      this.messagesByConversation.get(conv.id)?.push(msg);
+      this.setIdempotency(conv.id, m.senderId, m.id, {
+        storedBody: body,
+        attachmentIds: [],
+        message: toMessageResponse(msg),
+      });
+      conv.lastMessageAt = now;
+      conv.lastMessageOrder = this.nextOrder();
+      conv.updatedAt = now;
+    }
+
+    for (const c of chatFixture.conversations) {
+      const conv = this.conversations.get(c.id);
+      if (!conv) continue;
+      const unreadMap = c.unreadByUser as Record<string, number>;
+      for (const member of conv.members) {
+        const unread = unreadMap[member.userId] ?? 0;
+        member.lastReadSeq = Math.max(0, conv.lastSeq - unread);
+      }
+    }
+  }
+
+  getIdempotency(conversationId: string, senderId: string, key: string): IdempotencyRecord | undefined {
+    return this.idempotency.get(idempotencyMapKey(conversationId, senderId, key));
+  }
+
+  setIdempotency(conversationId: string, senderId: string, key: string, record: IdempotencyRecord): void {
+    this.idempotency.set(idempotencyMapKey(conversationId, senderId, key), record);
+  }
+
+  findMember(conv: ConversationRecord, orgId: string, userId: string): ConversationMemberRecord | undefined {
+    return conv.members.find((m) => m.orgId === orgId && m.userId === userId);
+  }
+
+  hasAttachmentInConversation(conversationId: string, blobId: string): BlobRecord | undefined {
+    const messages = this.messagesByConversation.get(conversationId);
+    if (!messages) return undefined;
+    for (const msg of messages) {
+      if (msg.attachments.some((att) => att.blobId === blobId)) {
+        return this.blobs.get(blobId);
+      }
+    }
+    return undefined;
+  }
+
+  issueWsTicket(opts: {
+    token: string;
+    userId: string;
+    orgId: string;
+    sessionKey: string;
+    sessionToken: string | null;
+    origin: string | null;
+  }): WsTicketRecord {
+    const now = Date.now();
+    this.purgeExpiredTickets(now);
+
+    let queue = this.ticketsBySession.get(opts.sessionKey);
+    if (!queue) {
+      queue = [];
+      this.ticketsBySession.set(opts.sessionKey, queue);
+    }
+    while (queue.length >= MAX_TICKETS_PER_SESSION) {
+      const oldest = queue.shift();
+      if (oldest) this.wsTickets.delete(oldest);
+    }
+
+    const record: WsTicketRecord = {
+      token: opts.token,
+      userId: opts.userId,
+      orgId: opts.orgId,
+      sessionKey: opts.sessionKey,
+      sessionToken: opts.sessionToken,
+      origin: opts.origin,
+      expiresAtMs: now + WS_TICKET_TTL_MS,
+    };
+    this.wsTickets.set(opts.token, record);
+    queue.push(opts.token);
+    return record;
+  }
+
+  redeemWsTicket(token: string): WsTicketRecord | undefined {
+    const now = Date.now();
+    this.purgeExpiredTickets(now);
+    const record = this.wsTickets.get(token);
+    if (!record) return undefined;
+    this.wsTickets.delete(token);
+    const queue = this.ticketsBySession.get(record.sessionKey);
+    if (queue) {
+      const idx = queue.indexOf(token);
+      if (idx !== -1) queue.splice(idx, 1);
+      if (queue.length === 0) this.ticketsBySession.delete(record.sessionKey);
+    }
+    if (record.expiresAtMs <= now) return undefined;
+    return record;
+  }
+
+  private purgeExpiredTickets(now: number): void {
+    for (const [tok, rec] of this.wsTickets) {
+      if (rec.expiresAtMs <= now) {
+        this.wsTickets.delete(tok);
+        const queue = this.ticketsBySession.get(rec.sessionKey);
+        if (queue) {
+          const idx = queue.indexOf(tok);
+          if (idx !== -1) queue.splice(idx, 1);
+          if (queue.length === 0) this.ticketsBySession.delete(rec.sessionKey);
+        }
+      }
+    }
+  }
+}
+
+export function toMessageResponse(msg: MessageRecord): MessageResponse {
+  return {
+    id: msg.id,
+    conversationId: msg.conversationId,
+    seq: msg.seq,
+    senderId: msg.senderId,
+    body: msg.body,
+    attachments: msg.attachments.map((a) => ({ ...a })),
+    createdAt: msg.createdAt,
+  };
+}
+
+export function renderConversation(
+  store: DemoStore,
+  conv: ConversationRecord,
+  viewerOrgId: string,
+  viewerUserId: string
+): ConversationResponse | null {
+  const me = store.chat.findMember(conv, viewerOrgId, viewerUserId);
+  if (!me) return null;
+
+  let peer: ConversationResponse['peer'] = null;
+  if (conv.kind === 'dm' || conv.kind === 'ext_dm') {
+    const other = conv.members.find((m) => !(m.orgId === viewerOrgId && m.userId === viewerUserId));
+    const otherUser = other ? store.users.get(other.userId) : undefined;
+    if (other && otherUser) {
+      peer = { userId: otherUser.id, displayName: otherUser.displayName };
+    }
+  }
+
+  const hasExternalGuests = conv.members.some((m) => {
+    const mem = store.findMembership(m.orgId, m.userId);
+    return mem?.role === 'guest';
+  });
+
+  return {
+    id: conv.id,
+    kind: conv.kind,
+    name: conv.name,
+    description: conv.description,
+    peer,
+    hasExternalGuests,
+    memberCount: conv.members.length,
+    lastSeq: conv.lastSeq,
+    lastReadSeq: me.lastReadSeq,
+    unreadCount: Math.max(0, conv.lastSeq - me.lastReadSeq),
+    lastMessageAt: conv.lastMessageAt,
+    createdAt: conv.createdAt,
+    updatedAt: conv.updatedAt,
+  };
+}
+
+export function activeEligibleMembers(
+  store: DemoStore,
+  conv: ConversationRecord
+): ConversationMemberRecord[] {
+  return conv.members.filter((m) => {
+    const user = store.users.get(m.userId);
+    const membership = store.findMembership(m.orgId, m.userId);
+    return user !== undefined && membership !== undefined && user.status === 'active' && membership.deactivatedAt === null;
+  });
+}
