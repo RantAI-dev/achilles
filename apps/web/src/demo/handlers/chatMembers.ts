@@ -1,4 +1,9 @@
-import { type MemberResponse, renderConversation } from '../chatStore';
+import {
+  isEligibleGroupMember,
+  type MemberResponse,
+  renderConversation,
+  renderMember,
+} from '../chatStore';
 import {
   collectUnknownFields,
   errorResponse,
@@ -11,6 +16,7 @@ import {
 } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
 import { publishConversationEvent, publishLeaveEvents } from './chatEvents';
+import { recordOwnerTransfer } from './chatRoles';
 import {
   checkBodyLimit,
   decodeJsonCursor,
@@ -28,6 +34,7 @@ const MAX_MEMBER_LIMIT = 200;
 const MAX_ADD_MEMBERS_INPUT = 100;
 const ADD_MEMBERS_KEYS = new Set(['userIds']);
 const MEMBER_CURSOR_KEYS = new Set(['v', 'cid', 'name', 'uid']);
+const LEAVE_BODY_KEYS = new Set(['transferTo']);
 
 interface MemberCursor {
   v: 1;
@@ -89,20 +96,9 @@ export function handleListMembers(ctx: RequestContext): Response {
 
   const rows: MemberRow[] = [];
   for (const m of conv.members) {
-    const user = ctx.store.users.get(m.userId);
-    const mem = ctx.store.findMembership(m.orgId, m.userId);
-    if (!user || !mem) continue;
-    rows.push({
-      member: {
-        userId: user.id,
-        displayName: user.displayName,
-        isGuest: mem.role === 'guest',
-        isExternal: m.orgId !== auth.caller.orgId,
-        isActive: mem.deactivatedAt === null && user.status === 'active',
-        lastReadSeq: m.lastReadSeq,
-      },
-      sortName: user.displayName.toLowerCase(),
-    });
+    const member = renderMember(ctx.store, m, auth.caller.orgId);
+    if (!member) continue;
+    rows.push({ member, sortName: member.displayName.toLowerCase() });
   }
 
   rows.sort((a, b) => {
@@ -207,6 +203,7 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
         userId: uid,
         lastReadSeq: 0,
         joinedOrder: ctx.store.chat.nextOrder(),
+        role: 'member',
       });
       addedIds.push(uid);
     }
@@ -225,7 +222,34 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
   return jsonResponse(rendered, 200, ctx.requestId);
 }
 
-export function handleLeaveConversation(ctx: RequestContext): Response {
+/** The leave body is optional. An empty body means no successor; otherwise it must be `{"transferTo"}`. */
+async function parseLeaveBody(
+  init: RequestInit,
+  requestId: string
+): Promise<{ ok: true; transferTo: string | null } | { ok: false; response: Response }> {
+  const body = init.body;
+  if (body === undefined || body === null || (typeof body === 'string' && body.trim() === '')) {
+    return { ok: true, transferTo: null };
+  }
+  const parsed = await parseChatJsonBody(init, requestId);
+  if (!parsed.ok) return parsed;
+  if (!isPlainObject(parsed.value)) {
+    return { ok: false, response: errorResponse('invalid_request', requestId, { message: 'The request body is not valid.' }) };
+  }
+  const errors = collectUnknownFields(parsed.value, LEAVE_BODY_KEYS);
+  let transferTo: string | null = null;
+  const raw = parsed.value.transferTo;
+  if (raw !== undefined && raw !== null) {
+    transferTo = typeof raw === 'string' ? parseUuid(raw) : null;
+    if (!transferTo) errors.push(fieldError('/transferTo', 'invalid', 'transferTo must be a valid userId.'));
+  }
+  if (errors.length > 0) {
+    return { ok: false, response: errorResponse('invalid_request', requestId, { errors }) };
+  }
+  return { ok: true, transferTo };
+}
+
+export async function handleLeaveConversation(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
   const { caller } = auth;
@@ -237,6 +261,9 @@ export function handleLeaveConversation(ctx: RequestContext): Response {
     });
   }
 
+  const body = await parseLeaveBody(ctx.init, ctx.requestId);
+  if (!body.ok) return body.response;
+
   const conv = requireConversationMember(ctx.store, convId, caller.orgId, caller.userId);
   if (!conv) return errorResponse('not_found', ctx.requestId);
   if (conv.kind !== 'channel') {
@@ -245,12 +272,39 @@ export function handleLeaveConversation(ctx: RequestContext): Response {
     });
   }
 
+  const me = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
+  if (!me) return errorResponse('not_found', ctx.requestId);
+  if (body.transferTo !== null && me.role !== 'owner') {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  let successor: (typeof conv.members)[number] | null = null;
+  if (me.role === 'owner') {
+    if (body.transferTo === null) {
+      const othersEligible = conv.members.some(
+        (m) => m.userId !== caller.userId && isEligibleGroupMember(ctx.store, conv, m)
+      );
+      if (othersEligible) return errorResponse('owner_transfer_required', ctx.requestId);
+    } else {
+      const target = conv.members.find((m) => m.userId === body.transferTo);
+      if (!target) return errorResponse('not_found', ctx.requestId);
+      if (target.userId === caller.userId || !isEligibleGroupMember(ctx.store, conv, target)) {
+        return errorResponse('conflict', ctx.requestId, { message: 'Ownership can only go to another active internal member.' });
+      }
+      successor = target;
+      successor.role = 'owner';
+    }
+  }
+
   conv.members = conv.members.filter(
     (m) => !(m.orgId === caller.orgId && m.userId === caller.userId)
   );
   conv.updatedAt = ctx.store.nowIso();
   ctx.store.audit(caller.orgId, 'conversation.member_left', 'conversation', conv.id);
   publishLeaveEvents(ctx.store, conv, caller.orgId, caller.userId);
+  if (successor) {
+    recordOwnerTransfer(ctx.store, conv, caller.orgId, caller.userId, successor.userId, 'left');
+  }
 
   return noContentResponse(ctx.requestId);
 }

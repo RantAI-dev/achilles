@@ -3,6 +3,7 @@ import {
   activeEligibleMembers,
   type ConversationMemberRecord,
   type ConversationRecord,
+  type GroupRole,
   type MessageRecord,
   renderConversation,
 } from '../chatStore';
@@ -157,11 +158,13 @@ export function publishReadEvents(
   }
 }
 
+/** Tells the user who left (or was removed) and the members who remain. Call after the roster row is gone. */
 export function publishLeaveEvents(
   store: DemoStore,
   conv: ConversationRecord,
   leaverOrgId: string,
-  leaverUserId: string
+  leaverUserId: string,
+  reason: 'left' | 'removed' = 'left'
 ): void {
   const occurredAt = store.nowIso();
   store.eventBus.publishToUser(leaverOrgId, leaverUserId, {
@@ -169,12 +172,40 @@ export function publishLeaveEvents(
     type: 'conversation.left',
     occurredAt,
     tenantId: leaverOrgId,
-    data: { conversationId: conv.id, reason: 'left' },
+    data: { conversationId: conv.id, reason },
   });
 
   publishConversationEvent(store, conv, 'conversation.members_removed', {
     conversationId: conv.id,
     userIds: [leaverUserId],
+  });
+}
+
+export function publishMemberRoleChanged(
+  store: DemoStore,
+  conv: ConversationRecord,
+  userId: string,
+  role: GroupRole
+): void {
+  publishConversationEvent(store, conv, 'conversation.member_role_changed', {
+    conversationId: conv.id,
+    userId,
+    role,
+  });
+}
+
+export function publishOwnerTransferred(
+  store: DemoStore,
+  conv: ConversationRecord,
+  fromUserId: string,
+  toUserId: string,
+  reason: 'manual' | 'left' | 'deactivated'
+): void {
+  publishConversationEvent(store, conv, 'conversation.owner_transferred', {
+    conversationId: conv.id,
+    fromUserId,
+    toUserId,
+    reason,
   });
 }
 
