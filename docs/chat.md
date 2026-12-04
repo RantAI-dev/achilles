@@ -830,7 +830,8 @@ Assign-owner, after the counter lock and the target's membership lock, in this o
 2. The target has no membership in the channel's org: `404 not_found`.
 3. The target already owns the channel: `204`, no write, no audit, no event.
 4. The channel has an eligible owner (the owner is not a guest, not deactivated, and active): `409 conflict`.
-5. The target is a guest, deactivated, or not `active`: `409 conflict`.
+5. The target is a guest, deactivated, or not `active`, or its roster row is in a guest org (a user in both orgs who
+   joined an external group from there): `409 conflict`.
 
 The previous owner, if any, becomes a member first, because the owner index allows one owner at a time. A target
 already on the roster becomes owner. A target not on the roster joins as owner with `last_read_seq` set to the
