@@ -26,6 +26,7 @@ import { dirKeys, useDirectoryQueryClient } from '../../../api/queries/queryKeys
 import { useExternalContacts } from '../../../api/queries/useContacts';
 import { noopWs } from '../../../api/ws';
 import { useSession } from '../../../auth/SessionContext';
+import { useUiStore } from '../../../store/uiStore';
 import { useChatNav } from './chatNav';
 import {
   createChatSync,
@@ -74,6 +75,23 @@ export function ChatSyncProvider({
   const activeIdRef = useRef<string | null>(activeConversationId);
   activeIdRef.current = activeConversationId;
 
+  // A conversation counts as open only while the Chat module is the active module and the document is
+  // visible; chatNav keeps the last-opened id after the user leaves Chat, and without this gate a
+  // message arriving in that channel would never count as unread (review fix 1).
+  const activeModule = useUiStore((s) => s.activeModule);
+  const chatModuleActiveRef = useRef(activeModule === 'chat');
+  chatModuleActiveRef.current = activeModule === 'chat';
+  const documentVisibleRef = useRef(
+    typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  );
+  useEffect(() => {
+    const updateVisibility = () => {
+      documentVisibleRef.current = document.visibilityState !== 'hidden';
+    };
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => document.removeEventListener('visibilitychange', updateVisibility);
+  }, []);
+
   // Stabilize transport per runtime because router.forFeature returns a fresh wrapper per call.
   const transport = useMemo(() => runtime.router.forFeature('chat'), [runtime]);
 
@@ -85,7 +103,10 @@ export function ChatSyncProvider({
       queryClient,
       epoch,
       selfUserId: effectiveUserId,
-      isConversationActive: (id) => activeIdRef.current === id,
+      isConversationActive: (id) =>
+        activeIdRef.current === id &&
+        chatModuleActiveRef.current &&
+        documentVisibleRef.current,
     });
   }, [chatAllowed, chatRoute, transport, ws, queryClient, epoch, effectiveUserId]);
 
