@@ -345,6 +345,7 @@ async fn retry_after_read_leaves_no_unread_dm_notification() {
                 body: "hello".to_owned(),
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("notify-retry-test-1".to_owned()),
+                thread_root_id: None,
             },
         )
         .await
