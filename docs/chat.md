@@ -424,8 +424,14 @@ message cannot be buzzed and carries no mentions.
 - Eligible (may hold owner or admin): the roster row's org is the channel's org, the member's org role
   is not `guest`, the org membership is not deactivated, and `users.status = 'active'`.
 - Joined order: `conversation_members.created_at ASC, id ASC`.
-- Role writes lock the channel's roster rows in `id` order, then write. The owner rule holds in SQL
-  through a partial unique index: a handover demotes the old owner before it promotes the new one.
+- Role writes, removals, leaves and the deactivation hand-over lock the channel's roster rows in
+  `id` order, then read and write. The owner rule holds in SQL through a partial unique index: a
+  handover demotes the old owner before it promotes the new one.
+- A route that promotes a named member (role change, transfer, leave with `transferTo`) locks that
+  member's `org_members` and `users` rows `FOR SHARE` before it reads eligibility, so a deactivation
+  either commits first and is seen, or waits and then hands the channel over itself.
+- The deactivation hand-over re-reads the roster under the lock and skips a channel the user no
+  longer owns.
 
 ### Check order
 
