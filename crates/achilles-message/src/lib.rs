@@ -1,6 +1,7 @@
 //! Chat domain service: conversations, rosters, contiguous message sequences, attachments,
 //! and the transactional outbox dispatcher (W1-7).
 
+mod archive;
 mod buzz_queries;
 mod caller;
 mod cursor;

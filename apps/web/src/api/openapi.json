@@ -2204,6 +2204,79 @@
         }
       }
     },
+    "/v1/conversations/{id}/archive": {
+      "post": {
+        "tags": [],
+        "summary": "Archives a group chat: its messages, reactions, pins, buzzes and membership changes are refused\nwith `409 conversation_archived` until it is unarchived.",
+        "operationId": "archive_conversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Archived, or already archived"
+          },
+          "400": {
+            "description": "Invalid conversation id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a channel owner or admin, or an org admin, may archive, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot archive a dm or ext_dm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations/{id}/attachments/{blobId}/download": {
       "get": {
         "tags": [],
@@ -3934,6 +4007,79 @@
           },
           "409": {
             "description": "Target is yourself, a guest, deactivated, or dm or ext_dm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/unarchive": {
+      "post": {
+        "tags": [],
+        "summary": "Unarchives a group chat. Refused with `409 conflict` while no eligible member is left.",
+        "operationId": "unarchive_conversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Unarchived, or already active"
+          },
+          "400": {
+            "description": "Invalid conversation id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a channel owner or admin, or an org admin, may unarchive, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot unarchive a dm or ext_dm, or no eligible member is left",
             "content": {
               "application/json": {
                 "schema": {
@@ -6256,9 +6402,25 @@
           "lastMessageAt",
           "lastMessage",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "archivedAt",
+          "archivedBy"
         ],
         "properties": {
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set while the group is archived (W2-10); `null` otherwise."
+          },
+          "archivedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user who archived the group; `null` when none did (the system, when the last member left)."
+          },
           "createdAt": {
             "type": "string"
           },

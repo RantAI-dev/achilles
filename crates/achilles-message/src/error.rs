@@ -24,6 +24,9 @@ pub enum MessageError {
     /// An owner tried to leave a channel that has another eligible member, without naming one.
     #[error("owner transfer required")]
     OwnerTransferRequired,
+    /// A write reached a group that is archived. Reads and governance stay allowed.
+    #[error("conversation archived")]
+    ConversationArchived,
     #[error(transparent)]
     Perm(#[from] PermError),
     #[error("audit failed: {0}")]
@@ -53,6 +56,7 @@ impl From<MessageError> for ApiError {
             MessageError::NotFound => Self::new(ErrorCode::NotFound),
             MessageError::Conflict(message) => Self::new(ErrorCode::Conflict).with_message(message),
             MessageError::OwnerTransferRequired => Self::new(ErrorCode::OwnerTransferRequired),
+            MessageError::ConversationArchived => Self::new(ErrorCode::ConversationArchived),
             MessageError::Perm(err) => Self::from(err),
             MessageError::Audit(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             MessageError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
@@ -97,6 +101,10 @@ mod tests {
         let owner = ApiError::from(MessageError::OwnerTransferRequired);
         assert_eq!(owner.code(), ErrorCode::OwnerTransferRequired);
         assert_eq!(owner.status(), 409);
+
+        let archived = ApiError::from(MessageError::ConversationArchived);
+        assert_eq!(archived.code(), ErrorCode::ConversationArchived);
+        assert_eq!(archived.status(), 409);
 
         let internal = ApiError::from(MessageError::Internal("secret sql details".to_owned()));
         assert_eq!(internal.code(), ErrorCode::Internal);

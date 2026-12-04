@@ -9,6 +9,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{MessageService, conversation_object_ref, conversation_object_type, member_relation};
+use crate::archive::ensure_not_archived;
 use crate::caller::{Caller, subject_for};
 use crate::cursor::{
     ConversationCursor, MemberCursor, encode_cursor, parse_conversation_page, parse_member_page,
@@ -320,6 +321,23 @@ impl MessageService {
         sorted_ids.dedup();
 
         let mut tx = self.pool.begin().await?;
+        // The caller's roster row first, FOR SHARE: a leave that removes it commits before or after
+        // this add, never in the middle. The archive check then sees the state the add would write to.
+        let caller_on_roster = sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM conversation_members \
+             WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3 \
+             FOR SHARE",
+        )
+        .bind(conversation_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if caller_on_roster.is_none() {
+            return Err(MessageError::NotFound);
+        }
+        ensure_not_archived(&mut tx, conversation_id).await?;
+
         let roles = active_org_members_map(&mut *tx, caller.org_id, &sorted_ids).await?;
         let conv_ref = conversation_object_ref(conversation_id)?;
         let member_rel = member_relation()?;

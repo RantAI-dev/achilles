@@ -14,6 +14,9 @@ mod threads_reactions_pins;
 #[path = "postgres/mentions_buzz_system.rs"]
 mod mentions_buzz_system;
 
+#[path = "postgres/archive.rs"]
+mod archive;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};

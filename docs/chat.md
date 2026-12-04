@@ -19,7 +19,7 @@ Real-time conversations and messages over HTTP (`/v1/conversations*`) and the W1
 All payloads are `camelCase`; timestamps are UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 
 - `Conversation`:
-  `{ id, kind ("channel" | "dm" | "ext_dm"), name (string | null), description, peer ({ userId, displayName } | null), hasExternalGuests, memberCount, lastSeq, lastReadSeq, unreadCount, lastMessageAt (string | null), createdAt, updatedAt }`
+  `{ id, kind ("channel" | "dm" | "ext_dm"), name (string | null), description, peer ({ userId, displayName } | null), hasExternalGuests, memberCount, lastSeq, lastReadSeq, unreadCount, lastMessageAt (string | null), createdAt, updatedAt, archivedAt (string | null), archivedBy (string | null) }`
   (`lastReadSeq`, `unreadCount`, and `peer` are computed for the caller).
 - `Message`:
   `{ id, conversationId, seq, senderId, body, attachments: [{ blobId, filename, contentType, sizeBytes }], createdAt }`
@@ -503,6 +503,108 @@ changes no role. The existing `conversation.member_updated` events still fire on
 index and the backfill. The backfill makes the creator the owner while the creator is eligible,
 otherwise the first eligible member in joined order. A channel with no eligible member stays without
 an owner.
+
+## W2-10 additions: archive
+
+A channel can be archived. While it is archived it is read-only: every write to its content is refused
+with `409 conversation_archived` until it is unarchived. Reads, read state, buzz acknowledgements,
+leaving, removing members, role changes and ownership transfer stay allowed, because they are
+governance, not content.
+
+### Shapes
+
+- `Conversation` gains `archivedAt: string | null` and `archivedBy: string | null`, set together. `archivedBy`
+  is `null` when the system archived the group (the last member left) and the group was not archived by hand.
+- Orphaned is not stored. A channel is orphaned when its roster has no eligible member (the rule of
+  "W2-9 additions", "Rules"). Unarchive refuses an orphaned channel; deactivation and reactivation write
+  nothing for it.
+
+### Routes
+
+25. `POST /v1/conversations/{id}/archive` -> `204`, empty body.
+26. `POST /v1/conversations/{id}/unarchive` -> `204`, empty body.
+    Both take an empty body or `{}`. Any key is `400 invalid_request`.
+
+Check order, both routes:
+
+1. `{id}` is not a UUID: `400 invalid_request`. The nil UUID is `404`.
+2. The body is not empty and is not `{}`: `400 invalid_request`.
+3. Access: the caller is a member (member tuple and roster row), or an org admin (org role `owner` or
+   `admin`) of the channel's own org. Anyone else, including an org admin of another org and an org admin
+   against a `dm` or `ext_dm` they are not in, is `404 not_found`. Only this step lets a non-member through,
+   and only for channels of the caller's own org.
+4. The conversation is a `dm` or `ext_dm`: `409 conflict`.
+5. Role: the caller is the channel's owner or admin, or an org admin. A member or guest member is `403
+   permission_denied`.
+6. No change needed (archive of an archived group, unarchive of an active one): `204`, with no row write,
+   no audit and no event.
+7. Unarchive only: no eligible member is on the roster: `409 conflict`. Recovery is W2-11's restore and
+   assign-owner.
+
+Archive and unarchive write the conversation row, one audit and one event in one transaction.
+
+### Refused and allowed writes
+
+Refused with `409 conversation_archived` while the group is archived: `POST .../messages` (replies and
+attachments included, guests included), `PUT` and `DELETE` of reactions, `PUT` and `DELETE` of a pin,
+buzz (`POST .../buzzes`), and `POST .../members`. A refusal comes after the checks listed here, in this
+order: `400`, `404`, the buzz checks of "Urgent / Buzz" steps 5 to 8 (guest, ext_dm, sender, system), the
+idempotency replay, then `conversation_archived`, then everything else. So a would-be no-op (pin an
+already pinned message, react with an emoji already present) and a reaction on a `system` message are
+still `409 conversation_archived`. A send or buzz that replays an earlier request with the same
+`Idempotency-Key` and body still returns its original result, because the replay check comes first.
+
+Allowed: every `GET`, `PUT .../read`, `PUT .../buzzes/ack`, leave (with or without `transferTo`), remove
+member, `PATCH` role, transfer ownership, archive and unarchive.
+
+### Auto-archive
+
+When the last roster row of a channel is deleted by a leave, the leave transaction archives the group if
+it is not archived: `archivedAt` is set, `archivedBy` is `null`, and the audit `conversation.archived` is
+written with the system actor and metadata `{ conversationId, reason: "last_member_left", userId }`. No
+event is sent, because nobody is left to receive it. A group archived by hand keeps its `archivedBy`.
+
+### Events
+
+Sent to every active member with a direct tuple, as the other conversation events are:
+
+- `conversation.archived`: `{ conversationId, archivedAt, archivedBy }`.
+- `conversation.unarchived`: `{ conversationId, unarchivedBy }`.
+
+Auto-archive sends no event.
+
+### Audit
+
+- `conversation.archived` and `conversation.unarchived` in the caller's org: metadata `{ conversationId, reason: "manual" }`, actor the caller.
+- `conversation.archived` for auto-archive: in the conversation's org, actor the system, metadata as above.
+
+### Lock rules for archive
+
+- Archive and unarchive take the counter row `FOR UPDATE`, then the whole roster `FOR UPDATE` in `id`
+  order, then read the caller's roster row and the archive state, then update the conversation row.
+- Unarchive reads eligibility with a plain read that takes no lock. It never takes `lock_member_status`
+  or the lockable-member lock: the deactivation hook takes `org_members` before the roster, so locking
+  member status after the roster would deadlock with it. A deactivation that commits after the unarchive
+  is the same as one that comes later.
+- Every refused writer reads `archived_at` with `SELECT ... FROM conversations WHERE id = $1 FOR SHARE`
+  after the counter, message or roster lock it already holds. The helper is `ensure_not_archived`. Send,
+  pin, unpin and buzz hold the counter row; reactions hold their roster row `FOR SHARE`, which the roster
+  lock of archive waits for.
+- Add members locks the caller's roster row `FOR SHARE` first (a missing row is `404`), then calls the
+  helper, then inserts. Without the roster lock, a member could add someone while the last other member's
+  leave auto-archives the group.
+- Invariant: every writer of the `conversations` row takes the counter row first. That is send's
+  `last_message_at`, archive, unarchive, the leave's auto-archive, and W2-11's dissolve and restore.
+  Send updates its roster row and then the conversation after the helper's read, which is safe only
+  because of this invariant. Add members takes the caller's roster row, then the conversation row
+  `FOR SHARE`.
+
+### Client rules
+
+- An archived group still lists in `GET /v1/conversations`; clients read `archivedAt` from it.
+- On `conversation.archived` or `conversation.unarchived`, update `archivedAt` and `archivedBy` in the
+  conversation list and the open room. A `409 conversation_archived` answer means the local state is
+  stale: refetch the conversation.
 
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 

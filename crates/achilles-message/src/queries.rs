@@ -41,6 +41,8 @@ macro_rules! select_conversation_sql {
                 to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_message_at, \
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+                to_char(c.archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
+                c.archived_by, \
                 lm.id AS lm_id, \
                 lm.seq AS lm_seq, \
                 lm.sender_id AS lm_sender_id, \
@@ -112,6 +114,8 @@ fn parse_conversation_row(row: &sqlx::postgres::PgRow) -> Result<ConversationRow
             last_message: parse_preview(row)?,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
+            archived_at: row.try_get("archived_at")?,
+            archived_by: row.try_get("archived_by")?,
         },
         cursor_lma: row.try_get("cursor_lma")?,
         cursor_ca: row.try_get("cursor_ca")?,
