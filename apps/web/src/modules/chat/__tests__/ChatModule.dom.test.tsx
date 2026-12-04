@@ -114,7 +114,8 @@ describe('ChatModule on the demo door', () => {
     expect(screen.queryByText('AI Agent')).toBeNull();
     expect(screen.queryByText('Active in Channel')).toBeNull();
 
-    // Sending a message renders it once in the feed.
+    // Open a room first (no auto-select in W2-1) then send a message once in the feed.
+    await user.click(screen.getByRole('button', { name: new RegExp(alexChannels[0].name!) }));
     const input = await screen.findByLabelText('Message input');
     await user.type(input, 'Hello from chat DOM test');
     await user.click(screen.getByRole('button', { name: 'Send' }));
@@ -177,6 +178,7 @@ describe('ChatModule on the demo door', () => {
     const user = userEvent.setup();
     const { calls } = mountDemoChat();
 
+    await user.click(await screen.findByRole('button', { name: /Product Team/ }));
     await screen.findByLabelText('Message input');
     const fileInput = screen.getByLabelText('Attach files') as HTMLInputElement;
     const file = new File(['file content'], 'spec-note.txt', { type: 'text/plain' });

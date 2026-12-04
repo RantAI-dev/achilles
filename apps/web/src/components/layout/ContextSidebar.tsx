@@ -84,7 +84,7 @@ const SidebarSectionAddButton: React.FC<{
   </Tooltip>
 );
 
-export const ContextSidebar: React.FC = () => {
+export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) => {
   const {
     activeModule,
     sidebarOpen,
@@ -253,7 +253,7 @@ export const ContextSidebar: React.FC = () => {
   };
 
   return (
-    <aside className="w-[264px] shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col overflow-hidden">
+    <aside className={`w-[264px] shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col overflow-hidden ${className ?? ''}`}>
       {/* LARK MESSENGER CHAT SIDEBAR */}
       {activeModule === 'chat' && <ChatSidebarSection />}
 

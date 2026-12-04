@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect } from 'react';
 import { Toaster } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
+import { useChatNav } from '../../modules/chat/state/chatNav';
 import { ChatSyncProvider } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
 import { AgentDialog } from '../overlays/AgentDialog';
@@ -69,6 +70,7 @@ const ModuleLoadingFallback: React.FC = () => (
 export const AchillesShell: React.FC = () => {
   const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser } = useAchilles();
   const { canAccess } = useAccess();
+  const { activeConversationId } = useChatNav();
   const shellModules = useShellModules();
 
   const canAccessDocs = canAccess('docs');
@@ -94,6 +96,13 @@ export const AchillesShell: React.FC = () => {
   const canTasks = canAccess('tasks');
   const canAgents = canAccess('agents');
   const canDlp = canAccess('dlp');
+  const isChatModule = effectiveModule === 'chat';
+  const chatSidebarClass = isChatModule
+    ? activeConversationId
+      ? 'max-md:hidden'
+      : 'max-md:flex-1 max-md:w-auto'
+    : undefined;
+  const chatMainHiddenClass = isChatModule && !activeConversationId ? 'max-md:hidden' : '';
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>
@@ -104,8 +113,8 @@ export const AchillesShell: React.FC = () => {
         {effectiveAppMode === 'prototype' ? (
           <>
             <AppRail />
-            <ContextSidebar />
-            <div className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
+            <ContextSidebar className={chatSidebarClass} />
+            <div className={`relative flex-1 min-w-0 h-full overflow-hidden flex flex-col ${chatMainHiddenClass}`}>
               <main className="flex-1 min-w-0 h-full overflow-hidden">
                 {effectiveModule === null ? (
                   <EmptyWorkspaceState />

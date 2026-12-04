@@ -1,0 +1,60 @@
+import React from 'react';
+import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import type { PendingMessage } from './state/messageLog';
+
+interface PendingMessageBubbleProps {
+  pending: PendingMessage;
+  onRetry: (key: string) => void;
+}
+
+export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({ pending, onRetry }) => {
+  const isFailed = pending.status === 'failed';
+  const body =
+    pending.body ||
+    (pending.attachmentIds.length > 0
+      ? `${pending.attachmentIds.length} attachment${pending.attachmentIds.length === 1 ? '' : 's'}`
+      : '');
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div
+        className={`max-w-[min(72%,36rem)] rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+          isFailed
+            ? 'border border-rose-500/35 bg-rose-500/10 text-foreground'
+            : 'border border-primary/15 bg-primary/10 text-foreground opacity-75'
+        }`}
+      >
+        {body}
+      </div>
+
+      <div className="flex items-center gap-2 pr-0.5">
+        {isFailed ? (
+          <>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+              <AlertCircle className="h-3.5 w-3.5" />
+              Failed to send
+            </span>
+            {pending.retryable && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onRetry(pending.key)}
+                className="h-6 px-2 text-xs"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Retry
+              </Button>
+            )}
+          </>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            Sending…
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
