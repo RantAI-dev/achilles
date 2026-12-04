@@ -1,0 +1,18 @@
+/**
+ * Groups this tab is dissolving. Their `conversation.left` (reason `dissolved`) skips its toast, because the
+ * caller already got "Group dissolved" from the mutation; the event can arrive before or after that answer.
+ */
+const dissolving = new Set<string>();
+
+export function markSelfDissolving(conversationId: string): void {
+  dissolving.add(conversationId);
+}
+
+export function clearSelfDissolving(conversationId: string): void {
+  dissolving.delete(conversationId);
+}
+
+/** True once for a group this tab dissolved; the mark is used up. */
+export function takeSelfDissolved(conversationId: string): boolean {
+  return dissolving.delete(conversationId);
+}
