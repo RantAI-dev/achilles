@@ -35,6 +35,12 @@ import {
   handleGetConversation,
   handleListConversations,
 } from './handlers/chat';
+import {
+  handleAckBuzz,
+  handleBuzzMessage,
+  handleListBuzzes,
+  handleListPendingBuzzes,
+} from './handlers/chatBuzz';
 import { handleAddMembers, handleLeaveConversation, handleListMembers } from './handlers/chatMembers';
 import {
   handleDownloadAttachment,
@@ -137,6 +143,12 @@ const ROUTES: RouteEntry[] = [
   route('/v1/conversations/:id/messages', true, { GET: handleListMessages, POST: handleSendMessage }),
   route('/v1/conversations/:id/messages/:messageId', true, { GET: handleGetMessage }),
   route('/v1/conversations/:id/messages/:messageId/replies', true, { GET: handleListReplies }),
+  route('/v1/conversations/:id/messages/:messageId/buzzes', true, {
+    POST: handleBuzzMessage,
+    GET: handleListBuzzes,
+  }),
+  route('/v1/conversations/:id/messages/:messageId/buzzes/ack', true, { PUT: handleAckBuzz }),
+  route('/v1/buzzes', true, { GET: handleListPendingBuzzes }),
   route('/v1/conversations/:id/messages/:messageId/reactions/:emoji', true, {
     PUT: handlePutReaction,
     DELETE: handleDeleteReaction,

@@ -240,7 +240,12 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
-    members: roster.map((userId) => ({ orgId: caller.orgId, userId, lastReadSeq: 0 })),
+    members: roster.map((userId) => ({
+      orgId: caller.orgId,
+      userId,
+      lastReadSeq: 0,
+      joinedOrder: ctx.store.chat.nextOrder(),
+    })),
   };
 
   ctx.store.chat.conversations.set(conv.id, conv);
@@ -308,7 +313,12 @@ function handleCreateDm(ctx: RequestContext, caller: CallerContext, obj: Record<
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
-    members: pair.map((userId) => ({ orgId: caller.orgId, userId, lastReadSeq: 0 })),
+    members: pair.map((userId) => ({
+      orgId: caller.orgId,
+      userId,
+      lastReadSeq: 0,
+      joinedOrder: ctx.store.chat.nextOrder(),
+    })),
   };
 
   ctx.store.chat.conversations.set(conv.id, conv);
@@ -371,7 +381,12 @@ function handleCreateExtDm(ctx: RequestContext, caller: CallerContext, obj: Reco
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
-    members: pair.map((p) => ({ orgId: p.orgId, userId: p.userId, lastReadSeq: 0 })),
+    members: pair.map((p) => ({
+      orgId: p.orgId,
+      userId: p.userId,
+      lastReadSeq: 0,
+      joinedOrder: ctx.store.chat.nextOrder(),
+    })),
   };
 
   ctx.store.chat.conversations.set(conv.id, conv);

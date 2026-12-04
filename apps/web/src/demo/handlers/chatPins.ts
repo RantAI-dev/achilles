@@ -85,6 +85,14 @@ function validatePinMutation(ctx: RequestContext):
   if (conv.kind === 'ext_dm' && !isExtDmSendAllowed(ctx.store, conv, caller.orgId, caller.userId)) {
     return { ok: false, response: errorResponse('permission_denied', ctx.requestId) };
   }
+  if (msg.kind === 'system') {
+    return {
+      ok: false,
+      response: errorResponse('conflict', ctx.requestId, {
+        message: 'System messages cannot be pinned.',
+      }),
+    };
+  }
 
   return { ok: true, caller, conv, msg };
 }

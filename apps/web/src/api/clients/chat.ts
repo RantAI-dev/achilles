@@ -2,16 +2,35 @@ import type { Transport } from '../http';
 import type { components } from '../schema.gen';
 import { fetchAllPages } from './pages';
 
-export type Conversation = components['schemas']['ConversationResponse'];
 export type ConversationKind = components['schemas']['ConversationKind'];
-export type Message = components['schemas']['MessageResponse'];
-export type MessagePreview = components['schemas']['MessagePreviewResponse'];
+
+// Goes away once scripts/gen-api.sh picks up the server's PR3a message fields.
+type MessagePr3aFields = {
+  kind: 'text' | 'system' | 'card';
+  mentionUserIds: string[];
+  hasMentionAll: boolean;
+  buzzedAt: string | null;
+};
+
+export type Message = components['schemas']['MessageResponse'] & MessagePr3aFields;
+export type MessagePreview = components['schemas']['MessagePreviewResponse'] &
+  Pick<MessagePr3aFields, 'kind'>;
+export type Conversation = Omit<components['schemas']['ConversationResponse'], 'lastMessage'> & {
+  lastMessage: MessagePreview | null;
+};
 export type Attachment = components['schemas']['AttachmentResponse'];
 export type Member = components['schemas']['MemberResponse'];
 export type ReadState = components['schemas']['MarkReadResponse'];
-export type MessagePage = components['schemas']['MessagePageResponse'];
+export type MessagePage = Omit<components['schemas']['MessagePageResponse'], 'data'> & {
+  data: Message[];
+};
 export type CreateConversationRequest = components['schemas']['CreateConversationRequest'];
 export type AttachmentDownload = components['schemas']['DownloadBlobResponse'];
+
+export interface SendMentions {
+  mentionUserIds: string[];
+  hasMentionAll: boolean;
+}
 
 const enc = encodeURIComponent;
 
@@ -58,11 +77,22 @@ export function sendMessage(
   idempotencyKey: string,
   body: string,
   attachmentIds: string[] = [],
-  threadRootId?: string | null
+  threadRootId?: string | null,
+  mentions?: SendMentions
 ): Promise<Message> {
-  const payload: { body: string; attachmentIds?: string[]; threadRootId?: string } = { body };
+  const payload: {
+    body: string;
+    attachmentIds?: string[];
+    threadRootId?: string;
+    mentionUserIds?: string[];
+    hasMentionAll?: boolean;
+  } = { body };
   if (attachmentIds.length > 0) payload.attachmentIds = attachmentIds;
   if (threadRootId !== undefined && threadRootId !== null) payload.threadRootId = threadRootId;
+  if (mentions) {
+    if (mentions.mentionUserIds.length > 0) payload.mentionUserIds = mentions.mentionUserIds;
+    if (mentions.hasMentionAll) payload.hasMentionAll = true;
+  }
   return t.request<Message>({
     method: 'POST',
     path: `/v1/conversations/${enc(id)}/messages`,

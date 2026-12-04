@@ -2,7 +2,9 @@ import type { Message } from '../api/clients/chat';
 import type { components } from '../api/schema.gen';
 import chatFixture from './fixtures/chat.json';
 import { lastMessagePreview } from './chatPreview';
+import { ChatBuzzStore } from './chatStoreBuzz';
 import { ChatMessageExtrasStore } from './chatStoreMessages';
+import type { MentionHashInput } from './handlers/chatMentions';
 import { trimWhitespace } from './http';
 import type { DemoStore } from './store';
 
@@ -18,6 +20,7 @@ export interface ConversationMemberRecord {
   orgId: string;
   userId: string;
   lastReadSeq: number;
+  joinedOrder: number;
 }
 
 export interface ConversationRecord {
@@ -42,6 +45,7 @@ export interface MessageRecord {
   conversationId: string;
   seq: number;
   senderId: string;
+  kind: Message['kind'];
   body: string;
   attachments: AttachmentResponse[];
   createdAt: string;
@@ -51,6 +55,7 @@ export interface IdempotencyRecord {
   storedBody: string;
   attachmentIds: string[];
   threadRootId: string | null;
+  mentionsHash: MentionHashInput | null;
   messageId: string;
   message: Message;
 }
@@ -123,6 +128,7 @@ export class ChatStore {
   downloadTokens = new Map<string, DownloadTokenRecord>();
   wsTickets = new Map<string, WsTicketRecord>();
   readonly extras = new ChatMessageExtrasStore();
+  readonly buzz = new ChatBuzzStore();
   private ticketsBySession = new Map<string, string[]>();
   private orderCounter = 0;
 
@@ -141,6 +147,7 @@ export class ChatStore {
     this.downloadTokens.clear();
     this.wsTickets.clear();
     this.extras.reset();
+    this.buzz.reset();
     this.ticketsBySession.clear();
     this.orderCounter = 0;
     this.seedFixtures(store);
@@ -159,7 +166,7 @@ export class ChatStore {
         const memOrgId =
           kind === 'ext_dm' ? store.oldestActiveMembership(uid)?.orgId : convOrgId;
         if (!memOrgId) continue;
-        members.push({ orgId: memOrgId, userId: uid, lastReadSeq: 0 });
+        members.push({ orgId: memOrgId, userId: uid, lastReadSeq: 0, joinedOrder: this.nextOrder() });
       }
 
       let dmKey: string | null = null;
@@ -208,6 +215,7 @@ export class ChatStore {
         conversationId: m.conversationId,
         seq,
         senderId: m.senderId,
+        kind: 'text',
         body,
         attachments: [],
         createdAt: now,
@@ -218,6 +226,7 @@ export class ChatStore {
         storedBody: body,
         attachmentIds: [],
         threadRootId: null,
+        mentionsHash: null,
         messageId: msg.id,
         message: this.extras.toMessageResponse(msg),
       });
@@ -332,6 +341,7 @@ export function toMessageResponse(msg: MessageRecord): Message {
     conversationId: msg.conversationId,
     seq: msg.seq,
     senderId: msg.senderId,
+    kind: msg.kind,
     body: msg.body,
     attachments: msg.attachments.map((a) => ({ ...a })),
     createdAt: msg.createdAt,
@@ -341,6 +351,9 @@ export function toMessageResponse(msg: MessageRecord): Message {
     reactions: [],
     pinnedAt: null,
     pinnedBy: null,
+    mentionUserIds: [],
+    hasMentionAll: false,
+    buzzedAt: null,
     rev: 0,
   };
 }
