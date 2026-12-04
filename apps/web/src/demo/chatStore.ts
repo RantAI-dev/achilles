@@ -12,8 +12,8 @@ export type ConversationKind = components['schemas']['ConversationKind'];
 export type ConversationResponse = components['schemas']['ConversationResponse'];
 export type MessageResponse = components['schemas']['MessageResponse'];
 export type AttachmentResponse = components['schemas']['AttachmentResponse'];
-export type GroupRole = 'owner' | 'admin' | 'member';
-export type MemberResponse = components['schemas']['MemberResponse'] & { role: GroupRole };
+export type GroupRole = components['schemas']['MemberRole'];
+export type MemberResponse = components['schemas']['MemberResponse'];
 export type BlobResource = components['schemas']['BlobResource'];
 export type BlobStatus = components['schemas']['BlobStatus'];
 
