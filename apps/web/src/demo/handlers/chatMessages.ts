@@ -1,5 +1,6 @@
 import { type AttachmentResponse, type MessageRecord } from '../chatStore';
 import { findMessageInConversation } from '../chatStoreMessages';
+import { onDemoConversationRead, onDemoMessageCreated } from '../chatNotificationSource';
 import {
   charLength,
   collectUnknownFields,
@@ -309,6 +310,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     publishMessageUpdated(ctx.store, conv, ctx.store.chat.extras.toMessageResponse(rootMsg));
     publishMessageReplied(ctx.store, conv, rootMsg, record, caller.userId);
   }
+  onDemoMessageCreated(ctx.store, conv, record);
 
   return jsonResponse(wireMsg, 201, ctx.requestId);
 }
@@ -476,6 +478,7 @@ export async function handleMarkRead(ctx: RequestContext): Promise<Response> {
   if (nextSeq > member.lastReadSeq) {
     member.lastReadSeq = nextSeq;
     publishReadEvents(ctx.store, conv, caller.orgId, caller.userId, nextSeq, unreadCount);
+    onDemoConversationRead(ctx.store, caller.orgId, caller.userId, convId, nextSeq);
   }
 
   return jsonResponse(

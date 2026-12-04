@@ -64,6 +64,14 @@ import {
   handleRemoveTeamMember,
   handleUpdateTeam,
 } from './handlers/teams';
+import {
+  handleGetNotificationSettings,
+  handleListNotifications,
+  handleMarkAllNotificationsRead,
+  handleMarkOneRead,
+  handlePutNotificationSettings,
+  handleUnreadCount,
+} from './handlers/notifications';
 import { handleWsTicket } from './handlers/wsTicket';
 import { errorResponse, rejectBody, resolveRequestId } from './http';
 import { createContractSocketClass } from './socket';
@@ -144,6 +152,14 @@ const ROUTES: RouteEntry[] = [
   route('/v1/blobs/:id', true, { GET: handleGetBlob, DELETE: handleDeleteBlob }),
   route('/v1/blobs/:id/complete', true, { POST: handleCompleteBlob }),
   route('/v1/blobs/:id/download', true, { GET: handleDownloadBlob }),
+  route('/v1/notifications', true, { GET: handleListNotifications }),
+  route('/v1/notifications/unread-count', true, { GET: handleUnreadCount }),
+  route('/v1/notifications/read-all', true, { POST: handleMarkAllNotificationsRead }),
+  route('/v1/notifications/:id/read', true, { POST: handleMarkOneRead }),
+  route('/v1/notification-settings', true, {
+    GET: handleGetNotificationSettings,
+    PUT: handlePutNotificationSettings,
+  }),
   route('/v1/ws-ticket', true, { POST: handleWsTicket }),
   route('/demo-uploads/:blobId', false, { PUT: handleDemoBlobUpload }),
   route('/demo-downloads/:blobId', false, { GET: handleDemoBlobDownload }),
@@ -325,7 +341,7 @@ export function createDemoFetch(options: DemoFetchOptions = {}): DemoFetch {
 const contractStore = new DemoStore();
 
 export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, {
-  capabilities: ['admin', 'chat', 'contacts'],
+  capabilities: ['admin', 'chat', 'contacts', 'notifications'],
   browserSession: false,
 });
 
