@@ -8,8 +8,6 @@
     "departmentId": "d1db066f-da69-589d-a6f0-39ab7c42ec51",
     "departmentName": "Product",
     "email": "alex@rantai.test",
-    "timezone": "WIB (GMT+7)",
-    "workingHours": "09:00 – 18:00",
     "timeZone": "Asia/Jakarta",
     "workHours": {
       "days": [1, 2, 3, 4, 5],
@@ -29,8 +27,6 @@
     "departmentId": "0a894cc9-7dc2-5f6d-bfee-fe4628bf882e",
     "departmentName": "Engineering",
     "email": "jordan@rantai.test",
-    "timezone": "WIB (GMT+7)",
-    "workingHours": "09:00 – 18:00",
     "timeZone": "Asia/Jakarta",
     "workHours": {
       "days": [1, 2, 3, 4, 5],
@@ -49,8 +45,6 @@
     "departmentId": "ad8d4a1c-48ca-5a6a-b1d5-d5f6a3e67125",
     "departmentName": "Design",
     "email": "maya@rantai.test",
-    "timezone": "WIB (GMT+7)",
-    "workingHours": "09:30 – 18:30",
     "timeZone": "Asia/Jakarta",
     "workHours": {
       "days": [1, 2, 3, 4, 5],
@@ -70,8 +64,6 @@
     "departmentId": "83a133b7-a1f4-5dd3-b3c3-c455a753d556",
     "departmentName": "Operations",
     "email": "chris@rantai.test",
-    "timezone": "WIB (GMT+7)",
-    "workingHours": "08:30 – 17:30",
     "timeZone": "Asia/Jakarta",
     "workHours": {
       "days": [1, 2, 3, 4, 5],
@@ -90,8 +82,6 @@
     "departmentId": "50f884c9-d895-5625-874c-5a478e3794ce",
     "departmentName": "Finance",
     "email": "elena@rantai.test",
-    "timezone": "SGT (GMT+8)",
-    "workingHours": "09:00 – 18:00",
     "timeZone": "Asia/Singapore",
     "workHours": {
       "days": [1, 2, 3, 4, 5],
@@ -107,11 +97,9 @@
     "initials": "DK",
     "role": "Frontend Engineer",
     "orgRole": "member",
-    "departmentId": "0a894cc9-7dc2-5f6d-bfee-fe4628bf882e",
-    "departmentName": "Engineering",
+    "departmentId": "7676fb15-d94a-5f3d-9bcb-919f63a8798d",
+    "departmentName": "Frontend",
     "email": "david@rantai.test",
-    "timezone": "WIB (GMT+7)",
-    "workingHours": "10:00 – 19:00",
     "timeZone": "Asia/Jakarta",
     "workHours": {
       "days": [1, 2, 3, 4, 5],
@@ -131,8 +119,6 @@
     "departmentId": "2afa12bb-5eae-539b-b99d-a49796a4729f",
     "departmentName": "Marketing",
     "email": "hannah@rantai.test",
-    "timezone": "UTC (GMT+0)",
-    "workingHours": "09:00 – 18:00",
     "timeZone": "Europe/London",
     "workHours": {
       "days": [1, 2, 3, 4, 5],
@@ -152,8 +138,6 @@
     "departmentId": "a6f7c0b2-ae93-500d-a452-e5d50e7d4ac5",
     "departmentName": "Northstar Studio (External)",
     "email": "taylor@northstar.test",
-    "timezone": "WIB (GMT+7)",
-    "workingHours": "09:00 – 17:30",
     "timeZone": null,
     "workHours": null,
     "status": "available",

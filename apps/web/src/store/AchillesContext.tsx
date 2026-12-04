@@ -102,7 +102,6 @@ import type {
   CreateAgentInput,
   CreateProjectInput,
   CreateSpaceInput,
-  DepartmentNode,
   DriveSection,
   EmailMessage,
   MailFolder,
@@ -125,7 +124,6 @@ import type {
   UpdateAgentInput,
   UpdateProjectInput,
   UpdateSpaceInput,
-  UserGroup,
   UserProfile,
   WorkspaceAsset,
   WorkspaceAssetType,
@@ -143,6 +141,7 @@ import {
   snapshotsEqual,
 } from './helpers';
 import { mergeDirectoryTeams, mergeDirectoryUsers } from './directoryMerge';
+import { applyDirectoryProfile } from './directoryProfile';
 import type {
   AchillesContextValue,
   AdminTab,
@@ -215,14 +214,9 @@ export const AchillesProvider: React.FC<{
   const [organization, setOrganization] = useState<WorkspaceOrganization>(initialSnapshot.organization);
   const [users, setUsers] = useState<UserProfile[]>(initialSnapshot.users);
   const [currentUserId, setCurrentUserId] = useState<string>(initialUserId);
-  const [departments, setDepartments] = useState<DepartmentNode[]>(initialSnapshot.departments);
-  const [groups, setGroups] = useState<UserGroup[]>(initialSnapshot.groups);
   const [spaceCreationPolicy, setSpaceCreationPolicyState] =
     useState<SpaceCreationPolicy>('admins_and_leads');
   const [contactsTab, setContactsTab] = useState<ContactsTab>('org');
-  const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>(
-    initialSnapshot.departments[0]?.id ?? ''
-  );
 
   const [emails, setEmails] = useState<EmailMessage[]>(initialSnapshot.emails);
   const [mailFolder, setMailFolderState] = useState<MailFolder>('inbox');
@@ -2962,9 +2956,10 @@ export const AchillesProvider: React.FC<{
   const applyDirectory = useCallback(
     (
       entries: components['schemas']['DirectoryEntryResponse'][],
-      nextTeams?: components['schemas']['TeamResponse'][]
+      nextTeams?: components['schemas']['TeamResponse'][],
+      departments: ReadonlyArray<{ id: string; name: string }> = []
     ) => {
-      setUsers((prev) => mergeDirectoryUsers(prev, entries));
+      setUsers((prev) => applyDirectoryProfile(mergeDirectoryUsers(prev, entries), entries, departments));
       if (!nextTeams) return;
       const nextIds = new Set(nextTeams.map((t) => t.id));
       const removedIds = new Set(
@@ -6928,8 +6923,6 @@ export const AchillesProvider: React.FC<{
           users,
           teams,
           spaces,
-          departments,
-          groups,
           projects,
           sprints,
           assets,
@@ -6969,8 +6962,6 @@ export const AchillesProvider: React.FC<{
     users,
     teams,
     spaces,
-    departments,
-    groups,
     projects,
     sprints,
     assets,
@@ -7017,8 +7008,6 @@ export const AchillesProvider: React.FC<{
     setOrganization(fresh.organization);
     setUsers(fresh.users);
     setCurrentUserId(nextUserId);
-    setDepartments(fresh.departments);
-    setGroups(fresh.groups);
     setTeams(fresh.teams);
     setSpaces(fresh.spaces);
     setEmails(fresh.emails);
@@ -7054,7 +7043,6 @@ export const AchillesProvider: React.FC<{
     setDlpBlockCopy(false);
     setAiProviderState('managed_cloud');
 
-    setSelectedDepartmentId(fresh.departments[0]?.id ?? '');
 
     setMailFolderState('inbox');
     setActiveEmailIdState(
@@ -7169,8 +7157,6 @@ export const AchillesProvider: React.FC<{
     users,
     setCurrentUserStatus,
     getUserById,
-    departments,
-    groups,
     teams,
     applyDirectory,
     setTeamDefaultSpace,
@@ -7178,8 +7164,6 @@ export const AchillesProvider: React.FC<{
     setSpaceCreationPolicy,
     contactsTab,
     setContactsTab,
-    selectedDepartmentId,
-    setSelectedDepartmentId,
     emails,
     mailFolder,
     setMailFolder,
