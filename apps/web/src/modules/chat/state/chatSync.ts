@@ -208,7 +208,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
 
   async function runAfterSeqLoop(id: string): Promise<void> {
     const current = getLog(id);
-    if (!current) return;
+    // Catch-up pages a loaded log forward; an unloaded log holds sends until its page is loaded.
+    if (!current || !current.loaded) return;
     let cursor: string | undefined;
     const afterSeq = current.loadedSeq;
 
@@ -373,6 +374,9 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
       if (loadLatestLocks.has(conversationId)) latestDirty.add(conversationId);
       return;
     }
+    // An unloaded log (only pending/resolved sends) must not page history for a gap; its
+    // next loadLatest fetches the full window including this message (decision 22).
+    if (!log.loaded) return;
 
     const applied = applyCreated(log, message);
     if (applied.gap) {
@@ -443,7 +447,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
       try {
         const msg = await sendMessage(transport, id, key, body, attachmentIds);
         const beforeLog = getLog(id);
-        const hadLoadedLog = beforeLog !== undefined;
+        // A log that only holds pending sends was never loaded; a resolved send is simply held.
+        const hadLoadedLog = beforeLog?.loaded === true;
         const prevLoadedSeq = beforeLog?.loadedSeq ?? 0;
 
         updateLog(id, (prev) => resolvePending(prev, key, msg));

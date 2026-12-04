@@ -497,6 +497,86 @@ describe('chatSync (scripted transport & fake ws)', () => {
     sync.stop();
   });
 
+  it('R3a: sending into a never-loaded conversation holds the message without paging history', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+
+    const { transport, requests } = createScriptedTransport((req) => {
+      if (req.method === 'POST' && req.path === '/v1/conversations/c1/messages') {
+        return makeMsg('c1', 500, SELF, 'hello');
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    });
+
+    qc.setQueryData(chatKeys.conversations(EPOCH), [makeConv('c1', { lastSeq: 499 })]);
+    const sync = createChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      selfUserId: SELF,
+      newKey: () => 'k-1',
+    });
+    sync.start();
+
+    const sent = await sync.send('c1', 'hello');
+    expect(sent?.seq).toBe(500);
+    await sync.idle();
+    const log = getLog(qc, 'c1');
+    expect(log?.pending).toEqual([]);
+    // The resolved message is held in a log that was never loaded; no afterSeq page over history.
+    expect(log?.messages.map((m) => m.seq)).toEqual([500]);
+    expect(requests.every((r) => !r.path.includes('afterSeq='))).toBe(true);
+    sync.stop();
+  });
+
+  it('R3b: a message.created on a pending-only log does not page history', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let releaseSend!: (msg: Message) => void;
+
+    const { transport, requests } = createScriptedTransport((req) => {
+      if (req.method === 'POST' && req.path === '/v1/conversations/c1/messages') {
+        return new Promise<Message>((resolve) => {
+          releaseSend = resolve;
+        });
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    });
+
+    qc.setQueryData(chatKeys.conversations(EPOCH), [makeConv('c1', { lastSeq: 499 })]);
+    const sync = createChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      selfUserId: SELF,
+      newKey: () => 'k-1',
+    });
+    sync.start();
+
+    const sending = sync.send('c1', 'hello');
+    // Someone else's seq 500 arrives while only the pending send holds a log.
+    ws.emitFrame({
+      type: 'event',
+      event: {
+        id: 'e500',
+        type: 'message.created',
+        data: { conversationId: 'c1', message: makeMsg('c1', 500, OTHER, 'theirs') },
+      },
+    });
+    await sync.idle();
+    expect(requests.every((r) => !r.path.includes('afterSeq='))).toBe(true);
+
+    releaseSend(makeMsg('c1', 501, SELF, 'hello'));
+    const sent = await sending;
+    expect(sent?.seq).toBe(501);
+    const log = getLog(qc, 'c1');
+    expect(log?.pending).toEqual([]);
+    expect(log?.messages.map((m) => m.seq)).toEqual([501]);
+    sync.stop();
+  });
+
   it('B5 & conversation.read & members_added & loadOlder & debounced markRead', async () => {
     const qc = new QueryClient();
     const ws = createFakeWs();
