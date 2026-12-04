@@ -11,10 +11,7 @@ const WEEKDAY_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   weekday: 'short',
 });
 
-/**
- * Compute the next DND settings payload for a given preset choice.
- */
-// dndEndsAt is computed client-side because the user picks the duration here; the server alone decides isDndActive.
+/** dndEndsAt is computed client-side because the user picks the duration here; the server alone decides isDndActive. */
 export function buildDndUpdate(choice: DndChoice, now: Date = new Date()): DndUpdate {
   switch (choice) {
     case 'off':
