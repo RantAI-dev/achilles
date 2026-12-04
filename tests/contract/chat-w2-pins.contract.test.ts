@@ -122,11 +122,11 @@ describeContract("chat", (target) => {
       expect(on.data.message as Message).toMatchObject({ id: msg.id, pinnedBy: org.admin.userId, rev: 1 });
       await json(await pin(target(), org.admin, room.id, msg.id), 200);
       await json(await unpin(target(), org.member, room.id, msg.id), 200);
-      await guest.next((f) => f.type === "event" && JSON.stringify(f).includes('"rev":2'), 5000);
-      await say(target(), org.member, room.id, "sentinel");
-      await nextEvent(guest, "message.created", room.id);
+      const sentinel = await say(target(), org.member, room.id, "sentinel");
+      await nextEvent(guest, "message.created", room.id, sentinel.id);
       await Bun.sleep(500);
-      expect(seen(guest, "message.updated", room.id, msg.id).map((e) => (e.data.message as Message).rev)).toEqual([1, 2]);
+      // next() removed the rev 1 event read above; only the unpin is left, and the no-op pin added none.
+      expect(seen(guest, "message.updated", room.id, msg.id).map((e) => (e.data.message as Message).rev)).toEqual([2]);
       expect(outsider.frames.filter((f) => JSON.stringify(f).includes(room.id))).toEqual([]);
     } finally {
       guest.close();
@@ -164,7 +164,9 @@ describeContract("chat", (target) => {
       const now = await messageOk(target(), org.member, room.id, msg.id);
       expect(now).toMatchObject({ rev: 3, replyCount: 1, pinnedBy: org.admin.userId });
       expect(now.reactions.map((r) => r.emoji)).toEqual(["👍"]);
-      await watcher.next((f) => f.type === "event" && JSON.stringify(f).includes('"rev":3'), 5000);
+      const sentinel = await say(target(), org.member, room.id, "sentinel");
+      await nextEvent(watcher, "message.created", room.id, sentinel.id);
+      await Bun.sleep(500);
       const revs = seen(watcher, "message.updated", room.id, msg.id).map((e) => (e.data.message as Message).rev);
       expect(revs).toEqual([1, 2, 3]);
       // Each snapshot carries every group, so a late event can never hide another group's change.
