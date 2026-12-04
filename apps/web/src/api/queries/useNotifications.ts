@@ -4,12 +4,9 @@ import {
   useQuery,
   type InfiniteData,
 } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { useDocumentVisible } from '../../modules/chat/state/useDocumentVisible';
-import { useChatNav } from '../../modules/chat/state/chatNav';
-import { useUiStore } from '../../store/uiStore';
+import { useEffect } from 'react';
 import { useAccess } from '../AccessProvider';
-import { useFeatureTransport, useRuntime, useSessionEpoch } from '../RuntimeProvider';
+import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
   getNotificationSettings,
   getUnreadNotificationCount,
@@ -23,16 +20,13 @@ import {
   type UnreadCountResponse,
   type UpdateNotificationSettingsRequest,
 } from '../clients/notifications';
-import { noopWs } from '../ws';
 import { notificationKeys, useNotificationQueryClient } from './notificationKeys';
 import {
   compareNotificationsDesc,
-  createNotificationSync,
   isOccurredAtAtOrBefore,
   markNotificationsReadInPages,
   type NotificationPagesData,
 } from './notificationSync';
-import type { ActorView } from '../../components/notifications/types';
 
 const DEFAULT_PAGE_LIMIT = 30;
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -237,76 +231,4 @@ export function useUpdateNotificationSettings() {
     },
     queryClient
   );
-}
-
-/**
- * Mounts one `NotificationSync` per runtime and session epoch while `canAccess('notifications')`
- * is true, updating caches and showing live toasts on incoming notification frames.
- */
-export function NotificationSyncBridge({
-  resolveActor,
-  onOpenNotification,
-  children,
-}: {
-  resolveActor: (actorId: string) => ActorView | null;
-  onOpenNotification: (n: NotificationResponse) => void;
-  children?: ReactNode;
-}) {
-  const runtime = useRuntime();
-  const { canAccess } = useAccess();
-  const notifyAllowed = canAccess('notifications');
-  const chatAllowed = canAccess('chat');
-  const epoch = useSessionEpoch();
-  const queryClient = useNotificationQueryClient();
-  const ws = runtime.ws ?? noopWs;
-
-  const { activeConversationId } = useChatNav();
-  const activeConversationIdRef = useRef<string | null>(activeConversationId);
-  activeConversationIdRef.current = activeConversationId;
-
-  const activeModule = useUiStore((s) => s.activeModule);
-  const appMode = useUiStore((s) => s.appMode);
-  const inChatRef = useRef(appMode === 'prototype' && activeModule === 'chat');
-  inChatRef.current = appMode === 'prototype' && activeModule === 'chat';
-
-  const documentVisible = useDocumentVisible();
-  const documentVisibleRef = useRef(documentVisible);
-  documentVisibleRef.current = documentVisible;
-
-  const resolveActorRef = useRef(resolveActor);
-  resolveActorRef.current = resolveActor;
-
-  const onOpenRef = useRef(onOpenNotification);
-  onOpenRef.current = onOpenNotification;
-
-  const sync = useMemo(() => {
-    if (!notifyAllowed) return null;
-    return createNotificationSync({
-      ws,
-      queryClient,
-      epoch,
-      getActiveConversationId: () =>
-        inChatRef.current && documentVisibleRef.current
-          ? activeConversationIdRef.current
-          : null,
-      resolveActor: (id) => resolveActorRef.current(id),
-      onOpenNotification: (n) => onOpenRef.current(n),
-    });
-  }, [notifyAllowed, ws, queryClient, epoch]);
-
-  useEffect(() => {
-    if (!sync) return;
-    sync.start();
-    if (!chatAllowed) {
-      ws.connect();
-    }
-    return () => {
-      sync.stop();
-      if (!chatAllowed) {
-        ws.disconnect();
-      }
-    };
-  }, [sync, ws, chatAllowed]);
-
-  return children ?? null;
 }
