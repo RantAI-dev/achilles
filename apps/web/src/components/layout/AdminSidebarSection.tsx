@@ -1,5 +1,5 @@
 import React from 'react';
-import { Cpu, FileSearch, KeyRound, ShieldAlert, UserCog, Users } from 'lucide-react';
+import { Building2, Cpu, FileSearch, KeyRound, ShieldAlert, UserCog, Users, UsersRound } from 'lucide-react';
 import { ADMIN_TABS } from '../../api/access';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
@@ -17,6 +17,8 @@ export const AdminSidebarSection: React.FC = () => {
 
   const showTeams = canAccess('admin.teams');
   const showUsers = canAccess('admin.users');
+  const showDepartments = canAccess('admin.departments');
+  const showGroups = canAccess('admin.groups');
   const visibleSecurityItems = SECURITY_ITEMS.filter((item) => canAccess(`admin.${item.id}`));
   const activeTab = canAccess(`admin.${adminTab}`)
     ? adminTab
@@ -29,7 +31,7 @@ export const AdminSidebarSection: React.FC = () => {
       </div>
 
       <div className="flex-1 p-3 pb-20 overflow-y-auto">
-        {(showTeams || showUsers) && (
+        {(showTeams || showUsers || showDepartments || showGroups) && (
           <>
             <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
               Organization
@@ -66,6 +68,34 @@ export const AdminSidebarSection: React.FC = () => {
                 >
                   <UserCog className="h-4 w-4 opacity-75 shrink-0" />
                   <span className="truncate">Users</span>
+                </button>
+              )}
+              {showDepartments && (
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('departments')}
+                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    activeTab === 'departments'
+                      ? 'bg-primary/10 text-primary font-semibold'
+                      : 'text-foreground hover:bg-sidebar-accent'
+                  }`}
+                >
+                  <Building2 className="h-4 w-4 opacity-75 shrink-0" />
+                  <span className="truncate">Departments</span>
+                </button>
+              )}
+              {showGroups && (
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('groups')}
+                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    activeTab === 'groups'
+                      ? 'bg-primary/10 text-primary font-semibold'
+                      : 'text-foreground hover:bg-sidebar-accent'
+                  }`}
+                >
+                  <UsersRound className="h-4 w-4 opacity-75 shrink-0" />
+                  <span className="truncate">User Groups</span>
                 </button>
               )}
             </div>
