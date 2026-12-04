@@ -58,7 +58,7 @@ import type {
 } from '../types/achilles';
 
 export type DocsTab = 'requirements' | 'architecture';
-export type AdminTab = 'dlp' | 'sso' | 'ai_gov' | 'audit' | 'teams' | 'users' | 'departments' | 'groups';
+export type AdminTab = 'dlp' | 'sso' | 'ai_gov' | 'audit' | 'teams' | 'users' | 'departments' | 'groups' | 'chats';
 export type ContactsTab = 'org' | 'teams' | 'groups' | 'external' | 'agents';
 export type ApprovalsFilter = 'pending' | 'approved' | 'rejected' | 'all';
 export type TasksFilter = 'all' | 'today' | 'upcoming' | 'overdue' | 'completed';
