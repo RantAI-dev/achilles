@@ -6,6 +6,7 @@ use achilles_auth::{AuthService, AuthSettings, LogOnly};
 use achilles_blobs::{BlobError, BlobService, S3ObjectStore};
 use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
+use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
 use achilles_perm::PgPermissionService;
 use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
@@ -16,9 +17,12 @@ use tokio::sync::{Notify, watch};
 
 use crate::auth::AuthState;
 use crate::chat::{ChatState, GatewayFanout};
+use crate::notifications::{
+    ChatNotificationSource, GatewayNotificationPublisher, NotificationsState,
+};
 use crate::org::OrgState;
 use crate::ready::AppState;
-use crate::router::build_app_with_chat;
+use crate::router::build_app_with_notifications;
 use crate::ws::WsState;
 use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
 
@@ -34,6 +38,8 @@ pub enum ServerError {
     Db(#[from] DbError),
     #[error("blob storage initialization failed: {0}")]
     Blob(#[from] BlobError),
+    #[error("notification registry error: {0}")]
+    NotifyRegistry(#[from] RegistryError),
     #[error("failed to bind listener: {0}")]
     Bind(std::io::Error),
     #[error("server error: {0}")]
@@ -99,9 +105,20 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let chat = ChatState::new(
         auth.clone(),
         db.pool().clone(),
-        perm,
+        Arc::clone(&perm),
         Arc::clone(&notify),
         blobs.clone(),
+    );
+    let registry = Arc::new(
+        NotificationRegistry::new().register(Arc::new(ChatNotificationSource::new(perm)))?,
+    );
+    let publisher: Arc<dyn NotificationPublisher> =
+        Arc::new(GatewayNotificationPublisher::new(Arc::clone(&gateway)));
+    let notifications = NotificationsState::new(
+        auth.clone(),
+        db.pool().clone(),
+        Arc::clone(&registry),
+        Arc::clone(&publisher),
     );
     let ws = WsState::new(
         auth,
@@ -109,7 +126,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         tickets,
         config.ws.allowed_origins.clone(),
     );
-    let router = build_app_with_chat(state, org, blobs, ws, chat);
+    let router = build_app_with_notifications(state, org, blobs, ws, chat, notifications);
 
     let addr = SocketAddr::from((config.host, config.port));
     let listener = TcpListener::bind(addr).await.map_err(ServerError::Bind)?;
@@ -126,6 +143,12 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         db.pool().clone(),
         notify,
         Arc::new(GatewayFanout::new(Arc::clone(&gateway))),
+        shutdown_tx.subscribe(),
+    ));
+    let notify_consumer_handle = tokio::spawn(achilles_notify::run_consumer(
+        db.pool().clone(),
+        registry,
+        publisher,
         shutdown_tx.subscribe(),
     ));
 
@@ -147,16 +170,17 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     tokio::select! {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
-            let _ = dispatcher_handle.await;
+            let _ = tokio::join!(dispatcher_handle, notify_consumer_handle);
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _) = tokio::join!(
+                let (server_res, (), _, _) = tokio::join!(
                     &mut server,
                     gateway.shutdown(config.shutdown_timeout),
                     dispatcher_handle,
+                    notify_consumer_handle,
                 );
                 server_res
             };
