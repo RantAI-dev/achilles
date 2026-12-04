@@ -49,7 +49,7 @@ struct MessageCreatedPayload {
 struct MessageCreatedInner {
     #[expect(
         dead_code,
-        reason = "validated as part of message.created payload shape"
+        reason = "presence is required by the payload; value unused"
     )]
     id: Uuid,
     seq: i64,
