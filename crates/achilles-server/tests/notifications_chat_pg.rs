@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! PostgreSQL integration tests for `ChatNotificationSource` (`--features pg-tests`), covering
-//! `message.mentioned`, `message.buzzed`, `message.replied`, and `message.reacted`.
+//! `message.created`, `message.mentioned`, `message.buzzed`, and `conversation.read`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
@@ -42,7 +42,7 @@ impl NotificationPublisher for RecordingPublisher {
 }
 
 #[tokio::test]
-async fn targeted_chat_reply_reaction_mention_and_buzz_events_become_notifications_for_members() {
+async fn targeted_chat_mention_and_buzz_events_become_notifications_for_members() {
     let db = TestDb::new().await;
     let org_id = Uuid::now_v7();
     sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Chat Notify Org')")
@@ -114,7 +114,6 @@ async fn targeted_chat_reply_reaction_mention_and_buzz_events_become_notificatio
     );
 
     let msg_id = Uuid::now_v7();
-    let root_id = Uuid::now_v7();
     let long_preview = format!("  {}  ", "a".repeat(160));
 
     for (event_type, to_user, payload) in [
@@ -126,7 +125,7 @@ async fn targeted_chat_reply_reaction_mention_and_buzz_events_become_notificatio
                 "messageId": msg_id,
                 "senderId": sender_id,
                 "recipientId": recipient_id,
-                "preview": "@you look",
+                "preview": long_preview,
             }),
         ),
         (
@@ -141,51 +140,36 @@ async fn targeted_chat_reply_reaction_mention_and_buzz_events_become_notificatio
             }),
         ),
         (
-            "message.replied",
+            "message.buzzed",
             recipient_id,
             json!({
                 "conversationId": channel.id,
                 "messageId": msg_id,
                 "senderId": sender_id,
-                "threadRootId": root_id,
-                "recipientId": recipient_id,
-                "preview": long_preview,
-            }),
-        ),
-        (
-            "message.reacted",
-            recipient_id,
-            json!({
-                "conversationId": channel.id,
-                "messageId": msg_id,
-                "senderId": sender_id,
-                "emoji": "👍",
                 "recipientId": recipient_id,
                 "preview": "   ",
             }),
         ),
         // Non-member guest is dropped by visible().
         (
-            "message.replied",
+            "message.mentioned",
             outsider_id,
             json!({
                 "conversationId": channel.id,
                 "messageId": msg_id,
                 "senderId": sender_id,
-                "threadRootId": root_id,
                 "recipientId": outsider_id,
                 "preview": "leak",
             }),
         ),
         // Mismatched recipientId fails validation -> failure row, does not block others.
         (
-            "message.reacted",
+            "message.buzzed",
             recipient_id,
             json!({
                 "conversationId": channel.id,
                 "messageId": msg_id,
                 "senderId": sender_id,
-                "emoji": "🔥",
                 "recipientId": outsider_id,
                 "preview": "mismatch",
             }),
@@ -207,21 +191,21 @@ async fn targeted_chat_reply_reaction_mention_and_buzz_events_become_notificatio
         .unwrap();
     }
 
-    // Channel creation + 6 targeted events = 7 outbox rows. The consumer scans below a
+    // Channel creation + 5 targeted events = 6 outbox rows. The consumer scans below a
     // cluster-wide `pg_snapshot_xmin`, so a still-active transaction in any database (for example
     // a parallel test's migrations) can hold the scan back; poll with a deadline like the
     // production 500 ms loop does instead of taking one instant snapshot.
     let mut scanned = poll_once(&db.pool, &registry, &publisher).await.unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while scanned < 7 {
+    while scanned < 6 {
         assert!(
             std::time::Instant::now() < deadline,
-            "poll_until: waited for 7 scanned rows, got {scanned}"
+            "poll_until: waited for 6 scanned rows, got {scanned}"
         );
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         scanned += poll_once(&db.pool, &registry, &publisher).await.unwrap();
     }
-    assert_eq!(scanned, 7);
+    assert_eq!(scanned, 6);
 
     let recipient_caller = Caller {
         org_id,
@@ -232,26 +216,24 @@ async fn targeted_chat_reply_reaction_mention_and_buzz_events_become_notificatio
         .list(&recipient_caller, &ListParams::default())
         .await
         .unwrap();
-    assert_eq!(page.data.len(), 4);
+    assert_eq!(page.data.len(), 3);
 
     let find_kind = |k: &str| page.data.iter().find(|n| n.kind == k).unwrap();
     assert_eq!(
         find_kind("chat_mention").preview.as_deref(),
-        Some("@you look")
-    );
-    assert_eq!(find_kind("chat_buzz").preview.as_deref(), Some("wake up!"));
-    assert_eq!(
-        find_kind("chat_thread_reply").preview.as_deref(),
         Some("a".repeat(140).as_str())
     );
-    assert_eq!(find_kind("chat_reaction").preview, None);
-    for kind in [
-        "chat_mention",
-        "chat_buzz",
-        "chat_thread_reply",
-        "chat_reaction",
-    ] {
-        let n = find_kind(kind);
+    assert!(
+        page.data
+            .iter()
+            .any(|n| n.kind == "chat_buzz" && n.preview.as_deref() == Some("wake up!"))
+    );
+    assert!(
+        page.data
+            .iter()
+            .any(|n| n.kind == "chat_buzz" && n.preview.is_none())
+    );
+    for n in &page.data {
         assert_eq!(n.actor_id, Some(sender_id.to_string()));
         assert_eq!(n.target.as_ref().unwrap().target_type, "message");
         assert_eq!(n.target.as_ref().unwrap().id, msg_id.to_string());
