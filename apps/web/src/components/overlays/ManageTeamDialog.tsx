@@ -1,5 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Lock, Search, Trash2, Users } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
+import type { PatchTeamRequest } from '../../api/clients/teams';
+import { useDirectory } from '../../api/queries/useContacts';
+import {
+  useAddTeamMember,
+  useDeleteTeam,
+  useRemoveTeamMember,
+  useTeamMembers,
+  useUpdateTeam,
+} from '../../api/queries/useTeams';
+import { formatMutationError } from '../../modules/admin/adminError';
+import { buildTeamPickerCandidates } from '../../modules/admin/teamPickers';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
 import { canDeleteOrCreateTeam, canManageTeam, canViewSpace } from '../../lib/permissions';
@@ -36,9 +48,22 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   open,
   onOpenChange,
 }) => {
-  const { currentUser, users, spaces, teams, updateTeam, deleteTeam, getUserById } = useAchilles();
+  const { currentUser, users, spaces, teams, setTeamDefaultSpace, getUserById } = useAchilles();
+  const { canAccess } = useAccess();
+  const canWorkspace = canAccess('workspace');
+  const canPresence = canAccess('presence');
+  const canContacts = canAccess('contacts');
+
   const isOrgAdminUser = canDeleteOrCreateTeam(currentUser);
   const canManage = team ? canManageTeam(currentUser, team) : false;
+  const dialogOpen = open && Boolean(team) && canManage;
+
+  const directoryQuery = useDirectory({ enabled: dialogOpen && canContacts });
+  const teamMembersQuery = useTeamMembers(team?.id, { enabled: dialogOpen });
+  const updateTeamMutation = useUpdateTeam();
+  const deleteTeamMutation = useDeleteTeam();
+  const addMemberMutation = useAddTeamMember();
+  const removeMemberMutation = useRemoveTeamMember();
 
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
@@ -48,32 +73,51 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const [defaultSpaceId, setDefaultSpaceId] = useState<string>('__none__');
   const [memberSearch, setMemberSearch] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const syncedApiRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (open && team) {
-      setName(team.name);
-      setHandle(team.handle);
-      setDescription(team.description);
-      setLeadId(team.leadId);
-      setMemberIds(Array.from(new Set([team.leadId, ...team.memberIds])));
-      setDefaultSpaceId(team.defaultSpaceId ?? '__none__');
-      setMemberSearch('');
-      setConfirmDelete(false);
+    if (!open || !team) {
+      syncedApiRef.current = null;
+      return;
     }
-  }, [open, team]);
+    setName(team.name);
+    setHandle(team.handle);
+    setDescription(team.description);
+    setLeadId(team.leadId);
+    setMemberIds(Array.from(new Set([team.leadId, ...team.memberIds])));
+    setDefaultSpaceId(team.defaultSpaceId ?? '__none__');
+    setMemberSearch('');
+    setConfirmDelete(false);
+    setError(null);
+    syncedApiRef.current = null;
+  }, [open, team?.id]);
 
-  const internalUsers = useMemo(
-    () => users.filter((u) => u.orgRole !== 'guest'),
-    [users]
+  useEffect(() => {
+    if (!open || !team || !teamMembersQuery.data) return;
+    if (syncedApiRef.current === team.id) return;
+    syncedApiRef.current = team.id;
+    setMemberIds(Array.from(new Set([team.leadId, ...teamMembersQuery.data.map((m) => m.userId)])));
+  }, [open, team, teamMembersQuery.data]);
+
+  const { leadCandidates, memberCandidates } = useMemo(
+    () =>
+      buildTeamPickerCandidates(
+        directoryQuery.data,
+        users,
+        teamMembersQuery.data,
+        leadId || team?.leadId
+      ),
+    [directoryQuery.data, users, teamMembersQuery.data, leadId, team?.leadId]
   );
 
   const userOptions = useMemo<SelectOption<string>[]>(
     () =>
-      internalUsers.map((u) => ({
+      leadCandidates.map((u) => ({
         value: u.id,
-        label: `${u.name} · ${u.role}`,
+        label: u.role ? `${u.name} · ${u.role}` : u.name,
       })),
-    [internalUsers]
+    [leadCandidates]
   );
 
   const spaceOptions = useMemo<SelectOption<string>[]>(
@@ -91,14 +135,24 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
 
   const filteredUsers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
-    if (!q) return internalUsers;
-    return internalUsers.filter(
+    if (!q) return memberCandidates;
+    return memberCandidates.filter(
       (u) =>
         u.name.toLowerCase().includes(q) ||
         u.role.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
         u.departmentName.toLowerCase().includes(q)
     );
-  }, [internalUsers, memberSearch]);
+  }, [memberCandidates, memberSearch]);
+
+  const membersPending = canContacts && Boolean(team) && teamMembersQuery.isPending;
+  const membersError =
+    canContacts && teamMembersQuery.isError ? formatMutationError(teamMembersQuery.error) : null;
+  const submitting =
+    updateTeamMutation.isPending ||
+    deleteTeamMutation.isPending ||
+    addMemberMutation.isPending ||
+    removeMemberMutation.isPending;
 
   const handleLeadChange = (nextLeadId: string) => {
     setLeadId(nextLeadId);
@@ -106,38 +160,84 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   };
 
   const toggleMember = (userId: string) => {
-    if (userId === leadId) return;
+    if (userId === leadId || membersPending) return;
     setMemberIds((prev) =>
       prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
     );
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!team || !name.trim() || !canManage) return;
+    if (!team || !name.trim() || !canManage || membersPending || membersError || submitting) return;
+    setError(null);
+
+    const effectiveLeadId = isOrgAdminUser ? leadId : team.leadId;
+    const nextName = name.trim();
     const cleanedHandle = normalizeHandleInput(handle).replace(/-+$/, '') || team.handle;
-    updateTeam(team.id, {
-      name: name.trim(),
-      handle: isOrgAdminUser ? cleanedHandle : team.handle,
-      description: description.trim(),
-      leadId: isOrgAdminUser ? leadId : team.leadId,
-      memberIds: Array.from(new Set([isOrgAdminUser ? leadId : team.leadId, ...memberIds])),
-      defaultSpaceId: defaultSpaceId === '__none__' ? null : defaultSpaceId,
-    });
-    onOpenChange(false);
+    const nextDescription = description.trim();
+
+    try {
+      if (isOrgAdminUser) {
+        const patch: PatchTeamRequest = {};
+        if (nextName !== team.name) patch.name = nextName;
+        if (cleanedHandle !== team.handle) patch.handle = cleanedHandle;
+        if (nextDescription !== team.description) patch.description = nextDescription;
+        if (effectiveLeadId !== team.leadId) patch.leadId = effectiveLeadId;
+        if (Object.keys(patch).length > 0) {
+          await updateTeamMutation.mutateAsync({ teamId: team.id, patch });
+        }
+      }
+
+      const existingIds = new Set(
+        teamMembersQuery.data ? teamMembersQuery.data.map((m) => m.userId) : team.memberIds
+      );
+      const desiredIds = new Set([effectiveLeadId, ...memberIds]);
+      const leadChanged = effectiveLeadId !== team.leadId;
+
+      const toAdd = Array.from(desiredIds).filter(
+        (id) => !existingIds.has(id) && !(leadChanged && id === effectiveLeadId)
+      );
+      const toRemove = Array.from(existingIds).filter((id) => !desiredIds.has(id));
+
+      for (const userId of toAdd) {
+        await addMemberMutation.mutateAsync({ teamId: team.id, userId });
+      }
+      for (const userId of toRemove) {
+        await removeMemberMutation.mutateAsync({ teamId: team.id, userId });
+      }
+
+      if (canWorkspace) {
+        const nextDefaultSpaceId = defaultSpaceId === '__none__' ? null : defaultSpaceId;
+        if (nextDefaultSpaceId !== (team.defaultSpaceId ?? null)) {
+          setTeamDefaultSpace(team.id, nextDefaultSpaceId);
+        }
+      }
+
+      onOpenChange(false);
+    } catch (err) {
+      setError(formatMutationError(err));
+    }
   };
 
-  const handleConfirmDelete = () => {
-    if (!team || !isOrgAdminUser) return;
-    deleteTeam(team.id);
-    setConfirmDelete(false);
-    onOpenChange(false);
+  const handleConfirmDelete = async () => {
+    if (!team || !isOrgAdminUser || submitting) return;
+    setError(null);
+    try {
+      await deleteTeamMutation.mutateAsync(team.id);
+      setConfirmDelete(false);
+      onOpenChange(false);
+    } catch (err) {
+      setError(formatMutationError(err));
+    }
   };
 
-  const resolvedLead = leadId ? getUserById(leadId) : undefined;
+  const resolvedLead = leadId
+    ? leadCandidates.find((u) => u.id === leadId) ?? getUserById(leadId)
+    : undefined;
+  const alertMessage = error ?? membersError;
 
   return (
-    <Dialog open={open && Boolean(team) && canManage} onOpenChange={onOpenChange}>
+    <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col"
         showCloseButton={false}
@@ -155,7 +255,9 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                   <DialogDescription className="mt-0.5 truncate">
                     {isOrgAdminUser
                       ? `Edit members, lead assignment, and default Space for @${team.handle}.`
-                      : `Team Lead self-service · Manage members & Space for @${team.handle}.`}
+                      : canWorkspace
+                        ? `Team Lead self-service · Manage members & Space for @${team.handle}.`
+                        : `Team Lead self-service · Manage members for @${team.handle}.`}
                   </DialogDescription>
                 </div>
               </div>
@@ -171,17 +273,26 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
             <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <label htmlFor="manage-team-name" className="text-xs font-medium text-foreground block">
-                    Team Name
-                  </label>
+                  <div className="flex items-center justify-between gap-1">
+                    <label htmlFor="manage-team-name" className="text-xs font-medium text-foreground block">
+                      Team Name
+                    </label>
+                    {!isOrgAdminUser && (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                        <Lock className="h-2.5 w-2.5" />
+                        Org Admin
+                      </span>
+                    )}
+                  </div>
                   <input
                     id="manage-team-name"
                     type="text"
                     required
                     value={name}
+                    disabled={!isOrgAdminUser}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g., Product & Design"
-                    className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+                    className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:bg-muted/50 disabled:opacity-75 disabled:cursor-not-allowed"
                   />
                 </div>
 
@@ -219,20 +330,29 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="manage-team-desc" className="text-xs font-medium text-foreground block">
-                  Description
-                </label>
+                <div className="flex items-center justify-between gap-1">
+                  <label htmlFor="manage-team-desc" className="text-xs font-medium text-foreground block">
+                    Description
+                  </label>
+                  {!isOrgAdminUser && (
+                    <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <Lock className="h-2.5 w-2.5" />
+                      Org Admin
+                    </span>
+                  )}
+                </div>
                 <input
                   id="manage-team-desc"
                   type="text"
                   value={description}
+                  disabled={!isOrgAdminUser}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Scope of ownership and responsibilities"
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:bg-muted/50 disabled:opacity-75 disabled:cursor-not-allowed"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className={`grid grid-cols-1 ${canWorkspace ? 'sm:grid-cols-2' : ''} gap-3`}>
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-medium text-foreground block">Team Lead</span>
@@ -263,18 +383,20 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-foreground block">
-                    Linked Default Space
-                  </span>
-                  <Select
-                    value={defaultSpaceId}
-                    onValueChange={setDefaultSpaceId}
-                    options={spaceOptions}
-                    aria-label="Linked Default Space"
-                    className="w-full"
-                  />
-                </div>
+                {canWorkspace && (
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-foreground block">
+                      Linked Default Space
+                    </span>
+                    <Select
+                      value={defaultSpaceId}
+                      onValueChange={setDefaultSpaceId}
+                      options={spaceOptions}
+                      aria-label="Linked Default Space"
+                      className="w-full"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Members Multi-Select Checklist */}
@@ -284,7 +406,9 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                     Team Members
                   </span>
                   <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                    {memberIds.length} / {users.length} selected
+                    {membersPending
+                      ? 'Loading members...'
+                      : `${memberIds.length} / ${memberCandidates.length} selected`}
                   </span>
                 </div>
 
@@ -308,12 +432,13 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                     filteredUsers.map((u) => {
                       const isLead = u.id === leadId;
                       const selected = isLead || memberIds.includes(u.id);
+                      const subtitle = [u.role, u.departmentName].filter(Boolean).join(' · ') || u.email;
                       return (
                         <button
                           key={u.id}
                           type="button"
                           onClick={() => toggleMember(u.id)}
-                          disabled={isLead}
+                          disabled={isLead || membersPending}
                           className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
                             isLead
                               ? 'bg-primary/[0.06] cursor-default'
@@ -323,7 +448,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <UserAvatar user={u} size="sm" showPresence />
+                            <UserAvatar user={u} size="sm" showPresence={canPresence} />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className="text-sm font-medium text-foreground truncate">
@@ -336,7 +461,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                                 )}
                               </div>
                               <p className="text-xs text-muted-foreground truncate">
-                                {u.role} · {u.departmentName}
+                                {subtitle}
                               </p>
                             </div>
                           </div>
@@ -358,6 +483,12 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                 </div>
               </div>
 
+              {alertMessage && (
+                <p role="alert" className="text-xs text-destructive font-medium">
+                  {alertMessage}
+                </p>
+              )}
+
               {/* Danger Zone inline confirmation */}
               {isOrgAdminUser && confirmDelete && (
                 <div className="rounded-lg border border-destructive/35 bg-destructive/[0.06] p-3 space-y-2.5">
@@ -374,6 +505,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                       type="button"
                       variant="ghost"
                       size="sm"
+                      disabled={submitting}
                       onClick={() => setConfirmDelete(false)}
                     >
                       Keep Team
@@ -382,6 +514,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                       type="button"
                       variant="destructive"
                       size="sm"
+                      disabled={submitting}
                       onClick={handleConfirmDelete}
                     >
                       Confirm Delete
@@ -399,6 +532,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    disabled={submitting}
                     onClick={() => setConfirmDelete(true)}
                     className="text-destructive hover:text-destructive hover:bg-destructive/10"
                   >
@@ -412,7 +546,9 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                 )
               ) : (
                 <span className="text-[11px] text-muted-foreground">
-                  Team Lead self-service · Members &amp; Space editable
+                  {canWorkspace
+                    ? 'Team Lead self-service · Members & Space editable'
+                    : 'Team Lead self-service · Members editable'}
                 </span>
               )}
 
@@ -421,11 +557,17 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={submitting}
                   onClick={() => onOpenChange(false)}
                 >
                   Cancel
                 </Button>
-                <Button type="submit" variant="default" size="sm" disabled={!name.trim()}>
+                <Button
+                  type="submit"
+                  variant="default"
+                  size="sm"
+                  disabled={!name.trim() || membersPending || Boolean(membersError) || submitting}
+                >
                   Save Changes
                 </Button>
               </div>
