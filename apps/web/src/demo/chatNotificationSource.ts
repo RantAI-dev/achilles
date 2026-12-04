@@ -18,6 +18,14 @@ export function onDemoMessageCreated(
   }
 
   const recipients = activeEligibleMembers(store, conv);
+  // An attachment-only message has no text; preview it the way the chat list does.
+  const trimmedBody = message.body.trim();
+  const preview =
+    trimmedBody !== ''
+      ? trimmedBody
+      : message.attachments.length > 0
+        ? `📎 ${message.attachments.length} attachment(s)`
+        : null;
   for (const member of recipients) {
     if (member.userId === message.senderId) continue;
     store.notifications.ingestDraft(store, {
@@ -31,7 +39,7 @@ export function onDemoMessageCreated(
         id: conv.id,
         parentId: null,
       },
-      preview: message.body,
+      preview,
       groupKey: conv.id,
       groupSeq: message.seq,
       occurredAt: message.createdAt,

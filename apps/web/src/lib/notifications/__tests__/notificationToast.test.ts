@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { NotificationView } from '../../../components/notifications/types';
-import { showNotificationToast } from '../notificationToast';
+import { CHAT_TOAST_DURATION_MS, showNotificationToast } from '../notificationToast';
 
-const toastMock = mock(() => 'toast-id');
+const customMock = mock(() => 'toast-id');
+const toastMock = { custom: customMock, dismiss: mock(() => {}) } as unknown as typeof import('sonner').toast;
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
   return {
@@ -11,7 +12,7 @@ function makeNotification(overrides: Partial<NotificationView> = {}): Notificati
     kind: 'chat_mention',
     source: 'chat',
     actorId: 'actor-1',
-    target: { type: 'channel', id: 'ch-1', parentId: null },
+    target: { type: 'conversation', id: 'conv-9', parentId: null },
     preview: 'Please review the proposal',
     count: 1,
     isRead: false,
@@ -26,7 +27,7 @@ function makeNotification(overrides: Partial<NotificationView> = {}): Notificati
 
 describe('showNotificationToast', () => {
   beforeEach(() => {
-    toastMock.mockClear();
+    customMock.mockClear();
   });
 
   it('does not call the toast for a silent notification', () => {
@@ -34,9 +35,9 @@ describe('showNotificationToast', () => {
       makeNotification({ isSilent: true }),
       { name: 'Alice', avatarUrl: null },
       () => {},
-      toastMock
+      { notify: toastMock }
     );
-    expect(toastMock).not.toHaveBeenCalled();
+    expect(customMock).not.toHaveBeenCalled();
   });
 
   it('does not call the toast for a restricted notification', () => {
@@ -44,30 +45,90 @@ describe('showNotificationToast', () => {
       makeNotification({ isRestricted: true }),
       { name: 'Alice', avatarUrl: null },
       () => {},
-      toastMock
+      { notify: toastMock }
     );
-    expect(toastMock).not.toHaveBeenCalled();
+    expect(customMock).not.toHaveBeenCalled();
   });
 
-  it('calls the toast keyed by notification id with Open action', () => {
+  it('renders a chat toast keyed by conversation with the 6s duration and no Open action', () => {
     const onOpen = mock(() => {});
     showNotificationToast(
-      makeNotification({ id: 'notif-99', preview: 'Ready to ship' }),
+      makeNotification({
+        id: 'notif-99',
+        kind: 'chat_dm',
+        target: { type: 'conversation', id: 'conv-9', parentId: null },
+        preview: 'Ready to ship',
+      }),
       { name: 'Bob', avatarUrl: null },
       onOpen,
-      toastMock
+      { notify: toastMock }
     );
 
-    expect(toastMock).toHaveBeenCalledTimes(1);
-    const [title, options] = toastMock.mock.calls[0] as unknown as [
-      string,
-      { id: string; description?: string; action: { label: string; onClick: () => void } },
+    expect(customMock).toHaveBeenCalledTimes(1);
+    const [render, options] = customMock.mock.calls[0] as unknown as [
+      (id: string) => { props: Record<string, unknown> },
+      { id: string; duration?: number },
     ];
-    expect(title).toBe('Bob mentioned you');
-    expect(options.id).toBe('notif-99');
-    expect(options.description).toBe('Ready to ship');
-    expect(options.action.label).toBe('Open');
-    options.action.onClick();
-    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(options.id).toBe('conv-9');
+    expect(options.duration).toBe(CHAT_TOAST_DURATION_MS);
+    expect(options.duration).toBe(6000);
+    expect((options as { action?: unknown }).action).toBeUndefined();
+
+    const body = render('toast-id');
+    expect(body.props.name).toBe('Bob');
+    expect(body.props.snippet).toBe('Ready to ship');
+    expect(body.props.count).toBe(1);
+    expect(body.props.channelLabel).toBeNull();
+  });
+
+  it('keys non-chat toasts by notification id with the default duration', () => {
+    showNotificationToast(
+      makeNotification({ kind: 'task_assigned', target: { type: 'item', id: 'task-1', parentId: null } }),
+      { name: 'Bob', avatarUrl: null },
+      () => {},
+      { notify: toastMock }
+    );
+
+    expect(customMock).toHaveBeenCalledTimes(1);
+    const [, options] = customMock.mock.calls[0] as unknown as [
+      unknown,
+      { id: string; duration?: number },
+    ];
+    expect(options.id).toBe('notif-42');
+    expect(options.duration).toBeUndefined();
+  });
+
+  it('shows the channel label and the message count once more than one message arrived', () => {
+    showNotificationToast(
+      makeNotification({ kind: 'chat_dm', count: 3, preview: 'Latest of three' }),
+      { name: 'Bob', avatarUrl: null },
+      () => {},
+      { notify: toastMock, chatCount: 3, resolveConversationLabel: () => '#Design' }
+    );
+
+    const [render] = customMock.mock.calls[0] as unknown as [
+      (id: string) => { props: Record<string, unknown> },
+      unknown,
+    ];
+    const body = render('toast-id');
+    expect(body.props.name).toBe('Bob');
+    expect(body.props.channelLabel).toBe('#Design');
+    expect(body.props.count).toBe(3);
+    expect(body.props.snippet).toBe('Latest of three');
+  });
+
+  it('falls back to Someone when the actor is missing', () => {
+    showNotificationToast(
+      makeNotification({ kind: 'chat_dm', actorId: null }),
+      null,
+      () => {},
+      { notify: toastMock }
+    );
+
+    const [render] = customMock.mock.calls[0] as unknown as [
+      (id: string) => { props: Record<string, unknown> },
+      unknown,
+    ];
+    expect(render('toast-id').props.name).toBe('Someone');
   });
 });

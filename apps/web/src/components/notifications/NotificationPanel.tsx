@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertCircle, Bell } from 'lucide-react';
+import { DesktopNotifyBanner } from './DesktopNotifyBanner';
 import { DndMenu } from './DndMenu';
 import { NotificationList } from './NotificationList';
 import type {
@@ -23,6 +24,8 @@ export interface NotificationPanelProps {
   onMarkRead?: (n: NotificationView) => void;
   settings: NotificationSettingsView | null;
   onChangeDnd: (next: { isDndEnabled: boolean; dndEndsAt: string | null }) => void;
+  /** Set to offer desktop notifications at the top of the panel for this user. */
+  currentUserId?: string;
   now?: Date;
 }
 
@@ -43,6 +46,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
   onMarkRead,
   settings,
   onChangeDnd,
+  currentUserId,
   now,
 }) => {
   return (
@@ -64,6 +68,10 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {currentUserId != null && currentUserId !== '' && (
+        <DesktopNotifyBanner userId={currentUserId} />
+      )}
 
       {isLoading ? (
         <div

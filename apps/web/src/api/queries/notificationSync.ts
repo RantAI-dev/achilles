@@ -1,7 +1,6 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
 import type { ActorView } from '../../components/notifications/types';
-import { showNotificationToast } from '../../lib/notifications/notificationToast';
+import { notifyIncoming } from '../../lib/notifications/incomingNotify';
 import { shouldToastNotification } from '../../lib/notifications/targetNav';
 import { parseNotificationWsFrame } from '../../lib/notifications/wsFrame';
 import type {
@@ -14,6 +13,13 @@ import { notificationKeys } from './notificationKeys';
 
 export type NotificationPagesData = InfiniteData<NotificationPageResponse, string | null>;
 
+/** Presents one incoming notification: OS notification while hidden, in-app toast otherwise. */
+export type IncomingNotifier = (
+  n: NotificationResponse,
+  actor: ActorView | null,
+  onOpen: () => void
+) => void;
+
 export interface NotificationSyncDeps {
   ws: WsTransport;
   queryClient: QueryClient;
@@ -21,7 +27,9 @@ export interface NotificationSyncDeps {
   getActiveConversationId: () => string | null;
   resolveActor: (actorId: string) => ActorView | null;
   onOpenNotification: (n: NotificationResponse) => void;
-  notify?: typeof toast;
+  /** Defaults to `notifyIncoming`; tests inject a spy. */
+  notify?: IncomingNotifier;
+  resolveConversationLabel?: (conversationId: string) => string | null;
 }
 
 export interface NotificationSync {
@@ -126,8 +134,11 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
     getActiveConversationId,
     resolveActor,
     onOpenNotification,
-    notify = toast,
+    notify,
+    resolveConversationLabel,
   } = deps;
+  const showIncoming: IncomingNotifier =
+    notify ?? ((n, actor, onOpen) => notifyIncoming(n, actor, onOpen, { resolveConversationLabel }));
 
   let stopped = false;
   let unsubFrame: (() => void) | null = null;
@@ -155,11 +166,10 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
         notification.actorId && !notification.isRestricted
           ? resolveActor(notification.actorId)
           : null;
-      showNotificationToast(
+      showIncoming(
         notification,
         actor,
-        () => onOpenNotification(notification),
-        notify
+        () => onOpenNotification(notification)
       );
     }
   }
