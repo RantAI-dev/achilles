@@ -50,6 +50,7 @@ struct FakeState {
     fail_head: Option<StoreError>,
     fail_copy: Option<StoreError>,
     fail_read: Option<StoreError>,
+    fail_delete: Option<StoreError>,
     copy_delay: Duration,
     copy_barrier: Option<Arc<Barrier>>,
 }
@@ -154,6 +155,9 @@ impl ObjectStore for FakeStore {
         Box::pin(async move {
             let mut g = self.state.lock().unwrap();
             g.deletes.push(key.to_owned());
+            if let Some(err) = g.fail_delete.clone() {
+                return Err(err);
+            }
             g.objects.remove(key);
             Ok(())
         })
@@ -1100,6 +1104,169 @@ async fn real_s3_complete_and_download_mints_public_url_with_response_overrides(
         mock.requests().len(),
         4,
         "download must not issue S3 requests"
+    );
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn cancel_pending_deletes_row_tuples_audits_and_cleans_staging_best_effort() {
+    let f = Fixture::new().await;
+    let org_a = f.create_org("OrgA").await;
+    let org_b = f.create_org("OrgB").await;
+    let member = f.create_user(org_a, "member").await;
+    let peer = f.create_user(org_a, "admin").await;
+    let guest = f.create_user(org_a, "guest").await;
+    let stranger = f.create_user(org_b, "owner").await;
+
+    let c_member = caller(org_a, member, false);
+    let c_peer = caller(org_a, peer, false);
+    let c_guest = caller(org_a, guest, true);
+    let c_stranger = caller(org_b, stranger, false);
+
+    // 1. Member and guest can cancel their own pending blobs; staging object is deleted.
+    for who in [&c_member, &c_guest] {
+        let data = b"pending bytes";
+        let created = f
+            .service
+            .create(who, new_blob("draft.txt", "text/plain", data))
+            .await
+            .unwrap();
+        let key = staging_key(org_a, created.blob.id);
+        f.store.put(&key, data, "text/plain", "draft.txt");
+
+        f.service
+            .cancel_pending(who, created.blob.id)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM blobs WHERE id = $1")
+                .bind(created.blob.id)
+                .fetch_one(&f.db.pool)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM permission_tuples WHERE object_type = 'blob' AND object_id = $1"
+            )
+            .bind(created.blob.id)
+            .fetch_one(&f.db.pool)
+            .await
+            .unwrap(),
+            0
+        );
+        let actions: Vec<String> = sqlx::query_scalar(
+            "SELECT action FROM audit_logs WHERE object_id = $1 AND action = 'blob.cancelled'",
+        )
+        .bind(created.blob.id)
+        .fetch_all(&f.db.pool)
+        .await
+        .unwrap();
+        assert_eq!(actions, vec!["blob.cancelled".to_owned()]);
+        assert!(f.store.deletes().contains(&key));
+        assert!(matches!(
+            f.service.get(who, created.blob.id).await,
+            Err(BlobError::NotFound)
+        ));
+        assert!(matches!(
+            f.service.complete(who, created.blob.id).await,
+            Err(BlobError::NotFound)
+        ));
+    }
+
+    // 2. Expired pending blob still cancels with Ok(()).
+    let expired = f
+        .service
+        .create(&c_member, new_blob("old.txt", "text/plain", b"old"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE blobs SET expires_at = now() - interval '1 hour' WHERE id = $1")
+        .bind(expired.blob.id)
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    f.service
+        .cancel_pending(&c_member, expired.blob.id)
+        .await
+        .unwrap();
+
+    // 3. Same org without owner (even with viewer) is 403; another org and unknown/nil id are 404.
+    let guarded = f
+        .service
+        .create(&c_member, new_blob("guarded.txt", "text/plain", b"guard"))
+        .await
+        .unwrap();
+    let mut tx = f.db.pool.begin().await.unwrap();
+    PgTupleWriter::write(
+        &mut tx,
+        OrgId::new(org_a).unwrap(),
+        &AuditContext {
+            actor: Actor::new(ActorType::User, member).unwrap(),
+            request_id: None,
+        },
+        &[Tuple {
+            object: ObjectRef::new(ObjectType::new("blob").unwrap(), guarded.blob.id).unwrap(),
+            relation: Relation::new("viewer").unwrap(),
+            subject: TupleSubject::Subject(Subject::new(SubjectType::User, peer).unwrap()),
+        }],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert!(matches!(
+        f.service.cancel_pending(&c_peer, guarded.blob.id).await,
+        Err(BlobError::Denied)
+    ));
+    assert!(matches!(
+        f.service.cancel_pending(&c_stranger, guarded.blob.id).await,
+        Err(BlobError::NotFound)
+    ));
+    assert!(matches!(
+        f.service.cancel_pending(&c_member, Uuid::nil()).await,
+        Err(BlobError::NotFound)
+    ));
+
+    // 4. Ready blob returns Conflict.
+    let ready_bytes = b"ready";
+    let ready = f
+        .service
+        .create(&c_member, new_blob("ready.txt", "text/plain", ready_bytes))
+        .await
+        .unwrap();
+    f.store.put(
+        &staging_key(org_a, ready.blob.id),
+        ready_bytes,
+        "text/plain",
+        "ready.txt",
+    );
+    f.service.complete(&c_member, ready.blob.id).await.unwrap();
+    assert!(matches!(
+        f.service.cancel_pending(&c_member, ready.blob.id).await,
+        Err(BlobError::Conflict)
+    ));
+
+    // 5. Store delete failure is logged and ignored after DB commit.
+    let store_err_blob = f
+        .service
+        .create(&c_member, new_blob("s3err.txt", "text/plain", b"s3err"))
+        .await
+        .unwrap();
+    f.store.state.lock().unwrap().fail_delete = Some(StoreError::Upstream("s3 down".to_owned()));
+    f.service
+        .cancel_pending(&c_member, store_err_blob.blob.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM blobs WHERE id = $1")
+            .bind(store_err_blob.blob.id)
+            .fetch_one(&f.db.pool)
+            .await
+            .unwrap(),
+        0
     );
 
     f.finish().await;

@@ -1,0 +1,87 @@
+//! Chat implementation of [`achilles_auth::MembershipHook`] for org member deactivation and
+//! reactivation events.
+
+use achilles_auth::{BoxFuture, MembershipHook, MembershipHookError};
+use serde::Serialize;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::error::MessageError;
+use crate::outbox::{NewOutboxEvent, insert_outbox_event};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemberUpdatedPayload {
+    conversation_id: String,
+    user_id: String,
+    is_active: bool,
+}
+
+/// Emits `conversation.member_updated` outbox rows inside the admin transaction for every
+/// conversation where `(org_id, user_id)` holds a roster row.
+///
+/// Runs without locking `chat_channel_counters` and without waking the dispatcher (the 1-second
+/// poll delivers the events after commit).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChatMembershipHook;
+
+impl MembershipHook for ChatMembershipHook {
+    fn membership_changed<'a>(
+        &'a self,
+        tx: &'a mut PgConnection,
+        org_id: Uuid,
+        user_id: Uuid,
+        is_active: bool,
+    ) -> BoxFuture<'a, Result<(), MembershipHookError>> {
+        Box::pin(async move {
+            record_member_updated(tx, org_id, user_id, is_active)
+                .await
+                .map_err(|err| MembershipHookError(err.to_string()))
+        })
+    }
+}
+
+async fn record_member_updated(
+    tx: &mut PgConnection,
+    org_id: Uuid,
+    user_id: Uuid,
+    is_active: bool,
+) -> Result<(), MessageError> {
+    let rows = sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+        "SELECT cm.conversation_id, c.org_id \
+         FROM conversation_members cm \
+         JOIN conversations c ON c.id = cm.conversation_id \
+         WHERE cm.org_id = $1 AND cm.user_id = $2 \
+         ORDER BY cm.conversation_id ASC",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let user_id_str = user_id.hyphenated().to_string();
+    for (conversation_id, conv_org_id) in rows {
+        let payload = serde_json::to_value(MemberUpdatedPayload {
+            conversation_id: conversation_id.hyphenated().to_string(),
+            user_id: user_id_str.clone(),
+            is_active,
+        })
+        .map_err(|err| MessageError::Internal(format!("serialize member_updated: {err}")))?;
+
+        insert_outbox_event(
+            tx,
+            NewOutboxEvent {
+                id: Uuid::now_v7(),
+                org_id: conv_org_id,
+                event_type: "conversation.member_updated",
+                conversation_id,
+                target: None,
+                payload,
+                timestamp_from_send_lock: false,
+            },
+        )
+        .await?;
+    }
+
+    Ok(())
+}

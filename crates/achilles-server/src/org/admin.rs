@@ -179,6 +179,14 @@ pub(super) fn router() -> Router<OrgState> {
         )
 }
 
+fn admin_service(state: &OrgState) -> OrgAdminService {
+    OrgAdminService::new(
+        state.pool().clone(),
+        state.auth_service().clone(),
+        state.membership_hook().clone(),
+    )
+}
+
 /// Lists every membership in the caller's organization.
 #[utoipa::path(
     get,
@@ -204,7 +212,7 @@ pub(crate) async fn list_users(
         Ok(page) => page,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
+    let service = admin_service(&state);
     match service.list_users(&caller, page).await {
         Ok(page) => {
             let page = page.map(AdminUserResponse::from);
@@ -239,7 +247,7 @@ pub(crate) async fn invite_user(
     State(state): State<OrgState>,
     Json(request): Json<InviteUserRequest>,
 ) -> Response {
-    let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
+    let service = admin_service(&state);
     let input = InviteUserInput {
         email: request.email,
         display_name: request.display_name,
@@ -280,7 +288,7 @@ pub(crate) async fn set_manager(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
+    let service = admin_service(&state);
     match service
         .set_manager(&caller, target_user_id, manager_id)
         .await
@@ -313,7 +321,7 @@ pub(crate) async fn deactivate_user(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
+    let service = admin_service(&state);
     match service.deactivate_user(&caller, target_user_id).await {
         Ok(user) => {
             if let Some(gateway) = state.gateway() {
@@ -348,7 +356,7 @@ pub(crate) async fn reactivate_user(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
+    let service = admin_service(&state);
     match service.reactivate_user(&caller, target_user_id).await {
         Ok(user) => (StatusCode::OK, Json(AdminUserResponse::from(user))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -378,7 +386,7 @@ pub(crate) async fn issue_password_reset(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let service = OrgAdminService::new(state.pool().clone(), state.auth_service().clone());
+    let service = admin_service(&state);
     match service.issue_password_reset(&caller, target_user_id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),

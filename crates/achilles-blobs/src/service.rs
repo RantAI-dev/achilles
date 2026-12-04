@@ -452,6 +452,83 @@ impl BlobService {
         row.into_blob()
     }
 
+    /// Cancels a `pending` upload owned by `caller`, deleting its row and tuples atomically and
+    /// removing any staged S3 object best-effort after commit. Expired pending blobs still cancel.
+    pub async fn cancel_pending(&self, caller: &Caller, id: Uuid) -> Result<(), BlobError> {
+        let org = caller.org()?;
+        let subject = caller.subject()?;
+        let actor = caller.actor()?;
+        let audit_ctx = caller.audit_context()?;
+        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
+        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
+
+        let row = self.load_row(caller.org_id, id).await?;
+        // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
+        let blob_ref = blob_object_ref(id)?;
+        achilles_perm::require(self.perm.as_ref(), org, &subject, &owner_rel, &blob_ref).await?;
+
+        if row.status == BlobStatus::Ready {
+            return Err(BlobError::Conflict);
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let deleted = sqlx::query_scalar::<_, Uuid>(
+            "DELETE FROM blobs WHERE id = $1 AND org_id = $2 AND status = 'pending' RETURNING id",
+        )
+        .bind(id)
+        .bind(caller.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if deleted.is_none() {
+            let status = sqlx::query_scalar::<_, String>(
+                "SELECT status FROM blobs WHERE id = $1 AND org_id = $2",
+            )
+            .bind(id)
+            .bind(caller.org_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            return match status.as_deref() {
+                Some("ready") => Err(BlobError::Conflict),
+                _ => Err(BlobError::NotFound),
+            };
+        }
+
+        let tuples = [
+            Tuple {
+                object: blob_ref.clone(),
+                relation: owner_rel,
+                subject: TupleSubject::Subject(subject),
+            },
+            Tuple {
+                object: blob_ref,
+                relation: viewer_rel,
+                subject: TupleSubject::Subject(subject),
+            },
+        ];
+        PgTupleWriter::delete(&mut tx, org, &audit_ctx, &tuples).await?;
+
+        achilles_audit::record(
+            &mut tx,
+            &AuditEvent {
+                org_id: Some(caller.org_id),
+                actor,
+                request_id: caller.request_id.clone(),
+                action: "blob.cancelled".to_owned(),
+                object_type: Some("blob".to_owned()),
+                object_id: Some(id),
+                outcome: Outcome::Succeeded,
+                metadata: json!({}),
+            },
+        )
+        .await?;
+
+        tx.commit().await?;
+        self.best_effort_delete(&staging_key(caller.org_id, id))
+            .await;
+        Ok(())
+    }
+
     /// Issues a presigned GET URL for a ready blob after checking `viewer` and recording
     /// `blob.download_issued`.
     pub async fn download(&self, caller: &Caller, id: Uuid) -> Result<BlobDownload, BlobError> {
