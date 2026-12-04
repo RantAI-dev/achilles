@@ -15,13 +15,15 @@ REAL_DATE="$(command -v date)"
 REAL_SED="$(command -v sed)"
 REAL_AWK="$(command -v awk)"
 REAL_CAT="$(command -v cat)"
+REAL_MV="$(command -v mv)"
 A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 C=cccccccccccccccccccccccccccccccccccccccc
 M=Ma1L0nZ4hTpjfM0Rc5xtCMhVxwhbwmY6VEf5oaY2sA
 
-failures=0; passed=0; case_name=""
+failures=0; passed=0; skipped=0; case_name=""
 fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
+skip() { echo "SKIP [$case_name] $*"; skipped=$((skipped + 1)); case_ok=0; }
 
 setup() {
   case_name="$1"; case_ok=1
@@ -31,9 +33,9 @@ setup() {
   export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
   mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/.git" "$T/home/repo/deploy/staging" "$T/home/state"
   : >"$FAKE_DIR/log"; : >"$FAKE_DIR/ancestors"
-  for n in docker git curl id iptables grep date sed awk cat; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
+  for n in docker git curl id iptables grep date sed awk cat mv; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
   export FAKE_REAL_GREP="$REAL_GREP" FAKE_REAL_DATE="$REAL_DATE" FAKE_REAL_SED="$REAL_SED" \
-    FAKE_REAL_AWK="$REAL_AWK" FAKE_REAL_CAT="$REAL_CAT"
+    FAKE_REAL_AWK="$REAL_AWK" FAKE_REAL_CAT="$REAL_CAT" FAKE_REAL_MV="$REAL_MV"
   printf 'ACHILLES_STAGING_HOST=10.9.8.7\nACHILLES_APP_PORT=8443\nACHILLES_S3_PORT=8444\n' >"$T/etc/staging.env"
   : >"$T/home/repo/deploy/staging/compose.yaml"
 }
@@ -234,6 +236,70 @@ grep -q "warning: could not save mail links" "$T/out" \
 grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
 teardown
 
+setup "a write error inside the merge keeps the saved mail links byte-identical"
+ts="$(recent_ts)"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+( umask 077
+  mail_line "$ts" "invite/kept$M" >"$T/home/state/mail-links.log" )
+mail_line "$ts" "invite/new$M" >>"$FAKE_DIR/server-log"
+mail_line "2026-01-01T00:00:00.000Z" "invite/old$M" >>"$FAKE_DIR/server-log"
+# .mail-links.new pointed at /dev/full: every write in the merge loop fails, and the stream's last
+# line is a dropped one, so a loop whose status is only its last command's would report success
+# and the mv would still replace the kept file with a truncated one.
+ln -s /dev/full "$T/home/state/.mail-links.new"
+cp "$T/home/state/mail-links.log" "$T/kept-before"
+run deploy.sh
+expect_rc 0; expect_state current-sha "$C"
+# No $(saved) in the messages: on the buggy code the kept file may be the /dev/full link, and
+# reading that never ends.
+cmp -s "$T/kept-before" "$T/home/state/mail-links.log" \
+  || fail "the kept file changed when a merge write failed"
+grep -q "warning: could not save mail links" "$T/out" \
+  || fail "no warning for the failed merge: $(tail -3 "$T/out")"
+[ ! -e "$T/home/state/.mail-links.new" ] || fail "the failed merge left .mail-links.new behind"
+grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
+teardown
+
+setup "a failed rename keeps the saved mail links byte-identical"
+ts="$(recent_ts)"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+( umask 077
+  mail_line "$ts" "invite/kept$M" >"$T/home/state/mail-links.log" )
+mail_line "$ts" "invite/new$M" >>"$FAKE_DIR/server-log"
+cp "$T/home/state/mail-links.log" "$T/kept-before"
+failing mv-mail-links # the merge succeeds, but the rename never replaces the kept file
+run deploy.sh
+expect_rc 0; expect_state current-sha "$C"
+cmp -s "$T/kept-before" "$T/home/state/mail-links.log" \
+  || fail "the kept file changed when the rename failed: $(saved)"
+grep -q "warning: could not save mail links" "$T/out" \
+  || fail "no warning for the failed rename: $(tail -3 "$T/out")"
+[ ! -e "$T/home/state/.mail-links.new" ] || fail "the failed rename left .mail-links.new behind"
+grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
+teardown
+
+setup "an unreadable kept file fails the merge and keeps the old links"
+ts="$(recent_ts)"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+( umask 077
+  mail_line "$ts" "invite/kept$M" >"$T/home/state/mail-links.log" )
+mail_line "$ts" "invite/new$M" >>"$FAKE_DIR/server-log"
+if [ "$(id -u)" -eq 0 ]; then
+  skip "root reads a 000 file anyway, so the read failure cannot be exercised"
+fi
+cp "$T/home/state/mail-links.log" "$T/kept-before"
+chmod 000 "$T/home/state/mail-links.log"
+run deploy.sh
+expect_rc 0; expect_state current-sha "$C"
+chmod 600 "$T/home/state/mail-links.log" # back to readable, so cmp can compare the kept bytes
+cmp -s "$T/kept-before" "$T/home/state/mail-links.log" \
+  || fail "the kept file changed when it could not be read: $(saved)"
+grep -q "warning: could not save mail links" "$T/out" \
+  || fail "no warning for the unreadable kept file: $(tail -3 "$T/out")"
+[ ! -e "$T/home/state/.mail-links.new" ] || fail "the failed merge left .mail-links.new behind"
+grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
+teardown
+
 setup "a save keeps the mail line out of every command argv the fake records"
 ts="$(recent_ts)"
 deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
@@ -357,5 +423,5 @@ deployed "$C"; run rollback.sh
 expect_rc_nonzero; expect_release "$C"; lacks "^up "
 teardown
 
-echo "deploy_test: $passed passed, $failures failed"
+echo "deploy_test: $passed passed, $skipped skipped, $failures failed"
 [ "$failures" -eq 0 ]
