@@ -8,7 +8,7 @@ import {
 } from '../chatStoreCards';
 import { errorResponse, type FieldError, fieldError, jsonResponse, parseUuid } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
-import { archivedRefusal } from './chatArchive';
+import { unwritableRefusal } from './chatArchive';
 import { publishMessageCreated, publishMessageUpdated } from './chatEvents';
 import {
   checkBodyLimit,
@@ -130,8 +130,10 @@ export async function handlePostCard(ctx: RequestContext): Promise<Response> {
     const replayMsg = live ? ctx.store.chat.extras.toMessageResponse(live) : existing.message;
     return jsonResponse(replayMsg, 201, ctx.requestId);
   }
-  // A replay above still answers; a new card in an archived group is refused (W2-10), as on the server.
-  if (conv.archivedAt !== null) return archivedRefusal(ctx);
+  // A replay above still answers; a new card in an archived (W2-10) or dissolved (W2-11) group is refused, as on
+  // the server.
+  const unwritable = unwritableRefusal(ctx, conv);
+  if (unwritable) return unwritable;
 
   conv.lastSeq += 1;
   const seq = conv.lastSeq;
@@ -265,7 +267,8 @@ export async function handleCardAction(ctx: RequestContext): Promise<Response> {
     });
   }
   // After the access checks and `/actionId`, before the handler runs, as on the server.
-  if (conv.archivedAt !== null) return archivedRefusal(ctx);
+  const unwritable = unwritableRefusal(ctx, conv);
+  if (unwritable) return unwritable;
 
   const result = handler.act(stateRecord.state, caller.userId, {
     actionId,
