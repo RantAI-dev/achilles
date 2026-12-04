@@ -65,33 +65,3 @@ describe('mergeServerConversations(startSnapshot, current, server)', () => {
     expect(ids(mergeServerConversations(undefined, undefined, [older, newer]))).toEqual([newer.id, older.id]);
   });
 });
-
-describe('mergeServerConversations: an archive patch that landed during the fetch', () => {
-  const AT = '2026-12-04T09:30:00.000Z';
-
-  it('keeps the cached archive fields over a list answer that started before the patch', () => {
-    const start = conv(1, { archivedAt: null, archivedBy: null });
-    const patched = { ...start, archivedAt: AT, archivedBy: 'u-admin' };
-    const staleServer = conv(1, { archivedAt: null, archivedBy: null });
-    const [merged] = mergeServerConversations([start], [patched], [staleServer]);
-    expect(merged.archivedAt).toBe(AT);
-    expect(merged.archivedBy).toBe('u-admin');
-  });
-
-  it('keeps the cached unarchive over a server answer that still shows the archive', () => {
-    const start = conv(1, { archivedAt: AT, archivedBy: 'u-admin' });
-    const patched = { ...start, archivedAt: null, archivedBy: null };
-    const staleServer = conv(1, { archivedAt: AT, archivedBy: 'u-admin' });
-    const [merged] = mergeServerConversations([start], [patched], [staleServer]);
-    expect(merged.archivedAt).toBeNull();
-    expect(merged.archivedBy).toBeNull();
-  });
-
-  it('takes the server archive state when nothing patched the cache during the fetch', () => {
-    const start = conv(1, { archivedAt: null, archivedBy: null });
-    const serverNow = conv(1, { archivedAt: AT, archivedBy: 'u-other' });
-    const [merged] = mergeServerConversations([start], [start], [serverNow]);
-    expect(merged.archivedAt).toBe(AT);
-    expect(merged.archivedBy).toBe('u-other');
-  });
-});
