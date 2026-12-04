@@ -115,12 +115,19 @@ describeContract("chat", (target) => {
     const dm = await json<{ id: string }>(await openDm(target(), lead, "dm", org.member.userId), 201);
     await expectErrorEnvelope(await archive(org.admin, dm.id), "not_found");
     expect((await getConversation(target(), lead, room.id)).archivedAt).toBeNull();
+    // Nor into an external direct conversation of one of their members.
+    const [a, b] = await externalPair(target());
+    const ext = await json<{ id: string }>(await openDm(target(), a, "ext_dm", b.userId), 201);
+    const aOrgAdmin = await person(target(), "admin", a.orgId);
+    await expectErrorEnvelope(await archive(aOrgAdmin, ext.id), "not_found");
   });
 
   test("A4: bad paths and bodies are 400; direct conversations cannot be archived", async () => {
     const { org, lead, room } = await group();
     await expectErrorEnvelope(await archive(lead, "not-a-uuid"), "invalid_request");
     await expectErrorEnvelope(await archive(lead, room.id, { reason: "tidy" }), "invalid_request");
+    await expectErrorEnvelope(await archive(lead, room.id, []), "invalid_request");
+    await expectErrorEnvelope(await archive(lead, room.id, "archive"), "invalid_request");
     await expectErrorEnvelope(await unarchive(lead, room.id, { force: true }), "invalid_request");
     expect((await archive(lead, room.id, {})).status).toBe(204);
     expect((await unarchive(lead, room.id, {})).status).toBe(204);
