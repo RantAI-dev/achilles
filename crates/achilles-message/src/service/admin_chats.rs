@@ -145,7 +145,13 @@ impl MessageService {
                 "This group already has an owner who can run it.",
             ));
         }
-        if target_org_role == "guest" || target_deactivated || target_status != "active" {
+        // A roster row in a guest org (a user in both orgs who joined from there) never holds a role.
+        let external_row = target_on_roster.is_some_and(|e| !e.is_internal);
+        if target_org_role == "guest"
+            || target_deactivated
+            || target_status != "active"
+            || external_row
+        {
             return Err(MessageError::Conflict(
                 "Only an active internal member can be assigned owner.",
             ));
