@@ -19,6 +19,7 @@ pub enum ErrorCode {
     Unavailable,
     Timeout,
     InviteNotPending,
+    OwnerTransferRequired,
 }
 
 #[rustfmt::skip]
@@ -39,6 +40,7 @@ impl ErrorCode {
         ErrorCode::Unavailable,
         ErrorCode::Timeout,
         ErrorCode::InviteNotPending,
+        ErrorCode::OwnerTransferRequired,
     ];
 
     /// The string sent to clients.
@@ -59,6 +61,7 @@ impl ErrorCode {
             Self::Unavailable => "unavailable",
             Self::Timeout => "timeout",
             Self::InviteNotPending => "invite_not_pending",
+            Self::OwnerTransferRequired => "owner_transfer_required",
         }
     }
 
@@ -81,6 +84,7 @@ impl ErrorCode {
             Self::Unavailable => 503,
             Self::Timeout => 504,
             Self::InviteNotPending => 409,
+            Self::OwnerTransferRequired => 409,
         }
     }
 
@@ -103,6 +107,7 @@ impl ErrorCode {
             Self::Unavailable => "The service is temporarily unavailable. Try again later.",
             Self::Timeout => "The request took too long.",
             Self::InviteNotPending => "This member has no pending invite.",
+            Self::OwnerTransferRequired => "Transfer ownership to another member before you leave.",
         }
     }
 }
