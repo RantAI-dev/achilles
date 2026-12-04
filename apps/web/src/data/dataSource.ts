@@ -17,7 +17,6 @@ import type {
   CopilotSession,
   DepartmentNode,
   EmailMessage,
-  InboxNotification,
   MeetingRecord,
   MeetingRoom,
   TaskItem,
@@ -56,7 +55,6 @@ export interface WorkspaceSnapshot {
   approvals: ApprovalRequest[];
   agents: AgentDefinition[];
   agentAuditLogs: AgentAuditEntry[];
-  notifications: InboxNotification[];
   auditLogs: AuditLogEntry[];
   aiExcludedFolders: AiExcludedFolder[];
   copilotSessions: CopilotSession[];

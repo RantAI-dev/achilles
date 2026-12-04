@@ -21,6 +21,7 @@ import type { DriveSection, ModuleId } from '../../types/achilles';
 import { Button } from '../ui/button';
 import { Tooltip } from '../ui/tooltip';
 import { ProjectScopeMenu } from './ProjectScopeMenu';
+import { TopBarNotificationCenter } from './TopBarNotificationCenter';
 import { useShellModules } from './useShellModules';
 
 const MODULE_TITLES: Record<ModuleId, string> = {
@@ -523,6 +524,8 @@ export const TopBar: React.FC = () => {
             </button>
           </Tooltip>
         )}
+
+        {canAccess('notifications') && <TopBarNotificationCenter />}
 
         {canAccess('copilot') && (
           <Tooltip

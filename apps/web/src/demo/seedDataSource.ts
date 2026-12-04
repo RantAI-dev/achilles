@@ -24,7 +24,6 @@ import {
   SEED_GROUPS,
   SEED_MEETINGS,
   SEED_MEETING_ROOMS,
-  SEED_NOTIFICATIONS,
   SEED_ORGANIZATION,
   SEED_PROJECTS,
   SEED_SPRINTS,
@@ -120,7 +119,6 @@ export const seedWorkspaceDataSource: WorkspaceDataSource = {
       retrievedAssetIds: [...log.retrievedAssetIds],
       blockedAssetIds: [...log.blockedAssetIds],
     })),
-    notifications: SEED_NOTIFICATIONS.map((n) => ({ ...n })),
     auditLogs: SEED_AUDIT_LOGS.map((l) => ({ ...l })),
     aiExcludedFolders: SEED_AI_EXCLUDED_FOLDERS.map((f) => ({ ...f })),
     copilotSessions: SEED_COPILOT_SESSIONS.map((s) => ({
