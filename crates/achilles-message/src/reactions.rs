@@ -34,9 +34,9 @@ mod tests {
         Some(
             body[..end]
                 .split('\'')
-                .skip(1)
-                .step_by(2)
-                .map(str::to_owned)
+                .enumerate()
+                .filter(|(i, _)| i % 2 == 1)
+                .map(|(_, entry)| entry.to_owned())
                 .collect(),
         )
     }

@@ -1,6 +1,5 @@
 //! Keyset pagination cursors and query parameter parsing for thread replies and pinned messages.
 
-use achilles_core::error::FieldError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

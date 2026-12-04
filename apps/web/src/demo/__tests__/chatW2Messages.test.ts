@@ -180,8 +180,10 @@ describe('demo chat W2 PR2 handlers and targeted events', () => {
     );
     expect(over.status).toBe(409);
 
-    // Pin limit > 100 in list query -> 400
-    const badLimit = await req(fetchFn, 'GET', `/v1/conversations/${conv.id}/pins?limit=101`, owner.cookie);
+    // A pin list limit above 100 is lowered to 100 (docs/conventions.md, Lists); 0 is 400.
+    const bigLimit = await req(fetchFn, 'GET', `/v1/conversations/${conv.id}/pins?limit=101`, owner.cookie);
+    expect(bigLimit.status).toBe(200);
+    const badLimit = await req(fetchFn, 'GET', `/v1/conversations/${conv.id}/pins?limit=0`, owner.cookie);
     expect(badLimit.status).toBe(400);
   });
 });
