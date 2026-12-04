@@ -5,6 +5,7 @@ import {
   Globe,
   LogOut,
   MoreHorizontal,
+  Pin,
   ShieldCheck,
   UserPlus,
   Users,
@@ -16,6 +17,7 @@ import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
+import { chatFeatures } from './chatFeatures';
 import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
 
 interface ConversationHeaderProps {
@@ -26,6 +28,9 @@ interface ConversationHeaderProps {
   onBack: () => void;
   onOpenAddMembers: () => void;
   onLeave?: () => void;
+  pinnedCount?: number;
+  pinsOpen?: boolean;
+  onTogglePins?: () => void;
 }
 
 export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
@@ -36,6 +41,9 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   onBack,
   onOpenAddMembers,
   onLeave,
+  pinnedCount = 0,
+  pinsOpen = false,
+  onTogglePins,
 }) => {
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
 
@@ -91,6 +99,21 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+        {chatFeatures.pins && (
+          <Tooltip content={pinsOpen ? 'Hide pinned messages' : 'Pinned messages'}>
+            <Button
+              variant={pinsOpen ? 'secondary' : 'outline'}
+              size="sm"
+              aria-label={pinnedCount > 0 ? `Pinned messages (${pinnedCount})` : 'Pinned messages'}
+              aria-pressed={pinsOpen}
+              onClick={onTogglePins}
+            >
+              <Pin className="h-3.5 w-3.5" />
+              {pinnedCount > 0 && <span className="tabular-nums">{pinnedCount}</span>}
+            </Button>
+          </Tooltip>
+        )}
+
         {conversation.kind === 'channel' && !isGuest ? (
           <Tooltip content="Add members to this group">
             <Button

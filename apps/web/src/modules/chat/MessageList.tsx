@@ -1,13 +1,18 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
-import type { ConversationKind, Member } from '../../api/clients/chat';
+import type { ConversationKind, Member, Message } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import type { UserProfile } from '../../types/achilles';
+import { createConversationNameLookup } from './chatHelpers';
 import { DaySeparator } from './DaySeparator';
 import { MessageRunView } from './MessageRunView';
 import { PendingMessageBubble } from './PendingMessageBubble';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 import type { MessageLog } from './state/messageLog';
+
+function isTopLevel(m: Message): boolean {
+  return (m.threadRootId ?? null) === null;
+}
 
 interface MessageListProps {
   conversationId: string;
@@ -21,6 +26,11 @@ interface MessageListProps {
   loadingOlder: boolean;
   onLoadOlder: () => void;
   onRetry: (key: string) => void;
+  isGuest?: boolean;
+  highlightedMessageId?: string | null;
+  onOpenThread?: (messageId: string) => void;
+  onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
+  onTogglePin?: (messageId: string, pinned: boolean) => void;
 }
 
 export const MessageList: React.FC<MessageListProps> = ({
@@ -35,7 +45,14 @@ export const MessageList: React.FC<MessageListProps> = ({
   loadingOlder,
   onLoadOlder,
   onRetry,
+  isGuest = false,
+  highlightedMessageId,
+  onOpenThread,
+  onToggleReaction,
+  onTogglePin,
 }) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+
   const membersById = useMemo(() => {
     const map = new Map<string, Member>();
     for (const m of members) {
@@ -44,18 +61,34 @@ export const MessageList: React.FC<MessageListProps> = ({
     return map;
   }, [members]);
 
+  const nameOf = useMemo(
+    () => createConversationNameLookup(members, usersById),
+    [members, usersById]
+  );
+
   const timeZone = useMemo(
     () => resolveIanaTimeZone(currentUser.timezone),
     [currentUser.timezone]
   );
 
-  const messages = log?.messages ?? [];
+  const rawMessages = log?.messages ?? [];
+  const messages = useMemo(() => rawMessages.filter(isTopLevel), [rawMessages]);
   const pending = log?.pending ?? [];
 
   const daySections = useMemo(
     () => groupMessages(messages, currentUser.id, timeZone),
     [messages, currentUser.id, timeZone]
   );
+
+  useEffect(() => {
+    if (!highlightedMessageId || !scrollRef.current) return;
+    const target = Array.from(scrollRef.current.querySelectorAll('[data-message-id]')).find(
+      (el) => el.getAttribute('data-message-id') === highlightedMessageId
+    );
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [highlightedMessageId, messages]);
 
   if (isLoading && !log) {
     return (
@@ -79,7 +112,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-3 md:px-6 py-4">
+    <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 md:px-6 py-4">
       {log?.hasOlder && (
         <div className="flex justify-center pb-3">
           <Button
@@ -120,6 +153,13 @@ export const MessageList: React.FC<MessageListProps> = ({
                   membersById={membersById}
                   usersById={usersById}
                   timeZone={timeZone}
+                  selfUserId={currentUser.id}
+                  isGuest={isGuest}
+                  highlightedMessageId={highlightedMessageId}
+                  nameOf={nameOf}
+                  onOpenThread={onOpenThread}
+                  onToggleReaction={onToggleReaction}
+                  onTogglePin={onTogglePin}
                 />
               ))}
             </div>

@@ -102,15 +102,39 @@ export function formatConversationPreview(c: Conversation, selfUserId: string): 
           ? `${preview.attachmentCount} attachment(s)`
           : '';
     if (content) {
-      if (preview.senderId === selfUserId) return `You: ${content}`;
-      if (c.kind === 'channel' && preview.senderDisplayName) {
-        return `${preview.senderDisplayName}: ${content}`;
-      }
-      return content;
+      const prefix =
+        preview.senderId === selfUserId
+          ? 'You: '
+          : c.kind === 'channel' && preview.senderDisplayName
+            ? `${preview.senderDisplayName}: `
+            : '';
+      const text = `${prefix}${content}`;
+      const threadRootId =
+        'threadRootId' in preview ? (preview as { threadRootId: string | null }).threadRootId : null;
+      return threadRootId ? `In thread: ${text}` : text;
     }
   }
   if (c.kind === 'ext_dm') return 'External Contact';
   return c.description || (c.kind === 'dm' ? 'Direct message' : 'No messages yet');
+}
+
+export function createConversationNameLookup(
+  members: readonly Member[],
+  usersById: ReadonlyMap<string, UserProfile>
+): (userId: string) => string {
+  const byId = new Map<string, Member>();
+  for (const m of members) {
+    byId.set(m.userId, m);
+  }
+  return (userId: string) => {
+    const member = byId.get(userId);
+    if (member?.displayName) return member.displayName;
+    if (members.length === 0) {
+      const fallback = usersById.get(userId)?.name;
+      if (fallback) return fallback;
+    }
+    return 'Former member';
+  };
 }
 
 export function formatUnreadBadge(count: number): string {

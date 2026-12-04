@@ -10,21 +10,24 @@ import { ConversationHeader } from './ConversationHeader';
 import { EmptyRoomPane } from './EmptyRoomPane';
 import { MessageList } from './MessageList';
 import { NewChannelDialog } from './NewChannelDialog';
+import { PinnedPanel } from './PinnedPanel';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
 import { stageFiles } from './state/composerDrafts';
-import { useDocumentVisible } from './state/useDocumentVisible';
+import { resolveIanaTimeZone } from './state/messageGroups';
 import {
   useChatActions,
   useConversations,
   useMembers,
   useMessageLog,
 } from './state/useChat';
+import { useDocumentVisible } from './state/useDocumentVisible';
+import { ThreadPanel } from './ThreadPanel';
 
 function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
   if (typeof document !== 'undefined') {
     const openOverlay = document.querySelector(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+      '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-chat-popover]'
     );
     if (openOverlay) return true;
   }
@@ -57,12 +60,48 @@ export const ChatModule: React.FC = () => {
   const members = membersQuery.data ?? [];
 
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // Local panel state until the data slice's chatNav and hooks are wired by the lead.
+  const [openThreadRootId, setOpenThreadRootId] = useState<string | null>(null);
+  const [pinsOpen, setPinsOpen] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOpenThreadRootId(null);
+    setPinsOpen(false);
+    setHighlightedMessageId(null);
+  }, [activeId]);
 
   const usersById = useMemo(() => {
     const map = new Map<string, UserProfile>();
     for (const u of users) map.set(u.id, u);
     return map;
   }, [users]);
+
+  const timeZone = useMemo(
+    () => resolveIanaTimeZone(currentUser.timezone),
+    [currentUser.timezone]
+  );
+
+  const logMessages = messageLogQuery.data?.messages ?? [];
+
+  const pinnedMessages = useMemo(
+    () =>
+      logMessages
+        .filter((m) => Boolean(m.pinnedAt))
+        .sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '') || b.id.localeCompare(a.id)),
+    [logMessages]
+  );
+
+  const threadRoot = useMemo(
+    () => (openThreadRootId ? logMessages.find((m) => m.id === openThreadRootId) ?? null : null),
+    [logMessages, openThreadRootId]
+  );
+
+  const threadReplies = useMemo(
+    () =>
+      openThreadRootId ? logMessages.filter((m) => m.threadRootId === openThreadRootId) : [],
+    [logMessages, openThreadRootId]
+  );
 
   const loadedSeq = messageLogQuery.data?.loadedSeq ?? 0;
   const lastReadSeq = activeConversation?.lastReadSeq ?? 0;
@@ -100,6 +139,20 @@ export const ChatModule: React.FC = () => {
     chatNav.setActiveConversationId(null);
   };
 
+  const handleOpenThread = (rootId: string) => {
+    setPinsOpen(false);
+    setOpenThreadRootId(rootId);
+  };
+
+  const handleTogglePins = () => {
+    setOpenThreadRootId(null);
+    setPinsOpen((prev) => !prev);
+  };
+
+  const handleJumpToMessage = (messageId: string) => {
+    setHighlightedMessageId(messageId);
+  };
+
   const transport = useFeatureTransport('chat');
   const runtime = useRuntime();
 
@@ -116,6 +169,14 @@ export const ChatModule: React.FC = () => {
   const handlePaneKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !activeConversation) return;
     if (dialog !== null || isOverlayOrComposerMenuOpen(event.target)) return;
+    if (openThreadRootId) {
+      setOpenThreadRootId(null);
+      return;
+    }
+    if (pinsOpen) {
+      setPinsOpen(false);
+      return;
+    }
     handleCloseRoom();
   };
 
@@ -164,23 +225,68 @@ export const ChatModule: React.FC = () => {
             onBack={handleCloseRoom}
             onLeave={() => void chatActions.leave(activeConversation.id)}
             onOpenAddMembers={() => chatNav.openMembersDialog()}
+            pinnedCount={pinnedMessages.length}
+            pinsOpen={pinsOpen}
+            onTogglePins={handleTogglePins}
           />
 
-          <MessageList
-            conversationId={activeConversation.id}
-            conversationKind={activeConversation.kind}
-            log={messageLogQuery.data}
-            isLoading={messageLogQuery.isLoading}
-            isError={messageLogQuery.isError}
-            members={members}
-            usersById={usersById}
-            currentUser={currentUser}
-            loadingOlder={loadingOlder}
-            onLoadOlder={() => void handleLoadOlder()}
-            onRetry={handleRetry}
-          />
+          <div className="relative flex-1 min-h-0 flex overflow-hidden">
+            <div className="flex-1 min-w-0 flex flex-col">
+              <MessageList
+                conversationId={activeConversation.id}
+                conversationKind={activeConversation.kind}
+                log={messageLogQuery.data}
+                isLoading={messageLogQuery.isLoading}
+                isError={messageLogQuery.isError}
+                members={members}
+                usersById={usersById}
+                currentUser={currentUser}
+                loadingOlder={loadingOlder}
+                onLoadOlder={() => void handleLoadOlder()}
+                onRetry={handleRetry}
+                isGuest={isGuest}
+                highlightedMessageId={highlightedMessageId}
+                onOpenThread={handleOpenThread}
+              />
 
-          <Composer conversation={activeConversation} onSend={handleSend} />
+              <Composer conversation={activeConversation} onSend={handleSend} />
+            </div>
+
+            {openThreadRootId ? (
+              <ThreadPanel
+                conversationId={activeConversation.id}
+                conversationKind={activeConversation.kind}
+                root={threadRoot}
+                replies={threadReplies}
+                loading={messageLogQuery.isLoading}
+                hasOlder={false}
+                onLoadOlder={() => {}}
+                onClose={() => setOpenThreadRootId(null)}
+                members={members}
+                usersById={usersById}
+                currentUser={currentUser}
+                isGuest={isGuest}
+                renderComposer={(rootId) => (
+                  <Composer
+                    conversation={activeConversation}
+                    threadRootId={rootId}
+                    onSend={handleSend}
+                  />
+                )}
+              />
+            ) : pinsOpen ? (
+              <PinnedPanel
+                pins={pinnedMessages}
+                loading={messageLogQuery.isLoading}
+                onJump={handleJumpToMessage}
+                canUnpin={!isGuest}
+                onClose={() => setPinsOpen(false)}
+                members={members}
+                usersById={usersById}
+                timeZone={timeZone}
+              />
+            ) : null}
+          </div>
 
           <AddMembersDialog
             open={dialog?.kind === 'members'}
