@@ -24,6 +24,7 @@ import {
 import { getMessage, messageOk, nextEvent, pin, pinsPage, react, reply, repliesPage, seen, unpin, unreact } from "./chat-w2-actions.ts";
 import { ackBuzz, buzz, buzzOk, listBuzzes, pendingBuzzes, sendWithMentions } from "./chat-w2-buzz-actions.ts";
 import { adminList, assignOwner, auditCount, dissolve, restore } from "./chat-w2-dissolve-actions.ts";
+import { connectContacts, createExternalGroup, leaveConversation } from "./chat-w2-pr3b-actions.ts";
 import { listAllNotifications, unreadCount, waitForNotifications } from "./notify-fixtures.ts";
 import { connect } from "./ws-fixtures.ts";
 
@@ -321,6 +322,22 @@ describeContract("chat", (target) => {
     expect(await updatedAt()).toBe(before);
     // Assigning someone else does not add the admin.
     await notFound(api(target(), "GET", `/v1/conversations/${room.id}`, { cookie: org.admin.cookie }));
+  });
+
+  test("O4: a member whose roster row is in a guest org cannot be assigned owner of an external group", async () => {
+    const org = await orgWithRoles(target());
+    const lead = await person(target(), "member", org.orgId);
+    // The contact comes first: the contacts endpoint refuses a pair that already shares an org.
+    const both = await person(target(), "member", await target().fixtures.createOrg());
+    await connectContacts(target(), lead, both);
+    const room = await json<{ id: string }>(await createExternalGroup(target(), lead, [both.userId]), 201);
+    // Joining the host org later leaves the roster row in the guest org, which never holds a role.
+    await target().fixtures.addMembership(org.orgId, both.userId, "member");
+    expect((await leaveConversation(target(), lead, room.id)).status).toBe(204);
+
+    await expectErrorEnvelope(await assignOwner(target(), org.admin, room.id, { userId: both.userId }), "conflict");
+    expect(await auditCount(target(), org.orgId, "conversation.owner_assigned")).toBe(0);
+    expect((await assignOwner(target(), org.admin, room.id, { userId: org.admin.userId })).status).toBe(204);
   });
 
   test("O2b: an owner who can no longer run the group is replaced and drops to member", async () => {
