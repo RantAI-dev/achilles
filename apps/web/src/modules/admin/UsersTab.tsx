@@ -3,7 +3,7 @@ import { UserPlus } from 'lucide-react';
 import { useAdminUsers } from '../../api/queries/useAdminUsers';
 import { Button } from '../../components/ui/button';
 import { useAchilles } from '../../store/AchillesContext';
-import { formatMutationError } from './adminError';
+import { formatMutationError } from '../../api/errors';
 import { InviteUserDialog } from './InviteUserDialog';
 import { UserRow } from './UserRow';
 

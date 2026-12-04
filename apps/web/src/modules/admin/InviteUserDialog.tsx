@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from '../../components/ui/dialog';
 import type { OrgRole } from '../../types/achilles';
-import { formatMutationError } from './adminError';
+import { formatMutationError } from '../../api/errors';
 
 type InviteRole = components['schemas']['InviteRole'];
 
