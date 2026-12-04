@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::MessageService;
 use super::mentions::{emit_mention_events, resolve_stored_mentions};
 use super::threads::{apply_reply, emit_reply_events, lock_and_validate_root};
+use crate::archive::ensure_not_archived;
 use crate::caller::Caller;
 use crate::cursor::{MessageCursor, MessageDirection, encode_cursor, parse_message_page};
 use crate::error::MessageError;
@@ -476,6 +477,9 @@ async fn send_core(
         let message = hydrate_one_message(conn, raw).await?;
         return Ok((message, None));
     }
+
+    // A replay of a send that committed before the archive returned above; a new write is refused.
+    ensure_not_archived(conn, conversation_id).await?;
 
     let seq = sqlx::query_scalar::<_, i64>(
         "UPDATE chat_channel_counters \

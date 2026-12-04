@@ -9,6 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{MessageService, conversation_object_ref, member_relation};
+use crate::archive::archive_when_roster_empty;
 use crate::caller::Caller;
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
@@ -179,6 +180,16 @@ impl MessageService {
             )
             .await?;
         }
+
+        // The last member out archives the group as the system (docs/chat.md, "W2-10 additions").
+        archive_when_roster_empty(
+            &mut tx,
+            conversation_id,
+            conv_org_id,
+            caller.user_id,
+            caller.request_id.clone(),
+        )
+        .await?;
 
         tx.commit().await?;
         self.notify.notify_one();

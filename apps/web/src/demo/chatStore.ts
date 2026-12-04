@@ -398,6 +398,9 @@ export function renderConversation(
     lastReadSeq: me.lastReadSeq,
     unreadCount: Math.max(0, conv.lastSeq - me.lastReadSeq),
     lastMessageAt: conv.lastMessageAt,
+    // W2-10: the demo slice stores the real archive state; until then nothing is archived.
+    archivedAt: null,
+    archivedBy: null,
     lastMessage: lastMessagePreview(store, conv),
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
