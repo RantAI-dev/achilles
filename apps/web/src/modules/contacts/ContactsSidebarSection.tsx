@@ -19,7 +19,8 @@ export const ContactsSidebarSection: React.FC = () => {
     setContactsTab,
   } = useAchilles();
   const { canAccess } = useAccess();
-  const { data: departments = [] } = useDepartments();
+  // Guests are refused departments (403), so they never ask.
+  const { data: departments = [] } = useDepartments({ enabled: currentUser.orgRole !== 'guest' });
   const selectedDepartmentId = useContactsStore((s) => s.selectedDepartmentId);
   const setSelectedDepartmentId = useContactsStore((s) => s.setSelectedDepartmentId);
   const forest = buildDepartmentForest(departments);

@@ -42,7 +42,7 @@ interface ProfileCardProps {
 /** The body of a person's profile card. The host decides whether it is a popover or a centred dialog. */
 export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => {
   const entry = useDirectoryEntry(userId);
-  const { data: directory = [], isSuccess: directoryLoaded } = useDirectory();
+  const { data: directory = [], isSuccess: directoryLoaded, isError: directoryFailed } = useDirectory();
   const { data: departments = [] } = useDepartments();
   const { currentUser, showToast } = useAchilles();
   const viewer = useDirectoryEntry(currentUser.id);
@@ -56,7 +56,11 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
     return (
       <div className="w-80 max-w-[calc(100vw-2rem)] p-4 space-y-3">
         <p className="text-sm text-muted-foreground">
-          {directoryLoaded ? 'This person is no longer in the directory.' : 'Loading profile\u2026'}
+          {directoryLoaded
+            ? 'This person is no longer in the directory.'
+            : directoryFailed
+              ? 'The directory could not be loaded. Close the card and try again.'
+              : 'Loading profile\u2026'}
         </p>
         <Button variant="outline" size="sm" onClick={onClose}>
           Close

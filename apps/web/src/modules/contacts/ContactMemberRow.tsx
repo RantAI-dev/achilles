@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mail, MessageSquare, UserPlus, Video } from 'lucide-react';
+import { Clock, Mail, MessageSquare, UserPlus, Video } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { PersonAvatar } from '../../components/profile/PersonAvatar';
 import { ProfileCardTrigger } from '../../components/profile/ProfileCardTrigger';
@@ -52,6 +52,7 @@ export const ContactMemberRow: React.FC<ContactMemberRowProps> = ({
   const showChat = canAccess('chat');
   const showMail = canAccess('mail');
   const showMeetings = canAccess('meetings');
+  const showDepartments = canAccess('contacts.departments');
   const hasActions = showChat || showMail || showMeetings;
 
   const Box = profileCard ? 'span' : 'div';
@@ -63,7 +64,12 @@ export const ContactMemberRow: React.FC<ContactMemberRowProps> = ({
   const meta =
     (showCalendar && scheduleText) || managerName ? (
       <Box className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
-        {showCalendar && scheduleText && <span>{scheduleText}</span>}
+        {showCalendar && scheduleText && (
+          <span className="inline-flex items-center gap-1">
+            <Clock className="h-3.5 w-3.5" />
+            {scheduleText}
+          </span>
+        )}
         {managerName && (
           <span>
             Reports to: <strong className="text-foreground">{managerName}</strong>
@@ -81,7 +87,7 @@ export const ContactMemberRow: React.FC<ContactMemberRowProps> = ({
             {STATUS_LABELS[status]}
           </span>
         )}
-        {departmentName && <span className="text-xs text-muted-foreground">{departmentName}</span>}
+        {showDepartments && departmentName && <span className="text-xs text-muted-foreground">{departmentName}</span>}
       </Box>
       <Line className={lineClass}>
         {title ? <>{title} · </> : null}

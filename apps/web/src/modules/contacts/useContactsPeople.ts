@@ -9,7 +9,8 @@ import { departmentPath } from './departmentTree';
 export function useContactsPeople(): PersonItem[] {
   const { currentUser } = useAchilles();
   const { data: directory = [] } = useDirectory();
-  const { data: departments = [] } = useDepartments();
+  // Guests are refused departments (403), so they never ask.
+  const { data: departments = [] } = useDepartments({ enabled: currentUser.orgRole !== 'guest' });
 
   return useMemo(
     () =>
