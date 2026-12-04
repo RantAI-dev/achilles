@@ -412,6 +412,49 @@ describe('chatSync (scripted transport & fake ws)', () => {
     sync.stop();
   });
 
+  it('R1: a ready frame during the initial load marks it dirty so the tail is caught up', async () => {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    let releaseLatest!: (page: MessagePage) => void;
+
+    const { transport } = createScriptedTransport((req) => {
+      if (req.path.startsWith('/v1/conversations?')) {
+        return { data: [makeConv('c1', { lastSeq: 12 })], nextCursor: null };
+      }
+      if (req.path === '/v1/conversations/c1/messages?limit=50') {
+        return new Promise<MessagePage>((resolve) => {
+          releaseLatest = resolve;
+        });
+      }
+      if (req.path === '/v1/conversations/c1/messages?afterSeq=10&limit=100') {
+        return { data: [makeMsg('c1', 11), makeMsg('c1', 12)], nextCursor: null };
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    });
+
+    const sync = createChatSync({
+      transport,
+      ws,
+      queryClient: qc,
+      epoch: EPOCH,
+      selfUserId: SELF,
+    });
+    sync.start();
+
+    const latest = sync.loadLatest('c1');
+    // ready lands while the initial page answer is still in flight; the log does not exist yet.
+    ws.emitFrame({ type: 'ready', userId: SELF, orgId: 'org-1' });
+    await new Promise((r) => setTimeout(r, 5));
+    releaseLatest({ data: [makeMsg('c1', 9), makeMsg('c1', 10)], nextCursor: null });
+    await latest;
+    await sync.idle();
+
+    expect(getLog(qc, 'c1')?.loadedSeq).toBe(12);
+    expect(getLog(qc, 'c1')?.messages.map((m) => m.seq)).toEqual([9, 10, 11, 12]);
+    expect(getConvs(qc).find((c) => c.id === 'c1')?.lastSeq).toBe(12);
+    sync.stop();
+  });
+
   it('B5 & conversation.read & members_added & loadOlder & debounced markRead', async () => {
     const qc = new QueryClient();
     const ws = createFakeWs();
