@@ -134,6 +134,25 @@ async fn all_chat_routes_require_session_before_503_or_path_validation() {
         ("POST", format!("/v1/conversations/{id}/leave")),
         ("GET", format!("/v1/conversations/{id}/messages")),
         ("POST", format!("/v1/conversations/{id}/messages")),
+        ("GET", format!("/v1/conversations/{id}/messages/{id}")),
+        (
+            "GET",
+            format!("/v1/conversations/{id}/messages/{id}/replies"),
+        ),
+        (
+            "PUT",
+            format!("/v1/conversations/{id}/messages/{id}/reactions/%F0%9F%91%8D"),
+        ),
+        (
+            "DELETE",
+            format!("/v1/conversations/{id}/messages/{id}/reactions/%F0%9F%91%8D"),
+        ),
+        ("PUT", format!("/v1/conversations/{id}/messages/{id}/pin")),
+        (
+            "DELETE",
+            format!("/v1/conversations/{id}/messages/{id}/pin"),
+        ),
+        ("GET", format!("/v1/conversations/{id}/pins")),
         ("PUT", format!("/v1/conversations/{id}/read")),
         (
             "GET",
@@ -168,6 +187,19 @@ async fn mutating_chat_routes_sit_behind_origin_guard() {
         ("POST", format!("/v1/conversations/{id}/members")),
         ("POST", format!("/v1/conversations/{id}/leave")),
         ("POST", format!("/v1/conversations/{id}/messages")),
+        (
+            "PUT",
+            format!("/v1/conversations/{id}/messages/{id}/reactions/%F0%9F%91%8D"),
+        ),
+        (
+            "DELETE",
+            format!("/v1/conversations/{id}/messages/{id}/reactions/%F0%9F%91%8D"),
+        ),
+        ("PUT", format!("/v1/conversations/{id}/messages/{id}/pin")),
+        (
+            "DELETE",
+            format!("/v1/conversations/{id}/messages/{id}/pin"),
+        ),
         ("PUT", format!("/v1/conversations/{id}/read")),
     ] {
         let res = app

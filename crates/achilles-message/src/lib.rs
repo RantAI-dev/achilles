@@ -3,6 +3,7 @@
 
 mod caller;
 mod cursor;
+mod cursor_w2;
 mod error;
 mod membership;
 mod outbox;
@@ -20,7 +21,7 @@ pub use service::{MessageService, PreparedChannel, PreparedDm, PreparedExtDm, Pr
 pub use types::{
     Attachment, AttachmentTarget, Conversation, ConversationKind, ConversationOutcome,
     CreateChannelInput, Member, Message, MessageListParams, MessagePreview, PREVIEW_BODY_CHARS,
-    Page, Peer, ReadState, SendMessageInput, preview_body,
+    Page, Peer, Reaction, ReactionSet, ReadState, SendMessageInput, preview_body,
 };
 pub use validation::{
     MAX_ADD_MEMBERS_INPUT, MAX_ATTACHMENTS_PER_MESSAGE, MAX_CHANNEL_MEMBERS_INPUT,

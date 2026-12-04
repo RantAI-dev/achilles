@@ -4,6 +4,9 @@ mod conversations;
 mod dm;
 mod leave;
 mod messages;
+mod pins;
+mod reactions;
+mod threads;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -70,6 +73,18 @@ impl MessageService {
             ));
         }
         Ok(())
+    }
+
+    /// Verifies caller membership before path `{messageId}` or body validation on
+    /// `/v1/conversations/{id}/messages/{messageId}*`.
+    pub async fn check_conversation_member(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+    ) -> Result<(), MessageError> {
+        self.require_member(caller, conversation_id).await?;
+        self.ensure_member_row(&self.pool, conversation_id, caller)
+            .await
     }
 
     /// Verifies caller access and ext_dm contact status before body validation on

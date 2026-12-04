@@ -10,8 +10,8 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use crate::error::MessageError;
-use crate::queries::fetch_conversation;
-use crate::types::Conversation;
+use crate::queries::{active_direct_members, fetch_conversation};
+use crate::types::{Conversation, Message};
 
 const DISPATCH_BATCH_LIMIT: usize = 100;
 const DISPATCH_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -265,33 +265,42 @@ async fn resolve_recipients(
         return Ok(vec![(org_id, user_id)]);
     }
 
-    // Active roster members who also hold a direct `member` tuple in their own org.
-    // Guests never match a userset tuple; `subject_relation IS NULL` enforces direct membership.
-    let rows = sqlx::query_as::<_, (Uuid, Uuid)>(
-        "SELECT cm.org_id, cm.user_id \
-         FROM conversation_members cm \
-         JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
-         JOIN users u ON u.id = cm.user_id \
-         WHERE cm.conversation_id = $1 \
-           AND om.deactivated_at IS NULL \
-           AND u.status = 'active' \
-           AND EXISTS ( \
-               SELECT 1 FROM permission_tuples pt \
-               WHERE pt.org_id = cm.org_id \
-                 AND pt.object_type = 'conversation' \
-                 AND pt.object_id = cm.conversation_id \
-                 AND pt.relation = 'member' \
-                 AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
-                 AND pt.subject_id = cm.user_id \
-                 AND pt.subject_relation IS NULL \
-           ) \
-         ORDER BY cm.org_id ASC, cm.user_id ASC",
-    )
-    .bind(pending.aggregate_id)
-    .fetch_all(&mut *conn)
-    .await?;
+    active_direct_members(conn, pending.aggregate_id).await
+}
 
-    Ok(rows)
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageUpdatedPayload<'a> {
+    conversation_id: String,
+    message: &'a Message,
+}
+
+pub(crate) async fn insert_message_updated_event(
+    conn: &mut PgConnection,
+    conv_org_id: Option<Uuid>,
+    conversation_id: Uuid,
+    message: &Message,
+    timestamp_from_send_lock: bool,
+) -> Result<(), MessageError> {
+    let payload = serde_json::to_value(MessageUpdatedPayload {
+        conversation_id: conversation_id.hyphenated().to_string(),
+        message,
+    })
+    .map_err(|err| MessageError::Internal(format!("serialize message.updated: {err}")))?;
+
+    insert_outbox_event(
+        conn,
+        NewOutboxEvent {
+            id: Uuid::now_v7(),
+            org_id: conv_org_id,
+            event_type: "message.updated",
+            conversation_id,
+            target: None,
+            payload,
+            timestamp_from_send_lock,
+        },
+    )
+    .await
 }
 
 async fn record_outbox_retry(
