@@ -1,9 +1,9 @@
 //! Wire DTOs and OpenAPI schemas for `/v1/conversations*`.
 
 use achilles_message::{
-    Attachment, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind as DomainKind, Member,
-    Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer, PendingBuzz, Reaction,
-    ReactionSet, ReadState,
+    Attachment, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind as DomainKind, GroupRole,
+    Member, Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer, PendingBuzz,
+    Reaction, ReactionSet, ReadState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -190,6 +190,8 @@ pub(crate) struct MemberResponse {
     pub is_active: bool,
     /// The member's read cursor; an own message with `seq <= lastReadSeq` was read by them.
     pub last_read_seq: i64,
+    /// The member's role in the channel; always `member` in a dm or ext_dm.
+    pub role: MemberRole,
 }
 
 impl From<Member> for MemberResponse {
@@ -201,6 +203,26 @@ impl From<Member> for MemberResponse {
             is_external: member.is_external,
             is_active: member.is_active,
             last_read_seq: member.last_read_seq,
+            role: MemberRole::from(member.role),
+        }
+    }
+}
+
+/// A member's role in a channel. Ownership moves only by transfer, leave or deactivation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum MemberRole {
+    Owner,
+    Admin,
+    Member,
+}
+
+impl From<GroupRole> for MemberRole {
+    fn from(role: GroupRole) -> Self {
+        match role {
+            GroupRole::Owner => Self::Owner,
+            GroupRole::Admin => Self::Admin,
+            GroupRole::Member => Self::Member,
         }
     }
 }
@@ -228,6 +250,30 @@ impl From<Page<Member>> for MemberPageResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AddMembersRequest {
     pub user_ids: Vec<String>,
+}
+
+/// Request body for `PATCH /v1/conversations/{id}/members/{userId}`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ChangeMemberRoleRequest {
+    /// `admin` or `member`. Ownership moves only through transfer-ownership or leave.
+    pub role: String,
+}
+
+/// Request body for `POST /v1/conversations/{id}/transfer-ownership`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TransferOwnershipRequest {
+    /// The member who becomes the owner. The caller becomes an admin.
+    pub user_id: String,
+}
+
+/// Optional request body for `POST /v1/conversations/{id}/leave`. An owner names the successor here.
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct LeaveConversationRequest {
+    /// The member who becomes the owner. Only the owner may send it.
+    pub transfer_to: Option<String>,
 }
 
 /// Attachment metadata on a message.

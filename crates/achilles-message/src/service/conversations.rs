@@ -19,6 +19,7 @@ use crate::queries::{
     active_org_members_map, fetch_conversation, find_active_org_member, list_conversations_page,
     list_members_page,
 };
+use crate::roles::GroupRole;
 use crate::types::{Conversation, ConversationKind, CreateChannelInput, Member, Page};
 use crate::validation::{
     MAX_ADD_MEMBERS_INPUT, MAX_CHANNEL_MEMBERS_INPUT, field_error, validate_channel_text,
@@ -246,6 +247,7 @@ impl MessageService {
             caller.org_id,
             page.cursor.as_ref(),
             fetch_limit,
+            None,
         )
         .await?;
 
@@ -447,15 +449,22 @@ async fn create_channel_core(
     let mut tuples = Vec::with_capacity(roster.len());
 
     for (uid, role) in &roster {
+        // The creator owns the channel; everyone else joins as a plain member.
+        let group_role = if *uid == caller.user_id {
+            GroupRole::Owner
+        } else {
+            GroupRole::Member
+        };
         sqlx::query(
             "INSERT INTO conversation_members \
-             (id, conversation_id, org_id, user_id, last_read_seq) \
-             VALUES ($1, $2, $3, $4, 0)",
+             (id, conversation_id, org_id, user_id, last_read_seq, role) \
+             VALUES ($1, $2, $3, $4, 0, $5)",
         )
         .bind(Uuid::now_v7())
         .bind(conversation_id)
         .bind(caller.org_id)
         .bind(*uid)
+        .bind(group_role.as_str())
         .execute(&mut **tx)
         .await?;
 

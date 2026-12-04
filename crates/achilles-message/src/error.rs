@@ -21,6 +21,9 @@ pub enum MessageError {
     /// Idempotency key conflict or wrong conversation kind for the requested operation.
     #[error("conflict: {0}")]
     Conflict(&'static str),
+    /// An owner tried to leave a channel that has another eligible member, without naming one.
+    #[error("owner transfer required")]
+    OwnerTransferRequired,
     #[error(transparent)]
     Perm(#[from] PermError),
     #[error("audit failed: {0}")]
@@ -49,6 +52,7 @@ impl From<MessageError> for ApiError {
             MessageError::PermissionDenied => Self::new(ErrorCode::PermissionDenied),
             MessageError::NotFound => Self::new(ErrorCode::NotFound),
             MessageError::Conflict(message) => Self::new(ErrorCode::Conflict).with_message(message),
+            MessageError::OwnerTransferRequired => Self::new(ErrorCode::OwnerTransferRequired),
             MessageError::Perm(err) => Self::from(err),
             MessageError::Audit(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             MessageError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
@@ -89,6 +93,10 @@ mod tests {
         let conflict = ApiError::from(MessageError::Conflict("Already exists."));
         assert_eq!(conflict.code(), ErrorCode::Conflict);
         assert_eq!(conflict.status(), 409);
+
+        let owner = ApiError::from(MessageError::OwnerTransferRequired);
+        assert_eq!(owner.code(), ErrorCode::OwnerTransferRequired);
+        assert_eq!(owner.status(), 409);
 
         let internal = ApiError::from(MessageError::Internal("secret sql details".to_owned()));
         assert_eq!(internal.code(), ErrorCode::Internal);
