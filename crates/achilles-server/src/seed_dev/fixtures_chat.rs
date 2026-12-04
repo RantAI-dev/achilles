@@ -118,13 +118,14 @@ fn validate_conversations(
 
         let (name, description) = validate_conv_text(&prefix, kind, c)?;
 
-        if matches!(kind, ConversationKind::Channel | ConversationKind::ExtDm)
-            && creator.role == OrgRole::Guest
-        {
+        // A guest may not create a channel or an ext_dm at all. A guest's dm needs a conversation the
+        // guest already shares, and the seed prepares every conversation before its one transaction,
+        // so a channel from the same run is not visible yet: let the non-guest member create it.
+        if creator.role == OrgRole::Guest {
             return fail(
                 "chat.json",
                 &format!("{prefix}/createdBy"),
-                "guest cannot create this conversation kind",
+                "guest cannot create a conversation in the seed",
             );
         }
 
