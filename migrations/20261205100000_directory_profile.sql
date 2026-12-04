@@ -87,7 +87,8 @@ CREATE INDEX idx_user_group_members_org_id_user_id ON user_group_members (org_id
 
 -- Guest isolation reaches groups too: a guest is never a member of a user group, so a group-wide
 -- userset can never reach one. achilles-perm's write guard enforces the same rule before writing.
+-- The name stays as it was: crates/achilles-perm/tests/postgres.rs drops this constraint by name.
 ALTER TABLE permission_tuples
     DROP CONSTRAINT ck_permission_tuples_no_guest_on_org_or_team,
-    ADD CONSTRAINT ck_permission_tuples_no_guest_on_org_team_or_group
+    ADD CONSTRAINT ck_permission_tuples_no_guest_on_org_or_team
         CHECK (NOT (subject_type = 'guest' AND object_type IN ('org', 'team', 'group')));
