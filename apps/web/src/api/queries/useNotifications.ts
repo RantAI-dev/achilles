@@ -253,9 +253,8 @@ export function NotificationSyncBridge({
   children?: ReactNode;
 }) {
   const runtime = useRuntime();
-  const { canAccess, route } = useAccess();
+  const { canAccess } = useAccess();
   const notifyAllowed = canAccess('notifications');
-  const notifyRoute = route('notifications');
   const chatAllowed = canAccess('chat');
   const epoch = useSessionEpoch();
   const queryClient = useNotificationQueryClient();
@@ -293,7 +292,7 @@ export function NotificationSyncBridge({
       resolveActor: (id) => resolveActorRef.current(id),
       onOpenNotification: (n) => onOpenRef.current(n),
     });
-  }, [notifyAllowed, notifyRoute, ws, queryClient, epoch]);
+  }, [notifyAllowed, ws, queryClient, epoch]);
 
   useEffect(() => {
     if (!sync) return;
