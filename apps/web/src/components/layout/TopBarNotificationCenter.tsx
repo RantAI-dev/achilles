@@ -33,6 +33,7 @@ export const TopBarNotificationCenter: React.FC = () => {
   );
   const unreadCount = unreadQuery.data?.unreadCount ?? 0;
 
+  // A sum is a safe version: each `dataUpdatedAt` only grows, so any refetch bumps it.
   const refetchVersion =
     listQuery.dataUpdatedAt + unreadQuery.dataUpdatedAt + settingsQuery.dataUpdatedAt;
   const now = usePanelNow(open, refetchVersion);

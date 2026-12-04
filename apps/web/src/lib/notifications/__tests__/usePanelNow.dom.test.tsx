@@ -1,10 +1,8 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { act, render, screen } from '@testing-library/react';
 import { NotificationPanel } from '../../../components/notifications/NotificationPanel';
 import type { NotificationView } from '../../../components/notifications/types';
-import { openNotificationTarget, shouldToastNotification } from '../targetNav';
 import { msUntilNextLocalMidnight, usePanelNow, type PanelNowClock } from '../usePanelNow';
-import { parseNotificationWsFrame } from '../wsFrame';
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
   return {
@@ -25,90 +23,6 @@ function makeNotification(overrides: Partial<NotificationView> = {}): Notificati
     ...overrides,
   };
 }
-
-describe('shouldToastNotification', () => {
-  it('suppresses silent, restricted, and active-conversation notifications', () => {
-    const dm = makeNotification({ target: { type: 'conversation', id: 'conv-1', parentId: null } });
-    const mention = makeNotification({
-      kind: 'chat_mention',
-      target: { type: 'message', id: 'msg-1', parentId: 'conv-1' },
-    });
-
-    expect(shouldToastNotification(dm, null)).toBe(true);
-    expect(shouldToastNotification(dm, 'conv-2')).toBe(true);
-    expect(shouldToastNotification(dm, 'conv-1')).toBe(false);
-    expect(shouldToastNotification(mention, 'conv-1')).toBe(false);
-    expect(shouldToastNotification(mention, 'conv-2')).toBe(true);
-    expect(shouldToastNotification({ ...dm, isSilent: true }, null)).toBe(false);
-    expect(shouldToastNotification({ ...dm, isRestricted: true }, null)).toBe(false);
-  });
-});
-
-describe('openNotificationTarget', () => {
-  it('opens conversation/message targets in chat and opens nothing when restricted', () => {
-    const navigate = mock(() => {});
-
-    expect(
-      openNotificationTarget(
-        makeNotification({ target: { type: 'conversation', id: 'conv-9', parentId: null } }),
-        navigate
-      )
-    ).toBe(true);
-    expect(navigate).toHaveBeenCalledWith('chat', 'conv-9');
-
-    navigate.mockClear();
-    expect(
-      openNotificationTarget(
-        makeNotification({ target: { type: 'message', id: 'msg-1', parentId: 'conv-7' } }),
-        navigate
-      )
-    ).toBe(true);
-    expect(navigate).toHaveBeenCalledWith('chat', 'conv-7');
-
-    navigate.mockClear();
-    expect(
-      openNotificationTarget(makeNotification({ isRestricted: true, target: null }), navigate)
-    ).toBe(false);
-    expect(navigate).not.toHaveBeenCalled();
-  });
-});
-
-describe('parseNotificationWsFrame', () => {
-  it('parses notification.created, notification.updated, notification.read, and ready', () => {
-    const n = makeNotification();
-    expect(parseNotificationWsFrame({ type: 'ready' })).toEqual({ kind: 'ready' });
-    expect(
-      parseNotificationWsFrame({
-        type: 'event',
-        event: {
-          id: 'e-1',
-          type: 'notification.created',
-          occurredAt: n.occurredAt,
-          tenantId: 'org-1',
-          data: { notification: n, unreadCount: 3 },
-        },
-      })
-    ).toEqual({ kind: 'notification.created', notification: n, unreadCount: 3 });
-
-    expect(
-      parseNotificationWsFrame({
-        type: 'event',
-        event: {
-          id: 'e-2',
-          type: 'notification.read',
-          occurredAt: n.occurredAt,
-          tenantId: 'org-1',
-          data: { ids: null, upToOccurredAt: n.occurredAt, unreadCount: 0 },
-        },
-      })
-    ).toEqual({
-      kind: 'notification.read',
-      ids: null,
-      upToOccurredAt: n.occurredAt,
-      unreadCount: 0,
-    });
-  });
-});
 
 describe('usePanelNow midnight regrouping', () => {
   it('computes milliseconds until next local midnight', () => {

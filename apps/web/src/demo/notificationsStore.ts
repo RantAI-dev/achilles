@@ -16,6 +16,7 @@ function nextUuidV7(): string {
     lastV7Seq += 1;
     if (lastV7Seq > 0xfff) {
       ms += 1;
+      lastV7Ms = ms;
       lastV7Seq = 0;
     }
   } else {
