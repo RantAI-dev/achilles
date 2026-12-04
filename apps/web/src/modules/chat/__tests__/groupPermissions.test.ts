@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { Member } from '../../../api/clients/chat';
 import {
+  canArchiveGroup,
+  canDissolveGroup,
   eligibleSuccessors,
   guestOrgActionsFor,
   isEligibleGroupMember,
@@ -119,5 +121,38 @@ describe('guestOrgActionsFor', () => {
     const creator = person('creator', { isExternal: true });
     const noRoles = [creator, VIEWER, COLLEAGUE];
     expect(guestOrgActionsFor(true, 'creator', 'admin', noRoles, VIEWER, COLLEAGUE)).toEqual(['remove_from_group']);
+  });
+});
+
+describe('canArchiveGroup and canDissolveGroup: the org role counts only for a conversation of the caller\'s org', () => {
+  it('an org admin of another org may neither archive nor dissolve a channel', () => {
+    const input = { kind: 'channel' as const, callerRole: undefined, orgRole: 'admin' as const, sameOrg: false };
+    expect(canArchiveGroup(input)).toBe(false);
+    expect(canDissolveGroup(input)).toBe(false);
+  });
+
+  it('an org owner of the same org may dissolve a channel they do not belong to', () => {
+    expect(canDissolveGroup({ kind: 'channel', callerRole: undefined, orgRole: 'owner', sameOrg: true })).toBe(true);
+  });
+});
+
+describe('canDissolveGroup', () => {
+  const base = { kind: 'channel' as const, sameOrg: true };
+
+  it('is true for the channel owner and for an org owner or admin of the channel\'s org', () => {
+    expect(canDissolveGroup({ ...base, callerRole: 'owner', orgRole: 'member' })).toBe(true);
+    expect(canDissolveGroup({ ...base, callerRole: undefined, orgRole: 'admin' })).toBe(true);
+    expect(canDissolveGroup({ ...base, callerRole: 'member', orgRole: 'owner' })).toBe(true);
+  });
+
+  it('is false for a channel admin, a member and a guest, unless the org role says otherwise', () => {
+    expect(canDissolveGroup({ ...base, callerRole: 'admin', orgRole: 'member' })).toBe(false);
+    expect(canDissolveGroup({ ...base, callerRole: 'member', orgRole: 'member' })).toBe(false);
+    expect(canDissolveGroup({ ...base, callerRole: 'member', orgRole: 'guest' })).toBe(false);
+  });
+
+  it('is false for every DM kind, whatever the roles', () => {
+    expect(canDissolveGroup({ kind: 'dm', callerRole: 'owner', orgRole: 'owner', sameOrg: true })).toBe(false);
+    expect(canDissolveGroup({ kind: 'ext_dm', callerRole: 'owner', orgRole: 'admin', sameOrg: true })).toBe(false);
   });
 });

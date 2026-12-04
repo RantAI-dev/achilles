@@ -44,6 +44,19 @@ export function upsertConversation(
 }
 
 /**
+ * The cached archive fields when an archive or unarchive patch reached the cache after the fetch started.
+ * That patch is newer than the list answer, which may still show the old archive state.
+ */
+function archivePatchSince(
+  start: Conversation | undefined,
+  local: Conversation | undefined
+): Pick<Conversation, 'archivedAt' | 'archivedBy'> | null {
+  if (!start || !local) return null;
+  if (start.archivedAt === local.archivedAt && start.archivedBy === local.archivedBy) return null;
+  return { archivedAt: local.archivedAt, archivedBy: local.archivedBy };
+}
+
+/**
  * Three-way merge of the cache when the fetch started, the cache now, and the server response:
  * ids added meanwhile stay, ids removed meanwhile (e.g. via leave) stay removed, and the rest
  * follow the server while preserving a local `lastSeq` that is ahead.
@@ -53,17 +66,19 @@ export function mergeServerConversations(
   current: readonly Conversation[] | undefined,
   serverList: readonly Conversation[]
 ): Conversation[] {
-  const startIds = new Set((startSnapshot ?? []).map((c) => c.id));
+  const startById = new Map((startSnapshot ?? []).map((c) => [c.id, c]));
   const currentById = new Map((current ?? []).map((c) => [c.id, c]));
   const serverIds = new Set(serverList.map((c) => c.id));
   const merged: Conversation[] = [];
 
-  for (const serverConv of serverList) {
+  for (const fetched of serverList) {
     // Dropped locally while the fetch was in flight (conversation.left or leave).
-    if (startIds.has(serverConv.id) && !currentById.has(serverConv.id)) {
+    if (startById.has(fetched.id) && !currentById.has(fetched.id)) {
       continue;
     }
-    const local = currentById.get(serverConv.id);
+    const local = currentById.get(fetched.id);
+    const archivePatch = archivePatchSince(startById.get(fetched.id), local);
+    const serverConv = archivePatch ? { ...fetched, ...archivePatch } : fetched;
     if (local && local.lastSeq > serverConv.lastSeq) {
       merged.push({
         ...serverConv,
@@ -83,7 +98,7 @@ export function mergeServerConversations(
   }
 
   for (const [id, local] of currentById) {
-    if (!startIds.has(id) && !serverIds.has(id)) {
+    if (!startById.has(id) && !serverIds.has(id)) {
       merged.push(local);
     }
   }

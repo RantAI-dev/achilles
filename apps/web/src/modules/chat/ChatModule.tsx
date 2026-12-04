@@ -31,7 +31,8 @@ import {
 import { useDocumentVisible } from './state/useDocumentVisible';
 import { useFillTimeline } from './state/fillTimeline';
 import { useArchiveConversation } from './state/useArchiveConversation';
-import { canArchiveGroup } from './groupPermissions';
+import { useDissolveConversation } from './state/useDissolveConversation';
+import { canArchiveGroup, canDissolveGroup } from './groupPermissions';
 import { useJumpToMessage, useMessageActions } from './state/useMessageActions';
 
 function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
@@ -66,6 +67,7 @@ export const ChatModule: React.FC = () => {
   const activeId = activeConversation?.id ?? null;
   const isArchived = activeConversation?.archivedAt != null;
   const { archive, unarchive } = useArchiveConversation();
+  const dissolve = useDissolveConversation();
 
   const messageLogQuery = useMessageLog(activeId);
   const membersQuery = useMembers(activeId);
@@ -131,14 +133,17 @@ export const ChatModule: React.FC = () => {
   };
 
   // The owner, an admin of the group, or an org admin may archive (docs/chat.md "W2-10 additions").
+  // The list holds only the caller's org's channels, so every channel here is sameOrg.
   const callerRole = members.find((m) => m.userId === currentUser.id)?.role;
-  const canArchive =
-    activeConversation !== null &&
-    canArchiveGroup({
-      kind: activeConversation.kind,
-      callerRole,
-      orgRole: currentUser.orgRole,
-    });
+  const operator = {
+    kind: activeConversation?.kind ?? 'channel',
+    callerRole,
+    orgRole: currentUser.orgRole,
+    sameOrg: true,
+  } as const;
+  const canArchive = activeConversation !== null && canArchiveGroup(operator);
+  // The channel owner, or an org owner or admin: a channel admin may not dissolve (docs/chat.md "W2-11 additions").
+  const canDissolve = activeConversation !== null && canDissolveGroup(operator);
 
   const handleArchive = async (): Promise<boolean> => {
     if (!activeId) return false;
@@ -160,9 +165,21 @@ export const ChatModule: React.FC = () => {
     } catch (err) {
       toast.error(
         isApiError(err, 'conflict')
-          ? 'Nobody can run this group yet, so it stays archived. Add an active internal member first.'
+          ? 'Nobody left can run this group, so it stays archived. An org admin can assign an owner in Admin → Chats.'
           : formatMutationError(err)
       );
+    }
+  };
+
+  const handleDissolve = async (): Promise<boolean> => {
+    if (!activeId) return false;
+    try {
+      await dissolve.mutateAsync(activeId);
+      toast.success('Group dissolved');
+      return true;
+    } catch (err) {
+      toast.error(formatMutationError(err));
+      return false;
     }
   };
 
@@ -291,6 +308,8 @@ export const ChatModule: React.FC = () => {
             canArchive={canArchive}
             onArchive={handleArchive}
             onUnarchive={() => void handleUnarchive()}
+            canDissolve={canDissolve}
+            onDissolve={handleDissolve}
           />
 
           <div className="relative flex-1 min-h-0 flex overflow-hidden">
