@@ -91,6 +91,11 @@ pub struct Conversation {
     pub last_message: Option<MessagePreview>,
     pub created_at: String,
     pub updated_at: String,
+    /// Set while the group is archived (W2-10). `None` on an active conversation.
+    pub archived_at: Option<String>,
+    /// The user who archived it; `None` when no user did (the system, when the last member left).
+    #[serde(serialize_with = "opt_uuid_string")]
+    pub archived_by: Option<Uuid>,
 }
 
 /// The conversation's latest message, cut for a list row (docs/chat.md, W2-1 additions).

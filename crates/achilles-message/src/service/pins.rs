@@ -6,6 +6,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::MessageService;
+use crate::archive::ensure_not_archived;
 use crate::caller::Caller;
 use crate::cursor::encode_cursor;
 use crate::cursor_w2::{PinCursor, parse_pin_page};
@@ -77,6 +78,7 @@ impl MessageService {
         if !member_still_present {
             return Err(MessageError::NotFound);
         }
+        ensure_not_archived(&mut tx, conversation_id).await?;
 
         if kind == "system" {
             return Err(MessageError::Conflict("System messages cannot be pinned."));
@@ -195,6 +197,7 @@ impl MessageService {
         if !member_still_present {
             return Err(MessageError::NotFound);
         }
+        ensure_not_archived(&mut tx, conversation_id).await?;
 
         if kind == "system" {
             return Err(MessageError::Conflict("System messages cannot be pinned."));
