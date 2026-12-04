@@ -6,6 +6,7 @@ import { formatMutationError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import type { UserProfile } from '../../types/achilles';
+import { useRoomArchived } from './ArchivedRoom';
 import { buildMemberDisplayProfile, conversationDisplayName } from './chatHelpers';
 import { GroupMemberRow } from './GroupMemberRow';
 import { MemberConfirmDialog, type MemberConfirmRequest } from './MemberConfirmDialog';
@@ -43,6 +44,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const sorted = useMemo(() => sortGroupMembers(members), [members]);
   const caller = members.find((m) => m.userId === currentUserId);
   const callerIsGuest = caller?.isGuest ?? isGuest;
+  // Adding members is a write the archived room refuses; removal and role changes stay allowed.
+  const archived = useRoomArchived();
 
   const [confirm, setConfirm] = useState<MemberConfirmRequest | null>(null);
   const [confirmPending, setConfirmPending] = useState(false);
@@ -136,7 +139,7 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             {members.length} {members.length === 1 ? 'member' : 'members'}
           </p>
         </div>
-        {!callerIsGuest && (
+        {!callerIsGuest && !archived && (
           <Button variant="outline" size="sm" onClick={onAddMembers} className="w-full justify-center">
             <UserPlus className="h-3.5 w-3.5" />
             Add members
