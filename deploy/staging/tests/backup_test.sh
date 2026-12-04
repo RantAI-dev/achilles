@@ -96,18 +96,20 @@ teardown
 setup "a successful restore renames the scratch database in and starts the server"
 echo running >"$FAKE_DIR/server-running"
 run_restore "$T/dump"; expect_pass
-has "rename-database achilles_prev_[0-9TZ][0-9TZ]*"; has "rename-database achilles"
-before "restore sha-$B" "rename-database achilles_prev_[0-9TZ][0-9TZ]*"
-before "rename-database achilles_prev_[0-9TZ][0-9TZ]*" "rename-database achilles"
+has "rename-database achilles_prev_[0-9tz][0-9tz]*"; has "rename-database achilles"
+before "restore sha-$B" "rename-database achilles_prev_[0-9tz][0-9tz]*"
+before "rename-database achilles_prev_[0-9tz][0-9tz]*" "rename-database achilles"
 before "rename-database achilles" "up sha-$B"
 teardown
 
 setup "pre-restore databases from earlier runs are dropped and this run's is kept"
-printf 'achilles_prev_20200101T000000Z\nachilles_prev_20190101T000000Z\n' >"$FAKE_DIR/prev-dbs"
+# Stored names are lowercase: PostgreSQL folds the rename's unquoted target. The catalog seeds
+# pg_database, and the fake adds this run's renamed database to it during the run.
+printf 'achilles_prev_20200101t000000z\nachilles_prev_20190101t000000z\n' >"$FAKE_DIR/databases"
 run_restore "$T/dump"; expect_pass
-has "drop-database achilles_prev_20200101T000000Z"
-has "drop-database achilles_prev_20190101T000000Z"
-prev_now="$(sed -nE 's/^rename-database (achilles_prev_[0-9TZ]+)$/\1/p' "$FAKE_DIR/log" | head -1)"
+has "drop-database achilles_prev_20200101t000000z"
+has "drop-database achilles_prev_20190101t000000z"
+prev_now="$(sed -nE 's/^rename-database (achilles_prev_[0-9tz]+)$/\1/p' "$FAKE_DIR/log" | head -1)"
 [ -n "$prev_now" ] || fail "no pre-restore rename in: $(tr '\n' '|' <"$FAKE_DIR/log")"
 lacks "drop-database $prev_now"
 teardown

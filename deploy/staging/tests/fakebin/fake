@@ -19,6 +19,39 @@ release_tag() {
   echo none
 }
 
+# A tiny pg_catalog for the psql branch: $FAKE_DIR/databases holds one database name per line, the
+# way pg_database.datname does. PostgreSQL folds an unquoted identifier to lowercase and keeps a
+# quoted one as written, so every DDL name is folded here before it is logged or stored, and CREATE,
+# DROP and RENAME update the catalog the real server's listing would reflect.
+pg_ident() {
+  local id="$1"
+  if [[ "$id" == '"'*'"' ]]; then
+    id="${id#\"}"; id="${id%\"}"
+  else
+    id="${id,,}"
+  fi
+  printf '%s' "$id"
+}
+pg_catalog() { [ -f "$FAKE_DIR/databases" ] || : >"$FAKE_DIR/databases"; }
+pg_create() {
+  local db; db="$(pg_ident "$1")"
+  log "create-database $db"; pg_catalog
+  grep -qxF "$db" "$FAKE_DIR/databases" || printf '%s\n' "$db" >>"$FAKE_DIR/databases"
+}
+pg_drop() {
+  local db; db="$(pg_ident "$1")"
+  log "drop-database $db"; pg_catalog
+  grep -vxF "$db" "$FAKE_DIR/databases" >"$FAKE_DIR/databases.new" || :
+  mv "$FAKE_DIR/databases.new" "$FAKE_DIR/databases"
+}
+pg_rename() {
+  local from to; from="$(pg_ident "$1")"; to="$(pg_ident "$2")"
+  log "rename-database $to"; pg_catalog
+  { grep -vxF "$from" "$FAKE_DIR/databases" || :; grep -qxF "$to" "$FAKE_DIR/databases" || printf '%s\n' "$to"; } >"$FAKE_DIR/databases.new"
+  mv "$FAKE_DIR/databases.new" "$FAKE_DIR/databases"
+}
+pg_list() { pg_catalog; cat "$FAKE_DIR/databases"; }
+
 fake_docker() {
   case "${1:-}" in
     pull)
@@ -34,19 +67,20 @@ fake_docker() {
       if [[ "$args" == *" pg_dump "* ]]; then
         log "dump $tag"; fails dump && exit 1; echo FAKEDUMP; exit 0
       elif [[ "$args" == *" psql "* ]]; then
-        # The live database. DROP/CREATE/RENAME log the database they name, so tests can tell the
-        # scratch and pre-restore databases from the live one. The pg_database listing prints
-        # $FAKE_DIR/prev-dbs; a row count query fails when "livecount" is in the fail file; every
-        # other query prints $FAKE_DIR/live-psql (default 1).
+        # The live database. DDL logs the stored (folded) name of the database it names and updates
+        # the catalog, so tests can tell the scratch and pre-restore databases from the live one and
+        # the pg_database listing includes what this run created or renamed. A row count query fails
+        # when "livecount" is in the fail file; every other query prints $FAKE_DIR/live-psql
+        # (default 1).
         log "db $tag"
         if [[ "$args" == *"FROM pg_database"* ]]; then
-          cat "$FAKE_DIR/prev-dbs" 2>/dev/null; exit 0
+          pg_list; exit 0
         elif [[ "$args" == *"DROP DATABASE"* ]]; then
-          if [[ "$args" =~ DROP\ DATABASE\ (IF\ EXISTS\ )?([A-Za-z0-9_]+) ]]; then log "drop-database ${BASH_REMATCH[2]}"; else log "drop-database"; fi
+          if [[ "$args" =~ DROP\ DATABASE\ (IF\ EXISTS\ )?(\"?[A-Za-z0-9_]+\"?) ]]; then pg_drop "${BASH_REMATCH[2]}"; else log "drop-database"; fi
         elif [[ "$args" == *"CREATE DATABASE"* ]]; then
-          if [[ "$args" =~ CREATE\ DATABASE\ ([A-Za-z0-9_]+) ]]; then log "create-database ${BASH_REMATCH[1]}"; else log "create-database"; fi
+          if [[ "$args" =~ CREATE\ DATABASE\ (\"?[A-Za-z0-9_]+\"?) ]]; then pg_create "${BASH_REMATCH[1]}"; else log "create-database"; fi
         elif [[ "$args" == *"RENAME TO"* ]]; then
-          if [[ "$args" =~ RENAME\ TO\ ([A-Za-z0-9_]+) ]]; then log "rename-database ${BASH_REMATCH[1]}"; else log "rename-database"; fi
+          if [[ "$args" =~ ALTER\ DATABASE\ (\"?[A-Za-z0-9_]+\"?)\ RENAME\ TO\ (\"?[A-Za-z0-9_]+\"?) ]]; then pg_rename "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; else log "rename-database"; fi
         fi
         if [[ "$args" == *"count(*) FROM public."* ]] && fails livecount; then exit 1; fi
         cat "$FAKE_DIR/live-psql" 2>/dev/null || echo 1; exit 0
