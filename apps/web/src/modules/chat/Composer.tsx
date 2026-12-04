@@ -5,9 +5,10 @@ import type { Conversation } from '../../api/clients/chat';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { conversationDisplayName, formatFileSize } from './chatHelpers';
-import { hasMentionAllInText, pruneMentions } from './mentionHelpers';
+import { hasMentionAllInText } from './mentionHelpers';
+import { pruneMentions } from './state/mentions';
 import { filterMentionItems, MentionPicker, type MentionPickerItem } from './MentionPicker';
-import type { ComposerMentions, MentionCandidate, PickedMention } from './pr3aTypes';
+import type { ComposerMentions, MentionCandidate, PickedMention } from './mentionBuzzTypes';
 import {
   clearDraft,
   type DraftAttachment,

@@ -2,7 +2,7 @@ import React from 'react';
 import { Globe, Users } from 'lucide-react';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { syntheticUserProfile } from './chatHelpers';
-import type { MentionCandidate } from './pr3aTypes';
+import type { MentionCandidate } from './mentionBuzzTypes';
 
 export type MentionPickerItem =
   | { kind: 'all'; id: '__all__'; displayName: 'all' }

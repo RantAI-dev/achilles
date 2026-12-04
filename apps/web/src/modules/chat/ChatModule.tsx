@@ -10,8 +10,11 @@ import { ConversationHeader } from './ConversationHeader';
 import { EmptyRoomPane } from './EmptyRoomPane';
 import { MessageList } from './MessageList';
 import { NewChannelDialog } from './NewChannelDialog';
-import type { MentionCandidate } from './pr3aTypes';
+import { BuzzBanner } from './BuzzBanner';
 import { RoomSidePanel } from './RoomSidePanel';
+import { useRoomBuzz } from './useRoomBuzz';
+import type { ComposerMentions } from './mentionBuzzTypes';
+import { useMentionCandidates } from './state/useBuzz';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
 import { stageFiles } from './state/composerDrafts';
@@ -83,17 +86,12 @@ export const ChatModule: React.FC = () => {
 
   const logMessages = messageLogQuery.data?.messages ?? [];
 
-  const mentionCandidates = useMemo<MentionCandidate[]>(
-    () =>
-      members
-        .filter((m) => m.isActive && m.userId !== currentUser.id)
-        .map((m) => ({
-          userId: m.userId,
-          displayName: m.displayName,
-          isExternal: m.isExternal,
-        })),
-    [members, currentUser.id]
-  );
+  const mentionCandidates = useMentionCandidates(activeId ?? '');
+  const roomBuzz = useRoomBuzz(activeId ?? '', mentionCandidates);
+  const nameOf = (userId: string) =>
+    members.find((m) => m.userId === userId)?.displayName ??
+    usersById.get(userId)?.name ??
+    'Former member';
 
   // The header count comes from the loaded log; the pinned panel pages the full list.
   const pinnedCount = useMemo(
@@ -125,9 +123,9 @@ export const ChatModule: React.FC = () => {
     }
   };
 
-  const handleSend = (body: string, attachmentIds: string[]) => {
+  const handleSend = (body: string, attachmentIds: string[], mentions?: ComposerMentions) => {
     if (!activeId) return Promise.resolve(null);
-    return chatActions.send(activeId, body, attachmentIds);
+    return chatActions.send(activeId, body, attachmentIds, undefined, mentions);
   };
 
   const handleRetry = (key: string) => {
@@ -247,6 +245,15 @@ export const ChatModule: React.FC = () => {
 
           <div className="relative flex-1 min-h-0 flex overflow-hidden">
             <div className="flex-1 min-w-0 flex flex-col">
+              <BuzzBanner
+                pending={roomBuzz.roomPending}
+                nameOf={nameOf}
+                onView={(messageId) => {
+                  void handleJumpToMessage(messageId);
+                  void roomBuzz.acknowledge(messageId);
+                }}
+                onAcknowledge={roomBuzz.acknowledge}
+              />
               <MessageList
                 conversationId={activeConversation.id}
                 conversationKind={activeConversation.kind}
@@ -264,6 +271,7 @@ export const ChatModule: React.FC = () => {
                 onOpenThread={handleOpenThread}
                 onToggleReaction={handleToggleReaction}
                 onTogglePin={handleTogglePin}
+                {...roomBuzz.listProps}
               />
 
               <Composer
@@ -287,7 +295,9 @@ export const ChatModule: React.FC = () => {
               onJump={(messageId) => void handleJumpToMessage(messageId)}
               onToggleReaction={handleToggleReaction}
               onTogglePin={handleTogglePin}
+              {...roomBuzz.listProps}
             />
+            {roomBuzz.dialog}
           </div>
 
           <AddMembersDialog
