@@ -86,10 +86,12 @@ describe('createAppRuntime', () => {
     expect(runtime.route('chat')).toBe('hidden');
   });
 
-  it('uses MIGRATED_MODULES by default, so a capability alone does not make chat live in W1-8', () => {
+  // W1-9 inverts the W1-8 assertion: chat is a migrated module, so the server's capability makes it live.
+  it('uses MIGRATED_MODULES by default, so the chat capability makes chat live since W1-9', () => {
     const runtime = createAppRuntime(API, null, { fetch: noFetch });
-    runtime.setCapabilities(['chat']);
     expect(runtime.route('chat')).toBe('hidden');
+    runtime.setCapabilities(['chat']);
+    expect(runtime.route('chat')).toBe('api');
   });
 
   it('sends auth calls to the demo transport in demo mode', async () => {

@@ -1,11 +1,11 @@
-// W1-7 acceptance (plan decision 13): fixtures/chat.json is derived from SEED_CHANNELS and
-// SEED_MESSAGES with fixed rules, so `seed-dev` loads the same starter chat the demo shows. Written by
-// the lead before the build; do not edit to make them pass.
+// W1-7 acceptance (plan decision 13), rewritten by the W1-9 lead: fixtures/chat.json was derived from
+// SEED_CHANNELS and SEED_MESSAGES; W1-9 deletes the seed chat, so chat.json is now the only source of the
+// starter chat and these tests check its facts standalone. Do not edit to make them pass.
 import { describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { SEED_CHANNELS, SEED_MESSAGES } from '../../data/seedData';
+import { SEED_APPROVALS } from '../../data/seedData';
 import externalFixture from '../fixtures/external.json';
 import usersFixture from '../fixtures/users.json';
 
@@ -35,9 +35,6 @@ function load(): ChatFixture {
 }
 
 const userIds = new Set(usersFixture.map((u) => u.id));
-const humanChannels = SEED_CHANNELS.filter(
-  (c) => c.kind === 'channel' || (c.agentDmId === undefined && c.memberIds.length === 2 && c.memberIds.every((id) => userIds.has(id))),
-);
 
 describe('fixtures/chat.json', () => {
   it('has exactly the documented keys', () => {
@@ -49,26 +46,36 @@ describe('fixtures/chat.json', () => {
     for (const m of fx.messages) expect(Object.keys(m).sort()).toEqual(['body', 'conversationId', 'id', 'senderId']);
   });
 
-  it('keeps every seed channel and human dm with its seedData id, in seedData order, then the one ext_dm', () => {
+  it('has 8 channels and 7 same-org dms, then the one ext_dm last, with valid members and unread counts', () => {
     const fx = load();
-    expect(fx.conversations.map((c) => c.id)).toEqual([...humanChannels.map((c) => c.id), EXT_DM_ID]);
-    for (const [i, seed] of humanChannels.entries()) {
-      const c = fx.conversations[i];
-      expect(c.kind).toBe(seed.kind);
-      expect(c.memberIds).toEqual(seed.memberIds);
-      expect(c.createdBy).toBe(seed.memberIds[0]);
-      if (seed.kind === 'channel') {
-        expect(c.name).toBe(seed.name);
-        expect(c.description).toBe(seed.description);
+    expect(fx.conversations.filter((c) => c.kind === 'channel').length).toBe(8);
+    expect(fx.conversations.filter((c) => c.kind === 'dm').length).toBe(7);
+    expect(fx.conversations[fx.conversations.length - 1].kind).toBe('ext_dm');
+    for (const c of fx.conversations) {
+      expect(c.id).toMatch(UUID);
+      expect(c.createdBy).toBe(c.memberIds[0]);
+      expect(new Set(c.memberIds).size).toBe(c.memberIds.length);
+      for (const id of c.memberIds) expect(userIds.has(id) || id === SAM).toBe(true);
+      for (const [id, n] of Object.entries(c.unreadByUser)) {
+        expect(c.memberIds).toContain(id);
+        expect(Number.isInteger(n) && n >= 0).toBe(true);
+      }
+      if (c.kind === 'channel') {
+        expect((c.name ?? '').length).toBeGreaterThan(0);
       } else {
         expect(c.name).toBeNull();
         expect(c.description).toBe('');
+        expect(c.memberIds.length).toBe(2);
       }
-      const unread = Object.fromEntries(Object.entries(seed.unreadByUser).filter(([id]) => seed.memberIds.includes(id)));
-      expect(c.unreadByUser).toEqual(unread);
     }
-    expect(fx.conversations.filter((c) => c.kind === 'channel').length).toBe(SEED_CHANNELS.filter((c) => c.kind === 'channel').length);
-    expect(fx.conversations.filter((c) => c.kind === 'dm').length).toBe(7);
+  });
+
+  it('keeps the chat channel every seed approval links to', () => {
+    const fx = load();
+    const ids = new Set(fx.conversations.map((c) => c.id));
+    for (const a of SEED_APPROVALS) {
+      if (a.chatChannelId) expect(ids.has(a.chatChannelId)).toBe(true);
+    }
   });
 
   it('adds one ext_dm between Alex Morgan and Sam Rivera, whose contact is accepted in external.json', () => {
@@ -87,15 +94,16 @@ describe('fixtures/chat.json', () => {
     expect(new Set(said.map((m) => m.senderId)).size).toBe(2);
   });
 
-  it('keeps every human message of a kept conversation, in seedData order, with content as body', () => {
+  it('has messages only from members of their conversation, more than 20 outside the ext_dm', () => {
     const fx = load();
-    const kept = new Map(humanChannels.map((c) => [c.id, c]));
-    const expected = SEED_MESSAGES.filter((m) => {
-      const channel = kept.get(m.channelId);
-      return channel !== undefined && m.senderAgentId === undefined && userIds.has(m.senderId) && channel.memberIds.includes(m.senderId);
-    }).map((m) => ({ id: m.id, conversationId: m.channelId, senderId: m.senderId, body: m.content.trim() }));
-    expect(expected.length).toBeGreaterThan(20);
-    expect(fx.messages.filter((m) => m.conversationId !== EXT_DM_ID)).toEqual(expected);
+    const byId = new Map(fx.conversations.map((c) => [c.id, c]));
+    for (const m of fx.messages) {
+      expect(m.id).toMatch(UUID);
+      const c = byId.get(m.conversationId);
+      expect(c).toBeDefined();
+      expect(c!.memberIds).toContain(m.senderId);
+    }
+    expect(fx.messages.filter((m) => m.conversationId !== EXT_DM_ID).length).toBeGreaterThan(20);
   });
 
   it('holds only bodies the API accepts and ids that are unique', () => {
