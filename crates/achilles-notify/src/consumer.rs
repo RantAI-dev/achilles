@@ -24,7 +24,7 @@ use achilles_core::time::system_time_from_epoch_ms;
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const BATCH_LIMIT: i64 = 500;
 const LAG_THRESHOLD_MS: i64 = 60_000;
-const LAG_WARN_INTERVAL: Duration = Duration::from_secs(60);
+const LAG_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 struct OutboxRow {
     id: Uuid,
@@ -50,7 +50,7 @@ pub async fn run_consumer(
     publisher: Arc<dyn NotificationPublisher>,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let mut last_lag_warn: Option<Instant> = None;
+    let mut last_lag_check: Option<Instant> = None;
 
     loop {
         if *shutdown.borrow() {
@@ -61,7 +61,7 @@ pub async fn run_consumer(
             &pool,
             registry.as_ref(),
             publisher.as_ref(),
-            &mut last_lag_warn,
+            &mut last_lag_check,
         )
         .await
         {
@@ -94,15 +94,15 @@ pub async fn poll_once(
     registry: &NotificationRegistry,
     publisher: &dyn NotificationPublisher,
 ) -> Result<usize, NotifyError> {
-    let mut unused_lag = None;
-    poll_once_with_lag(pool, registry, publisher, &mut unused_lag).await
+    let mut unused_lag_check = None;
+    poll_once_with_lag(pool, registry, publisher, &mut unused_lag_check).await
 }
 
 async fn poll_once_with_lag(
     pool: &PgPool,
     registry: &NotificationRegistry,
     publisher: &dyn NotificationPublisher,
-    last_lag_warn: &mut Option<Instant>,
+    last_lag_check: &mut Option<Instant>,
 ) -> Result<usize, NotifyError> {
     let mut tx = pool.begin().await?;
 
@@ -172,8 +172,10 @@ async fn poll_once_with_lag(
         .await?;
     }
 
-    if last_lag_warn.is_none_or(|t| t.elapsed() >= LAG_WARN_INTERVAL) {
-        check_lag(&mut tx, &last_tx_id, last_id, last_lag_warn).await?;
+    // The `pg_snapshot_xmin` probe runs at most once a minute, not on every 500 ms poll.
+    if last_lag_check.is_none_or(|t| t.elapsed() >= LAG_CHECK_INTERVAL) {
+        *last_lag_check = Some(Instant::now());
+        check_lag(&mut tx, &last_tx_id, last_id).await?;
     }
 
     tx.commit().await?;
@@ -482,7 +484,6 @@ async fn check_lag(
     conn: &mut PgConnection,
     last_tx_id: &str,
     last_id: Uuid,
-    last_lag_warn: &mut Option<Instant>,
 ) -> Result<(), sqlx::Error> {
     let lag_ms: Option<i64> = sqlx::query_scalar(
         "SELECT trunc(extract(epoch FROM (now() - min(oe.created_at))) * 1000)::bigint \
@@ -498,7 +499,6 @@ async fn check_lag(
         && lag_ms > LAG_THRESHOLD_MS
     {
         tracing::warn!(lag_ms, "notification ingest lagging");
-        *last_lag_warn = Some(Instant::now());
     }
     Ok(())
 }
