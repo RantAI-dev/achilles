@@ -12,7 +12,7 @@ export interface NotificationToastBodyProps {
   channelLabel: string | null;
   /** Latest message snippet, whitespace-normalized; empty renders no snippet line. */
   snippet: string;
-  /** Messages arrived since the toast appeared; shown once more than one. */
+  /** Server's unread count for this group; shown once more than one. */
   count: number;
   occurredAt: string;
   actorId: string | null;
