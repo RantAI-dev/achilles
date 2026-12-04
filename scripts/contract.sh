@@ -35,6 +35,9 @@ if [ -n "${TEST_DATABASE_URL:-}" ]; then
     || { echo "contract: clippy failed on the PostgreSQL tests"; exit 1; }
   cargo test --quiet --locked "${pg_args[@]}" --features "$features" --test postgres \
     || { echo "contract: the Rust PostgreSQL tests failed"; exit 1; }
+  # seed-dev's chat atomicity tests drive the server's seed code, so they live in their own target.
+  cargo test --quiet --locked "${pg_args[@]}" --features "$features" --test seed_dev_chat_pg \
+    || { echo "contract: the seed-dev chat PostgreSQL tests failed"; exit 1; }
   pg_ran=1
 fi
 
