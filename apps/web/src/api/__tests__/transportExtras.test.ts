@@ -216,10 +216,13 @@ describe('createAppRuntime ws and hybrid routing', () => {
     wsBaseUrl: 'ws://localhost:5173',
   };
 
-  it('routes ws to demo socket in demo mode and noopWs when presence is hidden in api mode', () => {
+  it('routes ws to demo socket in demo mode and noopWs when chat and presence are hidden in api mode', async () => {
     const demoRuntime = createAppRuntime(baseConfig, createDemoRuntime());
     expect(demoRuntime.ws.state()).toBe('idle');
     demoRuntime.ws.connect();
+    // Since W1-9 the demo socket does the ticket handshake, so it opens after a turn, not at once.
+    expect(demoRuntime.ws.state()).toBe('connecting');
+    for (let i = 0; i < 50 && demoRuntime.ws.state() !== 'open'; i++) await new Promise((r) => setTimeout(r, 5));
     expect(demoRuntime.ws.state()).toBe('open');
     demoRuntime.ws.disconnect();
     expect(demoRuntime.ws.state()).toBe('closed');
