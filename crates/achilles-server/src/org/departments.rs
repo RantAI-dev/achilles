@@ -1,18 +1,13 @@
 //! The department tree under `/v1/departments*` (W2-7).
-//!
-//! Contract first: the lead committed these shapes and paths before the build. Slice A replaces
-//! every `not_built()` with a call into `achilles_contacts::departments`.
 
-// Slice A reads every field and then deletes this line; `expect` fails the build if it forgets.
-#![expect(
-    dead_code,
-    reason = "W2-7 contract stubs until slice A wires the service"
-)]
-
+use achilles_contacts::PageRequest;
+use achilles_contacts::departments::{
+    CreateDepartment, Department, DepartmentService, UpdateDepartment,
+};
+use achilles_contacts::teams::parse_path_uuid;
 use achilles_core::error::ApiError;
-use achilles_core::error_codes::ErrorCode;
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -68,6 +63,20 @@ pub(crate) struct DepartmentResponse {
     pub updated_at: String,
 }
 
+impl From<Department> for DepartmentResponse {
+    fn from(dept: Department) -> Self {
+        Self {
+            id: dept.id.to_string(),
+            name: dept.name,
+            parent_id: dept.parent_id.map(|id| id.to_string()),
+            head_id: dept.head_id.map(|id| id.to_string()),
+            member_count: dept.member_count,
+            created_at: dept.created_at,
+            updated_at: dept.updated_at,
+        }
+    }
+}
+
 /// A page of departments.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -102,10 +111,6 @@ pub(crate) struct PatchDepartmentRequest {
     pub head_id: Option<Option<String>>,
 }
 
-fn not_built() -> Response {
-    ApiError::new(ErrorCode::Unavailable).into_response()
-}
-
 /// Lists the departments of the caller's organization in id order.
 #[utoipa::path(
     get,
@@ -122,11 +127,30 @@ fn not_built() -> Response {
     )
 )]
 pub(crate) async fn list_departments(
-    OrgCaller(_caller): OrgCaller,
-    State(_state): State<OrgState>,
-    _uri: Uri,
+    OrgCaller(caller): OrgCaller,
+    State(state): State<OrgState>,
+    uri: Uri,
 ) -> Response {
-    not_built()
+    let (limit, cursor) = super::admin::parse_list_query(&uri);
+    let page = match PageRequest::parse(limit.as_deref(), cursor.as_deref()) {
+        Ok(page) => page,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let service = DepartmentService::new(state.pool().clone());
+    match service.list(&caller, page).await {
+        Ok(page) => {
+            let page = page.map(DepartmentResponse::from);
+            (
+                StatusCode::OK,
+                Json(DepartmentPage {
+                    data: page.data,
+                    next_cursor: page.next_cursor,
+                }),
+            )
+                .into_response()
+        }
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Creates a department, as a root or under a parent.
@@ -143,11 +167,20 @@ pub(crate) async fn list_departments(
     )
 )]
 pub(crate) async fn create_department(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Json(_request): Json<CreateDepartmentRequest>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Json(request): Json<CreateDepartmentRequest>,
 ) -> Response {
-    not_built()
+    let input = CreateDepartment {
+        name: request.name,
+        parent_id: request.parent_id,
+        head_id: request.head_id,
+    };
+    let service = DepartmentService::new(state.pool().clone());
+    match service.create(&caller, input).await {
+        Ok(dept) => (StatusCode::CREATED, Json(DepartmentResponse::from(dept))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Renames, moves, or changes the head of a department.
@@ -166,12 +199,25 @@ pub(crate) async fn create_department(
     )
 )]
 pub(crate) async fn update_department(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Path(_raw_id): Path<String>,
-    Json(_request): Json<PatchDepartmentRequest>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_id): Path<String>,
+    Json(request): Json<PatchDepartmentRequest>,
 ) -> Response {
-    not_built()
+    let department_id = match parse_path_uuid("departmentId", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let input = UpdateDepartment {
+        name: request.name,
+        parent_id: request.parent_id,
+        head_id: request.head_id,
+    };
+    let service = DepartmentService::new(state.pool().clone());
+    match service.update(&caller, department_id, input).await {
+        Ok(dept) => (StatusCode::OK, Json(DepartmentResponse::from(dept))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 /// Deletes a department that has no child department and no member.
@@ -189,9 +235,17 @@ pub(crate) async fn update_department(
     )
 )]
 pub(crate) async fn delete_department(
-    State(_state): State<OrgState>,
-    OrgCaller(_caller): OrgCaller,
-    Path(_raw_id): Path<String>,
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_id): Path<String>,
 ) -> Response {
-    not_built()
+    let department_id = match parse_path_uuid("departmentId", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return ApiError::from(err).into_response(),
+    };
+    let service = DepartmentService::new(state.pool().clone());
+    match service.delete(&caller, department_id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }

@@ -81,6 +81,20 @@ where
     Ok(row.and_then(from_row))
 }
 
+/// Returns `true` when `user_id` holds an active or invited non-guest membership in `org_id`.
+pub(crate) async fn is_eligible<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, ContactsError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    Ok(find(executor, org_id, user_id)
+        .await?
+        .is_some_and(|membership| membership.can_join_team()))
+}
+
 /// The same lookup with the `org_members` row locked until the transaction ends. `NO KEY UPDATE`,
 /// not `UPDATE`: inserting a row that references this membership takes a key-share lock on it, and
 /// a full `FOR UPDATE` would block that insert and deadlock two crossing contact requests.
