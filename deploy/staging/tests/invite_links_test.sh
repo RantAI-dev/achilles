@@ -55,6 +55,23 @@ diff -u "$T/want" "$T/out" || fail "output is not the two expected lines, oldest
 has "logs server"
 teardown
 
+setup "the link and the token never reach a psql command line"
+log_line "" invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
+log_line "server-1  | " password_reset "reset-password/$RESET_TOKEN" >>"$FAKE_DIR/server-log"
+db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
+db_row "$RESET_TOKEN" password_reset 2026-12-01T09:00:00.000Z grace@example.test ok >>"$FAKE_DIR/tokens"
+run; expect_rc 0
+# The links still come out on stdout, attached by the shell, not by the database session.
+printf '2026-12-01T09:00:00.000Z password_reset grace@example.test https://192.168.18.171:8443/reset-password/%s\n2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$RESET_TOKEN" "$INVITE_TOKEN" >"$T/want"
+diff -u "$T/want" "$T/out" || fail "output is not the two expected lines, oldest first"
+[ -s "$FAKE_DIR/psql-argv" ] || fail "the fake recorded no psql argv"
+while IFS= read -r argv; do
+  case "$argv" in
+    *"$INVITE_TOKEN"*|*"$RESET_TOKEN"*|*"https://"*) fail "a psql argv carries a link or token: $argv" ;;
+  esac
+done <"$FAKE_DIR/psql-argv"
+teardown
+
 setup "a consumed token is skipped"
 log_line "" invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
 log_line "" invite "invite/$SPENT_TOKEN" >>"$FAKE_DIR/server-log"
