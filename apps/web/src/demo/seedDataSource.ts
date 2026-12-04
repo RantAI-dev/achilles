@@ -22,7 +22,6 @@ import {
   SEED_COPILOT_SESSIONS,
   SEED_DEPARTMENTS,
   SEED_EMAILS,
-  SEED_EXTERNAL_CONTACTS,
   SEED_GROUPS,
   SEED_MEETINGS,
   SEED_MEETING_ROOMS,
@@ -137,7 +136,6 @@ export const seedWorkspaceDataSource: WorkspaceDataSource = {
       ...s,
       messages: s.messages.map((m) => ({ ...m })),
     })),
-    externalContacts: SEED_EXTERNAL_CONTACTS.map((c) => ({ ...c })),
     defaultUserId: CURRENT_USER_ID,
   }),
 };

@@ -28,7 +28,6 @@ import type {
   CopilotSession,
   DepartmentNode,
   EmailMessage,
-  ExternalContact,
   InboxNotification,
   MeetingRecord,
   MeetingRoom,
@@ -200,33 +199,6 @@ export const INITIAL_SPACES: WorkspaceSpace[] = [
     managerIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef'],
     memberIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', 'fa369b35-6fe9-5689-bddb-96773dfb0a6c'],
     icon: 'lock',
-  },
-];
-
-export const SEED_EXTERNAL_CONTACTS: ExternalContact[] = [
-  {
-    id: '0343f112-8ebb-5ac0-b323-2d0236ae6f9c',
-    name: 'Taylor Scott',
-    company: 'Northstar Studio',
-    email: 'taylor@northstar.test',
-    role: 'Brand Consultant',
-    sharedAssetsCount: 2,
-  },
-  {
-    id: 'd739df4f-7164-5bad-84b8-811f43188534',
-    name: 'Sam Rivera',
-    company: 'Brightline Legal',
-    email: 'sam@brightline.test',
-    role: 'External Counsel',
-    sharedAssetsCount: 1,
-  },
-  {
-    id: 'a959af1d-0b64-55d4-8175-57dceb03fb47',
-    name: 'Casey Nguyen',
-    company: 'CloudHost Inc.',
-    email: 'casey@cloudhost.test',
-    role: 'Account Manager',
-    sharedAssetsCount: 1,
   },
 ];
 

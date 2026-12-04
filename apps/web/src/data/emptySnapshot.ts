@@ -91,7 +91,6 @@ export function emptyDataSource(me: MeResponse, origin = ''): WorkspaceDataSourc
       auditLogs: [],
       aiExcludedFolders: [],
       copilotSessions: [],
-      externalContacts: [],
       defaultUserId: me.user.id,
     }),
   };

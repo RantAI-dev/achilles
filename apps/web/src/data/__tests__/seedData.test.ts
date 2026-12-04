@@ -320,10 +320,6 @@ describe('seedData UUIDs and fixtures', () => {
       for (const m of s.memberIds ?? []) assertUuid(m, `space ${s.name} memberId`);
     }
 
-    for (const c of snap.externalContacts) {
-      assertUuid(c.id, `externalContact ${c.name}`);
-    }
-
     for (const a of snap.assets) {
       assertUuid(a.id, `asset ${a.title}`);
       assertUuid(a.ownerId, `asset ${a.title} ownerId`);
