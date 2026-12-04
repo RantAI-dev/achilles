@@ -162,7 +162,10 @@ pub(crate) async fn count_unread<'e, E>(
     executor: E,
     org_id: Uuid,
     recipient_id: Uuid,
-) -> Result<i64, sqlx::Error> {
+) -> Result<i64, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
     sqlx::query_scalar(
         "SELECT COUNT(*)::bigint \
          FROM notifications \
