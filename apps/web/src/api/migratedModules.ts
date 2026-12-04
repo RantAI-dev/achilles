@@ -17,4 +17,5 @@ export const MIGRATED_MODULES: readonly string[] = [
   'contacts.groups',
   'admin.departments',
   'admin.groups',
+  'admin.chats',
 ];

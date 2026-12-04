@@ -53,7 +53,7 @@ const ADMIN_TAB_LABELS: Record<AdminTab, string> = {
   ai_gov: 'AI Governance',
   audit: 'Audit Logs',
   teams: 'Teams & Spaces',
-  users: 'Users', departments: 'Departments', groups: 'User Groups',
+  users: 'Users', departments: 'Departments', groups: 'User Groups', chats: 'Chats',
 };
 
 const CONTACTS_TAB_LABELS: Record<ContactsTab, string> = {
