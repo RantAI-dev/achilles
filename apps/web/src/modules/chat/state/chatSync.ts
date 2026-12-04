@@ -106,6 +106,10 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
   const catchUpLocks = new Map<string, { promise: Promise<void>; dirty: boolean }>();
   const convFetchLocks = new Map<string, Promise<Conversation | null>>();
   const loadLatestLocks = new Map<string, Promise<MessageLog>>();
+  // Conversations whose in-flight initial load already missed a message.created event; loadLatest
+  // drains them through ensureCatchUp so the shared per-conversation lock keeps the event from
+  // being lost (decision 22).
+  const latestDirty = new Set<string>();
   const loadOlderLocks = new Map<string, Promise<MessageLog>>();
   const markReadTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const sleepTimers = new Set<{ timer: ReturnType<typeof setTimeout>; resolve: (ok: boolean) => void }>();
@@ -294,9 +298,16 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
       (async () => {
         try {
           const page = await listMessages(transport, id, { limit: PAGE_LIMIT });
-          return updateLog(id, (prev) => mergeLatest(prev, page.data, page.nextCursor));
+          const dirty = latestDirty.delete(id);
+          const merged = updateLog(id, (prev) => mergeLatest(prev, page.data, page.nextCursor));
+          if (!dirty) return merged;
+          // Events that landed mid-load sit past the page's loadedSeq; catch up via the shared
+          // afterSeq loop so they are not dropped (decision 22).
+          await ensureCatchUp(id);
+          return getLog(id) ?? merged;
         } finally {
           loadLatestLocks.delete(id);
+          latestDirty.delete(id);
         }
       })()
     );
@@ -352,7 +363,10 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     applyMessageToConversationList(conversationId, message);
 
     const log = getLog(conversationId);
-    if (!log) return;
+    if (!log) {
+      if (loadLatestLocks.has(conversationId)) latestDirty.add(conversationId);
+      return;
+    }
 
     const applied = applyCreated(log, message);
     if (applied.gap) {
