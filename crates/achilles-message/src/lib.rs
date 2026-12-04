@@ -13,7 +13,7 @@ mod validation;
 pub use caller::Caller;
 pub use error::MessageError;
 pub use outbox::{Fanout, RealtimeEvent, process_one_outbox_row, run_dispatcher};
-pub use service::MessageService;
+pub use service::{MessageService, PreparedChannel, PreparedDm, PreparedExtDm, PreparedSend};
 pub use types::{
     Attachment, AttachmentTarget, Conversation, ConversationKind, ConversationOutcome,
     CreateChannelInput, Member, Message, MessageListParams, Page, Peer, ReadState,

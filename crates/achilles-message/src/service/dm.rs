@@ -15,6 +15,24 @@ use crate::queries::{
 use crate::types::ConversationOutcome;
 use crate::validation::{ext_dm_key, org_dm_key, parse_dm_target};
 
+/// DM target validated, its role resolved, and the `dm_key` computed against committed data,
+/// ready for [`MessageService::create_dm_with_id_in_tx`]; the seed prepares it before its
+/// transaction opens (decision 29).
+pub struct PreparedDm {
+    target_user_id: Uuid,
+    target_role: OrgRole,
+    dm_key: String,
+}
+
+/// ext_dm target validated against the accepted-contact pair on committed data, ready for
+/// [`MessageService::create_ext_dm_with_id_in_tx`]; the seed prepares it before its transaction
+/// opens (decision 29).
+pub struct PreparedExtDm {
+    target_org_id: Uuid,
+    target_user_id: Uuid,
+    dm_key: String,
+}
+
 impl MessageService {
     /// Creates or retrieves an existing same-org 1:1 DM.
     pub async fn create_or_get_dm(
@@ -55,19 +73,41 @@ impl MessageService {
         Ok(outcome)
     }
 
-    /// Seed-only form of [`Self::create_dm_with_id`] inside the caller's transaction: the same
-    /// SQL, tuples, and outbox insert; no commit and no `Notify`. Returns the outcome and the
-    /// outbox row id (`None` when an existing conversation was returned).
+    /// Validates a seed-created DM's target, guest sharing rule, and `dm_key` against committed
+    /// data. Runs with no transaction open (decision 29): the write transaction that consumes
+    /// the result never waits on a second pool connection.
+    pub async fn prepare_dm_with_id(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        target_user_id: Uuid,
+    ) -> Result<PreparedDm, MessageError> {
+        let (target_role, dm_key) = self
+            .prepare_dm(caller, conversation_id, target_user_id)
+            .await?;
+        Ok(PreparedDm {
+            target_user_id,
+            target_role,
+            dm_key,
+        })
+    }
+
+    /// Seed-only DM write set inside the caller's transaction, from data prepared by
+    /// [`Self::prepare_dm_with_id`]: the same SQL, tuples, and outbox insert; no commit, no
+    /// `Notify`, and no pool read. Returns the outcome and the outbox row id (`None` when an
+    /// existing conversation was returned).
     pub async fn create_dm_with_id_in_tx(
         &self,
         tx: &mut Transaction<'_, Postgres>,
         caller: &Caller,
         conversation_id: Uuid,
-        target_user_id: Uuid,
+        prepared: PreparedDm,
     ) -> Result<(ConversationOutcome, Option<Uuid>), MessageError> {
-        let (target_role, dm_key) = self
-            .prepare_dm(caller, conversation_id, target_user_id)
-            .await?;
+        let PreparedDm {
+            target_user_id,
+            target_role,
+            dm_key,
+        } = prepared;
         create_dm_core(
             tx,
             caller,
@@ -171,20 +211,42 @@ impl MessageService {
         Ok(outcome)
     }
 
-    /// Seed-only form of [`Self::create_ext_dm_with_id`] inside the caller's transaction: the
-    /// same SQL, tuples, and outbox insert; no commit and no `Notify`. Returns the outcome and
-    /// the outbox row id (`None` when an existing conversation was returned).
+    /// Validates a seed-created ext_dm's accepted-contact pair against committed data. Runs with
+    /// no transaction open (decision 29): the write transaction that consumes the result never
+    /// waits on a second pool connection.
+    pub async fn prepare_ext_dm_with_id(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        target_user_id: Uuid,
+    ) -> Result<PreparedExtDm, MessageError> {
+        let target_org_id = self
+            .prepare_ext_dm(caller, conversation_id, target_user_id)
+            .await?;
+        let dm_key = ext_dm_key(caller.org_id, caller.user_id, target_org_id, target_user_id);
+        Ok(PreparedExtDm {
+            target_org_id,
+            target_user_id,
+            dm_key,
+        })
+    }
+
+    /// Seed-only ext_dm write set inside the caller's transaction, from data prepared by
+    /// [`Self::prepare_ext_dm_with_id`]: the same SQL, tuples, and outbox insert; no commit, no
+    /// `Notify`, and no pool read. Returns the outcome and the outbox row id (`None` when an
+    /// existing conversation was returned).
     pub async fn create_ext_dm_with_id_in_tx(
         &self,
         tx: &mut Transaction<'_, Postgres>,
         caller: &Caller,
         conversation_id: Uuid,
-        target_user_id: Uuid,
+        prepared: PreparedExtDm,
     ) -> Result<(ConversationOutcome, Option<Uuid>), MessageError> {
-        let target_org_id = self
-            .prepare_ext_dm(caller, conversation_id, target_user_id)
-            .await?;
-        let dm_key = ext_dm_key(caller.org_id, caller.user_id, target_org_id, target_user_id);
+        let PreparedExtDm {
+            target_org_id,
+            target_user_id,
+            dm_key,
+        } = prepared;
         create_ext_dm_core(
             tx,
             caller,

@@ -37,8 +37,10 @@ struct ConversationReadPayload {
     last_read_seq: i64,
 }
 
-/// A send after validation, ready for the counter lock.
-struct PreparedSend {
+/// A send validated against committed data (idempotency key, body, and attachments), ready for
+/// [`MessageService::send_with_id_in_tx`]; the seed prepares it before its transaction opens
+/// (decision 29).
+pub struct PreparedSend {
     client_msg_id: String,
     stored_body: String,
     attachments: Vec<Attachment>,
@@ -82,21 +84,16 @@ impl MessageService {
             .await
     }
 
-    /// Seed-only form of [`Self::send_with_id`] inside the caller's transaction: the same SQL,
-    /// seq, idempotency, and outbox insert, but no commit and no `Notify` — the seed marks the
-    /// row `published` before its single commit, so the dispatcher never sees it pending.
-    /// Returns the message and the inserted outbox row id (`None` on an idempotent replay, which
-    /// inserts no row). Membership is checked against the roster on the same transaction,
-    /// because the pool-backed permission service cannot see tuples written earlier in it.
-    pub async fn send_with_id_in_tx(
+    /// Validates a seed send (idempotency key = the message id, body, and attachments) against
+    /// committed data. Runs with no transaction open (decision 29): the write transaction that
+    /// consumes the result never waits on a second pool connection.
+    pub async fn prepare_send_with_id(
         &self,
-        tx: &mut Transaction<'_, Postgres>,
         caller: &Caller,
-        conversation_id: Uuid,
         message_id: Uuid,
         body: String,
         attachment_ids: Vec<String>,
-    ) -> Result<(Message, Option<Uuid>), MessageError> {
+    ) -> Result<PreparedSend, MessageError> {
         if message_id.is_nil() {
             return Err(MessageError::field(
                 "id",
@@ -109,6 +106,24 @@ impl MessageService {
             attachment_ids,
             idempotency_key: Some(message_id.hyphenated().to_string()),
         };
+        self.prepare_send(caller, input).await
+    }
+
+    /// Seed-only send inside the caller's transaction, from data prepared by
+    /// [`Self::prepare_send_with_id`]: the same SQL, seq, idempotency, and outbox insert, but no
+    /// commit and no `Notify` — the seed marks the row `published` before its single commit, so
+    /// the dispatcher never sees it pending. Returns the message and the inserted outbox row id
+    /// (`None` on an idempotent replay, which inserts no row). Membership is checked against the
+    /// roster on the same transaction, because the pool-backed permission service cannot see
+    /// tuples written earlier in it.
+    pub async fn send_with_id_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        caller: &Caller,
+        conversation_id: Uuid,
+        message_id: Uuid,
+        prepared: PreparedSend,
+    ) -> Result<(Message, Option<Uuid>), MessageError> {
         self.ensure_member_row(&mut **tx, conversation_id, caller)
             .await?;
         let (kind, conv_org_id) = self
@@ -119,7 +134,6 @@ impl MessageService {
         {
             return Err(MessageError::PermissionDenied);
         }
-        let prepared = self.prepare_send(caller, input).await?;
         send_core(
             tx,
             caller,

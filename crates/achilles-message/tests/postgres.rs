@@ -742,13 +742,11 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
     let msg1_id = Uuid::now_v7();
     let msg2_id = Uuid::now_v7();
 
-    // The seed path: one transaction for the conversations, the messages, the cursors, and the
-    // outbox marking, committing once at the end.
-    let mut tx = f.db.pool.begin().await.unwrap();
-    let (ch, ch_outbox) = f
+    // The seed path: prepare against committed data, then one transaction for the conversations,
+    // the messages, the cursors, and the outbox marking, committing once at the end.
+    let prepared_channel = f
         .service
-        .create_channel_with_id_in_tx(
-            &mut tx,
+        .prepare_channel_with_id(
             &c1,
             channel_id,
             CreateChannelInput {
@@ -759,30 +757,32 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
         )
         .await
         .unwrap();
+    let prepared_msg1 = f
+        .service
+        .prepare_send_with_id(&c1, msg1_id, "first".to_owned(), Vec::new())
+        .await
+        .unwrap();
+    let prepared_msg2 = f
+        .service
+        .prepare_send_with_id(&c1, msg2_id, "second".to_owned(), Vec::new())
+        .await
+        .unwrap();
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let (ch, ch_outbox) = f
+        .service
+        .create_channel_with_id_in_tx(&mut tx, &c1, channel_id, prepared_channel)
+        .await
+        .unwrap();
     assert_eq!(ch.id, channel_id);
 
     let (m1, m1_outbox) = f
         .service
-        .send_with_id_in_tx(
-            &mut tx,
-            &c1,
-            channel_id,
-            msg1_id,
-            "first".to_owned(),
-            Vec::new(),
-        )
+        .send_with_id_in_tx(&mut tx, &c1, channel_id, msg1_id, prepared_msg1)
         .await
         .unwrap();
     let (m2, m2_outbox) = f
         .service
-        .send_with_id_in_tx(
-            &mut tx,
-            &c1,
-            channel_id,
-            msg2_id,
-            "second".to_owned(),
-            Vec::new(),
-        )
+        .send_with_id_in_tx(&mut tx, &c1, channel_id, msg2_id, prepared_msg2)
         .await
         .unwrap();
     assert_eq!(m1.id, msg1_id);
@@ -844,11 +844,9 @@ async fn seed_marks_only_the_outbox_rows_it_produced() {
     let channel_id = Uuid::now_v7();
     let msg_id = Uuid::now_v7();
 
-    let mut tx = f.db.pool.begin().await.unwrap();
-    let (_ch, ch_outbox) = f
+    let prepared_channel = f
         .service
-        .create_channel_with_id_in_tx(
-            &mut tx,
+        .prepare_channel_with_id(
             &c1,
             channel_id,
             CreateChannelInput {
@@ -859,16 +857,20 @@ async fn seed_marks_only_the_outbox_rows_it_produced() {
         )
         .await
         .unwrap();
+    let prepared_msg = f
+        .service
+        .prepare_send_with_id(&c1, msg_id, "hello".to_owned(), Vec::new())
+        .await
+        .unwrap();
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let (_ch, ch_outbox) = f
+        .service
+        .create_channel_with_id_in_tx(&mut tx, &c1, channel_id, prepared_channel)
+        .await
+        .unwrap();
     let (_msg, msg_outbox) = f
         .service
-        .send_with_id_in_tx(
-            &mut tx,
-            &c1,
-            channel_id,
-            msg_id,
-            "hello".to_owned(),
-            Vec::new(),
-        )
+        .send_with_id_in_tx(&mut tx, &c1, channel_id, msg_id, prepared_msg)
         .await
         .unwrap();
 
@@ -937,11 +939,9 @@ async fn seed_transaction_rolls_back_every_chat_row() {
     let channel_id = Uuid::now_v7();
     let msg_id = Uuid::now_v7();
 
-    let mut tx = f.db.pool.begin().await.unwrap();
-    let (_ch, _ch_outbox) = f
+    let prepared_channel = f
         .service
-        .create_channel_with_id_in_tx(
-            &mut tx,
+        .prepare_channel_with_id(
             &c1,
             channel_id,
             CreateChannelInput {
@@ -952,16 +952,21 @@ async fn seed_transaction_rolls_back_every_chat_row() {
         )
         .await
         .unwrap();
+    let prepared_msg = f
+        .service
+        .prepare_send_with_id(&c1, msg_id, "hello".to_owned(), Vec::new())
+        .await
+        .unwrap();
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let (_ch, _ch_outbox) = f
+        .service
+        .create_channel_with_id_in_tx(&mut tx, &c1, channel_id, prepared_channel)
+        .await
+        .unwrap();
     let (msg, _msg_outbox) = f
         .service
-        .send_with_id_in_tx(
-            &mut tx,
-            &c1,
-            channel_id,
-            msg_id,
-            "hello".to_owned(),
-            Vec::new(),
-        )
+        .send_with_id_in_tx(&mut tx, &c1, channel_id, msg_id, prepared_msg)
         .await
         .unwrap();
     f.service

@@ -20,6 +20,10 @@ use crate::queries::{active_org_members_map, is_ext_dm_send_allowed};
 use crate::types::ConversationKind;
 use crate::validation::field_error;
 
+pub use conversations::PreparedChannel;
+pub use dm::{PreparedDm, PreparedExtDm};
+pub use messages::PreparedSend;
+
 /// Core chat domain service.
 #[derive(Clone)]
 pub struct MessageService {
