@@ -196,4 +196,26 @@ describe('ChatModule on the demo door', () => {
       expect(screen.getAllByText('spec-note.txt').length).toBeGreaterThanOrEqual(1);
     });
   });
+
+  it('sends the read cursor only once the tab is visible', async () => {
+    // happy-dom defines visibilityState on the prototype; shadow it with an own property and drop it after.
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    try {
+      const user = userEvent.setup();
+      const { calls } = mountDemoChat();
+      const isRead = (c: RecordedCall) => c.method === 'PUT' && /^\/v1\/conversations\/[^/]+\/read$/.test(c.path);
+      // Product Team has unread messages for Alex in the fixture.
+      await user.click(await screen.findByText('Product Team'));
+      expect(await screen.findByRole('heading', { level: 1, name: 'Product Team' })).toBeTruthy();
+      await waitFor(() => expect(calls.some((c) => /\/messages/.test(c.path))).toBe(true));
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(calls.some(isRead)).toBe(false);
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(calls.some(isRead)).toBe(true), { timeout: 3000 });
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+    }
+  });
 });

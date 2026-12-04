@@ -9,6 +9,7 @@ import { MessageList } from './MessageList';
 import { NewChannelDialog } from './NewChannelDialog';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
+import { useDocumentVisible } from './state/useDocumentVisible';
 import {
   useChatActions,
   useConversations,
@@ -55,13 +56,15 @@ export const ChatModule: React.FC = () => {
 
   const loadedSeq = messageLogQuery.data?.loadedSeq ?? 0;
   const lastReadSeq = activeConversation?.lastReadSeq ?? 0;
+  const documentVisible = useDocumentVisible();
 
+  // A hidden tab has not been read; the cursor moves when the person comes back.
   useEffect(() => {
-    if (!activeId) return;
+    if (!activeId || !documentVisible) return;
     if (loadedSeq > lastReadSeq) {
       chatActions.markRead(activeId);
     }
-  }, [activeId, loadedSeq, lastReadSeq, chatActions]);
+  }, [activeId, documentVisible, loadedSeq, lastReadSeq, chatActions]);
 
   const handleLoadOlder = async () => {
     if (!activeId || loadingOlder) return;
