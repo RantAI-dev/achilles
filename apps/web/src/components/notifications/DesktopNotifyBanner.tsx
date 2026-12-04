@@ -1,64 +1,86 @@
 import React, { useCallback, useState } from 'react';
 import { Bell } from 'lucide-react';
+import {
+  isDesktopDeclined,
+  isDesktopNotifyEnabled,
+  setDesktopDeclined,
+  setDesktopNotifyEnabled,
+} from '../../lib/notifications/desktopOptIn';
 
 type PermissionState = 'unsupported' | 'default' | 'granted' | 'denied';
-
-function storageKey(userId: string): string {
-  return `achilles.desktopNotify.declined.${userId}`;
-}
 
 function readPermission(): PermissionState {
   if (typeof Notification === 'undefined') return 'unsupported';
   return (Notification.permission as PermissionState) || 'default';
 }
 
-function readDeclined(userId: string): boolean {
-  try {
-    return window.localStorage.getItem(storageKey(userId)) === '1';
-  } catch {
-    // Storage can be unavailable (private mode); the banner then simply returns on the next mount.
-    return false;
-  }
-}
-
-function storeDeclined(userId: string): void {
-  try {
-    window.localStorage.setItem(storageKey(userId), '1');
-  } catch {
-    // Same as readDeclined: losing the choice is acceptable, asking again is not harmful.
-  }
-}
-
 /**
- * Dismissible prompt to enable OS notifications, shown at the top of the Notification Center
- * while permission is unset and the user has not declined. Permission is only requested from
- * the Enable click, never on page load. The caller renders it with `key={userId}`, so state is
- * read once per user and a user switch remounts it.
+ * Prompt to enable OS notifications for this user. Browser permission is per origin, so the
+ * prompt covers two cases: permission unset (Enable asks the browser, then opts this user in),
+ * and permission granted but this user has not opted in (Enable only opts in, no prompt).
+ * Once opted in, a compact row offers Turn off. Permission is only requested from the Enable
+ * click, never on page load. The caller renders it with `key={userId}`, so the state is read
+ * once per user.
  */
 export const DesktopNotifyBanner: React.FC<{ userId: string }> = ({ userId }) => {
   const [permission, setPermission] = useState<PermissionState>(readPermission);
-  const [declined, setDeclined] = useState(() => readDeclined(userId));
+  const [declined, setDeclined] = useState(() => isDesktopDeclined(userId));
+  const [enabled, setEnabled] = useState(() => isDesktopNotifyEnabled(userId));
 
   const handleEnable = useCallback(() => {
+    if (readPermission() === 'granted') {
+      setDesktopNotifyEnabled(userId, true);
+      setEnabled(true);
+      return;
+    }
     if (typeof Notification === 'undefined' || typeof Notification.requestPermission !== 'function') {
       return;
     }
-    // Promise.resolve also covers a requestPermission that returns a non-promise.
-    Promise.resolve(Notification.requestPermission())
-      .then((result) => {
-        setPermission(result as PermissionState);
-      })
-      .catch(() => {
-        setPermission(readPermission());
-      });
-  }, []);
+    const finish = () => {
+      const next = readPermission();
+      setPermission(next);
+      if (next === 'granted') {
+        setDesktopNotifyEnabled(userId, true);
+        setEnabled(true);
+      }
+    };
+    try {
+      // Promise.resolve also covers a requestPermission that returns a non-promise.
+      Promise.resolve(Notification.requestPermission()).then(finish).catch(finish);
+    } catch {
+      finish();
+    }
+  }, [userId]);
+
+  const handleTurnOff = useCallback(() => {
+    setDesktopNotifyEnabled(userId, false);
+    setEnabled(false);
+  }, [userId]);
 
   const handleDecline = useCallback(() => {
-    storeDeclined(userId);
+    setDesktopDeclined(userId);
     setDeclined(true);
   }, [userId]);
 
-  if (permission !== 'default' || declined) {
+  if (permission === 'granted' && enabled) {
+    return (
+      <div
+        data-testid="desktop-notify-on"
+        className="flex items-center justify-between gap-2 border-b border-border/40 px-3.5 py-2 text-[11px] text-muted-foreground"
+      >
+        <span>Desktop notifications are on for this account.</span>
+        <button
+          type="button"
+          onClick={handleTurnOff}
+          className="inline-flex h-6 cursor-pointer items-center rounded-md px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          Turn off
+        </button>
+      </div>
+    );
+  }
+
+  if (permission === 'unsupported' || permission === 'denied' || declined) {
     return null;
   }
 

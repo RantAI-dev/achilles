@@ -27,14 +27,19 @@ export function showDesktopNotification(
       ? `${count} new messages${snippet ? ` · ${snippet}` : ''}`
       : snippet;
 
+  // renotify is missing from this TypeScript DOM lib but supported by browsers.
+  const options: NotificationOptions & { renotify?: boolean } = {
+    body: text || undefined,
+    icon: actor?.avatarUrl ?? undefined,
+    tag: notificationStackKey(n),
+    silent: false,
+    // Chat alerts for a conversation replace each other under one tag; renotify makes each
+    // new message buzz again instead of replacing silently.
+    renotify: isChatNotification(n),
+  };
   let notification: Notification;
   try {
-    notification = new opts.NotificationCtor(isChat ? actorDisplayName(actor) : title, {
-      body: text || undefined,
-      icon: actor?.avatarUrl ?? undefined,
-      tag: notificationStackKey(n),
-      silent: false,
-    });
+    notification = new opts.NotificationCtor(isChat ? actorDisplayName(actor) : title, options);
   } catch {
     // The constructor can throw even when permission is granted; the caller shows the toast instead.
     return null;

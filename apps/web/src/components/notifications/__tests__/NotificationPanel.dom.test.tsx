@@ -160,13 +160,13 @@ describe('NotificationPanel', () => {
     expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
   });
 
-  it('shows no desktop-notification offer when permission was already granted', () => {
+  it('offers Enable without a browser prompt when permission was already granted and this user has not opted in', () => {
     realNotification = GLOBAL.Notification;
     GLOBAL.Notification = FakeNotification;
     FakeNotification.permission = 'granted';
 
     const { unmount } = render(<NotificationPanel {...makeProps({ currentUserId: 'u-1' })} />);
-    expect(screen.queryByText('Enable desktop notifications')).toBeNull();
+    expect(screen.getByText('Enable desktop notifications')).toBeTruthy();
     unmount();
   });
 });
