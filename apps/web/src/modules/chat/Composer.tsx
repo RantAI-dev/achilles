@@ -1,9 +1,11 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, Paperclip, RotateCcw, Send, X } from 'lucide-react';
+import { Menu } from '@base-ui/react/menu';
+import { AlertCircle, CheckCircle2, Loader2, Paperclip, Plus, RotateCcw, Send, BarChart3, X } from 'lucide-react';
 import type { BlobResource } from '../../api/clients/blobs';
 import type { Conversation } from '../../api/clients/chat';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
-import { Button } from '../../components/ui/button';
+import { Button, buttonVariants } from '../../components/ui/button';
+import { NewPollDialog } from './NewPollDialog';
 import { conversationDisplayName, formatFileSize } from './chatHelpers';
 import { hasMentionAllInText } from './mentionHelpers';
 import { MAX_MENTIONS_PER_MESSAGE, pruneMentions } from './state/mentions';
@@ -27,6 +29,8 @@ interface ComposerProps {
   placeholder?: string;
   mentionCandidates?: readonly MentionCandidate[];
   canMentionAll?: boolean;
+  /** Guests never see the poll entry (PR3b). When omitted, `canMentionAll={false}` stands in. */
+  isGuest?: boolean;
 }
 
 interface MentionTrigger {
@@ -53,7 +57,11 @@ export const Composer: React.FC<ComposerProps> = ({
   placeholder: placeholderOverride,
   mentionCandidates = [],
   canMentionAll = true,
+  isGuest: isGuestProp,
 }) => {
+  // Production passes canMentionAll={!isGuest}, so an omitted isGuest still hides the poll for guests.
+  const isGuest = isGuestProp ?? !canMentionAll;
+  const [pollOpen, setPollOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
@@ -335,6 +343,29 @@ export const Composer: React.FC<ComposerProps> = ({
               onChange={handleFilesSelected}
               className="hidden"
             />
+            {!isGuest && !threadRootId && (
+              <Menu.Root>
+                <Menu.Trigger
+                  aria-label="Add to message"
+                  className={buttonVariants({ variant: 'ghost', size: 'iconSm' })}
+                >
+                  <Plus className="h-4 w-4" />
+                </Menu.Trigger>
+                <Menu.Portal>
+                  <Menu.Positioner sideOffset={6} align="end" className="z-50">
+                    <Menu.Popup className="w-48 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                      <Menu.Item
+                        onClick={() => setPollOpen(true)}
+                        className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium cursor-pointer outline-none data-[highlighted]:bg-accent"
+                      >
+                        <BarChart3 className="h-4 w-4" />
+                        <span>Create poll</span>
+                      </Menu.Item>
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.Root>
+            )}
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -355,6 +386,14 @@ export const Composer: React.FC<ComposerProps> = ({
           </Button>
         </div>
       </div>
+      {!isGuest && !threadRootId && (
+        <NewPollDialog
+          open={pollOpen}
+          conversationId={conversation.id}
+          isGuest={isGuest}
+          onOpenChange={setPollOpen}
+        />
+      )}
     </form>
   );
 };

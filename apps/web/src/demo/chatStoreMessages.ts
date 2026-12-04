@@ -2,6 +2,7 @@ import type { Message } from '../api/clients/chat';
 import type { Reaction } from '../api/clients/chatMessageActions';
 import {
   activeEligibleMembers,
+  type CardView,
   type ConversationMemberRecord,
   type ConversationRecord,
   type MessageRecord,
@@ -146,6 +147,8 @@ export class ChatMessageExtrasStore {
       hasMentionAll: state.hasMentionAll,
       buzzedAt: state.buzzedAt,
       rev: state.rev,
+      card: msg.card ? copyCardView(msg.card) : null,
+      system: msg.system ? { ...msg.system, userIds: [...msg.system.userIds] } : null,
     };
   }
 
@@ -153,6 +156,13 @@ export class ChatMessageExtrasStore {
     const state = this.get(messageId);
     state.buzzedAt = buzzedAt;
     state.rev += 1;
+  }
+
+  /** PR3b route 27: a card action that changed the card raises rev by one. */
+  recordCardChange(messageId: string): number {
+    const state = this.get(messageId);
+    state.rev += 1;
+    return state.rev;
   }
 
   recordReply(rootId: string, replyCreatedAt: string): void {
@@ -278,4 +288,18 @@ export function findActiveEligibleMember(
   userId: string
 ): ConversationMemberRecord | undefined {
   return activeEligibleMembers(store, conv).find((m) => m.userId === userId);
+}
+
+/** A fresh copy of a card view, so a response's object never aliases the stored one. */
+export function copyCardView(view: CardView): CardView {
+  return {
+    ...view,
+    fields: view.fields.map((f) => ({ ...f })),
+    actions: view.actions.map((a) => ({
+      ...a,
+      value: a.value ? { ...a.value } : null,
+      allowedUserIds: a.allowedUserIds ? [...a.allowedUserIds] : null,
+      selectedUserIds: [...a.selectedUserIds],
+    })),
+  };
 }

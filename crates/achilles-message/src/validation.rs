@@ -183,6 +183,41 @@ pub(crate) fn compute_request_hash(
     Ok(digest)
 }
 
+/// The idempotency hash of a card send: `("card", cardType, normalized input)` with every object's
+/// keys sorted (docs/chat.md, "Idempotency normalization"). Shares the key space with text sends,
+/// whose hash has a different shape, so a key reused across the two is a conflict.
+pub(crate) fn compute_card_request_hash(
+    card_type: &str,
+    normalized_input: &serde_json::Value,
+) -> Result<[u8; 32], MessageError> {
+    let encoded =
+        serde_json::to_vec(&("card", card_type, sorted_keys(normalized_input))).map_err(|err| {
+            MessageError::Internal(format!("request hash serialization failed: {err}"))
+        })?;
+    let digest: [u8; 32] = Sha256::digest(&encoded).into();
+    Ok(digest)
+}
+
+/// Rebuilds `value` with every object's keys in sorted order, recursively.
+fn sorted_keys(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(&String, &serde_json::Value)> = map.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            serde_json::Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, item)| (key.clone(), sorted_keys(item)))
+                    .collect(),
+            )
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(sorted_keys).collect())
+        }
+        other => other.clone(),
+    }
+}
+
 /// Parses `mentionUserIds` (at most 50 UUIDs; duplicates allowed for request hashing). A nil UUID
 /// parses and is later dropped as a non-member, as docs/chat.md rejects only a non-UUID entry.
 pub(crate) fn parse_mention_user_ids(

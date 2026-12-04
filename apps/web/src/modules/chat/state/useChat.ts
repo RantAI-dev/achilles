@@ -253,6 +253,7 @@ export interface CreateChannelInput {
   name: string;
   description?: string | null;
   memberIds?: string[] | null;
+  isExternal?: boolean;
 }
 
 export function useCreateChannel() {

@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Search, X } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { formatMutationError } from '../../api/errors';
+import { useExternalContacts } from '../../api/queries/useContacts';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAchilles } from '../../store/AchillesContext';
+import { buildExternalPicker, pickerItemProfile } from './state/externalPicker';
 import { chatNav } from './state/chatNav';
 import { useCreateChannel } from './state/useChat';
 
@@ -22,10 +25,16 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
   onOpenChange,
 }) => {
   const { currentUser, users, getUserById } = useAchilles();
+  const { canAccess } = useAccess();
   const createChannel = useCreateChannel();
+  const { data: acceptedExternals } = useExternalContacts(
+    { status: 'accepted' },
+    { enabled: open && canAccess('contacts') }
+  );
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [isExternal, setIsExternal] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -34,28 +43,56 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
     if (open) {
       setName('');
       setDescription('');
+      setIsExternal(false);
       setMemberSearch('');
       setSelectedIds(preselectedUserIds.filter((id) => id !== currentUser.id));
       setErrorMsg(null);
     }
   }, [open, preselectedUserIds, currentUser.id]);
 
+  const externalItems = useMemo(
+    () => buildExternalPicker(users, acceptedExternals, currentUser.id),
+    [users, acceptedExternals, currentUser.id]
+  );
+
   const candidates = useMemo(() => {
-    const others = users.filter((u) => u.id !== currentUser.id);
     const q = memberSearch.trim().toLowerCase();
-    if (!q) return others;
-    return others.filter(
-      (u) =>
-        u.name.toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q) ||
-        u.departmentName.toLowerCase().includes(q)
-    );
-  }, [users, currentUser.id, memberSearch]);
+    if (isExternal) {
+      const filtered = !q
+        ? externalItems
+        : externalItems.filter(
+            (item) => item.displayName.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q)
+          );
+      return filtered.map((item) => pickerItemProfile(item, users));
+    }
+    const others = users.filter((u) => u.id !== currentUser.id);
+    if (!q) return others.map((u) => ({ ...u, isExternal: false }));
+    return others
+      .filter(
+        (u) =>
+          u.name.toLowerCase().includes(q) ||
+          u.role.toLowerCase().includes(q) ||
+          u.departmentName.toLowerCase().includes(q)
+      )
+      .map((u) => ({ ...u, isExternal: false }));
+  }, [users, currentUser.id, memberSearch, isExternal, externalItems]);
 
   const toggleMember = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
+  };
+
+  // Switching the mode drops the selections that cannot be members of the new kind of group.
+  const internalIds = useMemo(
+    () => new Set(users.filter((u) => u.id !== currentUser.id).map((u) => u.id)),
+    [users, currentUser.id]
+  );
+  const externalIds = useMemo(() => new Set(externalItems.map((item) => item.userId)), [externalItems]);
+  const handleExternalChange = (external: boolean) => {
+    setIsExternal(external);
+    const allowed = external ? externalIds : internalIds;
+    setSelectedIds((prev) => prev.filter((id) => allowed.has(id)));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -68,6 +105,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
         name: cleaned,
         description: description.trim() || undefined,
         memberIds: selectedIds,
+        isExternal,
       });
       chatNav.setActiveConversationId(conv.id);
       onOpenChange(false);
@@ -80,7 +118,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
     <Dialog open={open && !isGuest} onOpenChange={onOpenChange}>
       <DialogContent
         title="New Group Chat"
-        description="Create a group conversation with members of your organization."
+        description={isExternal ? 'Create a group with colleagues and accepted contacts from other organizations.' : 'Create a group conversation with members of your organization.'}
         className="max-w-lg p-0 overflow-hidden max-h-[82vh] flex flex-col"
       >
         <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
@@ -130,6 +168,27 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
             </div>
 
             <div>
+              <label
+                htmlFor="new-channel-external"
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-input px-3 py-2.5"
+              >
+                <span>
+                  <span className="block text-sm font-medium text-foreground">External group</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Invite accepted contacts from other organizations.
+                  </span>
+                </span>
+                <input
+                  id="new-channel-external"
+                  type="checkbox"
+                  checked={isExternal}
+                  onChange={(e) => handleExternalChange(e.target.checked)}
+                  className="h-4 w-4 shrink-0 accent-primary"
+                />
+              </label>
+            </div>
+
+            <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">
                   Add Members ({selectedIds.length} selected)
@@ -139,7 +198,8 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
               {selectedIds.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 mb-2">
                   {selectedIds.map((uid) => {
-                    const u = getUserById(uid);
+                    const u =
+                      candidates.find((c) => c.id === uid) ?? getUserById(uid);
                     return (
                       <button
                         key={uid}
@@ -175,6 +235,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
                       key={u.id}
                       type="button"
                       onClick={() => toggleMember(u.id)}
+                      aria-pressed={selected}
                       className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
                         selected ? 'bg-primary/8' : 'hover:bg-accent/60'
                       }`}
@@ -182,7 +243,14 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
                       <div className="flex items-center gap-2.5 min-w-0">
                         <UserAvatar user={u} size="sm" showPresence />
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
+                          <p className="text-sm font-medium text-foreground truncate">
+                            {u.name}
+                            {u.isExternal && (
+                              <span className="ml-1.5 rounded border border-amber-500/25 bg-amber-500/10 px-1 py-px text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                External
+                              </span>
+                            )}
+                          </p>
                           <p className="text-xs text-muted-foreground truncate">
                             {[u.role, u.departmentName].filter(Boolean).join(' · ') || u.email}
                           </p>

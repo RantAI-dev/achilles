@@ -48,6 +48,8 @@ struct ChannelBody {
     name: String,
     description: Option<String>,
     member_ids: Option<Vec<String>>,
+    /// Untyped so a non-boolean lands on `/isExternal` rather than a generic body error.
+    is_external: Option<Value>,
 }
 
 /// Lists the caller's conversations, newest activity first.
@@ -119,10 +121,23 @@ pub(crate) async fn create_conversation(
                 Ok(b) => b,
                 Err(err) => return err.into_response(),
             };
+            let is_external = match body.is_external {
+                None => false,
+                Some(Value::Bool(flag)) => flag,
+                Some(_) => {
+                    return ApiError::from(MessageError::field(
+                        "/isExternal",
+                        "invalid",
+                        "Must be a boolean.",
+                    ))
+                    .into_response();
+                }
+            };
             let input = CreateChannelInput {
                 name: body.name,
                 description: body.description.unwrap_or_default(),
                 member_ids: body.member_ids.unwrap_or_default(),
+                is_external,
             };
             match state.message_service().create_channel(&caller, input).await {
                 Ok(conv) => {

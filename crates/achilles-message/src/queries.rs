@@ -12,11 +12,12 @@ use crate::error::MessageError;
 use crate::reactions::MAX_LISTED_REACTORS;
 use crate::role_queries::parse_role_column;
 use crate::types::{
-    Attachment, Conversation, ConversationKind, Member, Message, MessageKind, MessagePreview, Peer,
-    Reaction,
+    Attachment, CardView, Conversation, ConversationKind, Member, Message, MessageKind,
+    MessagePreview, Peer, Reaction, SystemInfo,
 };
 
-/// Shared `SELECT` projection for reading [`Conversation`] rows from a viewer's perspective.
+/// Shared `SELECT` projection for reading [`Conversation`] rows from a viewer's perspective. An
+/// `ext_dm` keeps `hasExternalGuests` `false` even when a member is a guest (docs/chat.md).
 macro_rules! select_conversation_sql {
     () => {
         "SELECT c.id, \
@@ -25,12 +26,25 @@ macro_rules! select_conversation_sql {
                 c.description, \
                 pm.user_id AS peer_user_id, \
                 pu.display_name AS peer_display_name, \
-                EXISTS ( \
-                    SELECT 1 \
-                    FROM conversation_members gm \
-                    JOIN org_members gom ON gom.org_id = gm.org_id AND gom.user_id = gm.user_id \
-                    WHERE gm.conversation_id = c.id AND gom.role = 'guest' \
+                ( \
+                    c.kind <> 'ext_dm' \
+                    AND EXISTS ( \
+                        SELECT 1 \
+                        FROM conversation_members gm \
+                        JOIN org_members gom ON gom.org_id = gm.org_id AND gom.user_id = gm.user_id \
+                        WHERE gm.conversation_id = c.id AND gom.role = 'guest' \
+                    ) \
+                    OR ( \
+                        c.is_external \
+                        AND EXISTS ( \
+                            SELECT 1 \
+                            FROM conversation_members xm \
+                            WHERE xm.conversation_id = c.id AND xm.org_id <> c.org_id \
+                        ) \
+                    ) \
                 ) AS has_external_guests, \
+                (c.kind = 'ext_dm' OR c.is_external) AS is_external, \
+                c.created_by, \
                 ( \
                     SELECT COUNT(*)::bigint \
                     FROM conversation_members cm_cnt \
@@ -106,6 +120,8 @@ fn parse_conversation_row(row: &sqlx::postgres::PgRow) -> Result<ConversationRow
             description: row.try_get("description")?,
             peer,
             has_external_guests: row.try_get("has_external_guests")?,
+            is_external: row.try_get("is_external")?,
+            created_by: row.try_get("created_by")?,
             member_count: row.try_get("member_count")?,
             last_seq,
             last_read_seq,
@@ -370,16 +386,23 @@ where
     Ok(found)
 }
 
-pub(crate) async fn find_accepted_ext_contact_org<'e, E>(
+/// The caller's accepted external contact's orgs for `target_user_id`, lowest org id first, with
+/// both memberships active and non-guest at read time. The unique index on contact_connections
+/// allows one row per pair today; the order keeps the pick stable if that ever changes: `route 2`
+/// and `route 7` take the first, and
+/// `gate_conversation` applies route 7's third-org rule by keeping only orgs that already hold a
+/// roster row in that conversation.
+pub(crate) async fn find_accepted_ext_contact_orgs<'e, E>(
     executor: E,
     caller_org_id: Uuid,
     caller_user_id: Uuid,
     target_user_id: Uuid,
-) -> Result<Option<Uuid>, MessageError>
+    gate_conversation: Option<Uuid>,
+) -> Result<Vec<Uuid>, MessageError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    let target_org_id = sqlx::query_scalar::<_, Uuid>(
+    let rows = sqlx::query_scalar::<_, Uuid>(
         "SELECT c1.contact_org_id \
          FROM contact_connections c1 \
          JOIN contact_connections c2 \
@@ -397,16 +420,45 @@ where
            AND c1.contact_user_id = $3 \
            AND c1.status = 'accepted' \
            AND c1.contact_org_id IS NOT NULL \
+           AND ($4::uuid IS NULL OR EXISTS ( \
+                SELECT 1 FROM conversation_members cm \
+                WHERE cm.conversation_id = $4 AND cm.org_id = c1.contact_org_id)) \
            AND om1.deactivated_at IS NULL AND u1.status = 'active' AND om1.role <> 'guest' \
-           AND om2.deactivated_at IS NULL AND u2.status = 'active' AND om2.role <> 'guest'",
+           AND om2.deactivated_at IS NULL AND u2.status = 'active' AND om2.role <> 'guest' \
+         ORDER BY c1.contact_org_id",
     )
     .bind(caller_org_id)
     .bind(caller_user_id)
     .bind(target_user_id)
-    .fetch_optional(executor)
+    .bind(gate_conversation)
+    .fetch_all(executor)
     .await?;
 
-    Ok(target_org_id)
+    Ok(rows)
+}
+
+/// The database-side card payload limit: `ck_messages_payload_size` measures
+/// `octet_length(payload::text)` on the stored jsonb, which puts a space after every `,` and `:`,
+/// so it is longer than the compact JSON `check_payload_size` measures. Runs inside the
+/// transaction, before the insert or update, so a breach is `Internal` and writes nothing.
+pub(crate) async fn check_payload_database_limit<'e, E>(
+    executor: E,
+    payload: &serde_json::Value,
+) -> Result<(), MessageError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let octets = sqlx::query_scalar::<_, i64>("SELECT octet_length($1::jsonb::text)::bigint")
+        .bind(payload)
+        .fetch_one(executor)
+        .await?;
+    let limit = i64::try_from(crate::cards::MAX_CARD_PAYLOAD_BYTES).unwrap_or(i64::MAX);
+    if octets > limit {
+        return Err(MessageError::Internal(format!(
+            "card payload is over {limit} bytes in its database text form"
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) async fn is_ext_dm_send_allowed(
@@ -591,7 +643,8 @@ macro_rules! message_select_cols {
          mention_user_ids, \
          has_mention_all, \
          to_char(buzzed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS buzzed_at, \
-         rev"
+         rev, \
+         payload"
     };
 }
 
@@ -612,6 +665,8 @@ pub(crate) struct RawMessageRow {
     pub has_mention_all: bool,
     pub buzzed_at: Option<String>,
     pub rev: i64,
+    pub card: Option<CardView>,
+    pub system: Option<SystemInfo>,
 }
 
 impl RawMessageRow {
@@ -635,6 +690,8 @@ impl RawMessageRow {
             has_mention_all: self.has_mention_all,
             buzzed_at: self.buzzed_at,
             rev: self.rev,
+            card: self.card,
+            system: self.system,
         }
     }
 }
@@ -645,7 +702,11 @@ pub(crate) fn parse_raw_message_row(
     let kind_raw: String = row.try_get("kind")?;
     let kind = MessageKind::parse(&kind_raw)
         .ok_or_else(|| MessageError::Internal(format!("unknown message kind: {kind_raw}")))?;
+    let payload: Option<serde_json::Value> = row.try_get("payload")?;
+    let (card, system) = parse_payload(kind, payload.as_ref())?;
     Ok(RawMessageRow {
+        card,
+        system,
         id: row.try_get("id")?,
         conversation_id: row.try_get("conversation_id")?,
         seq: row.try_get("seq")?,
@@ -663,6 +724,36 @@ pub(crate) fn parse_raw_message_row(
         buzzed_at: row.try_get("buzzed_at")?,
         rev: row.try_get("rev")?,
     })
+}
+
+/// Reads the `card` or `system` view from `messages.payload`. A text message has no payload.
+/// Stored shapes (docs/chat.md, PR3b): card `{ v, cardType, state, view }`, system
+/// `{ v, type, actorId, userIds }`.
+fn parse_payload(
+    kind: MessageKind,
+    payload: Option<&serde_json::Value>,
+) -> Result<(Option<CardView>, Option<SystemInfo>), MessageError> {
+    match (kind, payload) {
+        (MessageKind::Text, _) => Ok((None, None)),
+        (_, None) => Err(MessageError::Internal(format!(
+            "{} message has no payload",
+            kind.as_str()
+        ))),
+        (MessageKind::Card, Some(payload)) => {
+            let view = payload
+                .get("view")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            let card = serde_json::from_value::<CardView>(view)
+                .map_err(|err| MessageError::Internal(format!("card payload: {err}")))?;
+            Ok((Some(card), None))
+        }
+        (MessageKind::System, Some(payload)) => {
+            let info = serde_json::from_value::<SystemInfo>(payload.clone())
+                .map_err(|err| MessageError::Internal(format!("system payload: {err}")))?;
+            Ok((None, Some(info)))
+        }
+    }
 }
 
 pub(crate) async fn hydrate_one_message(

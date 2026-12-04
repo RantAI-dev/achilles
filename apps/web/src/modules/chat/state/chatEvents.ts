@@ -31,6 +31,8 @@ import {
   threadNeedsCatchUp,
   threadQueryKey,
 } from './threadLog';
+import { markMessageLive } from './liveMessages';
+import { handOffMatchingPending } from './pendingEnter';
 import { parseChatWsFrame } from './wsFrame';
 
 export interface ChatEventsDeps {
@@ -176,6 +178,14 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
       void ensureCatchUp(conversationId).catch(() => {});
     } else if (applied.log !== log) {
       queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), applied.log);
+      // The bubble animates only for this live append, never for history or catch-up pages. An own
+      // send is already animating as the pending bubble; if the socket frame lands before the send
+      // response, marking it here would replay the animation on the pending-to-sent switch.
+      if (message.senderId !== selfUserId) {
+        markMessageLive(queryClient, epoch, conversationId, message.id);
+      } else {
+        handOffMatchingPending(conversationId, log.pending, message);
+      }
     }
   }
 
@@ -283,6 +293,7 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     queryClient.removeQueries({ queryKey: ['chat', epoch, 'pins', conversationId] });
     queryClient.removeQueries({ queryKey: ['chat', epoch, 'message', conversationId] });
     queryClient.removeQueries({ queryKey: ['chat', epoch, 'buzzReceipts', conversationId] });
+    queryClient.removeQueries({ queryKey: ['chat', epoch, 'live', conversationId] });
     queryClient.setQueryData<PendingBuzz[]>(pendingBuzzesQueryKey(epoch), (prev) =>
       prev ? dropConversation(prev, conversationId) : prev
     );

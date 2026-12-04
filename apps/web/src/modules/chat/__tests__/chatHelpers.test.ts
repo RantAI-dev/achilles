@@ -42,6 +42,23 @@ function makeConv(over: Partial<Conversation> = {}): Conversation {
 }
 
 describe('formatConversationPreview', () => {
+  it('shows a system sentence without a sender prefix, even when the viewer is its actor', () => {
+    const conv = makeConv({
+      lastMessage: {
+        id: 'm-sys',
+        seq: 6,
+        senderId: SELF,
+        senderDisplayName: 'Alex Morgan',
+        body: 'Alex Morgan removed Sam Rivera.',
+        attachmentCount: 0,
+        createdAt: '2026-12-04T09:20:00.000Z',
+        threadRootId: null,
+        kind: 'system',
+      },
+    });
+    expect(formatConversationPreview(conv, SELF)).toBe('Alex Morgan removed Sam Rivera.');
+  });
+
   it('prefixes senderDisplayName in channels and omits it in DMs', () => {
     const channel = makeConv({ kind: 'channel' });
     expect(formatConversationPreview(channel, SELF)).toBe('Maya Patel: Shipped the mockup');

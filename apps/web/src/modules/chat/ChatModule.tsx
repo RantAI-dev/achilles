@@ -233,14 +233,7 @@ export const ChatModule: React.FC = () => {
       chatNav.setOpenThread(null);
       return;
     }
-    if (pinsOpen) {
-      chatNav.setPinsOpen(false);
-      return;
-    }
-    if (groupInfoOpen) {
-      chatNav.setGroupInfoOpen(false);
-      return;
-    }
+    if (chatNav.closeSidePanel()) return;
     handleCloseRoom();
   };
 

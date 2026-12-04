@@ -39,6 +39,7 @@ async fn unarchive_is_refused_while_only_guests_and_deactivated_members_remain()
                 name: "orphan".to_owned(),
                 description: String::new(),
                 member_ids: vec![member.to_string(), guest.to_string()],
+                is_external: false,
             },
         )
         .await
@@ -93,6 +94,7 @@ async fn the_last_member_leaving_archives_the_group_as_the_system() {
                 name: "alone".to_owned(),
                 description: String::new(),
                 member_ids: Vec::new(),
+                is_external: false,
             },
         )
         .await
@@ -159,6 +161,7 @@ async fn system_messages_in_an_archived_group_answer_archived_not_conflict() {
                 name: "system-archived".to_owned(),
                 description: String::new(),
                 member_ids: vec![member.to_string()],
+                is_external: false,
             },
         )
         .await

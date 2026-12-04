@@ -4,6 +4,7 @@ import {
   renderConversation,
   renderMember,
 } from '../chatStore';
+import { appendSystemMessage } from '../chatSystemMessages';
 import {
   collectUnknownFields,
   errorResponse,
@@ -17,6 +18,7 @@ import {
 import { type RequestContext, resolveCaller } from './auth';
 import { publishConversationEvent, publishLeaveEvents } from './chatEvents';
 import { archivedRefusal, archiveWhenRosterEmpty } from './chatArchive';
+import { type ExternalMemberAddition, resolveExternalGroupIds } from './chatExternal';
 import { recordOwnerTransfer } from './chatRoles';
 import {
   checkBodyLimit,
@@ -182,32 +184,61 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
   }
 
   const domainErrors: FieldError[] = [];
-  const resolvedIds = resolveActiveOrgMemberIds(
-    ctx.store,
-    caller.orgId,
-    caller.userId,
-    rawUserIds,
-    '/userIds',
-    false,
-    domainErrors
-  );
+  let resolvedIds: string[] = [];
+  let externalAdditions: ExternalMemberAddition[] = [];
+  if (conv.isExternal) {
+    // PR3b route 7: colleagues join in the caller's org; a contact org only through the host or an
+    // org already in the group.
+    externalAdditions = resolveExternalGroupIds(
+      ctx.store,
+      conv,
+      caller.orgId,
+      caller.userId,
+      rawUserIds,
+      '/userIds',
+      domainErrors
+    );
+  } else {
+    resolvedIds = resolveActiveOrgMemberIds(
+      ctx.store,
+      caller.orgId,
+      caller.userId,
+      rawUserIds,
+      '/userIds',
+      false,
+      domainErrors
+    );
+  }
   if (domainErrors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors: domainErrors });
   }
   if (conv.archivedAt !== null) return archivedRefusal(ctx);
 
-  resolvedIds.sort();
   const addedIds: string[] = [];
-  for (const uid of resolvedIds) {
-    if (!ctx.store.chat.findMember(conv, caller.orgId, uid)) {
+  if (conv.isExternal) {
+    for (const addition of externalAdditions) {
       conv.members.push({
-        orgId: caller.orgId,
-        userId: uid,
+        orgId: addition.orgId,
+        userId: addition.userId,
         lastReadSeq: 0,
         joinedOrder: ctx.store.chat.nextOrder(),
         role: 'member',
       });
-      addedIds.push(uid);
+      addedIds.push(addition.userId);
+    }
+  } else {
+    resolvedIds.sort();
+    for (const uid of resolvedIds) {
+      if (!ctx.store.chat.findMember(conv, caller.orgId, uid)) {
+        conv.members.push({
+          orgId: caller.orgId,
+          userId: uid,
+          lastReadSeq: 0,
+          joinedOrder: ctx.store.chat.nextOrder(),
+          role: 'member',
+        });
+        addedIds.push(uid);
+      }
     }
   }
 
@@ -217,6 +248,14 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
       conversationId: conv.id,
       userIds: addedIds,
     });
+    if (conv.isExternal) {
+      // PR3b route 7: one members_added system message naming only the users actually inserted.
+      appendSystemMessage(ctx.store, conv, {
+        type: 'members_added',
+        actorId: caller.userId,
+        userIds: [...addedIds].sort(),
+      });
+    }
   }
 
   const rendered = renderConversation(ctx.store, conv, caller.orgId, caller.userId);
@@ -304,6 +343,14 @@ export async function handleLeaveConversation(ctx: RequestContext): Promise<Resp
     (m) => !(m.orgId === caller.orgId && m.userId === caller.userId)
   );
   conv.updatedAt = ctx.store.nowIso();
+  // Same order as the server: the system message, then the audit row and the departure events.
+  if (conv.isExternal) {
+    appendSystemMessage(ctx.store, conv, {
+      type: 'member_left',
+      actorId: caller.userId,
+      userIds: [caller.userId],
+    });
+  }
   ctx.store.audit(caller.orgId, 'conversation.member_left', 'conversation', conv.id);
   publishLeaveEvents(ctx.store, conv, caller.orgId, caller.userId);
   archiveWhenRosterEmpty(ctx.store, conv);

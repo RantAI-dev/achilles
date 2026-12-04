@@ -10,7 +10,7 @@ use crate::caller::{Caller, subject_for};
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, conversation_created_payload, insert_outbox_event};
 use crate::queries::{
-    fetch_conversation, find_accepted_ext_contact_org, find_active_org_member, shares_conversation,
+    fetch_conversation, find_accepted_ext_contact_orgs, find_active_org_member, shares_conversation,
 };
 use crate::types::ConversationOutcome;
 use crate::validation::{ext_dm_key, org_dm_key, parse_dm_target};
@@ -285,9 +285,17 @@ impl MessageService {
         if target_user_id.is_nil() {
             return Err(MessageError::NotFound);
         }
-        find_accepted_ext_contact_org(&self.pool, caller.org_id, caller.user_id, target_user_id)
-            .await?
-            .ok_or(MessageError::NotFound)
+        find_accepted_ext_contact_orgs(
+            &self.pool,
+            caller.org_id,
+            caller.user_id,
+            target_user_id,
+            None,
+        )
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(MessageError::NotFound)
     }
 }
 
