@@ -520,6 +520,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{id}/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Posts a card message of a client-creatable type. */
+        post: operations["create_card"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{id}/leave": {
         parameters: {
             query?: never;
@@ -640,6 +657,26 @@ export interface paths {
         /** Acknowledges every pending buzz for the caller on a message (route 23). */
         put: operations["ack_buzz"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/messages/{messageId}/card-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Applies one action to a card message. An action that changes nothing answers with the current
+         *     message and writes nothing.
+         */
+        post: operations["card_action"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1154,6 +1191,42 @@ export interface components {
             recipients: components["schemas"]["BuzzRecipientResponse"][];
             senderId: string;
         };
+        /** @description One action button on a card. */
+        CardAction: {
+            /** @description `null` means anyone may try. A list is a UI hint; the card's handler decides. */
+            allowedUserIds: string[] | null;
+            id: string;
+            isDisabled: boolean;
+            label: string;
+            /** @description At most 50 users, so the UI can mark "your choice". */
+            selectedUserIds: string[];
+            style: components["schemas"]["CardActionStyle"];
+            value: Record<string, never> | null;
+        };
+        /** @description Request body for `POST /v1/conversations/{id}/messages/{messageId}/card-actions`. */
+        CardActionRequest: {
+            actionId?: string | null;
+            value?: Record<string, never> | null;
+        };
+        /**
+         * @description Card style on the wire.
+         * @enum {string}
+         */
+        CardActionStyle: "primary" | "default" | "danger";
+        /** @description One `{ label, value }` row on a card. */
+        CardField: {
+            label: string;
+            value: string;
+        };
+        /** @description Card view: the same for every viewer (docs/chat.md, PR3b Shapes). */
+        CardView: {
+            actions: components["schemas"]["CardAction"][];
+            cardType: string;
+            fields: components["schemas"]["CardField"][];
+            status: string | null;
+            text: string | null;
+            title: string;
+        };
         /** @description Request body for `PATCH /v1/conversations/{id}/members/{userId}`. */
         ChangeMemberRoleRequest: {
             /** @description `admin` or `member`. Ownership moves only through transfer-ownership or leave. */
@@ -1181,9 +1254,13 @@ export interface components {
             /** @description The user who archived the group; `null` when none did (the system, when the last member left). */
             archivedBy: string | null;
             createdAt: string;
+            /** @description The creator's user id. */
+            createdBy: string;
             description: string;
             hasExternalGuests: boolean;
             id: string;
+            /** @description `true` for `ext_dm` and for an external group. */
+            isExternal: boolean;
             kind: components["schemas"]["ConversationKind"];
             lastMessage: null | components["schemas"]["MessagePreviewResponse"];
             lastMessageAt: string | null;
@@ -1212,9 +1289,18 @@ export interface components {
             blob: components["schemas"]["BlobResource"];
             upload: components["schemas"]["UploadTarget"];
         };
+        /**
+         * @description Request body for `POST /v1/conversations/{id}/cards`. Fields stay untyped so a wrong type lands
+         *     on the field pointer.
+         */
+        CreateCardRequest: {
+            cardType?: string | null;
+            input?: Record<string, never> | null;
+        };
         /** @description Request body for `POST /v1/conversations`. */
         CreateConversationRequest: {
             description?: string | null;
+            isExternal?: boolean | null;
             /** @enum {string} */
             kind: "channel";
             memberIds?: string[] | null;
@@ -1462,6 +1548,7 @@ export interface components {
             attachments: components["schemas"]["AttachmentResponse"][];
             body: string;
             buzzedAt: string | null;
+            card: null | components["schemas"]["CardView"];
             conversationId: string;
             createdAt: string;
             hasMentionAll: boolean;
@@ -1479,6 +1566,7 @@ export interface components {
             senderId: string;
             /** Format: int64 */
             seq: number;
+            system: null | components["schemas"]["SystemInfo"];
             threadRootId: string | null;
         };
         /** @description Keyset page of notifications. */
@@ -1613,6 +1701,17 @@ export interface components {
         SetManagerRequest: {
             managerId: string | null;
         };
+        /** @description Payload of a `system` message. */
+        SystemInfo: {
+            actorId: string;
+            type: components["schemas"]["SystemMessageType"];
+            userIds: string[];
+        };
+        /**
+         * @description Type of a `system` message on the wire.
+         * @enum {string}
+         */
+        SystemMessageType: "members_added" | "member_removed" | "member_left";
         /** @description A page of team members. */
         TeamMemberPageResponse: {
             data: components["schemas"]["TeamMemberResponse"][];
@@ -3644,6 +3743,90 @@ export interface operations {
             };
         };
     };
+    create_card: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Per-sender key shared with message sends */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCardRequest"];
+            };
+        };
+        responses: {
+            /** @description Card message created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Invalid id, body, idempotency key, or cardType */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guest caller, or inactive ext_dm */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found or caller is not a member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Idempotency key reused with another request */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     leave_conversation: {
         parameters: {
             query?: never;
@@ -4350,6 +4533,89 @@ export interface operations {
             };
             /** @description Conversation, message, or buzz recipient row not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    card_action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Card message id */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Current card message */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+            /** @description Invalid id, body, actionId, or value */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller may not act on this card, or inactive ext_dm */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation or message not found, or caller is not a member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Message is not a card, has no handler, or the card state refuses the action */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal failure */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

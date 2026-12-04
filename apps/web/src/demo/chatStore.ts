@@ -3,6 +3,7 @@ import type { components } from '../api/schema.gen';
 import chatFixture from './fixtures/chat.json';
 import { lastMessagePreview } from './chatPreview';
 import { ChatBuzzStore } from './chatStoreBuzz';
+import { ChatCardStore } from './chatStoreCards';
 import { ChatMessageExtrasStore } from './chatStoreMessages';
 import type { MentionHashInput } from './handlers/chatMentions';
 import { trimWhitespace } from './http';
@@ -16,6 +17,9 @@ export type GroupRole = components['schemas']['MemberRole'];
 export type MemberResponse = components['schemas']['MemberResponse'];
 export type BlobResource = components['schemas']['BlobResource'];
 export type BlobStatus = components['schemas']['BlobStatus'];
+export type CardView = components['schemas']['CardView'];
+export type SystemInfo = components['schemas']['SystemInfo'];
+export type SystemMessageType = components['schemas']['SystemMessageType'];
 
 export interface ConversationMemberRecord {
   orgId: string;
@@ -29,6 +33,8 @@ export interface ConversationRecord {
   id: string;
   orgId: string | null;
   kind: ConversationKind;
+  /** PR3b: fixed at creation; true for external groups (a channel) and ext_dm. */
+  isExternal: boolean;
   name: string | null;
   description: string;
   dmKey: string | null;
@@ -53,6 +59,10 @@ export interface MessageRecord {
   body: string;
   attachments: AttachmentResponse[];
   createdAt: string;
+  /** PR3b: set only when kind is 'card'. */
+  card: CardView | null;
+  /** PR3b: set only when kind is 'system'. */
+  system: SystemInfo | null;
 }
 
 export interface IdempotencyRecord {
@@ -60,6 +70,8 @@ export interface IdempotencyRecord {
   attachmentIds: string[];
   threadRootId: string | null;
   mentionsHash: MentionHashInput | null;
+  /** PR3b route 26: set when the record came from a card post; routes 8 and 26 share one key space. */
+  cardHash: { cardType: string; inputKey: string } | null;
   messageId: string;
   message: Message;
 }
@@ -133,6 +145,7 @@ export class ChatStore {
   wsTickets = new Map<string, WsTicketRecord>();
   readonly extras = new ChatMessageExtrasStore();
   readonly buzz = new ChatBuzzStore();
+  readonly cards = new ChatCardStore();
   private ticketsBySession = new Map<string, string[]>();
   private orderCounter = 0;
 
@@ -152,6 +165,7 @@ export class ChatStore {
     this.wsTickets.clear();
     this.extras.reset();
     this.buzz.reset();
+    this.cards.reset();
     this.ticketsBySession.clear();
     this.orderCounter = 0;
     this.seedFixtures(store);
@@ -189,6 +203,7 @@ export class ChatStore {
         id: c.id,
         orgId: convOrgId,
         kind,
+        isExternal: kind === 'ext_dm',
         name: c.name,
         description: c.description,
         dmKey,
@@ -228,6 +243,8 @@ export class ChatStore {
         body,
         attachments: [],
         createdAt: now,
+        card: null,
+        system: null,
       };
       this.extras.initMessage(msg.id, null);
       this.messagesByConversation.get(conv.id)?.push(msg);
@@ -236,6 +253,7 @@ export class ChatStore {
         attachmentIds: [],
         threadRootId: null,
         mentionsHash: null,
+        cardHash: null,
         messageId: msg.id,
         message: this.extras.toMessageResponse(msg),
       });
@@ -364,6 +382,8 @@ export function toMessageResponse(msg: MessageRecord): Message {
     hasMentionAll: false,
     buzzedAt: null,
     rev: 0,
+    card: null,
+    system: null,
   };
 }
 
@@ -385,10 +405,19 @@ export function renderConversation(
     }
   }
 
-  const hasExternalGuests = conv.members.some((m) => {
-    const mem = store.findMembership(m.orgId, m.userId);
-    return mem?.role === 'guest';
-  });
+  // PR3b shapes (queries.rs): ext_dm keeps hasExternalGuests false. Any other conversation is true
+  // when a roster row's user is a guest of its org; an external group is also true when a roster
+  // row lives in an org other than the host (conv.orgId).
+  const isExternal = conv.kind === 'ext_dm' || conv.isExternal;
+  let hasExternalGuests = false;
+  if (conv.kind !== 'ext_dm') {
+    const hasGuestRow = conv.members.some((m) => {
+      const mem = store.findMembership(m.orgId, m.userId);
+      return mem?.role === 'guest';
+    });
+    const hasForeignRow = conv.isExternal && conv.members.some((m) => m.orgId !== conv.orgId);
+    hasExternalGuests = hasGuestRow || hasForeignRow;
+  }
 
   return {
     id: conv.id,
@@ -397,6 +426,8 @@ export function renderConversation(
     description: conv.description,
     peer,
     hasExternalGuests,
+    isExternal,
+    createdBy: conv.createdBy,
     memberCount: conv.members.length,
     lastSeq: conv.lastSeq,
     lastReadSeq: me.lastReadSeq,

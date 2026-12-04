@@ -2,8 +2,10 @@
 
 mod archive;
 mod buzz;
+mod cards;
 mod conversations;
 mod dm;
+mod ext_group;
 mod leave;
 mod mentions;
 mod messages;
@@ -12,6 +14,7 @@ mod reactions;
 mod read;
 mod removal;
 mod roles;
+mod system_messages;
 mod threads;
 
 use std::collections::{HashMap, HashSet};
@@ -25,6 +28,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::caller::Caller;
+use crate::cards::CardRegistry;
 use crate::error::MessageError;
 use crate::queries::{active_org_members_map, is_ext_dm_send_allowed};
 use crate::types::ConversationKind;
@@ -40,6 +44,7 @@ pub struct MessageService {
     pub(super) pool: PgPool,
     pub(super) perm: Arc<dyn PermissionService>,
     pub(super) notify: Arc<Notify>,
+    pub(super) cards: Arc<CardRegistry>,
 }
 
 impl std::fmt::Debug for MessageService {
@@ -50,10 +55,22 @@ impl std::fmt::Debug for MessageService {
 
 impl MessageService {
     /// Creates a new [`MessageService`] sharing `pool`, `perm`, and `notify` with the outbox
-    /// dispatcher.
+    /// dispatcher. Card handlers default to [`CardRegistry::with_builtins`].
     #[must_use]
     pub fn new(pool: PgPool, perm: Arc<dyn PermissionService>, notify: Arc<Notify>) -> Self {
-        Self { pool, perm, notify }
+        Self {
+            pool,
+            perm,
+            notify,
+            cards: Arc::new(CardRegistry::with_builtins()),
+        }
+    }
+
+    /// Replaces the card registry, for servers that register extra card types.
+    #[must_use]
+    pub fn with_card_registry(mut self, cards: Arc<CardRegistry>) -> Self {
+        self.cards = cards;
+        self
     }
 
     /// Verifies caller access, non-guest role, and channel kind before body validation on

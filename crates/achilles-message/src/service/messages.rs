@@ -17,12 +17,12 @@ use crate::cursor::{MessageCursor, MessageDirection, encode_cursor, parse_messag
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::queries::{
-    active_direct_members, fetch_message_by_id, fetch_message_rows, hydrate_one_message,
-    hydrate_page_messages, is_ext_dm_send_allowed,
+    active_direct_members, check_payload_database_limit, fetch_message_by_id, fetch_message_rows,
+    hydrate_one_message, hydrate_page_messages, is_ext_dm_send_allowed,
 };
 use crate::types::{
-    Attachment, AttachmentTarget, ConversationKind, Message, MessageKind, MessageListParams, Page,
-    SendMessageInput,
+    Attachment, AttachmentTarget, CardView, ConversationKind, Message, MessageKind,
+    MessageListParams, Page, SendMessageInput,
 };
 use crate::validation::{
     compute_request_hash, field_error, parse_attachment_ids, parse_mention_user_ids,
@@ -47,6 +47,34 @@ pub struct PreparedSend {
     mention_user_ids: Vec<Uuid>,
     has_mention_all: bool,
     request_hash: [u8; 32],
+    card: Option<CardPayload>,
+}
+
+/// The stored payload of a card message and the view it was built from.
+pub(super) struct CardPayload {
+    pub(super) payload: serde_json::Value,
+    pub(super) view: CardView,
+}
+
+impl PreparedSend {
+    /// A card message. Cards carry no attachments, mentions or thread: the schema forbids them.
+    pub(super) fn for_card(
+        client_msg_id: String,
+        request_hash: [u8; 32],
+        payload: serde_json::Value,
+        view: CardView,
+    ) -> Self {
+        Self {
+            client_msg_id,
+            stored_body: view.title.clone(),
+            attachments: Vec::new(),
+            thread_root_id: None,
+            mention_user_ids: Vec::new(),
+            has_mention_all: false,
+            request_hash,
+            card: Some(CardPayload { payload, view }),
+        }
+    }
 }
 
 impl MessageService {
@@ -254,6 +282,7 @@ impl MessageService {
             mention_user_ids,
             has_mention_all: input.has_mention_all,
             request_hash,
+            card: None,
         })
     }
 
@@ -418,7 +447,7 @@ impl MessageService {
 /// transaction the caller owns and commits. Decision 6 locks the counter first; decision 7
 /// generates the outbox id after the lock so id order equals seq order. Returns the message and
 /// the inserted outbox row id (`None` on an idempotent replay, which writes nothing).
-async fn send_core(
+pub(super) async fn send_core(
     conn: &mut PgConnection,
     caller: &Caller,
     conversation_id: Uuid,
@@ -434,7 +463,12 @@ async fn send_core(
         mention_user_ids,
         has_mention_all,
         request_hash,
+        card,
     } = prepared;
+    let (kind, payload, card_view) = match card {
+        Some(CardPayload { payload, view }) => (MessageKind::Card, Some(payload), Some(view)),
+        None => (MessageKind::Text, None, None),
+    };
 
     // Decision 6 / 10: lock the counter row first, validate/lock the thread root if replying
     // (before idempotency lookup, decision 6), then run the idempotency lookup.
@@ -481,6 +515,14 @@ async fn send_core(
     // A replay of a send that committed before the archive returned above; a new write is refused.
     ensure_not_archived(conn, conversation_id).await?;
 
+    // The database stores jsonb and ck_messages_payload_size measures octet_length(payload::text),
+    // which puts a space after every ',' and ':', so it is longer than the compact JSON the card handler
+    // checks measure. Check the way the database does, before any write, so a breach is a clean
+    // Internal that consumes no seq and writes nothing.
+    if let Some(payload) = &payload {
+        check_payload_database_limit(&mut *conn, payload).await?;
+    }
+
     let seq = sqlx::query_scalar::<_, i64>(
         "UPDATE chat_channel_counters \
          SET last_seq = last_seq + 1, updated_at = clock_timestamp() \
@@ -507,7 +549,7 @@ async fn send_core(
         "INSERT INTO messages \
          (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, \
           kind, body, payload, thread_root_id, mention_user_ids, has_mention_all, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'text', $8, NULL, $9, $10, $11, \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
                  clock_timestamp(), clock_timestamp()) \
          RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
@@ -518,7 +560,9 @@ async fn send_core(
     .bind(caller.user_id)
     .bind(&client_msg_id)
     .bind(request_hash.as_slice())
+    .bind(kind.as_str())
     .bind(&stored_body)
+    .bind(payload)
     .bind(thread_root_id)
     .bind(&stored_mentions)
     .bind(has_mention_all)
@@ -578,7 +622,7 @@ async fn send_core(
         conversation_id,
         seq,
         sender_id: caller.user_id,
-        kind: MessageKind::Text,
+        kind,
         body: stored_body,
         attachments,
         created_at,
@@ -592,6 +636,8 @@ async fn send_core(
         has_mention_all,
         buzzed_at: None,
         rev: 0,
+        card: card_view,
+        system: None,
     };
 
     let payload = serde_json::to_value(MessageCreatedPayload {

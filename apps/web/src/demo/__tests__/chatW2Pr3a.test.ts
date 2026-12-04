@@ -61,6 +61,8 @@ describe('demo chat W2 PR3a system message rules and defaults', () => {
       body: 'Actor added Other',
       attachments: [],
       createdAt: now,
+      card: null,
+      system: null,
     });
     store.chat.extras.initMessage(sysId, null);
     conv.lastMessageAt = now;

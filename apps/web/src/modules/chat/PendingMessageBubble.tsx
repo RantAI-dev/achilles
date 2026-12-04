@@ -1,18 +1,30 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useRoomArchived } from './ArchivedRoom';
+import { BUBBLE_ENTER_SELF_CLASS } from './MessageBubble';
 import type { PendingMessage } from './state/messageLog';
+import { hasPendingEntered, markPendingEntered } from './state/pendingEnter';
 
 interface PendingMessageBubbleProps {
+  conversationId: string;
   pending: PendingMessage;
   onRetry: (key: string) => void;
 }
 
-export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({ pending, onRetry }) => {
+export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({
+  conversationId,
+  pending,
+  onRetry,
+}) => {
   const isFailed = pending.status === 'failed';
   // An archived room refuses the send again, so a failed message there has nothing to retry.
   const archived = useRoomArchived();
+  // Animates on the first mount for this client key only; a remount after a room switch stays still.
+  const [animateEnter] = useState(() => !hasPendingEntered(conversationId, pending.key));
+  useEffect(() => {
+    markPendingEntered(conversationId, pending.key);
+  }, [conversationId, pending.key]);
   const body =
     pending.body ||
     (pending.attachmentIds.length > 0
@@ -22,7 +34,9 @@ export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({ pend
   return (
     <div className="flex flex-col items-end gap-1">
       <div
-        className={`max-w-[min(72%,36rem)] rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+        data-testid="pending-message-bubble"
+        data-enter-animation={animateEnter ? 'true' : 'false'}
+        className={`${animateEnter ? BUBBLE_ENTER_SELF_CLASS : ''} max-w-[min(72%,36rem)] rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
           isFailed
             ? 'border border-rose-500/35 bg-rose-500/10 text-foreground'
             : 'border border-primary/15 bg-primary/10 text-foreground opacity-75'

@@ -124,6 +124,11 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
             <Globe className="h-3.5 w-3.5" />
             External Contact
           </span>
+        ) : conversation.isExternal ? (
+          <span className="hidden md:inline-flex items-center gap-1 rounded border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300 shrink-0">
+            <Globe className="h-3.5 w-3.5" />
+            External
+          </span>
         ) : conversation.hasExternalGuests ? (
           <span className="hidden md:inline-flex items-center gap-1 rounded border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300 shrink-0">
             <Globe className="h-3.5 w-3.5" />

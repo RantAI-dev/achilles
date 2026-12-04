@@ -33,6 +33,9 @@ interface MessageRunViewProps {
     open?: boolean;
   };
   onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
+  liveMessageIds?: ReadonlySet<string>;
+  busyActionKeys?: ReadonlySet<string>;
+  onCardAction?: (messageId: string, index: number, actionId: string, value: unknown) => void;
 }
 
 type RunSegment =
@@ -84,6 +87,9 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
   onBuzz,
   getBuzzReceipts,
   onBuzzReceiptsOpenChange,
+  liveMessageIds,
+  busyActionKeys,
+  onCardAction,
 }) => {
   const canPin = allowPin && !isGuest;
   const canBuzz = allowBuzz && !isGuest;
@@ -136,6 +142,9 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     buzzesLoading={receipts?.loading}
                     buzzReceiptsOpen={receipts?.open}
                     onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
+                    animateEnter={liveMessageIds?.has(msg.id) ?? false}
+                    busyActionKeys={busyActionKeys}
+                    onCardAction={onCardAction}
                   />
                 );
               })}
@@ -194,6 +203,9 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     onOpenThread={onOpenThread}
                     onToggleReaction={onToggleReaction}
                     onTogglePin={onTogglePin}
+                    animateEnter={liveMessageIds?.has(msg.id) ?? false}
+                    busyActionKeys={busyActionKeys}
+                    onCardAction={onCardAction}
                   />
                 </div>
               );

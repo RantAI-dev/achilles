@@ -54,6 +54,28 @@ export function canArchiveGroup(input: {
   );
 }
 
+/**
+ * Actions an org owner or admin of a guest org has in an external group: removing the members who
+ * joined in their own org. Those members never hold a group role, so no group owner could be asked
+ * to do it for them. The viewer's own org is a guest org when the group's owner, admins or creator
+ * (always host-org members) are external from the viewer's side. The server enforces the same rule.
+ */
+export function guestOrgActionsFor(
+  isExternalGroup: boolean,
+  createdBy: string,
+  callerOrgRole: string,
+  members: readonly GroupPerson[],
+  caller: GroupPerson | undefined,
+  target: GroupPerson
+): GroupMemberAction[] {
+  if (!isExternalGroup || !caller || caller.userId === target.userId) return [];
+  if (callerOrgRole !== 'owner' && callerOrgRole !== 'admin') return [];
+  // The creator joins in the host org too, which still tells the sides apart in a group left
+  // without an owner or admins.
+  const viewerInGuestOrg = members.some((m) => (m.role !== 'member' || m.userId === createdBy) && m.isExternal);
+  return viewerInGuestOrg && !target.isExternal ? ['remove_from_group'] : [];
+}
+
 /** Members who may take over ownership when `callerUserId` leaves: eligible, and not the caller. */
 export function eligibleSuccessors<T extends GroupPerson>(members: readonly T[], callerUserId: string): T[] {
   return members.filter((m) => m.userId !== callerUserId && isEligibleGroupMember(m));

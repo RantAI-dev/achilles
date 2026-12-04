@@ -4,6 +4,7 @@
 mod archive;
 mod buzz_queries;
 mod caller;
+pub mod cards;
 mod cursor;
 mod cursor_w2;
 mod error;
@@ -20,16 +21,21 @@ mod types;
 mod validation;
 
 pub use caller::Caller;
+pub use cards::{
+    CardActionContext, CardActionInput, CardCreateContext, CardCreated, CardError, CardHandler,
+    CardOutcome, CardRegistry, CardRegistryError, CardRender,
+};
 pub use error::MessageError;
 pub use membership::ChatMembershipHook;
 pub use outbox::{Fanout, RealtimeEvent, process_one_outbox_row, run_dispatcher};
 pub use roles::{GroupRole, parse_assignable_role, parse_user_id_field};
 pub use service::{MessageService, PreparedChannel, PreparedDm, PreparedExtDm, PreparedSend};
 pub use types::{
-    Attachment, AttachmentTarget, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind,
-    ConversationOutcome, CreateChannelInput, Member, Message, MessageKind, MessageListParams,
-    MessagePreview, PREVIEW_BODY_CHARS, Page, Peer, PendingBuzz, Reaction, ReactionSet, ReadState,
-    SendMessageInput, preview_body,
+    Attachment, AttachmentTarget, Buzz, BuzzAck, BuzzRecipient, CardAction, CardActionStyle,
+    CardField, CardView, Conversation, ConversationKind, ConversationOutcome, CreateChannelInput,
+    Member, Message, MessageKind, MessageListParams, MessagePreview, PREVIEW_BODY_CHARS, Page,
+    Peer, PendingBuzz, Reaction, ReactionSet, ReadState, SendMessageInput, SystemInfo,
+    SystemMessageType, preview_body,
 };
 pub use validation::{
     MAX_ADD_MEMBERS_INPUT, MAX_ATTACHMENTS_PER_MESSAGE, MAX_BUZZ_RECIPIENTS,

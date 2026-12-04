@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { registerStoreReset } from '../../../store/resetRegistry';
+import { startLiveRoomSession } from './liveRoomSession';
 
 export type ChatDialogRequest =
   | { kind: 'group'; preselectedUserIds: string[] }
@@ -50,6 +51,7 @@ export function hasChatNavigated(): boolean {
 export function setActiveConversationId(id: string | null): void {
   navigated = true;
   if (state.activeConversationId === id) return;
+  if (id) startLiveRoomSession(id);
   state = {
     ...state,
     activeConversationId: id,
@@ -83,6 +85,14 @@ export function setGroupInfoOpen(open: boolean): void {
     ? { ...state, groupInfoOpen: true, openThreadRootId: null, pinsOpen: false }
     : { ...state, groupInfoOpen: false };
   emit();
+}
+
+/** Closes the pins or group info panel, whichever is open; false when neither was. */
+export function closeSidePanel(): boolean {
+  if (!state.pinsOpen && !state.groupInfoOpen) return false;
+  state = { ...state, pinsOpen: false, groupInfoOpen: false };
+  emit();
+  return true;
 }
 
 export function openGroupDialog(preselectedUserIds: string[] = []): void {
@@ -137,6 +147,7 @@ export const chatNav = {
   setOpenThread,
   setPinsOpen,
   setGroupInfoOpen,
+  closeSidePanel,
   openGroupDialog,
   openDmDialog,
   openMembersDialog,

@@ -96,7 +96,8 @@ pub(crate) async fn apply_reply(
                    root.mention_user_ids, \
                    root.has_mention_all, \
                    to_char(root.buzzed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS buzzed_at, \
-                   root.rev",
+                   root.rev, \
+                   root.payload",
     )
     .bind(root_id)
     .bind(conversation_id)

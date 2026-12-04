@@ -107,8 +107,11 @@ export function formatConversationPreview(c: Conversation, selfUserId: string): 
           ? attachmentCountLabel(preview.attachmentCount)
           : '';
     if (content) {
+      // A system message's body is already a full sentence that names its actor.
       const prefix =
-        preview.senderId === selfUserId
+        preview.kind === 'system'
+          ? ''
+          : preview.senderId === selfUserId
           ? 'You: '
           : c.kind === 'channel' && preview.senderDisplayName
             ? `${preview.senderDisplayName}: `

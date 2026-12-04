@@ -6,7 +6,11 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAchilles } from '../../store/AchillesContext';
+import type { UserProfile } from '../../types/achilles';
 import { conversationDisplayName } from './chatHelpers';
+import { useAccess } from '../../api/AccessProvider';
+import { useExternalContacts } from '../../api/queries/useContacts';
+import { buildExternalPicker, pickerItemProfile } from './state/externalPicker';
 import { useAddMembers } from './state/useChat';
 
 interface AddMembersDialogProps {
@@ -24,8 +28,14 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
   isGuest,
   onOpenChange,
 }) => {
-  const { users } = useAchilles();
+  const { currentUser, users } = useAchilles();
+  const { canAccess } = useAccess();
   const addMembers = useAddMembers();
+  const { data: acceptedExternals } = useExternalContacts(
+    { status: 'accepted' },
+    { enabled: open && canAccess('contacts') }
+  );
+  const isExternalGroup = conversation.kind === 'channel' && conversation.isExternal;
 
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -41,8 +51,20 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
 
   const memberSet = useMemo(() => new Set(members.map((m) => m.userId)), [members]);
 
-  const candidates = useMemo(() => {
+  const candidates = useMemo<Array<UserProfile & { isExternal?: boolean }>>(() => {
     const q = search.trim().toLowerCase();
+    if (isExternalGroup) {
+      const items = buildExternalPicker(users, acceptedExternals, currentUser.id);
+      return items
+        .filter((item) => !memberSet.has(item.userId))
+        .filter(
+          (item) =>
+            !q ||
+            item.displayName.toLowerCase().includes(q) ||
+            item.subtitle.toLowerCase().includes(q)
+        )
+        .map((item) => pickerItemProfile(item, users));
+    }
     return users.filter((u) => {
       if (memberSet.has(u.id)) return false;
       if (!q) return true;
@@ -52,7 +74,7 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
         u.departmentName.toLowerCase().includes(q)
       );
     });
-  }, [users, memberSet, search]);
+  }, [users, memberSet, search, isExternalGroup, acceptedExternals, currentUser.id]);
 
   const toggleMember = (id: string) => {
     setSelectedIds((prev) =>
@@ -117,6 +139,7 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
                     key={u.id}
                     type="button"
                     onClick={() => toggleMember(u.id)}
+                    aria-pressed={selected}
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
                       selected ? 'bg-primary/8' : 'hover:bg-accent/60'
                     }`}
@@ -124,7 +147,14 @@ export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <UserAvatar user={u} size="sm" showPresence />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
+                        <p className="text-sm font-medium text-foreground truncate">
+                          {u.name}
+                          {u.isExternal && (
+                            <span className="ml-1.5 rounded border border-amber-500/25 bg-amber-500/10 px-1 py-px text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                              External
+                            </span>
+                          )}
+                        </p>
                         <p className="text-xs text-muted-foreground truncate">
                           {u.role || u.email}
                         </p>

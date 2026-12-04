@@ -1,16 +1,20 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { ConversationKind, Member } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import type { UserProfile } from '../../types/achilles';
 import { createConversationNameLookup } from './chatHelpers';
+import { cardActionKey } from './CardMessage';
 import { DaySeparator } from './DaySeparator';
 import { MessageRunView } from './MessageRunView';
 import { PendingMessageBubble } from './PendingMessageBubble';
 import type { Buzz } from './mentionBuzzTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
+import { useLiveMessageIds } from './state/liveMessages';
 import type { MessageLog } from './state/messageLog';
+import { forgetSettledPending } from './state/pendingEnter';
 import { mainTimeline } from './state/messagePatches';
+import { useMessageActions } from './state/useMessageActions';
 
 interface MessageListProps {
   conversationId: string;
@@ -60,6 +64,22 @@ export const MessageList: React.FC<MessageListProps> = ({
   onBuzzReceiptsOpenChange,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const liveMessageIds = useLiveMessageIds(conversationId);
+  const cardActions = useMessageActions(conversationId);
+  // Busy card actions, one entry per (message, action index); each clears when its own request settles.
+  const [busyActionKeys, setBusyActionKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  const handleCardAction = (messageId: string, index: number, actionId: string, value: unknown) => {
+    const key = cardActionKey(messageId, index);
+    setBusyActionKeys((prev) => new Set(prev).add(key));
+    void cardActions.cardAction(messageId, actionId, value).finally(() => {
+      setBusyActionKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    });
+  };
 
   const membersById = useMemo(() => {
     const map = new Map<string, Member>();
@@ -82,6 +102,12 @@ export const MessageList: React.FC<MessageListProps> = ({
   const rawMessages = log?.messages ?? [];
   const messages = useMemo(() => mainTimeline(rawMessages), [rawMessages]);
   const pending = log?.pending ?? [];
+  const pendingKeys = useMemo(() => (log?.pending ?? []).map((p) => p.key), [log?.pending]);
+
+  // A send that left the pending list has settled; its enter animation state is no longer needed.
+  useEffect(() => {
+    forgetSettledPending(conversationId, pendingKeys);
+  }, [conversationId, pendingKeys]);
 
   const daySections = useMemo(
     () => groupMessages(messages, currentUser.id, timeZone),
@@ -171,12 +197,15 @@ export const MessageList: React.FC<MessageListProps> = ({
                   onBuzz={onBuzz}
                   getBuzzReceipts={getBuzzReceipts}
                   onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
+                  liveMessageIds={liveMessageIds}
+                  busyActionKeys={busyActionKeys}
+                  onCardAction={handleCardAction}
                 />
               ))}
             </div>
           ))}
           {pending.map((p) => (
-            <PendingMessageBubble key={p.key} pending={p} onRetry={onRetry} />
+            <PendingMessageBubble key={p.key} conversationId={conversationId} pending={p} onRetry={onRetry} />
           ))}
         </div>
       )}

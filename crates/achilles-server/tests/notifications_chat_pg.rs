@@ -93,6 +93,7 @@ async fn targeted_chat_mention_and_buzz_events_become_notifications_for_members(
         .create_channel(
             &chat_caller,
             CreateChannelInput {
+                is_external: false,
                 name: "general".to_owned(),
                 description: String::new(),
                 member_ids: vec![recipient_id.to_string()],

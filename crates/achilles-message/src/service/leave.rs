@@ -8,6 +8,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::system_messages::{SystemMessage, insert_system_message};
 use super::{MessageService, conversation_object_ref, member_relation};
 use crate::archive::archive_when_roster_empty;
 use crate::caller::Caller;
@@ -18,20 +19,20 @@ use crate::role_queries::{
     fetch_roster, fetch_roster_entry, lock_member_status, lock_roster, set_role,
 };
 use crate::roles::GroupRole;
-use crate::types::ConversationKind;
+use crate::types::{ConversationKind, SystemMessageType};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ConversationLeftPayload {
-    conversation_id: String,
-    reason: &'static str,
+pub(super) struct ConversationLeftPayload {
+    pub(super) conversation_id: String,
+    pub(super) reason: &'static str,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct MembersRemovedPayload {
-    conversation_id: String,
-    user_ids: Vec<String>,
+pub(super) struct MembersRemovedPayload {
+    pub(super) conversation_id: String,
+    pub(super) user_ids: Vec<String>,
 }
 
 impl MessageService {
@@ -78,8 +79,8 @@ impl MessageService {
         // Then the whole roster: a leave never interleaves with a transfer, a removal, another leave
         // or a deactivation hand-over on the same channel.
         lock_roster(&mut tx, conversation_id).await?;
-        let meta = sqlx::query_as::<_, (String, Option<Uuid>, String)>(
-            "SELECT c.kind, c.org_id, cm.role \
+        let meta = sqlx::query_as::<_, (String, Option<Uuid>, String, bool)>(
+            "SELECT c.kind, c.org_id, cm.role, c.is_external \
              FROM conversation_members cm \
              JOIN conversations c ON c.id = cm.conversation_id \
              WHERE cm.conversation_id = $1 AND cm.org_id = $2 AND cm.user_id = $3 \
@@ -108,6 +109,7 @@ impl MessageService {
         } else {
             None
         };
+        let is_external = meta.3;
 
         sqlx::query(
             "DELETE FROM conversation_members \
@@ -135,6 +137,21 @@ impl MessageService {
             },
         ];
         PgTupleWriter::delete(&mut tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
+
+        if is_external {
+            insert_system_message(
+                &mut tx,
+                SystemMessage {
+                    conversation_id,
+                    conv_org_id,
+                    kind: SystemMessageType::MemberLeft,
+                    actor_org_id: caller.org_id,
+                    actor_id: caller.user_id,
+                    user_ids: &[caller.user_id],
+                },
+            )
+            .await?;
+        }
 
         achilles_audit::record(
             &mut tx,

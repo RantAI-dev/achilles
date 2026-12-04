@@ -1,6 +1,6 @@
 //! Domain types for conversations, messages, rosters, pagination, and events.
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
 
 use crate::roles::GroupRole;
@@ -83,6 +83,10 @@ pub struct Conversation {
     pub description: String,
     pub peer: Option<Peer>,
     pub has_external_guests: bool,
+    /// `true` for `ext_dm` and for an external group (docs/chat.md, PR3b Shapes).
+    pub is_external: bool,
+    #[serde(serialize_with = "uuid_string")]
+    pub created_by: Uuid,
     pub member_count: i64,
     pub last_seq: i64,
     pub last_read_seq: i64,
@@ -197,6 +201,73 @@ pub struct Message {
     pub has_mention_all: bool,
     pub buzzed_at: Option<String>,
     pub rev: i64,
+    /// Set only when `kind` is [`MessageKind::Card`]. Hydrated from `messages.payload.view`.
+    pub card: Option<CardView>,
+    /// Set only when `kind` is [`MessageKind::System`]. Hydrated from the `messages.payload`.
+    pub system: Option<SystemInfo>,
+}
+
+/// Visual style of a card action button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardActionStyle {
+    Primary,
+    Default,
+    Danger,
+}
+
+/// One `{ label, value }` row on a card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardField {
+    pub label: String,
+    pub value: String,
+}
+
+/// One action button on a card. `allowed_user_ids` is a UI hint; the card's handler decides.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardAction {
+    pub id: String,
+    pub label: String,
+    pub style: CardActionStyle,
+    pub value: Option<serde_json::Value>,
+    pub is_disabled: bool,
+    #[serde(serialize_with = "opt_uuid_vec_strings")]
+    pub allowed_user_ids: Option<Vec<Uuid>>,
+    #[serde(serialize_with = "uuid_vec_strings")]
+    pub selected_user_ids: Vec<Uuid>,
+}
+
+/// The view of a card message. The same for every viewer (docs/chat.md, PR3b Shapes).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardView {
+    pub card_type: String,
+    pub title: String,
+    pub text: Option<String>,
+    pub status: Option<String>,
+    pub fields: Vec<CardField>,
+    pub actions: Vec<CardAction>,
+}
+
+/// Type of a `system` message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemMessageType {
+    MembersAdded,
+    MemberRemoved,
+    MemberLeft,
+}
+
+/// Payload of a `system` message: who acted and whom it changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemInfo {
+    pub r#type: SystemMessageType,
+    #[serde(serialize_with = "uuid_string")]
+    pub actor_id: Uuid,
+    #[serde(serialize_with = "uuid_vec_strings")]
+    pub user_ids: Vec<Uuid>,
 }
 
 /// One recipient's receipt state on a [`Buzz`].
@@ -265,12 +336,13 @@ pub struct AttachmentTarget {
     pub blob_org_id: Uuid,
 }
 
-/// Input to create a channel.
-#[derive(Clone, Debug)]
+/// Input to create a channel. `is_external` defaults to `false`.
+#[derive(Clone, Debug, Default)]
 pub struct CreateChannelInput {
     pub name: String,
     pub description: String,
     pub member_ids: Vec<String>,
+    pub is_external: bool,
 }
 
 /// Input to send a message.
@@ -335,4 +407,14 @@ fn uuid_vec_strings<S: Serializer>(ids: &[Uuid], serializer: S) -> Result<S::Ok,
         seq.serialize_element(&id.hyphenated().to_string())?;
     }
     seq.end()
+}
+
+fn opt_uuid_vec_strings<S: Serializer>(
+    ids: &Option<Vec<Uuid>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match ids {
+        Some(ids) => uuid_vec_strings(ids, serializer),
+        None => serializer.serialize_none(),
+    }
 }

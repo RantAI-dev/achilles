@@ -1,0 +1,109 @@
+import type { Message } from '../api/clients/chat';
+import {
+  type ConversationRecord,
+  type MessageRecord,
+  type SystemMessageType,
+} from './chatStore';
+import { onDemoMessageCreated } from './chatNotificationSource';
+import { publishMessageCreated } from './handlers/chatEvents';
+import type { DemoStore } from './store';
+
+/** Up to three target display names appear in the body; a longer list ends with "and N others". */
+const MAX_SYSTEM_BODY_NAMES = 3;
+
+const VERBS: Record<SystemMessageType, string> = {
+  members_added: 'added',
+  member_removed: 'removed',
+  member_left: 'left',
+};
+
+/**
+ * The body sentence both doors build the same way (docs/chat.md PR3b "system messages (producers)"):
+ * the actor's display name, the verb, then up to three target names sorted by lower-case display
+ * name and then user id, then "and N others". `member_left` names nobody: "Sam Rivera left.".
+ */
+export function buildSystemMessageBody(
+  store: DemoStore,
+  type: SystemMessageType,
+  actorId: string,
+  userIds: readonly string[]
+): string {
+  const actorName = store.users.get(actorId)?.displayName ?? 'Someone';
+  if (type === 'member_left') {
+    return `${actorName} left.`;
+  }
+  const names = userIds
+    .map((id) => ({ id, name: store.users.get(id)?.displayName ?? 'Someone' }))
+    .sort((a, b) => {
+      const aName = a.name.toLowerCase();
+      const bName = b.name.toLowerCase();
+      if (aName !== bName) return aName < bName ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    })
+    .map((entry) => entry.name);
+
+  const head = names.slice(0, MAX_SYSTEM_BODY_NAMES);
+  const others = names.length - head.length;
+  // Two names join with "and". Three join with commas and "and". Longer lists show three
+  // comma-separated names, then "and N others" (the Rust name_list shape).
+  let list: string;
+  if (head.length <= 2) {
+    list = head.join(' and ');
+  } else if (others > 0) {
+    list = head.join(', ');
+  } else {
+    list = `${head.slice(0, -1).join(', ')} and ${head[head.length - 1]}`;
+  }
+  const tail =
+    others === 1 ? ' and 1 other' : others > 1 ? ` and ${others} others` : '';
+  return `${actorName} ${VERBS[type]} ${list}${tail}.`;
+}
+
+/**
+ * Writes one `system` message in `conv` (PR3b producers): it takes the next `seq`, counts in
+ * `unreadCount` for everyone but its actor (the actor's cursor moves when still a member), can be
+ * `lastMessage`, and arrives as `message.created`. Call after the roster change it reports.
+ */
+export function appendSystemMessage(
+  store: DemoStore,
+  conv: ConversationRecord,
+  info: { type: SystemMessageType; actorId: string; userIds: readonly string[] }
+): Message {
+  const body = buildSystemMessageBody(store, info.type, info.actorId, info.userIds);
+  conv.lastSeq += 1;
+  const seq = conv.lastSeq;
+  const now = store.nowIso();
+  const record: MessageRecord = {
+    id: crypto.randomUUID(),
+    conversationId: conv.id,
+    seq,
+    senderId: info.actorId,
+    kind: 'system',
+    body,
+    attachments: [],
+    createdAt: now,
+    card: null,
+    system: { type: info.type, actorId: info.actorId, userIds: [...info.userIds] },
+  };
+
+  const list = store.chat.messagesByConversation.get(conv.id);
+  if (list) {
+    list.push(record);
+  } else {
+    store.chat.messagesByConversation.set(conv.id, [record]);
+  }
+  store.chat.extras.initMessage(record.id, null);
+
+  const actorRow = conv.members.find((m) => m.userId === info.actorId);
+  if (actorRow) {
+    actorRow.lastReadSeq = Math.max(actorRow.lastReadSeq, seq);
+  }
+  conv.lastMessageAt = now;
+  conv.lastMessageOrder = store.chat.nextOrder();
+  conv.updatedAt = now;
+
+  const wire = store.chat.extras.toMessageResponse(record);
+  publishMessageCreated(store, conv, wire);
+  onDemoMessageCreated(store, conv, record);
+  return wire;
+}

@@ -20,6 +20,10 @@ export interface Conversation {
   description: string;
   peer: Peer | null;
   hasExternalGuests: boolean;
+  /** W2-1 PR3b: true for an `ext_dm` and for an external group. Fixed at creation. */
+  isExternal: boolean;
+  /** W2-1 PR3b: the creator's user id. */
+  createdBy: string;
   memberCount: number;
   lastSeq: number;
   lastReadSeq: number;
@@ -54,9 +58,11 @@ export const CONVERSATION_KEYS = [
   "archivedAt",
   "archivedBy",
   "createdAt",
+  "createdBy",
   "description",
   "hasExternalGuests",
   "id",
+  "isExternal",
   "kind",
   "lastMessage",
   "lastMessageAt",
@@ -102,12 +108,54 @@ export interface Message {
   hasMentionAll: boolean;
   buzzedAt: string | null;
   rev: number;
+  /** W2-1 PR3b: set only when `kind` is `card`, the same for every viewer. */
+  card: CardView | null;
+  /** W2-1 PR3b: set only when `kind` is `system`. */
+  system: SystemInfo | null;
+}
+
+export type CardActionStyle = "primary" | "default" | "danger";
+
+export interface CardField {
+  label: string;
+  value: string;
+}
+
+/** W2-1 PR3b: one button of a card. `allowedUserIds` is a UI hint; the handler decides who may act. */
+export interface CardAction {
+  id: string;
+  label: string;
+  style: CardActionStyle;
+  value: Record<string, unknown> | null;
+  isDisabled: boolean;
+  allowedUserIds: string[] | null;
+  selectedUserIds: string[];
+}
+
+/** W2-1 PR3b: the view a card message carries (docs/chat.md "Shapes"). */
+export interface CardView {
+  cardType: string;
+  title: string;
+  text: string | null;
+  status: string | null;
+  fields: CardField[];
+  actions: CardAction[];
+}
+
+export type SystemMessageType = "members_added" | "member_removed" | "member_left";
+
+/** W2-1 PR3b: the `system` payload of a system message. */
+export interface SystemInfo {
+  type: SystemMessageType;
+  actorId: string;
+  userIds: string[];
 }
 
 export const MESSAGE_KEYS = [
   "attachments",
   "body",
   "buzzedAt",
+  "card",
   "conversationId",
   "createdAt",
   "hasMentionAll",
@@ -122,6 +170,7 @@ export const MESSAGE_KEYS = [
   "rev",
   "senderId",
   "seq",
+  "system",
   "threadRootId",
 ];
 

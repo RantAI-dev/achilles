@@ -24,6 +24,7 @@ async fn thread_reply_updates_root_emits_events_and_replays_current_state() {
         .create_channel(
             &c_author,
             CreateChannelInput {
+                is_external: false,
                 name: "threads".to_owned(),
                 description: String::new(),
                 member_ids: vec![u_replier.to_string(), u_leaver.to_string()],
@@ -198,6 +199,7 @@ async fn reaction_cap_50_user_ids_and_racing_leave_behaviour() {
         .create_channel(
             &c_author,
             CreateChannelInput {
+                is_external: false,
                 name: "reactions".to_owned(),
                 description: String::new(),
                 member_ids,
@@ -285,6 +287,7 @@ async fn pins_enforce_guest_reply_limit_and_concurrent_writes_never_deadlock() {
         .create_channel(
             &c_member,
             CreateChannelInput {
+                is_external: false,
                 name: "pins".to_owned(),
                 description: String::new(),
                 member_ids: vec![u_admin.to_string(), u_guest.to_string()],
