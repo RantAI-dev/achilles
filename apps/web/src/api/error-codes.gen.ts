@@ -16,6 +16,7 @@ export const ERROR_CODES = {
   upstream_failed: { status: 502, message: "A service we depend on returned an error." },
   unavailable: { status: 503, message: "The service is temporarily unavailable. Try again later." },
   timeout: { status: 504, message: "The request took too long." },
+  invite_not_pending: { status: 409, message: "This member has no pending invite." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

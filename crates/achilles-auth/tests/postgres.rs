@@ -484,3 +484,112 @@ async fn thirty_failures_lock_an_ip_but_not_others() {
         .await
         .unwrap();
 }
+
+// W2-8 resend invite, written by the lead before the build.
+
+async fn resend(f: &Fixture, user_id: Uuid) -> Result<String, AuthError> {
+    let mut tx = f.db.pool().begin().await.unwrap();
+    let prepared = f
+        .service
+        .prepare_invite_resend(&mut tx, user_id, None)
+        .await?;
+    tx.commit().await.unwrap();
+    f.service.deliver_invite(prepared).await.unwrap();
+    let mail = f.mail.last();
+    assert_eq!(mail.kind, MailKind::Invite);
+    Ok(token_of(&mail.link, &format!("{WEB}/invite/")))
+}
+
+#[tokio::test]
+async fn a_resent_invite_replaces_every_earlier_link() {
+    let f = fixture().await;
+    let email = unique_email();
+    let (issued, first) = invite(&f, &email).await;
+    let second = resend(&f, issued.user_id).await.unwrap();
+    assert_ne!(first, second);
+    let third = resend(&f, issued.user_id).await.unwrap();
+
+    for stale in [&first, &second] {
+        let err = f
+            .service
+            .accept_invite(stale, PASSWORD, None, &client(&fresh_ip()))
+            .await
+            .unwrap_err();
+        assert_eq!(field_codes(&err), vec!["/token".to_owned()]);
+    }
+    let session = f
+        .service
+        .accept_invite(&third, PASSWORD, None, &client(&fresh_ip()))
+        .await
+        .unwrap();
+    assert_eq!(session.me.user.id, issued.user_id);
+
+    let unused: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM auth_tokens WHERE user_id = $1 AND kind = 'invite' AND consumed_at IS NULL",
+    )
+    .bind(issued.user_id)
+    .fetch_one(f.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(unused, 0);
+}
+
+#[tokio::test]
+async fn a_resent_invite_gets_a_fresh_seven_day_expiry() {
+    let f = fixture().await;
+    let (issued, _) = invite(&f, &unique_email()).await;
+    sqlx::query("UPDATE auth_tokens SET expires_at = now() - interval '1 day' WHERE user_id = $1")
+        .bind(issued.user_id)
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+    let token = resend(&f, issued.user_id).await.unwrap();
+    let days: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM expires_at - now())::float8 / 86400 FROM auth_tokens \
+         WHERE user_id = $1 AND kind = 'invite' AND consumed_at IS NULL",
+    )
+    .bind(issued.user_id)
+    .fetch_one(f.db.pool())
+    .await
+    .unwrap();
+    assert!((6.99..=7.0).contains(&days), "{days}");
+    f.service
+        .accept_invite(&token, PASSWORD, None, &client(&fresh_ip()))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_resend_is_only_for_invited_users() {
+    let f = fixture().await;
+    let (active, _, _) = active_user(&f).await;
+    assert!(matches!(resend(&f, active).await, Err(AuthError::NotFound)));
+    assert!(matches!(
+        resend(&f, Uuid::now_v7()).await,
+        Err(AuthError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn the_fourth_resend_in_a_window_is_rate_limited_and_writes_nothing() {
+    let f = fixture().await;
+    let (issued, _) = invite(&f, &unique_email()).await;
+    let mut last = String::new();
+    for _ in 0..3 {
+        last = resend(&f, issued.user_id).await.unwrap();
+    }
+    match resend(&f, issued.user_id).await {
+        Err(AuthError::RateLimited {
+            retry_after_seconds,
+        }) => assert!(
+            (1..=900).contains(&retry_after_seconds),
+            "{retry_after_seconds}"
+        ),
+        other => panic!("expected RateLimited, got {other:?}"),
+    }
+    // The refused resend did not cancel the newest link.
+    f.service
+        .accept_invite(&last, PASSWORD, None, &client(&fresh_ip()))
+        .await
+        .unwrap();
+}
