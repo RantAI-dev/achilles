@@ -3264,6 +3264,311 @@
         }
       }
     },
+    "/v1/notification-settings": {
+      "get": {
+        "tags": [],
+        "summary": "Returns the caller's Do Not Disturb settings.",
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "Current DND settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "Updates the caller's Do Not Disturb settings.",
+        "operationId": "put_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated DND settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or dndEndsAt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the caller's notifications, newest first.",
+        "operationId": "list_notifications",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=100, default 30)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unreadOnly",
+            "in": "query",
+            "description": "When true, return only unread notifications",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of notifications",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit, cursor, or unreadOnly",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications/read-all": {
+      "post": {
+        "tags": [],
+        "summary": "Marks all unread notifications up to `upToOccurredAt` (or all when `null`) as read.",
+        "operationId": "mark_all_read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadAllNotificationsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Remaining unread count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCountResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or upToOccurredAt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications/unread-count": {
+      "get": {
+        "tags": [],
+        "summary": "Returns the caller's unread notification count, including restricted items.",
+        "operationId": "unread_count",
+        "responses": {
+          "200": {
+            "description": "Unread notification count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCountResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications/{id}/read": {
+      "post": {
+        "tags": [],
+        "summary": "Marks one notification read (idempotent).",
+        "operationId": "mark_one_read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Notification id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Notification marked read"
+          },
+          "400": {
+            "description": "Malformed notification id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Notification not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/teams": {
       "get": {
         "tags": [],
@@ -5082,6 +5387,155 @@
           }
         }
       },
+      "NotificationPageResponse": {
+        "type": "object",
+        "description": "Keyset page of notifications.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "NotificationResponse": {
+        "type": "object",
+        "description": "Notification item returned by list endpoints.",
+        "required": [
+          "id",
+          "recipientId",
+          "kind",
+          "source",
+          "actorId",
+          "target",
+          "preview",
+          "count",
+          "isRead",
+          "readAt",
+          "isSilent",
+          "isRestricted",
+          "occurredAt",
+          "createdAt"
+        ],
+        "properties": {
+          "actorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isRead": {
+            "type": "boolean"
+          },
+          "isRestricted": {
+            "type": "boolean"
+          },
+          "isSilent": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string"
+          },
+          "preview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "readAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipientId": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NotificationTargetResponse"
+              }
+            ]
+          }
+        }
+      },
+      "NotificationSettingsResponse": {
+        "type": "object",
+        "description": "Do Not Disturb settings for the authenticated user in their current organization.",
+        "required": [
+          "isDndEnabled",
+          "dndEndsAt",
+          "isDndActive"
+        ],
+        "properties": {
+          "dndEndsAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isDndActive": {
+            "type": "boolean"
+          },
+          "isDndEnabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "NotificationTargetResponse": {
+        "type": "object",
+        "description": "Object referenced by a notification (`conversation` or `message`).",
+        "required": [
+          "type",
+          "id",
+          "parentId"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string"
+          }
+        }
+      },
       "OrgRole": {
         "type": "string",
         "description": "A person's role in one organization, spelled as stored in `org_members.role`.",
@@ -5177,6 +5631,22 @@
             "format": "int64"
           }
         }
+      },
+      "ReadAllNotificationsRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/notifications/read-all`.",
+        "required": [
+          "upToOccurredAt"
+        ],
+        "properties": {
+          "upToOccurredAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "ReadyBody": {
         "type": "object",
@@ -5367,6 +5837,39 @@
             "type": "string"
           }
         }
+      },
+      "UnreadCountResponse": {
+        "type": "object",
+        "description": "Unread count response for `GET /v1/notifications/unread-count` and `POST /v1/notifications/read-all`.",
+        "required": [
+          "unreadCount"
+        ],
+        "properties": {
+          "unreadCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "UpdateNotificationSettingsRequest": {
+        "type": "object",
+        "description": "Request body for `PUT /v1/notification-settings`.",
+        "required": [
+          "isDndEnabled",
+          "dndEndsAt"
+        ],
+        "properties": {
+          "dndEndsAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isDndEnabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "UploadHeader": {
         "type": "object",
