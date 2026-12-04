@@ -42,7 +42,7 @@ interface ProfileCardProps {
 /** The body of a person's profile card. The host decides whether it is a popover or a centred dialog. */
 export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => {
   const entry = useDirectoryEntry(userId);
-  const { data: directory = [] } = useDirectory();
+  const { data: directory = [], isSuccess: directoryLoaded } = useDirectory();
   const { data: departments = [] } = useDepartments();
   const { currentUser, showToast } = useAchilles();
   const viewer = useDirectoryEntry(currentUser.id);
@@ -50,8 +50,19 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
   const openChatDm = useOpenChatDm();
   const [now] = useState(() => new Date());
 
+  // Before the directory answers, the person may still arrive; once it has, an absent person has
+  // left the directory (for example, deactivated since the card was opened).
   if (!entry) {
-    return <div className="w-80 p-4 text-sm text-muted-foreground">Loading profile&hellip;</div>;
+    return (
+      <div className="w-80 max-w-[calc(100vw-2rem)] p-4 space-y-3">
+        <p className="text-sm text-muted-foreground">
+          {directoryLoaded ? 'This person is no longer in the directory.' : 'Loading profile\u2026'}
+        </p>
+        <Button variant="outline" size="sm" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    );
   }
 
   const path = departmentPath(departments, entry.departmentId).join(' › ');
@@ -59,7 +70,8 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
   const local = entry.timeZone ? localTimeIn(entry.timeZone, now) : null;
   const viewerZone = viewer?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const offset = entry.timeZone ? offsetFromViewer(entry.timeZone, viewerZone, now) : null;
-  const state = STATE_LABELS[workingState(entry.workingHours, entry.timeZone, now)];
+  const workState = workingState(entry.workingHours, entry.timeZone, now);
+  const state = STATE_LABELS[workState];
   const hoursText = formatWorkingHours(entry.workingHours) || 'No working hours set';
 
   const copyEmail = async () => {
@@ -108,7 +120,7 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
             </span>
             <span className="text-xs text-muted-foreground">{offsetLabel(offset)}</span>
           </div>
-          <ProfileHoursStrip hours={entry.workingHours} local={local} />
+          <ProfileHoursStrip hours={entry.workingHours} local={local} state={workState} />
           <p className="text-xs text-muted-foreground">
             {hoursText}
             {state && <span className="text-foreground"> · {state}</span>}
