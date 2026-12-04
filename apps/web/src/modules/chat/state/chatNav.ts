@@ -11,6 +11,7 @@ export interface ChatNavState {
   dialog: ChatDialogRequest | null;
   openThreadRootId: string | null;
   pinsOpen: boolean;
+  groupInfoOpen: boolean;
 }
 
 const INITIAL_STATE: ChatNavState = {
@@ -18,6 +19,7 @@ const INITIAL_STATE: ChatNavState = {
   dialog: null,
   openThreadRootId: null,
   pinsOpen: false,
+  groupInfoOpen: false,
 };
 
 let state: ChatNavState = INITIAL_STATE;
@@ -53,19 +55,33 @@ export function setActiveConversationId(id: string | null): void {
     activeConversationId: id,
     openThreadRootId: null,
     pinsOpen: false,
+    groupInfoOpen: false,
   };
   emit();
 }
 
+// The room's side panel shows one of: the open thread, the pinned list, or group info.
 export function setOpenThread(rootId: string | null): void {
-  if (state.openThreadRootId === rootId) return;
-  state = { ...state, openThreadRootId: rootId };
+  if (state.openThreadRootId === rootId && (rootId === null || !state.groupInfoOpen)) return;
+  state = {
+    ...state,
+    openThreadRootId: rootId,
+    groupInfoOpen: rootId === null ? state.groupInfoOpen : false,
+  };
   emit();
 }
 
 export function setPinsOpen(open: boolean): void {
-  if (state.pinsOpen === open) return;
-  state = { ...state, pinsOpen: open };
+  if (state.pinsOpen === open && (!open || !state.groupInfoOpen)) return;
+  state = { ...state, pinsOpen: open, groupInfoOpen: open ? false : state.groupInfoOpen };
+  emit();
+}
+
+export function setGroupInfoOpen(open: boolean): void {
+  if (state.groupInfoOpen === open && (!open || (state.openThreadRootId === null && !state.pinsOpen))) return;
+  state = open
+    ? { ...state, groupInfoOpen: true, openThreadRootId: null, pinsOpen: false }
+    : { ...state, groupInfoOpen: false };
   emit();
 }
 
@@ -99,7 +115,8 @@ export function resetChatNav(): void {
     state.activeConversationId === null &&
     state.dialog === null &&
     state.openThreadRootId === null &&
-    !state.pinsOpen
+    !state.pinsOpen &&
+    !state.groupInfoOpen
   ) {
     return;
   }
@@ -119,6 +136,7 @@ export const chatNav = {
   setActiveConversationId,
   setOpenThread,
   setPinsOpen,
+  setGroupInfoOpen,
   openGroupDialog,
   openDmDialog,
   openMembersDialog,

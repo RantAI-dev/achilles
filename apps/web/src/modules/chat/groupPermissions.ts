@@ -1,0 +1,52 @@
+import type { Member } from '../../api/clients/chat';
+
+/** The member actions the group info panel offers. The server enforces the same rules (docs/chat.md). */
+export type GroupMemberAction = 'make_admin' | 'remove_admin' | 'transfer_ownership' | 'remove_from_group';
+
+/** The fields the rules read. `Member` satisfies it; so does any row with the same shape. */
+export type GroupPerson = Pick<Member, 'userId' | 'role' | 'isGuest' | 'isExternal' | 'isActive'>;
+
+/**
+ * May hold owner or admin: internal to the channel, not a guest, and active. Guests, external members
+ * and deactivated members are never eligible.
+ */
+export function isEligibleGroupMember(person: Pick<Member, 'isGuest' | 'isExternal' | 'isActive'>): boolean {
+  return !person.isGuest && !person.isExternal && person.isActive;
+}
+
+/**
+ * The actions `caller` may take on `target`, in menu order. Members and guests get none, nobody
+ * acts on their own row, and nothing targets the owner.
+ */
+export function memberActionsFor(caller: GroupPerson | undefined, target: GroupPerson): GroupMemberAction[] {
+  if (!caller || caller.isGuest || caller.role === 'member') return [];
+  if (caller.userId === target.userId) return [];
+
+  if (caller.role === 'owner') {
+    const actions: GroupMemberAction[] = [];
+    if (target.role === 'member' && isEligibleGroupMember(target)) actions.push('make_admin');
+    if (target.role === 'admin') actions.push('remove_admin');
+    if (target.role !== 'owner' && isEligibleGroupMember(target)) actions.push('transfer_ownership');
+    if (target.role !== 'owner') actions.push('remove_from_group');
+    return actions;
+  }
+
+  // Admin: plain members and guests only.
+  return target.role === 'member' ? ['remove_from_group'] : [];
+}
+
+/** Members who may take over ownership when `callerUserId` leaves: eligible, and not the caller. */
+export function eligibleSuccessors<T extends GroupPerson>(members: readonly T[], callerUserId: string): T[] {
+  return members.filter((m) => m.userId !== callerUserId && isEligibleGroupMember(m));
+}
+
+const ROLE_RANK: Record<Member['role'], number> = { owner: 0, admin: 1, member: 2 };
+
+/** Owner first, then admins, then everyone else; each group by name. */
+export function sortGroupMembers<T extends Pick<Member, 'role' | 'displayName'>>(members: readonly T[]): T[] {
+  return [...members].sort(
+    (a, b) =>
+      ROLE_RANK[a.role] - ROLE_RANK[b.role] ||
+      a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' })
+  );
+}

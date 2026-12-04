@@ -153,7 +153,9 @@ describe('Chat messenger UI behaviours', () => {
 
       await user.click(await screen.findByRole('button', { name: /Product Team/ }));
       await screen.findByRole('heading', { level: 1, name: 'Product Team' });
-      await user.click(screen.getByRole('button', { name: 'Add members' }));
+      // The member count opens Group info; its Add members button opens the dialog.
+      await user.click(screen.getByRole('button', { name: 'Group info' }));
+      await user.click(await screen.findByRole('button', { name: 'Add members' }));
       expect(await screen.findByRole('dialog')).toBeTruthy();
 
       fireEvent.keyDown(screen.getByLabelText('Message input'), { key: 'Escape' });
@@ -162,6 +164,10 @@ describe('Chat messenger UI behaviours', () => {
       await user.click(screen.getByRole('button', { name: 'Close dialog' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
+      // Escape closes the side panel first, then the room.
+      fireEvent.keyDown(screen.getByLabelText('Message input'), { key: 'Escape' });
+      expect(chatNav.getSnapshot().groupInfoOpen).toBe(false);
+      expect(chatNav.getSnapshot().activeConversationId).not.toBeNull();
       fireEvent.keyDown(screen.getByLabelText('Message input'), { key: 'Escape' });
       expect(await screen.findByText('Select a conversation')).toBeTruthy();
       expect(chatNav.getSnapshot().activeConversationId).toBeNull();
@@ -216,10 +222,9 @@ describe('Chat messenger UI behaviours', () => {
         <ConversationHeader
           conversation={makeConv({ kind: 'channel', name: 'Engineering' })}
           memberCount={4}
-          isGuest={false}
-          usersById={new Map()}
+                    usersById={new Map()}
           onBack={() => {}}
-          onOpenAddMembers={() => {}}
+          onOpenGroupInfo={() => {}}
           onLeave={() => {
             leftCount += 1;
           }}
@@ -239,10 +244,9 @@ describe('Chat messenger UI behaviours', () => {
         <ConversationHeader
           conversation={makeConv({ kind: 'dm', name: null, peer: { userId: JORDAN_ID, displayName: 'Jordan' } })}
           memberCount={2}
-          isGuest={false}
-          usersById={new Map()}
+                    usersById={new Map()}
           onBack={() => {}}
-          onOpenAddMembers={() => {}}
+          onOpenGroupInfo={() => {}}
           onLeave={() => {}}
         />
       </TooltipProvider>

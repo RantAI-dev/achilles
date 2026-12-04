@@ -48,7 +48,7 @@ export const ChatModule: React.FC = () => {
   const isGuest = currentUser.orgRole === 'guest';
   const canAccessContacts = canAccess('contacts');
 
-  const { activeConversationId, dialog, openThreadRootId, pinsOpen } = useChatNav();
+  const { activeConversationId, dialog, openThreadRootId, pinsOpen, groupInfoOpen } = useChatNav();
   const conversationsQuery = useConversations();
   const conversations = conversationsQuery.data ?? [];
   const chatActions = useChatActions();
@@ -147,6 +147,10 @@ export const ChatModule: React.FC = () => {
     chatNav.setPinsOpen(!pinsOpen);
   };
 
+  const handleToggleGroupInfo = () => {
+    chatNav.setGroupInfoOpen(!groupInfoOpen);
+  };
+
   // A pinned reply opens its thread; a top-level message is highlighted in the timeline.
   const handleJumpToMessage = async (messageId: string) => {
     const message = await jumpTo(messageId);
@@ -188,6 +192,10 @@ export const ChatModule: React.FC = () => {
     }
     if (pinsOpen) {
       chatNav.setPinsOpen(false);
+      return;
+    }
+    if (groupInfoOpen) {
+      chatNav.setGroupInfoOpen(false);
       return;
     }
     handleCloseRoom();
@@ -233,11 +241,13 @@ export const ChatModule: React.FC = () => {
           <ConversationHeader
             conversation={activeConversation}
             memberCount={members.length > 0 ? members.length : activeConversation.memberCount}
-            isGuest={isGuest}
             usersById={usersById}
             onBack={handleCloseRoom}
-            onLeave={() => void chatActions.leave(activeConversation.id)}
-            onOpenAddMembers={() => chatNav.openMembersDialog()}
+            members={members}
+            currentUserId={currentUser.id}
+            onLeave={(transferTo) => chatActions.leave(activeConversation.id, transferTo)}
+            onOpenGroupInfo={handleToggleGroupInfo}
+            groupInfoOpen={groupInfoOpen}
             pinnedCount={pinnedCount}
             pinsOpen={pinsOpen}
             onTogglePins={handleTogglePins}
@@ -286,6 +296,8 @@ export const ChatModule: React.FC = () => {
               conversation={activeConversation}
               openThreadRootId={openThreadRootId}
               pinsOpen={pinsOpen}
+              groupInfoOpen={groupInfoOpen}
+              onAddMembers={() => chatNav.openMembersDialog()}
               members={members}
               usersById={usersById}
               currentUser={currentUser}
