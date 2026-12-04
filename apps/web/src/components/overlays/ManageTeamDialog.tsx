@@ -10,7 +10,7 @@ import {
   useTeamMembers,
   useUpdateTeam,
 } from '../../api/queries/useTeams';
-import { formatMutationError } from '../../modules/admin/adminError';
+import { formatMutationError } from '../../api/errors';
 import { buildTeamPickerCandidates } from '../../modules/admin/teamPickers';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';

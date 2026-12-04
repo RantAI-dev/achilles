@@ -7,7 +7,7 @@ import {
   useSetUserManager,
 } from '../../api/queries/useAdminUsers';
 import { Button } from '../../components/ui/button';
-import { formatMutationError } from './adminError';
+import { formatMutationError } from '../../api/errors';
 
 interface UserRowProps {
   user: AdminUserResponse;

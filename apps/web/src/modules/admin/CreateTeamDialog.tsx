@@ -14,7 +14,7 @@ import {
 import { Select, type SelectOption } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { useAchilles } from '../../store/AchillesContext';
-import { formatMutationError } from './adminError';
+import { formatMutationError } from '../../api/errors';
 import { buildTeamPickerCandidates } from './teamPickers';
 
 interface CreateTeamDialogProps {
