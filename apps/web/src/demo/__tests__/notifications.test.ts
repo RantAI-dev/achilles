@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
 import { demoNotify, setDemoNotifyStore } from '../notifyBridge';
+import { onDemoMessageCreated } from '../chatNotificationSource';
+import type { AttachmentResponse, MessageRecord } from '../chatStore';
 import { DemoStore } from '../store';
 import {
   contractFetch,
@@ -408,5 +410,57 @@ describe('demo notifications routes and chat source', () => {
     expect(bRows).toHaveLength(1);
     expect(bRows[0].isRead).toBe(false);
     expect(await unreadAs(memberBCookie)).toBe(1);
+  });
+});
+
+describe('demo chat notification preview', () => {
+  it('previews an attachment-only message with the chat list attachment label', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, {
+      capabilities: ['admin', 'chat', 'contacts', 'notifications'],
+      browserSession: false,
+    });
+    const fixtures = store.contractFixtures();
+    const orgId = await fixtures.createOrg();
+    const sender = await fixtures.createUser({ orgId, role: 'member' });
+    const recipient = await fixtures.createUser({ orgId, role: 'member' });
+    const senderCookie = await login(fetch, sender.email, sender.password);
+    const recipientCookie = await login(fetch, recipient.email, recipient.password);
+
+    const dmRes = await fetch('/v1/conversations', {
+      method: 'POST',
+      headers: {
+        cookie: `${COOKIE_NAME}=${senderCookie}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ kind: 'dm', userId: recipient.userId }),
+    });
+    expect(dmRes.status).toBe(201);
+    const dm = (await dmRes.json()) as { id: string };
+    const conv = store.chat.conversations.get(dm.id);
+    if (!conv) throw new Error('missing demo conversation');
+
+    const attachments: AttachmentResponse[] = [
+      { blobId: 'blob-a', filename: 'a.pdf', contentType: 'application/pdf', sizeBytes: 10 },
+      { blobId: 'blob-b', filename: 'b.png', contentType: 'image/png', sizeBytes: 20 },
+    ];
+    const message: MessageRecord = {
+      id: 'msg-attachments-only',
+      conversationId: conv.id,
+      seq: 1,
+      senderId: sender.userId,
+      body: '   ',
+      attachments,
+      createdAt: new Date().toISOString(),
+    };
+    onDemoMessageCreated(store, conv, message);
+
+    const listRes = await fetch('/v1/notifications', {
+      headers: { cookie: `${COOKIE_NAME}=${recipientCookie}` },
+    });
+    expect(listRes.status).toBe(200);
+    const page = (await listRes.json()) as { data: Array<{ kind: string; preview: string | null }> };
+    expect(page.data).toHaveLength(1);
+    expect(page.data[0]).toMatchObject({ kind: 'chat_dm', preview: '2 attachment(s)' });
   });
 });
