@@ -257,7 +257,7 @@ describeContract("chat", (target) => {
     expect(Object.keys(body).sort()).toEqual(["blob", "download"]);
     expect(body.blob.id).toBe(blob.id);
     expect(body.download.method).toBe("GET");
-    const fetched = await fetch(body.download.url);
+    const fetched = await target().external(body.download.url);
     expect(fetched.status).toBe(200);
     expect(new Uint8Array(await fetched.arrayBuffer())).toEqual(blob.bytes);
 
@@ -277,11 +277,15 @@ describeContract("chat", (target) => {
     await json(await send(target(), a, ext.id, { body: "contract draft", attachmentIds: [blob.id] }), 201);
     const res = await api(target(), "GET", `/v1/conversations/${ext.id}/attachments/${blob.id}/download`, { cookie: b.cookie });
     expect(res.status).toBe(200);
-    const audit = await rows<{ actor_id: string }>(
-      "SELECT actor_id::text FROM audit_logs WHERE org_id = $1 AND action = 'blob.download_issued' AND object_id = $2",
-      b.orgId,
-      blob.id,
-    );
-    expect(audit.map((r) => r.actor_id)).toEqual([b.userId]);
+    expect(await target().fixtures.auditActions(b.orgId)).toContain("blob.download_issued");
+    // The actor column has no fixture method; the demo store's audit log has no SQL to read (W1-9).
+    if (target().name === "server") {
+      const audit = await rows<{ actor_id: string }>(
+        "SELECT actor_id::text FROM audit_logs WHERE org_id = $1 AND action = 'blob.download_issued' AND object_id = $2",
+        b.orgId,
+        blob.id,
+      );
+      expect(audit.map((r) => r.actor_id)).toEqual([b.userId]);
+    }
   });
 });

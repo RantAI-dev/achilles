@@ -94,11 +94,11 @@ describe('contract target', () => {
     expect((await contractFetch('/v1/auth/me')).status).toBe(401);
   });
 
-  it('names admin and contacts, like the server', async () => {
+  it('names admin, chat and contacts, like the server', async () => {
     const user = await contractFixtures.createUser({ role: 'member' });
     const cookie = await login(contractFetch, user.email, user.password);
     const me = (await (await meAs(contractFetch, cookie)).json()) as { capabilities: string[]; organization: { id: string } };
-    expect([...me.capabilities].sort()).toEqual(['admin', 'contacts']);
+    expect([...me.capabilities].sort()).toEqual(['admin', 'chat', 'contacts']);
     expect(me.organization.id).toBe(user.orgId);
   });
 

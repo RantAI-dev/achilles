@@ -1,10 +1,10 @@
-// Helpers for the W1-6 realtime suite. The WebSocket and the raw upgrade requests go straight to the
-// server named by CONTRACT_BASE_URL: the demo transport answers frames in-process (W1-8), so these
-// helpers are server only.
+// Helpers for the W1-6 realtime suite and the chat suites. Raw upgrade requests go straight to the
+// server named by CONTRACT_BASE_URL. A Socket opens through a target's `openSocket` (W1-9), so the chat
+// suites also run against the demo transport's in-process socket; without a target it is the server's.
 import { expect } from "bun:test";
 
 import { WEB_ORIGIN } from "./fixtures.ts";
-import type { ContractTarget } from "./harness.ts";
+import { type ContractTarget, type OpenSocket, openServerSocket } from "./harness.ts";
 import { api, json, type Person } from "./org-fixtures.ts";
 
 export type Frame = Record<string, unknown> & { type: string };
@@ -44,11 +44,10 @@ export class Socket {
   readonly closed: Promise<Closed>;
   private waiters: (() => void)[] = [];
 
-  constructor(origin: string | null = WEB_ORIGIN, pathAndQuery = "/v1/ws") {
+  constructor(origin: string | null = WEB_ORIGIN, pathAndQuery = "/v1/ws", open: OpenSocket = openServerSocket) {
     const headers: Record<string, string> = {};
     if (origin !== null) headers.origin = origin;
-    // Bun's WebSocket accepts a headers option; browsers set Origin themselves.
-    this.ws = new WebSocket(wsUrl(pathAndQuery), { headers } as unknown as string[]);
+    this.ws = open(wsUrl(pathAndQuery), headers);
     this.opened = new Promise((resolve, reject) => {
       this.ws.addEventListener("open", () => resolve(), { once: true });
       this.ws.addEventListener("error", () => reject(new Error("socket failed to open")), { once: true });
@@ -108,8 +107,8 @@ export class Socket {
 }
 
 /** Opens a socket from `origin`, sends the auth frame with `ticket`, and returns it unread. */
-export async function openWith(ticket: string, origin = WEB_ORIGIN): Promise<Socket> {
-  const socket = new Socket(origin);
+export async function openWith(ticket: string, origin = WEB_ORIGIN, open: OpenSocket = openServerSocket): Promise<Socket> {
+  const socket = new Socket(origin, "/v1/ws", open);
   await socket.opened;
   socket.send({ type: "auth", ticket });
   return socket;
@@ -117,7 +116,8 @@ export async function openWith(ticket: string, origin = WEB_ORIGIN): Promise<Soc
 
 /** A socket authenticated as `who`, with its `ready` frame already consumed. */
 export async function connect(target: ContractTarget, who: Person, origin = WEB_ORIGIN): Promise<Socket> {
-  const socket = await openWith(await ticketFor(target, who, origin), origin);
+  // chat-realtime builds its own server target literal without `openSocket`.
+  const socket = await openWith(await ticketFor(target, who, origin), origin, target.openSocket ?? openServerSocket);
   const ready = await socket.next((frame) => frame.type === "ready");
   expect(ready).toEqual({ type: "ready", userId: who.userId, orgId: who.orgId });
   return socket;
