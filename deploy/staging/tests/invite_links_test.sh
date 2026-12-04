@@ -83,6 +83,17 @@ printf '2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:
 diff -u "$T/want" "$T/out" || fail "the consumed token's link was printed, or the live link is wrong"
 teardown
 
+setup "a resent invite prints only the newest link (W2-8)"
+# The first invite was saved before a deploy; the resend is in the live log and consumed the first.
+( umask 077; log_line "" invite "invite/$SPENT_TOKEN" >"$T/home/state/mail-links.log" )
+log_line "" invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
+db_row "$SPENT_TOKEN" invite 2026-12-01T09:00:00.000Z ada@example.test consumed >>"$FAKE_DIR/tokens"
+db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
+run; expect_rc 0
+printf '2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$INVITE_TOKEN" >"$T/want"
+diff -u "$T/want" "$T/out" || fail "the resent invite did not print exactly the newest link"
+teardown
+
 setup "an expired token is skipped"
 log_line "" password_reset "reset-password/$RESET_TOKEN" >>"$FAKE_DIR/server-log"
 db_row "$RESET_TOKEN" password_reset 2026-11-01T09:00:00.000Z grace@example.test expired >>"$FAKE_DIR/tokens"
