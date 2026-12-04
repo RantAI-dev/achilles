@@ -183,7 +183,8 @@ pub(crate) fn compute_request_hash(
     Ok(digest)
 }
 
-/// Parses `mentionUserIds` (at most 50 non-nil UUIDs; duplicates allowed for request hashing).
+/// Parses `mentionUserIds` (at most 50 UUIDs; duplicates allowed for request hashing). A nil UUID
+/// parses and is later dropped as a non-member, as docs/chat.md rejects only a non-UUID entry.
 pub(crate) fn parse_mention_user_ids(
     raw_ids: &[String],
     errors: &mut Vec<FieldError>,
@@ -200,8 +201,8 @@ pub(crate) fn parse_mention_user_ids(
     let mut parsed = Vec::with_capacity(raw_ids.len());
     for (idx, raw) in raw_ids.iter().enumerate() {
         match Uuid::parse_str(raw) {
-            Ok(id) if !id.is_nil() => parsed.push(id),
-            _ => errors.push(field_error(
+            Ok(id) => parsed.push(id),
+            Err(_) => errors.push(field_error(
                 &format!("/mentionUserIds/{idx}"),
                 "invalid",
                 "Use a valid userId.",
@@ -408,6 +409,16 @@ mod tests {
         assert_ne!(h1, h_reordered);
         assert_ne!(h1, h_body);
         assert_ne!(h1, h_reply);
+    }
+
+    #[test]
+    fn mention_ids_accept_nil_and_reject_non_uuid() {
+        let mut errors = Vec::new();
+        let raw = vec![Uuid::nil().to_string(), "nope".to_string()];
+        let parsed = parse_mention_user_ids(&raw, &mut errors);
+        assert_eq!(parsed, vec![Uuid::nil()]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].field, "/mentionUserIds/1");
     }
 
     #[test]
