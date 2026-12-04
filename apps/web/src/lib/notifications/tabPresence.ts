@@ -1,7 +1,7 @@
 /**
  * Sibling-tab presence for OS alerts. Every open tab receives the same live frames, so without
  * this each tab would fire its own alert. Tabs announce their visibility and focus on a
- * BroadcastChannel, and a hidden tab stays quiet while a sibling is visible and focused.
+ * BroadcastChannel, and only tabs of the same user count as siblings.
  */
 
 export const TAB_PRESENCE_CHANNEL = 'achilles-notify';
@@ -12,16 +12,25 @@ export const TAB_PRESENCE_STALE_MS = 6000;
 
 export interface TabPresenceState {
   tabId: string;
+  userId: string;
   visible: boolean;
   focused: boolean;
-  viewedConversationId: string | null;
   /** Epoch ms when this tab's state last arrived. */
   receivedAt: number;
 }
 
-interface TabLocalState {
+export interface TabLocalState {
   visible: boolean;
   focused: boolean;
+}
+
+/** This tab's visibility and focus, read from the document. Without a document: not visible. */
+export function defaultLocalState(): TabLocalState {
+  if (typeof document === 'undefined') return { visible: false, focused: false };
+  return {
+    visible: document.visibilityState === 'visible',
+    focused: typeof document.hasFocus === 'function' && document.hasFocus(),
+  };
 }
 
 export interface BroadcastChannelLike {
@@ -34,19 +43,20 @@ type TabMessage =
   | {
       type: 'state';
       tabId: string;
+      userId: string;
       visible: boolean;
       focused: boolean;
-      viewedConversationId: string | null;
     }
-  | { type: 'ping'; tabId: string }
-  | { type: 'bye'; tabId: string };
+  | { type: 'ping'; tabId: string; userId: string }
+  | { type: 'bye'; tabId: string; userId: string };
 
 export interface TabPresenceOptions {
   channelName?: string;
   tabId?: string;
+  /** The user this tab is showing alerts for; null until the first notification arrives. */
+  userId?: string | null;
   now?: () => number;
   getLocal?: () => TabLocalState;
-  getViewedConversationId?: () => string | null;
   /** Returns null when the browser has no BroadcastChannel; this tab then decides alone. */
   createChannel?: (name: string) => BroadcastChannelLike | null;
   /** 0 disables the heartbeat timer; tests call `announce()` themselves. */
@@ -56,25 +66,19 @@ export interface TabPresenceOptions {
 
 export interface TabPresence {
   readonly tabId: string;
+  /** Sets the user this tab shows alerts for. Peers of another user are ignored from then on. */
+  setUserId(userId: string): void;
   /** Recomputes this tab's state and sends it to the sibling tabs. */
   announce(): void;
-  /** Live sibling tabs, this tab excluded. Stale entries are pruned on read. */
+  /** Live sibling tabs of `userId`, this tab excluded. Stale entries are pruned on read. */
   siblings(): TabPresenceState[];
-  /** True while a live sibling tab is visible and focused. */
-  siblingFocused(): boolean;
+  /** True while a live sibling tab of `userId` is visible and focused. */
+  siblingFocused(userId: string): boolean;
   stop(): void;
 }
 
 function newTabId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
-}
-
-function defaultLocal(): TabLocalState {
-  if (typeof document === 'undefined') return { visible: false, focused: false };
-  return {
-    visible: document.visibilityState === 'visible',
-    focused: typeof document.hasFocus === 'function' && document.hasFocus(),
-  };
 }
 
 function defaultCreateChannel(name: string): BroadcastChannelLike | null {
@@ -85,27 +89,24 @@ function defaultCreateChannel(name: string): BroadcastChannelLike | null {
 function isTabMessage(value: unknown): value is TabMessage {
   if (value === null || typeof value !== 'object') return false;
   const rec = value as Record<string, unknown>;
-  if (typeof rec.tabId !== 'string') return false;
+  if (typeof rec.tabId !== 'string' || typeof rec.userId !== 'string') return false;
   if (rec.type === 'ping' || rec.type === 'bye') return true;
   return (
-    rec.type === 'state' &&
-    typeof rec.visible === 'boolean' &&
-    typeof rec.focused === 'boolean' &&
-    (rec.viewedConversationId === null || typeof rec.viewedConversationId === 'string')
+    rec.type === 'state' && typeof rec.visible === 'boolean' && typeof rec.focused === 'boolean'
   );
 }
 
 export function createTabPresence(options: TabPresenceOptions = {}): TabPresence {
   const tabId = options.tabId ?? newTabId();
   const now = options.now ?? Date.now;
-  const getLocal = options.getLocal ?? defaultLocal;
-  const getViewed = options.getViewedConversationId ?? (() => null);
+  const getLocal = options.getLocal ?? defaultLocalState;
   const staleMs = options.staleMs ?? TAB_PRESENCE_STALE_MS;
   const heartbeatMs = options.heartbeatMs ?? TAB_PRESENCE_HEARTBEAT_MS;
   const channel = (options.createChannel ?? defaultCreateChannel)(
     options.channelName ?? TAB_PRESENCE_CHANNEL
   );
   const peers = new Map<string, TabPresenceState>();
+  let userId: string | null = options.userId ?? null;
   let stopped = false;
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -118,19 +119,15 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
   }
 
   function announce(): void {
-    if (stopped) return;
+    if (stopped || userId === null) return;
     const local = getLocal();
-    send({
-      type: 'state',
-      tabId,
-      visible: local.visible,
-      focused: local.focused,
-      viewedConversationId: getViewed(),
-    });
+    send({ type: 'state', tabId, userId, visible: local.visible, focused: local.focused });
   }
 
   function onMessage(data: unknown): void {
     if (stopped || !isTabMessage(data) || data.tabId === tabId) return;
+    // Only tabs of the same user are siblings; anything else on the channel is ignored.
+    if (userId === null || data.userId !== userId) return;
     if (data.type === 'ping') {
       announce();
     } else if (data.type === 'bye') {
@@ -138,9 +135,9 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
     } else {
       peers.set(data.tabId, {
         tabId: data.tabId,
+        userId: data.userId,
         visible: data.visible,
         focused: data.focused,
-        viewedConversationId: data.viewedConversationId,
         receivedAt: now(),
       });
     }
@@ -164,7 +161,7 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
 
   function stop(): void {
     if (stopped) return;
-    send({ type: 'bye', tabId });
+    if (userId !== null) send({ type: 'bye', tabId, userId });
     stopped = true;
     if (timer !== null) clearInterval(timer);
     timer = null;
@@ -193,16 +190,29 @@ export function createTabPresence(options: TabPresenceOptions = {}): TabPresence
     if (heartbeatMs > 0) {
       timer = setInterval(announce, heartbeatMs);
     }
-    // Ask the open siblings for their state, then say ours.
-    send({ type: 'ping', tabId });
-    announce();
+    if (userId !== null) {
+      // Ask the open siblings for their state, then say ours.
+      send({ type: 'ping', tabId, userId });
+      announce();
+    }
   }
 
   return {
     tabId,
+    setUserId(next) {
+      if (stopped || next === userId) return;
+      if (userId !== null) send({ type: 'bye', tabId, userId });
+      userId = next;
+      peers.clear();
+      if (channel) {
+        send({ type: 'ping', tabId, userId });
+        announce();
+      }
+    },
     announce,
     siblings,
-    siblingFocused: () => siblings().some((peer) => peer.visible && peer.focused),
+    siblingFocused: (forUser) =>
+      userId === forUser && siblings().some((peer) => peer.visible && peer.focused),
     stop,
   };
 }
