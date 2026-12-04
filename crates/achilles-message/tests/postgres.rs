@@ -1469,7 +1469,30 @@ async fn chat_membership_hook_emits_member_updated_without_locking_counters() {
     counter_lock_tx.commit().await.unwrap();
 
     while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
-    let events = fanout.take();
+    let (transfers, events): (Vec<_>, Vec<_>) = fanout
+        .take()
+        .into_iter()
+        .partition(|(_, _, ev)| ev.event_type == "conversation.owner_transferred");
+
+    // Deactivating the owner of shared_ch hands it to u_peer, the only other eligible member.
+    let [(transfer_org, transfer_user, transfer)] = transfers.as_slice() else {
+        panic!(
+            "expected one owner_transferred event, got {}",
+            transfers.len()
+        );
+    };
+    assert_eq!(*transfer_org, org_a);
+    assert_eq!(*transfer_user, u_peer);
+    assert_eq!(transfer.tenant_id, org_a);
+    assert_eq!(
+        transfer.data,
+        serde_json::json!({
+            "conversationId": shared_ch.id.to_string(),
+            "fromUserId": u_a.to_string(),
+            "toUserId": u_peer.to_string(),
+            "reason": "deactivated",
+        })
+    );
 
     let mut delivered: Vec<(Uuid, Uuid, serde_json::Value)> = events
         .into_iter()

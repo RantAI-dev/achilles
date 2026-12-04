@@ -9,6 +9,8 @@ mod messages;
 mod pins;
 mod reactions;
 mod read;
+mod removal;
+mod roles;
 mod threads;
 
 use std::collections::{HashMap, HashSet};

@@ -408,6 +408,93 @@ message cannot be buzzed and carries no mentions.
   - `ready` and `resync` reload them.
 - Receipts (route 22) load when the receipt popover opens, never for each rendered message.
 
+## W2-9 additions: group roles
+
+### Shapes
+
+- `Member` gains `role`: `"owner" | "admin" | "member"`, required. A channel has at most one `owner`.
+  Every dm and ext_dm member is `member`. `ConversationResponse` does not change; clients read the
+  caller's role from the member list.
+- Roles live on the roster row (`conversation_members.role`). Permission tuples do not carry the role,
+  so a role change writes no tuple.
+
+### Rules
+
+- Creating a channel makes the creator `owner`. Everyone else starts as `member`.
+- Eligible (may hold owner or admin): the roster row's org is the channel's org, the member's org role
+  is not `guest`, the org membership is not deactivated, and `users.status = 'active'`.
+- Joined order: `conversation_members.created_at ASC, id ASC`.
+- Role writes lock the channel's roster rows in `id` order, then write. The owner rule holds in SQL
+  through a partial unique index: a handover demotes the old owner before it promotes the new one.
+
+### Check order
+
+Every route below checks in this order. Step 2 runs before step 3 on purpose: a body shape error
+reveals nothing about the conversation, and the existing `/members` POST keeps its own order.
+
+1. Path ids are UUIDs: `400 invalid_request`.
+2. The JSON body has the right shape and value: `400 invalid_request` on `/role`, `/userId` or
+   `/transferTo`.
+3. The caller is a member (tuple and roster row): `404 not_found`. Another org's caller gets 404 too.
+4. The conversation is a channel: `409 conflict` for dm and ext_dm.
+5. The caller's role allows the action: `403 permission_denied`.
+6. The target is on this conversation's roster: `404 not_found`.
+7. The target rules: `409 conflict`, or `403` where a rule below says so.
+
+### Routes
+
+- `DELETE /v1/conversations/{id}/members/{userId}` -> `204`, empty body.
+  Step 5: owner or admin (a guest or member gets `403`). Step 7: removing yourself is `409` (use
+  leave). An admin cannot remove an owner or another admin (`403`). The owner can remove anyone else.
+- `PATCH /v1/conversations/{id}/members/{userId}` with `{ "role": "admin" | "member" }` -> `200 Member`.
+  Step 2: `owner` or any other value is `400` on `/role`. Step 5: only the owner (`403`), not even
+  the owner's own role. Step 7: the target is the caller (`409`); promoting to `admin` a target that is
+  not eligible (`409`); demoting to `member` is always allowed. An unchanged role answers `200` with no
+  audit and no event.
+- `POST /v1/conversations/{id}/transfer-ownership` with `{ "userId" }` -> `204`.
+  Step 5: only the owner (`403`); org owners and admins get no bypass. Step 7: the target is the caller
+  or not eligible (`409`). The caller becomes `admin`, the target becomes `owner`, in one transaction.
+- `POST /v1/conversations/{id}/leave` with an optional `{ "transferTo" }` -> `204`. An empty body is
+  the old behaviour.
+  Step 2: `transferTo` must be a UUID, else `400` on `/transferTo`. Non-owner with `transferTo`:
+  `403`. Owner without `transferTo` while another roster member is eligible: `409
+  owner_transfer_required`. Owner with `transferTo`: not on the roster `404`; the owner itself or an
+  ineligible member `409`. Otherwise the leave is unchanged, plus the handover in the same transaction.
+  An owner who leaves with no eligible member left leaves the channel without an owner.
+  Guests may always leave.
+
+### Deactivation
+
+When an org membership is deactivated, the admin's transaction also runs, for each channel the user
+owns: the user drops to `member`, then the successor takes over. The successor is the first eligible
+admin in joined order, else the first eligible member of any role in joined order, never the
+deactivated user. With no successor, the channel has no owner and no event is sent. Reactivation
+changes no role. The existing `conversation.member_updated` events still fire on both.
+
+### Events
+
+- `conversation.member_role_changed`: `{ conversationId, userId, role }` -> every active member with a
+  direct tuple.
+- `conversation.owner_transferred`: `{ conversationId, fromUserId, toUserId, reason }` -> every active
+  member with a direct tuple. `reason` is `manual` (transfer), `left` (owner leave) or `deactivated`.
+- `conversation.left`: `reason` is `"removed"` when an admin or owner removes the member, `"left"` as
+  before. It goes only to the departed user's `(orgId, userId)`.
+- `conversation.members_removed`: `{ conversationId, userIds }`, as before, for removals and leaves.
+
+### Audit
+
+- `conversation.member_removed`: metadata `{ conversationId, userId, removedBy }`.
+- `conversation.role_changed`: metadata `{ conversationId, userId, from, to }`.
+- `conversation.owner_transferred`: metadata `{ conversationId, fromUserId, toUserId, reason }`. The
+  actor is the caller, or the system actor for a deactivation.
+
+### Migration
+
+`migrations/20261205090000_chat_group_roles.sql` adds the column, the constraint, the unique owner
+index and the backfill. The backfill makes the creator the owner while the creator is eligible,
+otherwise the first eligible member in joined order. A channel with no eligible member stays without
+an owner.
+
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 
 - `ext_dm` `dm_key` encodes both `(org_id, user_id)` pairs (`ext:{orgA}/{userA}:{orgB}/{userB}`) so
