@@ -1,7 +1,12 @@
 import React from 'react';
+import { mentionRanges } from './mentionHelpers';
 
-interface MessageTextProps {
+export interface MessageTextProps {
   body: string;
+  mentionUserIds?: readonly string[];
+  hasMentionAll?: boolean;
+  selfUserId?: string;
+  nameOf?: (userId: string) => string | null;
 }
 
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g;
@@ -46,22 +51,24 @@ function renderPlainWithBold(text: string, keyPrefix: string): React.ReactNode[]
   );
 }
 
-export const MessageText: React.FC<MessageTextProps> = ({ body }) => {
+function renderSegmentWithUrlsAndBold(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
   let segmentIndex = 0;
 
-  for (const match of body.matchAll(URL_PATTERN)) {
+  for (const match of text.matchAll(URL_PATTERN)) {
     const start = match.index ?? 0;
     if (start > cursor) {
-      nodes.push(...renderPlainWithBold(body.slice(cursor, start), `s${segmentIndex++}`));
+      nodes.push(
+        ...renderPlainWithBold(text.slice(cursor, start), `${keyPrefix}-s${segmentIndex++}`)
+      );
     }
     const rawUrl = match[0];
     const { url, trailing } = splitUrlTrailing(rawUrl);
     if (url.length > 0) {
       nodes.push(
         <a
-          key={`u${segmentIndex++}`}
+          key={`${keyPrefix}-u${segmentIndex++}`}
           href={url}
           target="_blank"
           rel="noopener noreferrer"
@@ -72,13 +79,68 @@ export const MessageText: React.FC<MessageTextProps> = ({ body }) => {
       );
     }
     if (trailing.length > 0) {
-      nodes.push(<React.Fragment key={`p${segmentIndex++}`}>{trailing}</React.Fragment>);
+      nodes.push(
+        <React.Fragment key={`${keyPrefix}-p${segmentIndex++}`}>{trailing}</React.Fragment>
+      );
     }
     cursor = start + rawUrl.length;
   }
 
+  if (cursor < text.length) {
+    nodes.push(...renderPlainWithBold(text.slice(cursor), `${keyPrefix}-s${segmentIndex++}`));
+  }
+
+  return nodes;
+}
+
+export const MessageText: React.FC<MessageTextProps> = ({
+  body,
+  mentionUserIds = [],
+  hasMentionAll = false,
+  selfUserId = '',
+  nameOf,
+}) => {
+  const urlSpans = Array.from(body.matchAll(URL_PATTERN), (m) => {
+    const start = m.index ?? 0;
+    return { start, end: start + m[0].length };
+  });
+
+  const ranges =
+    mentionUserIds.length > 0 || hasMentionAll
+      ? mentionRanges(body, mentionUserIds, hasMentionAll, nameOf ?? (() => null)).filter(
+          (r) => !urlSpans.some((u) => r.start < u.end && r.end > u.start)
+        )
+      : [];
+
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  let partIdx = 0;
+
+  for (const range of ranges) {
+    if (range.start > cursor) {
+      nodes.push(...renderSegmentWithUrlsAndBold(body.slice(cursor, range.start), `seg${partIdx++}`));
+    }
+    const isSelfOrAll =
+      range.userId === null || (Boolean(selfUserId) && range.userId === selfUserId);
+    nodes.push(
+      <span
+        key={`m${partIdx++}`}
+        data-mention={range.userId ?? 'all'}
+        data-mention-self={isSelfOrAll ? 'true' : 'false'}
+        className={
+          isSelfOrAll
+            ? 'inline-block rounded px-1 py-0.5 text-[13px] font-semibold bg-amber-500/20 text-amber-900 ring-1 ring-amber-500/35 dark:bg-amber-500/25 dark:text-amber-200 dark:ring-amber-400/40'
+            : 'inline-block rounded px-1 py-0.5 text-[13px] font-medium bg-primary/12 text-primary dark:bg-primary/20'
+        }
+      >
+        {body.slice(range.start, range.end)}
+      </span>
+    );
+    cursor = range.end;
+  }
+
   if (cursor < body.length) {
-    nodes.push(...renderPlainWithBold(body.slice(cursor), `s${segmentIndex++}`));
+    nodes.push(...renderSegmentWithUrlsAndBold(body.slice(cursor), `seg${partIdx++}`));
   }
 
   return (

@@ -7,6 +7,7 @@ import { createConversationNameLookup } from './chatHelpers';
 import { DaySeparator } from './DaySeparator';
 import { MessageRunView } from './MessageRunView';
 import { PendingMessageBubble } from './PendingMessageBubble';
+import type { Buzz } from './pr3aTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 import type { MessageLog } from './state/messageLog';
 import { mainTimeline } from './state/messagePatches';
@@ -28,6 +29,13 @@ interface MessageListProps {
   onOpenThread?: (messageId: string) => void;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
+  onBuzz?: (messageId: string) => void;
+  getBuzzReceipts?: (messageId: string) => {
+    buzzes: readonly Buzz[];
+    loading: boolean;
+    open?: boolean;
+  };
+  onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
 }
 
 export const MessageList: React.FC<MessageListProps> = ({
@@ -47,6 +55,9 @@ export const MessageList: React.FC<MessageListProps> = ({
   onOpenThread,
   onToggleReaction,
   onTogglePin,
+  onBuzz,
+  getBuzzReceipts,
+  onBuzzReceiptsOpenChange,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -157,6 +168,9 @@ export const MessageList: React.FC<MessageListProps> = ({
                   onOpenThread={onOpenThread}
                   onToggleReaction={onToggleReaction}
                   onTogglePin={onTogglePin}
+                  onBuzz={onBuzz}
+                  getBuzzReceipts={getBuzzReceipts}
+                  onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
                 />
               ))}
             </div>

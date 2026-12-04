@@ -3,6 +3,7 @@ import type { Conversation, Member } from '../../api/clients/chat';
 import type { UserProfile } from '../../types/achilles';
 import { Composer } from './Composer';
 import { PinnedPanel } from './PinnedPanel';
+import type { Buzz, MentionCandidate } from './pr3aTypes';
 import { chatNav } from './state/chatNav';
 import { usePins, useThread } from './state/useMessageActions';
 import { ThreadPanel } from './ThreadPanel';
@@ -19,6 +20,14 @@ interface RoomSidePanelProps {
   onJump: (messageId: string) => void;
   onToggleReaction: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin: (messageId: string, pinned: boolean) => void;
+  mentionCandidates?: readonly MentionCandidate[];
+  onBuzz?: (messageId: string) => void;
+  getBuzzReceipts?: (messageId: string) => {
+    buzzes: readonly Buzz[];
+    loading: boolean;
+    open?: boolean;
+  };
+  onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
 }
 
 /** The room's right-hand panel: the open thread, or the pinned list. */
@@ -34,6 +43,10 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   onJump,
   onToggleReaction,
   onTogglePin,
+  mentionCandidates = [],
+  onBuzz,
+  getBuzzReceipts,
+  onBuzzReceiptsOpenChange,
 }) => {
   const thread = useThread(conversation.id, openThreadRootId);
   const pins = usePins(conversation.id, pinsOpen && !openThreadRootId);
@@ -55,8 +68,17 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
         isGuest={isGuest}
         onToggleReaction={onToggleReaction}
         onTogglePin={onTogglePin}
+        onBuzz={onBuzz}
+        getBuzzReceipts={getBuzzReceipts}
+        onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
         renderComposer={(rootId) => (
-          <Composer conversation={conversation} threadRootId={rootId} onSend={(body, ids) => thread.send(body, ids)} />
+          <Composer
+            conversation={conversation}
+            threadRootId={rootId}
+            mentionCandidates={mentionCandidates}
+            canMentionAll={!isGuest}
+            onSend={(body, ids) => thread.send(body, ids)}
+          />
         )}
       />
     );
