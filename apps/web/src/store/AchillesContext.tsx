@@ -4,6 +4,7 @@ import { useAccess } from '../api/AccessProvider';
 import { useRuntime, useRuntimeActions } from '../api/RuntimeProvider';
 import type { components } from '../api/schema.gen';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
+import { chatNav } from '../modules/chat/state/chatNav';
 import {
   clearPersistedWorkspace,
   loadPersistedWorkspace,
@@ -43,7 +44,6 @@ import {
   canDecideApproval,
   canEditAsset,
   canEditInSpace,
-  canInviteAgentToChannel,
   canManageAgent,
   canManageProject,
   canManageSpace,
@@ -53,16 +53,13 @@ import {
   canViewAgent,
   canViewApproval,
   canViewAsset,
-  canViewChannel,
   canViewCopilotSession,
   canViewEmail,
   canViewMeeting,
   canViewNotification,
   canViewProject,
   canViewSpace,
-  checkAgentChannelCompatibility,
   getAllowedAgentVisibilities,
-  getChannelUnreadCount,
   getCollaboratorIdsForGuest,
   getPersonaRoleBadge,
   isApprovalPendingForUser,
@@ -96,9 +93,6 @@ import type {
   CalendarEvent,
   CalendarLayer,
   CalendarViewMode,
-  ChatChannel,
-  ChatLinkPreview,
-  ChatMessage,
   CopilotActionProposal,
   CopilotCitation,
   CopilotMessage,
@@ -155,7 +149,6 @@ import type {
   AgentDetailTab,
   AgentsView,
   ApprovalsFilter,
-  ChatFilter,
   ContactsTab,
   DocsTab,
   NavSnapshot,
@@ -230,25 +223,6 @@ export const AchillesProvider: React.FC<{
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>(
     initialSnapshot.departments[0]?.id ?? ''
   );
-
-  const [channels, setChannels] = useState<ChatChannel[]>(initialSnapshot.channels);
-  const [activeChannelId, setActiveChannelIdState] = useState<string>(() => {
-    if (!initialUser) return initialSnapshot.channels[0]?.id ?? '';
-    return (
-      initialSnapshot.channels.find(
-        (c) => c.kind === 'channel' && canViewChannel(initialUser, c)
-      )?.id ??
-      initialSnapshot.channels.find((c) => canViewChannel(initialUser, c))?.id ??
-      initialSnapshot.channels[0]?.id ??
-      ''
-    );
-  });
-  const [messages, setMessages] = useState<ChatMessage[]>(initialSnapshot.messages);
-  const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
-  const [createGroupOpen, setCreateGroupOpen] = useState(false);
-  const [createGroupPreselectedUserIds, setCreateGroupPreselectedUserIds] = useState<string[]>([]);
-  const [startDmOpen, setStartDmOpen] = useState(false);
-  const [addMembersOpen, setAddMembersOpen] = useState(false);
 
   const [emails, setEmails] = useState<EmailMessage[]>(initialSnapshot.emails);
   const [mailFolder, setMailFolderState] = useState<MailFolder>('inbox');
@@ -711,7 +685,6 @@ export const AchillesProvider: React.FC<{
       appMode,
       docsTab,
       activeModule,
-      activeChannelId,
       homeInConversation,
       activeAssetId,
       selectedSpaceId,
@@ -729,7 +702,6 @@ export const AchillesProvider: React.FC<{
       appMode,
       docsTab,
       activeModule,
-      activeChannelId,
       homeInConversation,
       activeAssetId,
       selectedSpaceId,
@@ -853,26 +825,6 @@ export const AchillesProvider: React.FC<{
           ? 'playground'
           : target.activeAgentDetailTab;
 
-      const targetChannel = channels.find((c) => c.id === target.activeChannelId);
-      const targetChannelAgent = targetChannel?.agentDmId
-        ? agents.find((a) => a.id === targetChannel.agentDmId)
-        : undefined;
-      const canAccessTargetChannel = Boolean(
-        targetChannel &&
-          canViewChannel(currentUser, targetChannel) &&
-          (!targetChannel.agentDmId ||
-            (targetChannelAgent &&
-              canViewAgent(currentUser, targetChannelAgent, teams, projects)))
-      );
-      const safeChannelId = canAccessTargetChannel
-        ? targetChannel!.id
-        : channels.find((c) => {
-            if (!canViewChannel(currentUser, c)) return false;
-            if (!c.agentDmId) return true;
-            const ag = agents.find((a) => a.id === c.agentDmId);
-            return Boolean(ag && canViewAgent(currentUser, ag, teams, projects));
-          })?.id;
-
       isTraversingHistoryRef.current = true;
       const nextHistory = { stack: historyRef.current.stack, index: nextIndex };
       historyRef.current = nextHistory;
@@ -881,7 +833,6 @@ export const AchillesProvider: React.FC<{
       setAppMode(target.appMode);
       setDocsTab(target.docsTab);
       setActiveModuleState(safeModule);
-      setActiveChannelIdState(safeChannelId ?? '');
       setHomeInConversation(target.homeInConversation);
       setActiveAssetId(safeAssetId);
       setSelectedSpaceId(safeSpaceId);
@@ -908,7 +859,7 @@ export const AchillesProvider: React.FC<{
       setActiveAgentsView(safeAgentsView);
       setActiveAgentDetailTab(safeAgentDetailTab);
     },
-    [currentUser, spaces, teams, assets, projects, copilotSessions, agents, channels]
+    [currentUser, spaces, teams, assets, projects, copilotSessions, agents]
   );
 
   const canGoBack = historyState.index > 0;
@@ -1040,26 +991,6 @@ export const AchillesProvider: React.FC<{
       }
       setHomeInConversation(false);
 
-      // Sync active Chat channel (including agent DM visibility check)
-      const activeChObj = channels.find((c) => c.id === activeChannelId);
-      const activeChAgent = activeChObj?.agentDmId
-        ? agents.find((a) => a.id === activeChObj.agentDmId)
-        : null;
-      const canAccessActiveCh =
-        activeChObj &&
-        canViewChannel(nextUser, activeChObj) &&
-        (!activeChObj.agentDmId ||
-          (activeChAgent && canViewAgent(nextUser, activeChAgent, teams, projects)));
-      if (!canAccessActiveCh) {
-        const nextCh = channels.find((c) => {
-          if (!canViewChannel(nextUser, c)) return false;
-          if (!c.agentDmId) return true;
-          const ag = agents.find((a) => a.id === c.agentDmId);
-          return Boolean(ag && canViewAgent(nextUser, ag, teams, projects));
-        });
-        setActiveChannelIdState(nextCh?.id ?? '');
-      }
-
       // Sync active & home-selected Agents
       if (activeAgentId) {
         const curAgent = agents.find((a) => a.id === activeAgentId);
@@ -1178,8 +1109,6 @@ export const AchillesProvider: React.FC<{
       activeProjectId,
       projects,
       copilotSessions,
-      channels,
-      activeChannelId,
       agents,
       activeAgentId,
       homeSelectedAgentId,
@@ -1230,332 +1159,6 @@ export const AchillesProvider: React.FC<{
     },
     [currentUserId, showToast]
   );
-
-  const setActiveChannelId = useCallback(
-    (id: string) => {
-      setActiveChannelIdState(id);
-      setChannels((prev) =>
-        prev.map((c) =>
-          c.id === id
-            ? {
-                ...c,
-                unreadByUser: {
-                  ...c.unreadByUser,
-                  [currentUserId]: 0,
-                },
-              }
-            : c
-        )
-      );
-    },
-    [currentUserId]
-  );
-
-  const openCreateGroupModal = useCallback(
-    (preselectedUserIds: string[] = []) => {
-      if (currentUser.orgRole === 'guest') {
-        showToast(
-          'Group creation restricted',
-          'External guests can start 1:1 DMs with project collaborators.',
-          'info'
-        );
-        return;
-      }
-      setCreateGroupPreselectedUserIds(preselectedUserIds);
-      setAppMode('prototype');
-      setActiveModuleState('chat');
-      setCreateGroupOpen(true);
-    },
-    [currentUser.orgRole, showToast]
-  );
-
-  const openStartDmModal = useCallback(() => {
-    setAppMode('prototype');
-    setActiveModuleState('chat');
-    setStartDmOpen(true);
-  }, []);
-
-  const createGroupChat = useCallback(
-    (input: {
-      name: string;
-      description?: string;
-      memberIds: string[];
-      isPrivate?: boolean;
-      deptSynced?: boolean;
-    }) => {
-      if (currentUser.orgRole === 'guest') {
-        showToast(
-          'Group creation restricted',
-          'External guests cannot create internal group channels.',
-          'info'
-        );
-        return;
-      }
-      const cleanedName = input.name.trim().replace(/^#/, '').slice(0, 48);
-      const finalName = cleanedName || `Team Group ${channels.length + 1}`;
-      const uniqueMembers = Array.from(new Set([currentUserId, ...input.memberIds]));
-      const newChannelId = createUniqueId('ch');
-
-      const initialUnread: Record<string, number> = {};
-      for (const uid of uniqueMembers) {
-        if (uid !== currentUserId) initialUnread[uid] = 1;
-      }
-
-      const newChannel: ChatChannel = {
-        id: newChannelId,
-        name: finalName,
-        kind: 'channel',
-        private: Boolean(input.isPrivate),
-        deptSynced: Boolean(input.deptSynced),
-        unreadByUser: initialUnread,
-        description: input.description?.trim() || `Group conversation with ${uniqueMembers.length} members.`,
-        memberIds: uniqueMembers,
-      };
-
-      const memberNames = uniqueMembers
-        .filter((id) => id !== currentUserId)
-        .map((id) => getUserById(id).name.split(' ')[0]);
-      const invitedSummary =
-        memberNames.length > 0 ? ` with ${memberNames.join(', ')}` : '';
-
-      const systemMsg: ChatMessage = {
-        id: createUniqueId('msg-sys'),
-        channelId: newChannelId,
-        senderId: currentUserId,
-        timestamp: nowTimeStr(),
-        isSystem: true,
-        content: `${currentUser.name} created #${finalName}${invitedSummary}.`,
-      };
-
-      setChannels((prev) => [newChannel, ...prev]);
-      setMessages((prev) => [...prev, systemMsg]);
-      setActiveChannelIdState(newChannelId);
-      setActiveModuleState('chat');
-      setAppMode('prototype');
-      setCreateGroupOpen(false);
-      toast.success(`Group #${finalName} created`, {
-        description: `${uniqueMembers.length} members added to the conversation.`,
-      });
-    },
-    [channels.length, currentUserId, currentUser.name, currentUser.orgRole, getUserById, showToast]
-  );
-
-  const addMembersToChannel = useCallback(
-    (channelId: string, memberIds: string[]) => {
-      if (currentUser.orgRole === 'guest') {
-        showToast(
-          'Access restricted',
-          'External guests cannot invite members to channels.',
-          'info'
-        );
-        return;
-      }
-      const ch = channels.find((c) => c.id === channelId);
-      if (!ch || !canViewChannel(currentUser, ch)) return;
-      const toAdd = memberIds.filter((id) => !ch.memberIds.includes(id));
-      if (toAdd.length === 0) return;
-
-      const nextMemberIds = [...ch.memberIds, ...toAdd];
-      const nextChannel: ChatChannel = { ...ch, memberIds: nextMemberIds };
-      const existingAgentIds = ch.agentIds ?? [];
-      const survivingAgentIds: string[] = [];
-      const removedAgents: { agent: AgentDefinition; reason: string }[] = [];
-
-      for (const agentId of existingAgentIds) {
-        const ag = agents.find((a) => a.id === agentId);
-        if (!ag) continue;
-        const compat = checkAgentChannelCompatibility(
-          ag,
-          nextChannel,
-          users,
-          teams,
-          spaces,
-          projects,
-          currentUserId
-        );
-        if (compat.allowed) {
-          survivingAgentIds.push(agentId);
-        } else {
-          removedAgents.push({
-            agent: ag,
-            reason:
-              compat.reason ??
-              `Removed from #${ch.name} after channel membership changed.`,
-          });
-        }
-      }
-
-      const addedNames = toAdd.map((id) => getUserById(id).name).join(', ');
-      const addedHasGuest = toAdd.some((id) => getUserById(id).orgRole === 'guest');
-      setChannels((prev) =>
-        prev.map((c) =>
-          c.id === channelId
-            ? {
-                ...c,
-                memberIds: nextMemberIds,
-                ...(c.agentIds ? { agentIds: survivingAgentIds } : {}),
-              }
-            : c
-        )
-      );
-
-      const ts = nowTimeStr();
-      const sysMsg: ChatMessage = {
-        id: createUniqueId('msg-sys'),
-        channelId,
-        senderId: currentUserId,
-        timestamp: ts,
-        isSystem: true,
-        content: `${currentUser.name} added ${addedNames} to #${ch.name}.`,
-      };
-      const newMessages: ChatMessage[] = [sysMsg];
-
-      if (removedAgents.length > 0) {
-        const removedHandles = removedAgents.map((r) => `@${r.agent.handle}`).join(', ');
-        newMessages.push({
-          id: createUniqueId('msg-sys-ag'),
-          channelId,
-          senderId: currentUserId,
-          timestamp: ts,
-          isSystem: true,
-          content: `Zero-Leak Guardrail automatically removed ${removedHandles} from #${ch.name} (${removedAgents[0].reason}).`,
-        });
-
-        const auditTime = new Date().toLocaleTimeString('en-GB', { hour12: false });
-        const newAgentLogs: AgentAuditEntry[] = removedAgents.map((r) => ({
-          id: createUniqueId('aaud-rm'),
-          agentId: r.agent.id,
-          agentName: r.agent.name,
-          agentVisibility: r.agent.visibility,
-          agentOwnerId: r.agent.ownerId,
-          agentOwnerTeamId: r.agent.ownerTeamId,
-          invokedByUserId: currentUserId,
-          surface: 'chat-group',
-          channelId: ch.id,
-          prompt: `Channel membership change in #${ch.name} (added ${addedNames})`,
-          outcome: 'blocked',
-          reason: r.reason,
-          retrievedAssetIds: [],
-          blockedAssetIds: r.agent.knowledgeAssetIds,
-          timestamp: auditTime,
-        }));
-        setAgentAuditLogs((prev) => [...newAgentLogs, ...prev]);
-
-        appendAudit(
-          'AI_RAG',
-          'CHANNEL_AGENTS_REMOVED',
-          `#${ch.name}`,
-          `Removed ${removedHandles} after adding ${addedNames}: ${removedAgents[0].reason}`,
-          'BLOCKED'
-        );
-      }
-
-      setMessages((prev) => [...prev, ...newMessages]);
-      setAddMembersOpen(false);
-      toast.success('Members added', {
-        description: `Added ${addedNames} to #${ch.name}.`,
-      });
-      if (removedAgents.length > 0) {
-        const removedHandles = removedAgents.map((r) => `@${r.agent.handle}`).join(', ');
-        showToast(
-          addedHasGuest
-            ? 'Removed incompatible internal agent(s) after adding External Guest'
-            : 'Removed incompatible agent(s) after member update',
-          `${removedHandles} removed from #${ch.name} to enforce Zero-Leak RBAC.`,
-          'info'
-        );
-      }
-    },
-    [
-      channels,
-      currentUser,
-      currentUserId,
-      agents,
-      users,
-      teams,
-      spaces,
-      projects,
-      getUserById,
-      appendAudit,
-      showToast,
-    ]
-  );
-
-  const sendMessage = useCallback(
-    (channelId: string, content: string, urgent = false, linkPreview?: ChatLinkPreview) => {
-      const targetChannel = channels.find((c) => c.id === channelId);
-      if (!targetChannel || !canViewChannel(currentUser, targetChannel)) {
-        showToast('Access restricted', 'You do not have permission to post in this channel.', 'info');
-        return;
-      }
-
-      let safeLinkPreview = linkPreview;
-      if (linkPreview) {
-        const linkedAsset = assets.find((a) => a.id === linkPreview.assetId);
-        if (!linkedAsset || !canViewAsset(currentUser, linkedAsset, spaces, teams)) {
-          appendAudit(
-            'PERMISSION',
-            'CHAT_LINK_PREVIEW_DENIED',
-            linkPreview.title || linkPreview.assetId,
-            `${currentUser.name} attempted to share a restricted workspace link preview in #${targetChannel.name}.`,
-            'BLOCKED'
-          );
-          showToast(
-            'Access restricted',
-            'You do not have permission to share that workspace file.',
-            'info'
-          );
-          safeLinkPreview = undefined;
-        }
-      }
-
-      const trimmed = content.trim();
-      if (!trimmed && !safeLinkPreview) return;
-      const msg: ChatMessage = {
-        id: createUniqueId('msg'),
-        channelId,
-        senderId: currentUserId,
-        timestamp: nowTimeStr(),
-        content: trimmed || `Shared Workspace asset: ${safeLinkPreview?.title}`,
-        urgent,
-        linkPreview: safeLinkPreview,
-      };
-      setMessages((prev) => [...prev, msg]);
-      setChannels((prev) =>
-        prev.map((c) => {
-          if (c.id !== channelId) return c;
-          const nextUnread = { ...c.unreadByUser };
-          for (const memberId of c.memberIds) {
-            if (memberId !== currentUserId) {
-              nextUnread[memberId] = (nextUnread[memberId] ?? 0) + 1;
-            }
-          }
-          nextUnread[currentUserId] = 0;
-          return { ...c, unreadByUser: nextUnread };
-        })
-      );
-    },
-    [channels, currentUser, currentUserId, assets, spaces, teams, appendAudit, showToast]
-  );
-
-  const toggleReaction = useCallback((messageId: string, emoji: string) => {
-    setMessages((prev) =>
-      prev.map((m) => {
-        if (m.id !== messageId) return m;
-        const list = m.reactions ?? [];
-        const existing = list.find((r) => r.emoji === emoji);
-        if (existing) {
-          const next = existing.reacted
-            ? list
-                .map((r) => (r.emoji === emoji ? { ...r, count: r.count - 1, reacted: false } : r))
-                .filter((r) => r.count > 0)
-            : list.map((r) => (r.emoji === emoji ? { ...r, count: r.count + 1, reacted: true } : r));
-          return { ...m, reactions: next };
-        }
-        return { ...m, reactions: [...list, { emoji, count: 1, reacted: true }] };
-      })
-    );
-  }, []);
 
   const generateNextTaskKey = useCallback((prefix: string, list: TaskItem[]) => {
     const maxNum = list.reduce((max, t) => {
@@ -2267,66 +1870,6 @@ export const AchillesProvider: React.FC<{
     [tasks, canMutateTask, currentUserId, showToast]
   );
 
-  const convertMessageToTask = useCallback(
-    (messageId: string) => {
-      const target = messages.find((m) => m.id === messageId);
-      if (!target) return;
-      if (target.convertedTaskId) {
-        setActiveModule('tasks');
-        return;
-      }
-      const channel = channels.find((c) => c.id === target.channelId);
-      const snippet = target.content.length > 74 ? `${target.content.slice(0, 74)}…` : target.content;
-      const newTaskId = addTask({
-        title: snippet,
-        dueDate: addDaysIso(WORKSPACE_TODAY_ISO, 1),
-        priority: target.urgent ? 'high' : 'medium',
-        sourceType: 'chat',
-        sourceLabel: channel ? channel.name : 'Chat',
-        sourceModule: 'chat',
-        sourceEntityId: target.channelId,
-      });
-      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, convertedTaskId: newTaskId } : m)));
-      showToast('Converted to My Tasks', 'Synced live with your unified task list.', 'success');
-    },
-    [messages, channels, addTask, setActiveModule, showToast]
-  );
-
-  const openDmWithUser = useCallback(
-    (userId: string) => {
-      const existing = channels.find(
-        (c) =>
-          c.kind === 'dm' &&
-          c.memberIds.includes(currentUserId) &&
-          c.memberIds.includes(userId)
-      );
-      if (existing) {
-        setActiveChannelId(existing.id);
-        setAppMode('prototype');
-        setActiveModuleState('chat');
-        setStartDmOpen(false);
-        return;
-      }
-      const user = getUserById(userId);
-      const newChId = `dm-${currentUserId}-${userId}`;
-      const newCh: ChatChannel = {
-        id: newChId,
-        name: user.name,
-        kind: 'dm',
-        unreadByUser: {},
-        description: `Direct message between ${currentUser.name} and ${user.name}`,
-        memberIds: [currentUserId, userId],
-        dmUserId: userId,
-      };
-      setChannels((prev) => [newCh, ...prev]);
-      setActiveChannelIdState(newChId);
-      setAppMode('prototype');
-      setActiveModuleState('chat');
-      setStartDmOpen(false);
-    },
-    [channels, currentUserId, currentUser.name, getUserById, setActiveChannelId]
-  );
-
   // Mail Actions
   const setMailFolder = useCallback(
     (folder: MailFolder) => {
@@ -2486,64 +2029,6 @@ export const AchillesProvider: React.FC<{
       });
     },
     [emails, currentUser, appendAudit, showToast, addTask, setActiveModule]
-  );
-
-  const shareEmailToChat = useCallback(
-    (emailId: string, targetChannelId?: string) => {
-      const target = emails.find((e) => e.id === emailId);
-      if (!target || !canViewEmail(currentUser, target)) return;
-
-      const requestedChannel = targetChannelId
-        ? channels.find((c) => c.id === targetChannelId && canViewChannel(currentUser, c))
-        : undefined;
-      const firstViewableTeamChannel = channels.find(
-        (c) => canViewChannel(currentUser, c) && c.kind === 'channel' && !/general/i.test(c.name)
-      );
-      const firstViewableGroup = channels.find(
-        (c) => canViewChannel(currentUser, c) && c.kind === 'channel'
-      );
-      const firstViewable = channels.find((c) => canViewChannel(currentUser, c));
-      const destChannel =
-        requestedChannel ?? firstViewableTeamChannel ?? firstViewableGroup ?? firstViewable;
-
-      if (!destChannel) {
-        showToast(
-          'No accessible channel',
-          'You do not have a shared channel to post this email to.',
-          'info'
-        );
-        return;
-      }
-
-      const msg: ChatMessage = {
-        id: createUniqueId('msg-mail'),
-        channelId: destChannel.id,
-        senderId: currentUserId,
-        timestamp: nowTimeStr(),
-        content: `Forwarded from Mail — **${target.subject}** (${target.fromName} <${target.fromEmail}>):\n"${target.preview}"`,
-      };
-      setMessages((prev) => [...prev, msg]);
-      setChannels((prev) =>
-        prev.map((c) => {
-          if (c.id !== destChannel.id) return c;
-          const nextUnread = { ...c.unreadByUser };
-          for (const memberId of c.memberIds) {
-            nextUnread[memberId] =
-              memberId === currentUserId ? 0 : (nextUnread[memberId] ?? 0) + 1;
-          }
-          return { ...c, unreadByUser: nextUnread };
-        })
-      );
-      setActiveChannelIdState(destChannel.id);
-      setAppMode('prototype');
-      setActiveModuleState('chat');
-      const channelLabel =
-        destChannel.kind === 'channel' ? `#${destChannel.name}` : destChannel.name;
-      toast.success(`Shared to ${channelLabel}`, {
-        description: 'Email context posted for team discussion.',
-      });
-    },
-    [emails, channels, currentUser, currentUserId, showToast]
   );
 
   const toggleCalendarLayer = useCallback((layer: CalendarLayer) => {
@@ -2740,7 +2225,7 @@ export const AchillesProvider: React.FC<{
       }
 
       const allowedGuestIds = isGuest
-        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+        ? getCollaboratorIdsForGuest(currentUser, [], projects, spaces, teams)
         : null;
       const validUserIds = new Set(users.map((u) => u.id));
       const safeAttendees = isGuest
@@ -2802,7 +2287,6 @@ export const AchillesProvider: React.FC<{
       organization.calendarSettings,
       meetingRooms,
       calendarEvents,
-      channels,
       projects,
       spaces,
       teams,
@@ -3923,23 +3407,7 @@ export const AchillesProvider: React.FC<{
         )
       );
 
-      if (rule.actionKind === 'chat_channel') {
-        const destChannel =
-          (rule.targetChannelId
-            ? channels.find((c) => c.id === rule.targetChannelId && canViewChannel(currentUser, c))
-            : undefined) ??
-          channels.find((c) => c.kind === 'channel' && canViewChannel(currentUser, c)) ??
-          channels.find((c) => canViewChannel(currentUser, c));
-        if (destChannel) {
-          const recordDetail = triggerRecord
-            ? `**${triggerRecord.title}** (${triggerRecord.stage} · ${triggerRecord.priority})`
-            : baseAsset?.title ?? 'Base record';
-          sendMessage(
-            destChannel.id,
-            `⚡ **Base Automation · ${rule.name}:** ${recordDetail} — ${rule.actionDescription}`
-          );
-        }
-      } else if (rule.actionKind === 'create_task') {
+      if (rule.actionKind === 'create_task') {
         addTask({
           title: triggerRecord
             ? `[${rule.name}] Follow up: ${triggerRecord.title}`
@@ -3982,7 +3450,7 @@ export const AchillesProvider: React.FC<{
         'ALLOWED'
       );
     },
-    [assets, channels, currentUser, currentUserId, sendMessage, addTask, appendAudit]
+    [assets, currentUserId, addTask, appendAudit]
   );
 
   const addBaseAutomation = useCallback(
@@ -4767,48 +4235,20 @@ export const AchillesProvider: React.FC<{
         ...prev,
       ]);
 
-      const linkedChannel = req.chatChannelId
-        ? channels.find((c) => c.id === req.chatChannelId)
-        : undefined;
-      if (linkedChannel) {
-        const statusMsg: ChatMessage = {
-          id: createUniqueId('msg-apr'),
-          channelId: linkedChannel.id,
-          senderId: currentUser.id,
-          timestamp: nowTimeStr(),
-          content: `${isApproved ? 'Approved' : 'Rejected'} ${req.code} (**${req.title}**): ${decisionDetail}`,
-          approvalId: req.id,
-        };
-        setMessages((prev) => [...prev, statusMsg]);
-        setChannels((prev) =>
-          prev.map((c) => {
-            if (c.id !== linkedChannel.id) return c;
-            const nextUnread = { ...c.unreadByUser };
-            for (const memberId of c.memberIds) {
-              if (memberId !== currentUser.id) {
-                nextUnread[memberId] = (nextUnread[memberId] ?? 0) + 1;
-              }
-            }
-            nextUnread[currentUser.id] = 0;
-            return { ...c, unreadByUser: nextUnread };
-          })
-        );
-      }
-
       appendAudit(
         'APPROVAL',
         isApproved ? 'APPROVAL_GRANTED' : 'APPROVAL_REJECTED',
         `${req.code} · ${req.title}`,
-        'Status synced live across Approvals Inbox, Chat card, and Base archive.',
+        'Status synced live across Approvals Inbox and Base archive.',
         'RECORDED'
       );
       showToast(
         isApproved ? `Approved ${req.code}` : `Rejected ${req.code}`,
-        'Synced live across Chat action card, Approvals Inbox, and Audit Logs.',
+        'Synced live across Approvals Inbox and Audit Logs.',
         'success'
       );
     },
-    [approvals, channels, currentUser, getUserById, appendAudit, showToast]
+    [approvals, currentUser, getUserById, appendAudit, showToast]
   );
 
   const createApprovalRequest = useCallback(
@@ -4844,7 +4284,6 @@ export const AchillesProvider: React.FC<{
         category: input.category,
         users,
         teams,
-        channels,
         assets,
         spaces,
       });
@@ -4853,9 +4292,6 @@ export const AchillesProvider: React.FC<{
         idx === 0 ? { ...step, timestamp: nowTimeStr() } : step
       );
       const destChannelId = route.chatChannelId;
-      const destChannel = destChannelId
-        ? channels.find((c) => c.id === destChannelId)
-        : undefined;
 
       const maxCodeNum = approvals.reduce((max, apr) => {
         const match = apr.code.match(/(\d+)$/);
@@ -4887,31 +4323,6 @@ export const AchillesProvider: React.FC<{
       setApprovals((prev) => [created, ...prev]);
       setSelectedApprovalId(created.id);
       setApprovalsFilter('all');
-
-      if (destChannel && canViewChannel(currentUser, destChannel)) {
-        const chatMsg: ChatMessage = {
-          id: createUniqueId('msg-apr'),
-          channelId: destChannel.id,
-          senderId: currentUser.id,
-          timestamp: nowTimeStr(),
-          content: `Submitted ${created.code} (${created.category}) for review: **${created.title}**${created.amount ? ` · ${created.amount}` : ''}`,
-          approvalId: created.id,
-        };
-        setMessages((prev) => [...prev, chatMsg]);
-        setChannels((prev) =>
-          prev.map((c) => {
-            if (c.id !== destChannel.id) return c;
-            const nextUnread = { ...c.unreadByUser };
-            for (const memberId of c.memberIds) {
-              if (memberId !== currentUser.id) {
-                nextUnread[memberId] = (nextUnread[memberId] ?? 0) + 1;
-              }
-            }
-            nextUnread[currentUser.id] = 0;
-            return { ...c, unreadByUser: nextUnread };
-          })
-        );
-      }
 
       const currentApproverStep = chain.find((s) => s.state === 'current');
       if (currentApproverStep) {
@@ -4950,7 +4361,6 @@ export const AchillesProvider: React.FC<{
       currentUser,
       users,
       teams,
-      channels,
       assets,
       spaces,
       approvals,
@@ -5065,30 +4475,11 @@ export const AchillesProvider: React.FC<{
         return;
       }
 
-      if (module === 'chat' && entityId) {
-        const targetChannel = channels.find((c) => c.id === entityId);
-        const dmAgent = targetChannel?.agentDmId
-          ? agents.find((a) => a.id === targetChannel.agentDmId)
-          : undefined;
-        const allowed = Boolean(
-          targetChannel &&
-            canViewChannel(currentUser, targetChannel) &&
-            (!targetChannel.agentDmId ||
-              (dmAgent && canViewAgent(currentUser, dmAgent, teams, projects)))
-        );
-        if (!allowed) {
-          appendAudit(
-            'PERMISSION',
-            'CHANNEL_DEEP_LINK_DENIED',
-            entityId,
-            `${currentUser.name} attempted deep-link navigation to restricted channel "${entityId}".`,
-            'BLOCKED'
-          );
-          showToast('Access restricted', "You don't have access to this channel.", 'info');
-          return;
-        }
+      if (module === 'chat') {
         setActiveModuleState('chat');
-        setActiveChannelId(targetChannel!.id);
+        if (entityId) {
+          chatNav.setActiveConversationId(entityId);
+        }
         return;
       }
 
@@ -5229,7 +4620,6 @@ export const AchillesProvider: React.FC<{
       assets,
       spaces,
       teams,
-      channels,
       agents,
       projects,
       emails,
@@ -5238,7 +4628,6 @@ export const AchillesProvider: React.FC<{
       tasks,
       appendAudit,
       showToast,
-      setActiveChannelId,
       setActiveEmailId,
     ]
   );
@@ -5386,7 +4775,7 @@ export const AchillesProvider: React.FC<{
       const filterCitations = (candidates: CopilotCitation[]): CopilotCitation[] =>
         filterCopilotCitations(candidates, {
           currentUser, scopedProject, assets, spaces, teams, aiExcludedFolders,
-          tasks, projects, channels, emails, approvals, meetings,
+          tasks, projects, emails, approvals, meetings,
         });
 
       const accessibleScopedAssets = scopedAssets.filter(
@@ -5397,7 +4786,7 @@ export const AchillesProvider: React.FC<{
       const guestCollaboratorIds =
         currentUser.orgRole === 'guest'
           ? Array.from(
-              getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+              getCollaboratorIdsForGuest(currentUser, [], projects, spaces, teams)
             )
           : [];
       const defaultScheduleAttendees =
@@ -5640,25 +5029,14 @@ export const AchillesProvider: React.FC<{
             (e) => canViewEmail(currentUser, e) && e.folder === 'inbox' && e.unread
           );
           const pendingAprs = approvals.filter((a) => isApprovalPendingForUser(currentUser, a));
-          const unreadChs = channels.filter(
-            (c) => canViewChannel(currentUser, c) && getChannelUnreadCount(c, currentUser.id) > 0
-          );
 
           const notifLines = unreadNotifs
             .slice(0, 3)
             .map((n, idx) => `${idx + 1}. **${n.title}** — ${n.preview}`)
             .join('\n');
 
-          const topCh = unreadChs[0];
           const topEmail = unreadEmails[0];
           const dynamicCitations: CopilotCitation[] = [];
-          if (topCh) {
-            dynamicCitations.push({
-              label: topCh.kind === 'channel' ? `#${topCh.name}` : topCh.name,
-              module: 'chat',
-              entityId: topCh.id,
-            });
-          }
           if (topEmail) {
             dynamicCitations.push({
               label: topEmail.subject,
@@ -5674,17 +5052,12 @@ export const AchillesProvider: React.FC<{
             });
           }
 
-          const totalUnreadChat = unreadChs.reduce(
-            (s, c) => s + getChannelUnreadCount(c, currentUser.id),
-            0
-          );
-
           reply = {
             id: createUniqueId('cp-a'),
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
-              `Here’s your unread summary (**${unreadNotifs.length} alert${unreadNotifs.length === 1 ? '' : 's'}**, **${unreadEmails.length} email${unreadEmails.length === 1 ? '' : 's'}**, **${totalUnreadChat} unread chat messages**):\n\n` +
+              `Here’s your unread summary (**${unreadNotifs.length} alert${unreadNotifs.length === 1 ? '' : 's'}**, **${unreadEmails.length} email${unreadEmails.length === 1 ? '' : 's'}**):\n\n` +
               (notifLines ? `${notifLines}\n\n` : '') +
               `Plus **${pendingAprs.length} approval${pendingAprs.length === 1 ? '' : 's'}** waiting on your sign-off (${pendingAprs.map((a) => a.title).join(', ') || 'none'}).${projectNote}`,
             citations: filterCitations(dynamicCitations),
@@ -5724,24 +5097,9 @@ export const AchillesProvider: React.FC<{
                 return `${idx + 1}. **${a.title}** (${a.code}) — ${u.name}${a.amount ? ` · ${a.amount}` : ''}\n   ${a.summary}`;
               })
               .join('\n');
-            const linkedChannel = matchedApr.chatChannelId
-              ? channels.find(
-                  (c) => c.id === matchedApr.chatChannelId && canViewChannel(currentUser, c)
-                )
-              : undefined;
             const approvalCitations: CopilotCitation[] = [
               { label: matchedApr.code, module: 'approvals', entityId: matchedApr.id },
             ];
-            if (linkedChannel) {
-              approvalCitations.push({
-                label:
-                  linkedChannel.kind === 'channel'
-                    ? `#${linkedChannel.name}`
-                    : linkedChannel.name,
-                module: 'chat',
-                entityId: linkedChannel.id,
-              });
-            }
             reply = {
               id: createUniqueId('cp-a'),
               role: 'assistant',
@@ -6006,32 +5364,13 @@ export const AchillesProvider: React.FC<{
           effectiveScope === 'comms'
         ) {
           const viewableEmails = emails.filter((e) => canViewEmail(currentUser, e));
-          const viewableChannels = channels.filter((c) => canViewChannel(currentUser, c));
           const primaryEmail = viewableEmails[0];
-          const primaryCh =
-            viewableChannels.find((c) => c.kind === 'channel') ?? viewableChannels[0];
           const summaryBullets: string[] = [];
           viewableEmails.slice(0, 2).forEach((em) => {
             summaryBullets.push(
               `${summaryBullets.length + 1}. **${em.fromName}** — *${em.subject}*: ${em.preview}`
             );
           });
-          if (primaryCh) {
-            const chLabel = primaryCh.kind === 'channel' ? `#${primaryCh.name}` : primaryCh.name;
-            const latestMsg = [...messages]
-              .reverse()
-              .find((m) => m.channelId === primaryCh.id);
-            if (latestMsg) {
-              const sender = getUserById(latestMsg.senderId);
-              summaryBullets.push(
-                `${summaryBullets.length + 1}. **${sender.name}** in **${chLabel}**: ${latestMsg.content.slice(0, 96)}${latestMsg.content.length > 96 ? '…' : ''}`
-              );
-            } else {
-              summaryBullets.push(
-                `${summaryBullets.length + 1}. Active thread in **${chLabel}** (${primaryCh.description || 'team updates'}).`
-              );
-            }
-          }
           const commsCitations: CopilotCitation[] = [];
           if (primaryEmail) {
             commsCitations.push({
@@ -6047,18 +5386,9 @@ export const AchillesProvider: React.FC<{
               entityId: firstAccessibleAsset.id,
             });
           }
-          if (primaryCh) {
-            commsCitations.push({
-              label: primaryCh.kind === 'channel' ? `#${primaryCh.name}` : primaryCh.name,
-              module: 'chat',
-              entityId: primaryCh.id,
-            });
-          }
           const followUpTitle = primaryEmail
             ? `Follow up: ${primaryEmail.subject}`
-            : primaryCh
-              ? `Review updates in ${primaryCh.kind === 'channel' ? `#${primaryCh.name}` : primaryCh.name}`
-              : undefined;
+            : undefined;
           reply = {
             id: createUniqueId('cp-a'),
             role: 'assistant',
@@ -6088,41 +5418,17 @@ export const AchillesProvider: React.FC<{
           lower.includes('thread') ||
           lower.includes('product')
         ) {
-          const viewableChannels = channels.filter((c) => canViewChannel(currentUser, c));
-          const matchedChannel =
-            viewableChannels.find((c) => lower.includes(c.name.toLowerCase())) ??
-            (activeModule === 'chat'
-              ? viewableChannels.find((c) => c.id === activeChannelId)
-              : undefined) ??
-            viewableChannels.find((c) => c.kind === 'channel') ??
-            viewableChannels[0];
           const viewableApprovals = approvals.filter((a) => canViewApproval(currentUser, a));
           const relevantApproval = viewableApprovals[0];
 
-          const channelMessages = matchedChannel
-            ? messages.filter((m) => m.channelId === matchedChannel.id).slice(-3)
-            : [];
-          const threadLines = channelMessages.map((m, idx) => {
-            const sender = getUserById(m.senderId);
-            return `${idx + 1}. **${sender.name}** — ${m.content.slice(0, 110)}${m.content.length > 110 ? '…' : ''}`;
-          });
+          const threadLines: string[] = [];
           if (relevantApproval) {
             threadLines.push(
-              `${threadLines.length + 1}. **${relevantApproval.title}** (${relevantApproval.code}) — ${relevantApproval.status}${relevantApproval.amount ? ` · ${relevantApproval.amount}` : ''}`
+              `1. **${relevantApproval.title}** (${relevantApproval.code}) — ${relevantApproval.status}${relevantApproval.amount ? ` · ${relevantApproval.amount}` : ''}`
             );
           }
 
           const threadCitations: CopilotCitation[] = [];
-          if (matchedChannel) {
-            threadCitations.push({
-              label:
-                matchedChannel.kind === 'channel'
-                  ? `#${matchedChannel.name}`
-                  : matchedChannel.name,
-              module: 'chat',
-              entityId: matchedChannel.id,
-            });
-          }
           if (firstAccessibleAsset) {
             threadCitations.push({
               label: firstAccessibleAsset.title,
@@ -6138,16 +5444,10 @@ export const AchillesProvider: React.FC<{
             });
           }
 
-          const channelTitle = matchedChannel
-            ? matchedChannel.kind === 'channel'
-              ? `#${matchedChannel.name}`
-              : matchedChannel.name
-            : 'Visible Channels';
-          const actionTargetLabel = matchedChannel
-            ? `Follow up on ${channelTitle} action items`
-            : firstAccessibleAsset
-              ? `Review ${firstAccessibleAsset.title}`
-              : undefined;
+          const channelTitle = 'Workspace Activity';
+          const actionTargetLabel = firstAccessibleAsset
+            ? `Review ${firstAccessibleAsset.title}`
+            : undefined;
 
           reply = {
             id: createUniqueId('cp-a'),
@@ -6302,9 +5602,6 @@ export const AchillesProvider: React.FC<{
       approvals,
       notifications,
       emails,
-      channels,
-      messages,
-      activeChannelId,
       meetings,
       users,
       tasks,
@@ -6365,7 +5662,7 @@ export const AchillesProvider: React.FC<{
       } else if (proposal.kind === 'schedule_meeting') {
         const isGuest = currentUser.orgRole === 'guest';
         const allowedGuestIds = isGuest
-          ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
+          ? getCollaboratorIdsForGuest(currentUser, [], projects, spaces, teams)
           : null;
         const rawAttendees = proposal.payload.attendeeIds;
         const safeAttendees = isGuest
@@ -6432,7 +5729,6 @@ export const AchillesProvider: React.FC<{
       showToast,
       currentUser,
       users,
-      channels,
       projects,
       spaces,
       teams,
@@ -6496,16 +5792,6 @@ export const AchillesProvider: React.FC<{
     },
     [activeCopilotSession, currentUser]
   );
-
-  const summarizeActiveChatThread = useCallback(() => {
-    setCopilotOpen(true);
-    const ch = channels.find(
-      (c) => c.id === activeChannelId && canViewChannel(currentUser, c)
-    );
-    sendCopilotPrompt(
-      `Summarize active thread in ${ch ? (ch.kind === 'channel' ? `#${ch.name}` : ch.name) : 'Chat'} and extract next action`
-    );
-  }, [channels, activeChannelId, currentUser, sendCopilotPrompt]);
 
   // ── Agents CRUD, Governance, Channel Integration & Zero-Leak Retrieval ──
   const openAgent = useCallback(
@@ -6842,25 +6128,6 @@ export const AchillesProvider: React.FC<{
       };
 
       setAgents((prev) => prev.map((a) => (a.id === agentId ? updatedAgent : a)));
-      setChannels((prev) =>
-        prev.map((c) => {
-          if (c.kind !== 'channel' || !(c.agentIds ?? []).includes(agentId)) return c;
-          const compat = checkAgentChannelCompatibility(
-            updatedAgent,
-            c,
-            users,
-            teams,
-            spaces,
-            projects,
-            currentUserId
-          );
-          if (compat.allowed) return c;
-          return {
-            ...c,
-            agentIds: (c.agentIds ?? []).filter((id) => id !== agentId),
-          };
-        })
-      );
       if (updatedAgent.status !== 'published' && homeSelectedAgentId === agentId) {
         setHomeSelectedAgentId(null);
       }
@@ -6895,15 +6162,6 @@ export const AchillesProvider: React.FC<{
         return false;
       }
       setAgents((prev) => prev.filter((a) => a.id !== agentId));
-      setChannels((prev) =>
-        prev
-          .filter((c) => c.agentDmId !== agentId)
-          .map((c) =>
-            c.agentIds?.includes(agentId)
-              ? { ...c, agentIds: c.agentIds.filter((id) => id !== agentId) }
-              : c
-          )
-      );
       if (activeAgentId === agentId) setActiveAgentId(null);
       if (homeSelectedAgentId === agentId) setHomeSelectedAgentId(null);
       if (existing.visibility !== 'personal') {
@@ -6941,13 +6199,6 @@ export const AchillesProvider: React.FC<{
         )
       );
       if (nextStatus === 'paused') {
-        setChannels((prev) =>
-          prev.map((c) =>
-            c.kind === 'channel' && c.agentIds?.includes(agentId)
-              ? { ...c, agentIds: c.agentIds.filter((id) => id !== agentId) }
-              : c
-          )
-        );
         if (homeSelectedAgentId === agentId) {
           setHomeSelectedAgentId(null);
         }
@@ -6971,162 +6222,12 @@ export const AchillesProvider: React.FC<{
     [agents, currentUser, teams, homeSelectedAgentId, appendAudit, showToast]
   );
 
-  const inviteAgentToChannel = useCallback(
-    (channelId: string, agentId: string): { ok: boolean; message: string } => {
-      const channel = channels.find((c) => c.id === channelId);
-      const agent = agents.find((a) => a.id === agentId);
-      if (!channel || !agent) {
-        return { ok: false, message: 'Channel or agent not found.' };
-      }
-
-      const check = canInviteAgentToChannel(
-        currentUser,
-        agent,
-        channel,
-        users,
-        teams,
-        spaces,
-        projects
-      );
-      if (!check.allowed) {
-        const reason = check.reason ?? 'Blocked by channel RBAC policy.';
-        const blockedLog: AgentAuditEntry = {
-          id: createUniqueId('aaud'),
-          agentId: agent.id,
-          agentName: agent.name,
-          agentVisibility: agent.visibility,
-          agentOwnerId: agent.ownerId,
-          agentOwnerTeamId: agent.ownerTeamId,
-          invokedByUserId: currentUser.id,
-          surface: 'chat-group',
-          channelId: channel.id,
-          prompt: `Invite @${agent.handle} to #${channel.name}`,
-          outcome: 'blocked',
-          reason,
-          retrievedAssetIds: [],
-          blockedAssetIds: agent.knowledgeAssetIds,
-          timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
-        };
-        setAgentAuditLogs((prev) => [blockedLog, ...prev]);
-        if (agent.visibility !== 'personal') {
-          appendAudit(
-            'AI_RAG',
-            'AGENT_INVITE_BLOCKED',
-            `@${agent.handle} → #${channel.name}`,
-            reason,
-            'BLOCKED'
-          );
-        }
-        showToast('Agent invitation blocked', reason, 'info');
-        return { ok: false, message: reason };
-      }
-
-      const existingIds = channel.agentIds ?? [];
-      if (existingIds.includes(agent.id)) {
-        return { ok: true, message: `${agent.name} is already in #${channel.name}.` };
-      }
-
-      setChannels((prev) =>
-        prev.map((c) =>
-          c.id === channelId
-            ? { ...c, agentIds: [...(c.agentIds ?? []), agent.id] }
-            : c
-        )
-      );
-      const okLog: AgentAuditEntry = {
-        id: createUniqueId('aaud'),
-        agentId: agent.id,
-        agentName: agent.name,
-        agentVisibility: agent.visibility,
-        agentOwnerId: agent.ownerId,
-        agentOwnerTeamId: agent.ownerTeamId,
-        invokedByUserId: currentUser.id,
-        surface: 'chat-group',
-        channelId: channel.id,
-        prompt: `Invited @${agent.handle} to #${channel.name}`,
-        outcome: 'allowed',
-        reason: `Verified all ${channel.memberIds.length} channel members pass invitation guardrails.`,
-        retrievedAssetIds: [],
-        blockedAssetIds: [],
-        timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
-      };
-      setAgentAuditLogs((prev) => [okLog, ...prev]);
-      showToast('Agent added to channel', `@${agent.handle} can now be @mentioned in #${channel.name}.`, 'ai');
-      return { ok: true, message: `${agent.name} added to #${channel.name}.` };
-    },
-    [channels, agents, currentUser, users, teams, spaces, projects, appendAudit, showToast]
-  );
-
-  const removeAgentFromChannel = useCallback(
-    (channelId: string, agentId: string) => {
-      const channel = channels.find((c) => c.id === channelId);
-      const agent = agents.find((a) => a.id === agentId);
-      if (!channel || !canViewChannel(currentUser, channel) || currentUser.orgRole === 'guest') {
-        showToast('Action restricted', 'You cannot remove agents from this channel.', 'info');
-        return;
-      }
-      setChannels((prev) =>
-        prev.map((c) =>
-          c.id === channelId
-            ? { ...c, agentIds: (c.agentIds ?? []).filter((id) => id !== agentId) }
-            : c
-        )
-      );
-      if (agent) {
-        showToast('Agent removed', `@${agent.handle} removed from #${channel.name}.`, 'info');
-      }
-    },
-    [channels, agents, currentUser, showToast]
-  );
-
-  const openOrCreateAgentDm = useCallback(
-    (agentId: string) => {
-      const agent = agents.find((a) => a.id === agentId);
-      if (!agent || !canViewAgent(currentUser, agent, teams, projects)) {
-        showToast('Agent unavailable', 'You do not have permission to chat with this agent.', 'info');
-        return;
-      }
-      if (agent.status !== 'published') {
-        showToast('Agent paused', `@${agent.handle} must be published before starting a DM.`, 'info');
-        return;
-      }
-      const existing = channels.find(
-        (c) =>
-          c.kind === 'dm' &&
-          c.agentDmId === agent.id &&
-          c.memberIds.includes(currentUser.id)
-      );
-      if (existing) {
-        setActiveChannelId(existing.id);
-        setAppMode('prototype');
-        setActiveModuleState('chat');
-        return;
-      }
-      const newChId = `dm-agent-${currentUser.id}-${agent.id}`;
-      const newCh: ChatChannel = {
-        id: newChId,
-        name: agent.name,
-        kind: 'dm',
-        unreadByUser: {},
-        description: `@${agent.handle} · ${agent.tagline}`,
-        memberIds: [currentUser.id],
-        agentDmId: agent.id,
-      };
-      setChannels((prev) => [newCh, ...prev]);
-      setActiveChannelIdState(newChId);
-      setAppMode('prototype');
-      setActiveModuleState('chat');
-    },
-    [agents, currentUser, teams, projects, channels, setActiveChannelId, showToast]
-  );
-
   const invokeAgentPrompt = useCallback(
     ({
       agentId,
       prompt,
       surface,
       channelId,
-      skipUserMessage,
     }: {
       agentId: string;
       prompt: string;
@@ -7172,39 +6273,8 @@ export const AchillesProvider: React.FC<{
         return;
       }
 
-      const targetChannel =
-        (surface === 'chat-group' || surface === 'chat-dm') && channelId
-          ? channels.find((c) => c.id === channelId && canViewChannel(currentUser, c))
-          : undefined;
-
-      if ((surface === 'chat-group' || surface === 'chat-dm') && !targetChannel) {
-        showToast('Channel unavailable', 'You do not have access to this channel.', 'info');
-        return;
-      }
-
-      const channelMembers: UserProfile[] | null =
-        surface === 'chat-group' && targetChannel
-          ? targetChannel.memberIds
-              .map((id) => users.find((u) => u.id === id))
-              .filter((u): u is UserProfile => Boolean(u))
-          : null;
-
-      const hasGuestChannelMember = Boolean(
-        channelMembers?.some((m) => m.orgRole === 'guest')
-      );
-
-      if (
-        surface === 'chat-group' &&
-        targetChannel &&
-        !(targetChannel.agentIds ?? []).includes(agent.id)
-      ) {
-        showToast(
-          'Agent not in channel',
-          `Invite @${agent.handle} to #${targetChannel.name} before mentioning it.`,
-          'info'
-        );
-        return;
-      }
+      const channelMembers: UserProfile[] | null = null;
+      const hasGuestChannelMember = false;
 
       const lower = trimmed.toLowerCase();
 
@@ -7399,15 +6469,6 @@ export const AchillesProvider: React.FC<{
             suppressedTasksCount += 1;
             continue;
           }
-          if (channelMembers && channelMembers.length > 0) {
-            const allMembersCanView = channelMembers.every((m) =>
-              canViewProject(m, proj, teams)
-            );
-            if (!allMembersCanView) {
-              suppressedTasksCount += 1;
-              continue;
-            }
-          }
           allowedTasks.push(task);
         }
       }
@@ -7468,18 +6529,6 @@ export const AchillesProvider: React.FC<{
           }
 
           if (!canViewMeeting(currentUser, m)) continue;
-          if (channelMembers && channelMembers.length > 0) {
-            const allMembersInMeeting = channelMembers.every((member) =>
-              canViewMeeting(member, m)
-            );
-            const allMembersCanViewAgenda = linkedAgendaAssets.every((asset) =>
-              channelMembers.every((member) => canViewAsset(member, asset, spaces, teams))
-            );
-            if (!allMembersInMeeting || !allMembersCanViewAgenda) {
-              suppressedMeetingsCount += 1;
-              continue;
-            }
-          }
           allowedMeetings.push(m);
         }
       }
@@ -7503,15 +6552,6 @@ export const AchillesProvider: React.FC<{
             continue;
           }
           if (!canViewApproval(currentUser, apr)) continue;
-          if (channelMembers && channelMembers.length > 0) {
-            const allCanViewApr = channelMembers.every(
-              (member) => member.orgRole !== 'guest' && canViewApproval(member, apr)
-            );
-            if (!allCanViewApr) {
-              suppressedApprovalsCount += 1;
-              continue;
-            }
-          }
           allowedApprovals.push(apr);
         }
       }
@@ -7561,11 +6601,7 @@ export const AchillesProvider: React.FC<{
 
       const canRevealBlockedAssetTitle = (asset: WorkspaceAsset): boolean => {
         if (maskBlockedAssetNames) return false;
-        if (!canViewAsset(currentUser, asset, spaces, teams)) return false;
-        if (channelMembers && channelMembers.length > 0) {
-          return channelMembers.every((m) => canViewAsset(m, asset, spaces, teams));
-        }
-        return true;
+        return canViewAsset(currentUser, asset, spaces, teams);
       };
 
       const viewableConfidentialHits = confidentialHits.filter((c) =>
@@ -7575,7 +6611,7 @@ export const AchillesProvider: React.FC<{
 
       let rbacFilterNotice: string | undefined;
       if (groupIntersectionHits.length > 0) {
-        rbacFilterNotice = `${groupIntersectionHits.length} source${groupIntersectionHits.length === 1 ? '' : 's'} suppressed by Group Chat Zero-Leak RBAC intersection (only sources visible to every member in #${targetChannel?.name ?? 'channel'} are cited).`;
+        rbacFilterNotice = `${groupIntersectionHits.length} source${groupIntersectionHits.length === 1 ? '' : 's'} suppressed by Group Chat Zero-Leak RBAC intersection.`;
       } else if (confidentialHits.length > 0) {
         if (maskBlockedAssetNames || viewableConfidentialHits.length === 0) {
           rbacFilterNotice = `${confidentialHits.length} restricted workspace source(s) blocked by Zero-Leak RBAC policy.`;
@@ -7657,36 +6693,20 @@ export const AchillesProvider: React.FC<{
             );
           }
           const taskProject = projects.find((p) => p.id === task.projectId);
-          if (
-            !taskProject ||
-            taskProject.status === 'archived' ||
-            !canViewProject(currentUser, taskProject, teams)
-          ) {
-            return false;
-          }
-          if (channelMembers && channelMembers.length > 0) {
-            return channelMembers.every((m) => canViewProject(m, taskProject, teams));
-          }
-          return true;
+          return Boolean(
+            taskProject &&
+              taskProject.status !== 'archived' &&
+              canViewProject(currentUser, taskProject, teams)
+          );
         }
         if (c.module === 'approvals') {
           if (currentUser.orgRole === 'guest' || hasGuestChannelMember) return false;
           const apr = allowedApprovals.find((a) => a.id === c.entityId);
-          if (!apr || !canViewApproval(currentUser, apr)) return false;
-          if (channelMembers && channelMembers.length > 0) {
-            return channelMembers.every(
-              (m) => m.orgRole !== 'guest' && canViewApproval(m, apr)
-            );
-          }
-          return true;
+          return Boolean(apr && canViewApproval(currentUser, apr));
         }
         if (c.module === 'meetings') {
           const mtg = allowedMeetings.find((m) => m.id === c.entityId);
-          if (!mtg || !canViewMeeting(currentUser, mtg)) return false;
-          if (channelMembers && channelMembers.length > 0) {
-            return channelMembers.every((m) => canViewMeeting(m, mtg));
-          }
-          return true;
+          return Boolean(mtg && canViewMeeting(currentUser, mtg));
         }
         return true;
       });
@@ -7792,10 +6812,7 @@ export const AchillesProvider: React.FC<{
           );
         }
 
-        const headerLine =
-          surface === 'chat-group' && targetChannel
-            ? `**@${agent.handle}** response in **#${targetChannel.name}** *(Zero-Leak intersection across ${channelMembers?.length ?? 0} members)*:`
-            : `**${agent.name}** (\`@${agent.handle}\`) — Grounded response:`;
+        const headerLine = `**${agent.name}** (\`@${agent.handle}\`) — Grounded response:`;
 
         content = `${headerLine}\n\n${bullets.join('\n')}`;
 
@@ -7955,29 +6972,6 @@ export const AchillesProvider: React.FC<{
             })
           );
         }
-      } else if ((surface === 'chat-dm' || surface === 'chat-group') && targetChannel) {
-        const batch: ChatMessage[] = [];
-        if (!skipUserMessage) {
-          batch.push({
-            id: createUniqueId('msg-u'),
-            channelId: targetChannel.id,
-            senderId: currentUser.id,
-            timestamp: shortTime,
-            content: trimmed,
-          });
-        }
-        batch.push({
-          id: createUniqueId('msg-ag'),
-          channelId: targetChannel.id,
-          senderId: agent.ownerId,
-          senderAgentId: agent.id,
-          timestamp: shortTime,
-          content,
-          citations: verifiedCitations.length > 0 ? verifiedCitations : undefined,
-          proposedAction: actionProposal,
-          rbacFilterNotice,
-        });
-        setMessages((prev) => [...prev, ...batch]);
       }
     },
     [
@@ -7985,7 +6979,6 @@ export const AchillesProvider: React.FC<{
       currentUser,
       teams,
       projects,
-      channels,
       users,
       assets,
       spaces,
@@ -8043,53 +7036,6 @@ export const AchillesProvider: React.FC<{
     [currentUser.id]
   );
 
-  const confirmChatAgentAction = useCallback(
-    (messageId: string) => {
-      const target = messages.find((m) => m.id === messageId);
-      const proposal = target?.proposedAction;
-      if (!target || !proposal || proposal.confirmed || proposal.cancelled) return;
-      const ch = channels.find((c) => c.id === target.channelId);
-      if (!ch || !canViewChannel(currentUser, ch)) {
-        showToast('Action restricted', 'You do not have access to this channel.', 'info');
-        return;
-      }
-      if (currentUser.orgRole === 'guest' && proposal.kind !== 'schedule_meeting') {
-        showToast(
-          'Action restricted',
-          'External guests cannot confirm workspace write actions.',
-          'info'
-        );
-        return;
-      }
-      const ag = target.senderAgentId
-        ? agents.find((a) => a.id === target.senderAgentId)
-        : undefined;
-      if (ag && !canViewAgent(currentUser, ag, teams, projects)) {
-        showToast('Action restricted', 'You do not have permission to use this agent.', 'info');
-        return;
-      }
-      if (!executeCopilotProposal(proposal, ag?.name)) return;
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === messageId && m.proposedAction
-            ? { ...m, proposedAction: { ...m.proposedAction, confirmed: true } }
-            : m
-        )
-      );
-    },
-    [messages, channels, currentUser, agents, teams, projects, executeCopilotProposal, showToast]
-  );
-
-  const dismissChatAgentAction = useCallback((messageId: string) => {
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === messageId && m.proposedAction
-          ? { ...m, proposedAction: { ...m.proposedAction, cancelled: true } }
-          : m
-      )
-    );
-  }, []);
-
   const pendingApprovalsCount = useMemo(
     () => approvals.filter((a) => isApprovalPendingForUser(currentUser, a)).length,
     [approvals, currentUser]
@@ -8115,18 +7061,6 @@ export const AchillesProvider: React.FC<{
         return true;
       }).length,
     [tasks, currentUserId, projects, currentUser, teams]
-  );
-  const unreadChatCount = useMemo(
-    () =>
-      channels
-        .filter((c) => {
-          if (!canViewChannel(currentUser, c)) return false;
-          if (!c.agentDmId) return true;
-          const ag = agents.find((a) => a.id === c.agentDmId);
-          return Boolean(ag && canViewAgent(currentUser, ag, teams, projects));
-        })
-        .reduce((sum, c) => sum + getChannelUnreadCount(c, currentUser.id), 0),
-    [channels, currentUser, agents, teams, projects]
   );
   const unreadMailCount = useMemo(
     () =>
@@ -8157,8 +7091,6 @@ export const AchillesProvider: React.FC<{
           baseApps,
           baseAutomations,
           baseTemplates,
-          channels,
-          messages,
           emails,
           calendarEvents,
           meetingRooms,
@@ -8201,8 +7133,6 @@ export const AchillesProvider: React.FC<{
     baseApps,
     baseAutomations,
     baseTemplates,
-    channels,
-    messages,
     emails,
     calendarEvents,
     meetingRooms,
@@ -8244,8 +7174,6 @@ export const AchillesProvider: React.FC<{
     setGroups(fresh.groups);
     setTeams(fresh.teams);
     setSpaces(fresh.spaces);
-    setChannels(fresh.channels);
-    setMessages(fresh.messages);
     setEmails(fresh.emails);
     setCalendarEvents(fresh.calendarEvents);
     setMeetingRooms(fresh.meetingRooms);
@@ -8282,19 +7210,6 @@ export const AchillesProvider: React.FC<{
     setAiProviderState('managed_cloud');
 
     setSelectedDepartmentId(fresh.departments[0]?.id ?? '');
-    setActiveChannelIdState(
-      !nextUser
-        ? (fresh.channels[0]?.id ?? '')
-        : (fresh.channels.find((c) => c.kind === 'channel' && canViewChannel(nextUser, c))?.id ??
-            fresh.channels.find((c) => canViewChannel(nextUser, c))?.id ??
-            fresh.channels[0]?.id ??
-            '')
-    );
-    setChatFilter('all');
-    setCreateGroupOpen(false);
-    setCreateGroupPreselectedUserIds([]);
-    setStartDmOpen(false);
-    setAddMembersOpen(false);
 
     setMailFolderState('inbox');
     setActiveEmailIdState(
@@ -8420,27 +7335,6 @@ export const AchillesProvider: React.FC<{
     setContactsTab,
     selectedDepartmentId,
     setSelectedDepartmentId,
-    channels,
-    activeChannelId,
-    setActiveChannelId,
-    messages,
-    chatFilter,
-    setChatFilter,
-    createGroupOpen,
-    setCreateGroupOpen,
-    createGroupPreselectedUserIds,
-    openCreateGroupModal,
-    startDmOpen,
-    setStartDmOpen,
-    openStartDmModal,
-    addMembersOpen,
-    setAddMembersOpen,
-    createGroupChat,
-    addMembersToChannel,
-    sendMessage,
-    toggleReaction,
-    convertMessageToTask,
-    openDmWithUser,
     emails,
     mailFolder,
     setMailFolder,
@@ -8457,7 +7351,6 @@ export const AchillesProvider: React.FC<{
     archiveEmail,
     markEmailRead,
     convertEmailToTask,
-    shareEmailToChat,
     calendarLayers,
     toggleCalendarLayer,
     calendarEvents,
@@ -8627,7 +7520,6 @@ export const AchillesProvider: React.FC<{
     sendCopilotPrompt,
     confirmCopilotAction,
     dismissCopilotAction,
-    summarizeActiveChatThread,
     agents,
     activeAgentId,
     setActiveAgentId,
@@ -8647,19 +7539,13 @@ export const AchillesProvider: React.FC<{
     toggleAgentStatus,
     openAgent,
     openAgentsDirectory,
-    inviteAgentToChannel,
-    removeAgentFromChannel,
-    openOrCreateAgentDm,
     invokeAgentPrompt,
     confirmPlaygroundAgentAction,
     dismissPlaygroundAgentAction,
-    confirmChatAgentAction,
-    dismissChatAgentAction,
     navigateToEntity,
     showToast,
     pendingApprovalsCount,
     openTasksCount,
-    unreadChatCount,
     unreadMailCount,
   };
 
