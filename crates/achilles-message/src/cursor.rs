@@ -154,7 +154,14 @@ pub(crate) fn parse_member_page(
     let cursor = match cursor {
         None => None,
         Some(raw) => match decode_cursor::<MemberCursor>(raw) {
-            Some(c) if c.v == 1 && c.cid == conversation_id && !c.uid.is_nil() => Some(c),
+            Some(c)
+                if c.v == 1
+                    && c.cid == conversation_id
+                    && !c.uid.is_nil()
+                    && is_pg_text(&c.name) =>
+            {
+                Some(c)
+            }
             _ => {
                 errors.push(field_error(
                     "cursor",
@@ -264,9 +271,10 @@ fn decode_cursor<T: for<'de> Deserialize<'de>>(raw: &str) -> Option<T> {
 }
 
 /// Exactly what `to_char(... AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')` emits:
-/// `YYYY-MM-DDTHH:MM:SS.ffffffZ`, with every field range-checked. A loose length check once let a
-/// forged cursor answer 500 from a `$n::timestamptz` cast instead of 400 `invalid_request` on
-/// `cursor`, so every cursor that decodes is a timestamp PostgreSQL accepts.
+/// `YYYY-MM-DDTHH:MM:SS.ffffffZ`, with every field range-checked, years 0001..9999 (PostgreSQL has
+/// no year 0 and to_char emits four-digit years only, so the server can never write 0000). A loose
+/// length check once let a forged cursor answer 500 from a `$n::timestamptz` cast instead of 400
+/// `invalid_request` on `cursor`, so every cursor that decodes is a timestamp PostgreSQL accepts.
 fn is_pg_timestamp(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 27
@@ -302,7 +310,9 @@ fn is_pg_timestamp(s: &str) -> bool {
         return false;
     };
 
-    if !(1..=12).contains(&mo) || h > 23 || mi > 59 || sec > 59 {
+    // Year 0 exists only in a forged cursor: PostgreSQL rejects it at `$n::timestamptz` with
+    // `date/time field value out of range`, which the endpoint would answer as a 500.
+    if y == 0 || !(1..=12).contains(&mo) || h > 23 || mi > 59 || sec > 59 {
         return false;
     }
     let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
@@ -313,6 +323,12 @@ fn is_pg_timestamp(s: &str) -> bool {
         _ => 31,
     };
     d >= 1 && d <= max_day
+}
+
+/// PostgreSQL text cannot hold U+0000, so a cursor string carrying one would fail the `$n::text`
+/// bind with `invalid byte sequence for encoding "UTF8": 0x00` and answer 500 instead of 400.
+fn is_pg_text(s: &str) -> bool {
+    !s.contains('\u{0}')
 }
 
 #[cfg(test)]
@@ -392,6 +408,8 @@ mod tests {
         for bad in [
             "2026-13-01T00:00:00.000000Z", // month 13
             "2026-00-10T00:00:00.000000Z", // month 0
+            "0000-01-01T00:00:00.000000Z", // year 0
+            "0000-12-31T23:59:59.999999Z", // year 0
             "2026-01-32T00:00:00.000000Z", // day 32
             "2026-02-30T00:00:00.000000Z", // February 30
             "2025-02-29T00:00:00.000000Z", // not a leap year
@@ -437,7 +455,8 @@ mod tests {
         let cid = Uuid::now_v7();
         let uid = Uuid::now_v7();
 
-        // A member cursor's `name` binds as text, so any string PostgreSQL accepts text is safe.
+        // A member cursor's `name` binds as `$3::text`: any string PostgreSQL text accepts is
+        // safe, except one carrying U+0000, checked below.
         let weird = encode_cursor(&MemberCursor {
             v: 1,
             cid,
@@ -446,6 +465,15 @@ mod tests {
         })
         .unwrap();
         assert!(parse_member_page(cid, None, Some(&weird)).is_ok());
+
+        let nul = encode_raw(serde_json::json!({
+            "v": 1, "cid": cid.to_string(), "name": "a\u{0000}b", "uid": uid.to_string(),
+        }));
+        let err = parse_member_page(cid, None, Some(&nul)).unwrap_err();
+        match err {
+            MessageError::Invalid(errs) => assert_eq!(errs[0].field, "cursor"),
+            other => panic!("unexpected: {other:?}"),
+        }
 
         let bad_uid = encode_raw(serde_json::json!({
             "v": 1, "cid": cid.to_string(), "name": "x", "uid": "not-a-uuid",
