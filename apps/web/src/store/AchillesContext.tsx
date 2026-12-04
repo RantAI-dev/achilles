@@ -58,7 +58,6 @@ import {
   canViewCopilotSession,
   canViewEmail,
   canViewMeeting,
-  canViewNotification,
   canViewProject,
   canViewSpace,
   getAllowedAgentVisibilities,
@@ -106,7 +105,6 @@ import type {
   DepartmentNode,
   DriveSection,
   EmailMessage,
-  InboxNotification,
   MailFolder,
   MeetingRecord,
   MeetingRoom,
@@ -397,11 +395,6 @@ export const AchillesProvider: React.FC<{
     initialSnapshot.aiExcludedFolders
   );
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(initialSnapshot.auditLogs);
-
-  const [notifications, setNotifications] = useState<InboxNotification[]>(
-    initialSnapshot.notifications
-  );
-  const [dndEnabled, setDndEnabled] = useState<boolean>(false);
 
   const [copilotSessions, setCopilotSessions] = useState<CopilotSession[]>(
     initialSnapshot.copilotSessions
@@ -1397,21 +1390,15 @@ export const AchillesProvider: React.FC<{
       setTasks((prev) => [item, ...prev]);
 
       const leadUser = targetProj ? getUserById(targetProj.leadId) : currentUser;
-      const notif: InboxNotification = {
-        id: createUniqueId('notif-tri'),
+      runtime.notifyDemo?.({
         recipientId: leadUser.id,
-        kind: 'task',
-        title: targetProj
-          ? `New ${key} in ${targetProj.name} Triage`
-          : `New ${key} in General Triage`,
-        preview: `${item.title} · Waiting for ${leadUser.name}`,
+        kind: 'task_triage',
         actorId: reporterId,
-        timestamp: 'Just now',
-        unread: true,
-        targetModule: 'tasks',
-        targetEntityId: item.id,
-      };
-      setNotifications((prev) => [notif, ...prev]);
+        target: { type: 'task', id: item.id, parentId: null },
+        preview: `${
+          targetProj ? `New ${key} in ${targetProj.name} Triage` : `New ${key} in General Triage`
+        } — ${item.title}`,
+      });
 
       if (targetProj) {
         showToast(
@@ -1425,7 +1412,7 @@ export const AchillesProvider: React.FC<{
 
       return item;
     },
-    [projects, tasks, generateNextTaskKey, getUserById, currentUser, currentUserId, showToast]
+    [projects, tasks, generateNextTaskKey, getUserById, currentUser, currentUserId, runtime, showToast]
   );
 
   const acceptTriageIssue = useCallback(
@@ -1506,19 +1493,13 @@ export const AchillesProvider: React.FC<{
       );
 
       if (target.reporterId) {
-        const notif: InboxNotification = {
-          id: createUniqueId('notif-acc'),
+        runtime.notifyDemo?.({
           recipientId: target.reporterId,
-          kind: 'task',
-          title: `${nextKey} accepted by ${currentUser.name}`,
-          preview: `Assigned to ${assignee.name} · Added to ${destLabel}`,
+          kind: 'task_triage',
           actorId: currentUserId,
-          timestamp: 'Just now',
-          unread: true,
-          targetModule: 'tasks',
-          targetEntityId: target.id,
-        };
-        setNotifications((prev) => [notif, ...prev]);
+          target: { type: 'task', id: target.id, parentId: null },
+          preview: `${nextKey} accepted by ${currentUser.name} · Assigned to ${assignee.name} · Added to ${destLabel}`,
+        });
       }
 
       showToast(
@@ -1527,7 +1508,7 @@ export const AchillesProvider: React.FC<{
         'success'
       );
     },
-    [tasks, projects, sprints, getUserById, generateNextTaskKey, currentUser.name, currentUserId, showToast]
+    [tasks, projects, sprints, getUserById, generateNextTaskKey, currentUser.name, currentUserId, runtime, showToast]
   );
 
   const declineTriageIssue = useCallback(
@@ -1562,19 +1543,13 @@ export const AchillesProvider: React.FC<{
       );
 
       if (target.reporterId) {
-        const notif: InboxNotification = {
-          id: createUniqueId('notif-dec'),
+        runtime.notifyDemo?.({
           recipientId: target.reporterId,
-          kind: 'task',
-          title: `${target.key ?? 'Issue'} marked ${label}`,
-          preview: trimmedReason || `Reviewed by ${currentUser.name} in Triage.`,
+          kind: 'task_triage',
           actorId: currentUserId,
-          timestamp: 'Just now',
-          unread: true,
-          targetModule: 'tasks',
-          targetEntityId: target.id,
-        };
-        setNotifications((prev) => [notif, ...prev]);
+          target: { type: 'task', id: target.id, parentId: null },
+          preview: `${target.key ?? 'Issue'} marked ${label}${trimmedReason ? ` — ${trimmedReason}` : ''}`,
+        });
       }
 
       showToast(
@@ -1583,7 +1558,7 @@ export const AchillesProvider: React.FC<{
         'info'
       );
     },
-    [tasks, currentUser.name, currentUserId, showToast]
+    [tasks, currentUser.name, currentUserId, runtime, showToast]
   );
 
   const createProject = useCallback(
@@ -3425,21 +3400,13 @@ export const AchillesProvider: React.FC<{
         });
       } else if (rule.actionKind === 'notify_owner') {
         const recipientId = triggerRecord?.ownerId ?? baseAsset?.ownerId ?? currentUserId;
-        setNotifications((prev) => [
-          {
-            id: createUniqueId('notif-auto'),
-            kind: 'task',
-            title: `${rule.name}: ${triggerRecord?.title ?? baseAsset?.title ?? 'Base record updated'}`,
-            preview: rule.actionDescription,
-            actorId: currentUserId,
-            recipientId,
-            timestamp: 'Just now',
-            unread: true,
-            targetModule: 'workspace',
-            targetEntityId: rule.baseAssetId,
-          },
-          ...prev,
-        ]);
+        runtime.notifyDemo?.({
+          recipientId,
+          kind: 'base_automation',
+          actorId: currentUserId,
+          target: { type: 'workspace', id: rule.baseAssetId, parentId: null },
+          preview: `${rule.name}: ${triggerRecord?.title ?? baseAsset?.title ?? 'Base record updated'}`,
+        });
       }
 
       appendAudit(
@@ -3452,7 +3419,7 @@ export const AchillesProvider: React.FC<{
         'ALLOWED'
       );
     },
-    [assets, currentUserId, addTask, appendAudit]
+    [assets, currentUserId, addTask, appendAudit, runtime]
   );
 
   const addBaseAutomation = useCallback(
@@ -4184,21 +4151,13 @@ export const AchillesProvider: React.FC<{
       );
 
       if (decision === 'approved' && nextApprover) {
-        setNotifications((prev) => [
-          {
-            id: createUniqueId('notif-apr'),
-            kind: 'task',
-            title: `${req.code} · Approval routed to you: ${req.title}`,
-            preview: `${currentUser.name} approved their step. Awaiting your sign-off.`,
-            actorId: currentUser.id,
-            recipientId: nextApprover.id,
-            timestamp: 'Just now',
-            unread: true,
-            targetModule: 'approvals',
-            targetEntityId: req.id,
-          },
-          ...prev,
-        ]);
+        runtime.notifyDemo?.({
+          recipientId: nextApprover.id,
+          kind: 'approval',
+          actorId: currentUser.id,
+          target: { type: 'approval', id: req.id, parentId: null },
+          preview: `${req.code} · Approval routed to you: ${req.title}`,
+        });
         appendAudit(
           'APPROVAL',
           'APPROVAL_STEP_APPROVED',
@@ -4215,27 +4174,14 @@ export const AchillesProvider: React.FC<{
       }
 
       const isApproved = overallStatus === 'approved';
-      const decisionDetail =
-        note?.trim() ||
-        (isApproved
-          ? `Approved by ${currentUser.name} — synced to Chat & Base archive.`
-          : `Rejected by ${currentUser.name} — requester notified.`);
 
-      setNotifications((prev) => [
-        {
-          id: createUniqueId('notif-apr'),
-          kind: 'task',
-          title: `${req.code} · ${isApproved ? 'Approved' : 'Rejected'}: ${req.title}`,
-          preview: decisionDetail,
-          actorId: currentUser.id,
-          recipientId: req.requesterId,
-          timestamp: 'Just now',
-          unread: true,
-          targetModule: 'approvals',
-          targetEntityId: req.id,
-        },
-        ...prev,
-      ]);
+      runtime.notifyDemo?.({
+        recipientId: req.requesterId,
+        kind: 'approval',
+        actorId: currentUser.id,
+        target: { type: 'approval', id: req.id, parentId: null },
+        preview: `${req.code} · ${isApproved ? 'Approved' : 'Rejected'}: ${req.title}`,
+      });
 
       appendAudit(
         'APPROVAL',
@@ -4250,7 +4196,7 @@ export const AchillesProvider: React.FC<{
         'success'
       );
     },
-    [approvals, currentUser, getUserById, appendAudit, showToast]
+    [approvals, currentUser, getUserById, appendAudit, runtime, showToast]
   );
 
   const createApprovalRequest = useCallback(
@@ -4328,21 +4274,13 @@ export const AchillesProvider: React.FC<{
 
       const currentApproverStep = chain.find((s) => s.state === 'current');
       if (currentApproverStep) {
-        setNotifications((prev) => [
-          {
-            id: createUniqueId('notif-apr'),
-            kind: 'task',
-            title: `${created.code} · Approval requested: ${created.title}`,
-            preview: `${currentUser.name} submitted a ${created.category} request routed to you.`,
-            actorId: currentUser.id,
-            recipientId: currentApproverStep.approverId,
-            timestamp: 'Just now',
-            unread: true,
-            targetModule: 'approvals',
-            targetEntityId: created.id,
-          },
-          ...prev,
-        ]);
+        runtime.notifyDemo?.({
+          recipientId: currentApproverStep.approverId,
+          kind: 'approval',
+          actorId: currentUser.id,
+          target: { type: 'approval', id: created.id, parentId: null },
+          preview: `${created.code} · Approval requested: ${created.title}`,
+        });
       }
 
       appendAudit(
@@ -4368,6 +4306,7 @@ export const AchillesProvider: React.FC<{
       approvals,
       baseRecords,
       appendAudit,
+      runtime,
       showToast,
     ]
   );
@@ -4633,29 +4572,6 @@ export const AchillesProvider: React.FC<{
       setActiveEmailId,
     ]
   );
-
-  const markNotificationRead = useCallback((id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)));
-  }, []);
-
-  const markAllNotificationsRead = useCallback(() => {
-    setNotifications((prev) =>
-      prev.map((n) => (canViewNotification(currentUser, n) ? { ...n, unread: false } : n))
-    );
-    showToast('Inbox cleared', 'All notifications marked as read.', 'info');
-  }, [currentUser, showToast]);
-
-  const toggleDnd = useCallback(() => {
-    setDndEnabled((prev) => {
-      const next = !prev;
-      showToast(
-        next ? 'Do Not Disturb enabled' : 'Do Not Disturb off',
-        next ? 'Notifications paused while you focus.' : 'Notifications resumed.',
-        'info'
-      );
-      return next;
-    });
-  }, [showToast]);
 
   const activeCopilotSession = useMemo(() => {
     const userSessions = copilotSessions.filter((s) =>
@@ -5031,18 +4947,10 @@ export const AchillesProvider: React.FC<{
 
       if (!reply) {
         if (lower.includes('unread') || lower.includes('inbox')) {
-          const unreadNotifs = notifications.filter(
-            (n) => canViewNotification(currentUser, n) && n.unread
-          );
           const unreadEmails = emails.filter(
             (e) => canViewEmail(currentUser, e) && e.folder === 'inbox' && e.unread
           );
           const pendingAprs = approvals.filter((a) => isApprovalPendingForUser(currentUser, a));
-
-          const notifLines = unreadNotifs
-            .slice(0, 3)
-            .map((n, idx) => `${idx + 1}. **${n.title}** — ${n.preview}`)
-            .join('\n');
 
           const topEmail = unreadEmails[0];
           const dynamicCitations: CopilotCitation[] = [];
@@ -5066,9 +4974,8 @@ export const AchillesProvider: React.FC<{
             role: 'assistant',
             timestamp: nowTimeStr(),
             content:
-              `Here’s your unread summary (**${unreadNotifs.length} alert${unreadNotifs.length === 1 ? '' : 's'}**, **${unreadEmails.length} email${unreadEmails.length === 1 ? '' : 's'}**):\n\n` +
-              (notifLines ? `${notifLines}\n\n` : '') +
-              `Plus **${pendingAprs.length} approval${pendingAprs.length === 1 ? '' : 's'}** waiting on your sign-off (${pendingAprs.map((a) => a.title).join(', ') || 'none'}).${projectNote}`,
+              `Open the **notification bell** in the top bar for your latest alerts and unread DM notifications.\n\n` +
+              `You also have **${unreadEmails.length} unread email${unreadEmails.length === 1 ? '' : 's'}** and **${pendingAprs.length} approval${pendingAprs.length === 1 ? '' : 's'}** waiting on your sign-off (${pendingAprs.map((a) => a.title).join(', ') || 'none'}).${projectNote}`,
             citations: filterCitations(dynamicCitations),
             actionProposal: topEmail
               ? {
@@ -5549,7 +5456,6 @@ export const AchillesProvider: React.FC<{
       teams,
       aiExcludedFolders,
       approvals,
-      notifications,
       emails,
       meetings,
       users,
@@ -7042,7 +6948,6 @@ export const AchillesProvider: React.FC<{
           approvals,
           agents,
           agentAuditLogs,
-          notifications,
           auditLogs,
           aiExcludedFolders,
           copilotSessions,
@@ -7084,7 +6989,6 @@ export const AchillesProvider: React.FC<{
     approvals,
     agents,
     agentAuditLogs,
-    notifications,
     auditLogs,
     aiExcludedFolders,
     copilotSessions,
@@ -7135,7 +7039,6 @@ export const AchillesProvider: React.FC<{
     setApprovals(fresh.approvals);
     setAgents(fresh.agents);
     setAgentAuditLogs(fresh.agentAuditLogs);
-    setNotifications(fresh.notifications);
     setAuditLogs(fresh.auditLogs);
     setAiExcludedFolders(fresh.aiExcludedFolders);
     setCopilotSessions(fresh.copilotSessions);
@@ -7146,7 +7049,6 @@ export const AchillesProvider: React.FC<{
     setSecondaryTimezone(DEFAULT_SECONDARY_TIMEZONE);
     setCalendarShowNonWorkingDays(false);
     setSpaceCreationPolicyState('admins_and_leads');
-    setDndEnabled(false);
     setWatermarkEnabledState(false);
     setDlpBlockDownload(true);
     setDlpBlockCopy(false);
@@ -7443,11 +7345,6 @@ export const AchillesProvider: React.FC<{
     aiExcludedFolders,
     toggleAiExcludedFolder,
     auditLogs,
-    notifications,
-    markNotificationRead,
-    markAllNotificationsRead,
-    dndEnabled,
-    toggleDnd,
     copilotSessions,
     activeCopilotSessionId,
     copilotDockPosition,

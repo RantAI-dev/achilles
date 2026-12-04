@@ -712,19 +712,6 @@ export interface CreateAgentInput {
 
 export type UpdateAgentInput = Partial<CreateAgentInput>;
 
-export interface InboxNotification {
-  id: string;
-  kind: 'mention' | 'comment' | 'task' | 'meeting';
-  title: string;
-  preview: string;
-  actorId: string;
-  recipientId?: string;
-  timestamp: string;
-  unread: boolean;
-  targetModule: ModuleId;
-  targetEntityId?: string;
-}
-
 export type MailFolder = 'inbox' | 'starred' | 'sent' | 'drafts' | 'archive';
 
 export interface EmailThreadReply {

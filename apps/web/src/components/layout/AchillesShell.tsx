@@ -1,9 +1,13 @@
-import React, { Suspense, lazy, useEffect } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo } from 'react';
 import { Toaster } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
 import { useChatNav } from '../../modules/chat/state/chatNav';
+import type { NotificationResponse } from '../../api/clients/notifications';
+import { NotificationSyncBridge, useMarkNotificationRead } from '../../api/queries/useNotifications';
+import { openNotificationTarget } from '../../lib/notifications/targetNav';
 import { ChatSyncProvider } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
+import type { ActorView } from '../notifications/types';
 import { AgentDialog } from '../overlays/AgentDialog';
 import { BaseTemplateModal } from '../overlays/BaseTemplateModal';
 import { CommandPalette } from '../overlays/CommandPalette';
@@ -68,10 +72,44 @@ const ModuleLoadingFallback: React.FC = () => (
 );
 
 export const AchillesShell: React.FC = () => {
-  const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser } = useAchilles();
+  const {
+    appMode,
+    setAppMode,
+    activeModule,
+    setActiveModule,
+    darkMode,
+    currentUser,
+    users,
+    navigateToEntity,
+  } = useAchilles();
   const { canAccess } = useAccess();
   const { activeConversationId } = useChatNav();
   const shellModules = useShellModules();
+  const markOneRead = useMarkNotificationRead();
+
+  const actorsById = useMemo(() => {
+    const map = new Map<string, ActorView>();
+    for (const u of users) {
+      map.set(u.id, { name: u.name, avatarUrl: null });
+    }
+    return map;
+  }, [users]);
+
+  const resolveActor = useCallback(
+    (id: string) => actorsById.get(id) ?? null,
+    [actorsById]
+  );
+
+  const handleOpenToastNotification = useCallback(
+    (n: NotificationResponse) => {
+      if (n.isRestricted || !n.target) return;
+      if (!n.isRead) {
+        markOneRead.mutate(n.id);
+      }
+      openNotificationTarget(n, navigateToEntity);
+    },
+    [markOneRead, navigateToEntity]
+  );
 
   const canAccessDocs = canAccess('docs');
   const effectiveAppMode = appMode === 'docs' && canAccessDocs ? 'docs' : 'prototype';
@@ -106,6 +144,10 @@ export const AchillesShell: React.FC = () => {
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>
+    <NotificationSyncBridge
+      resolveActor={resolveActor}
+      onOpenNotification={handleOpenToastNotification}
+    >
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
       <TopBar />
 
@@ -162,6 +204,7 @@ export const AchillesShell: React.FC = () => {
         closeButton
       />
     </div>
+    </NotificationSyncBridge>
     </ChatSyncProvider>
   );
 };

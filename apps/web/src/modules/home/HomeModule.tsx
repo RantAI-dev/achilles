@@ -24,6 +24,19 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
+import {
+  flattenNotificationPages,
+  newestLoadedOccurredAt,
+  useMarkAllNotificationsRead,
+  useMarkNotificationRead,
+  useNotificationsList,
+  useNotificationSettings,
+  useUnreadNotificationCount,
+  useUpdateNotificationSettings,
+} from '../../api/queries/useNotifications';
+import { openNotificationTarget } from '../../lib/notifications/targetNav';
+import { HomeNotificationRow } from './HomeNotificationRow';
 import { chatNav } from '../chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CopilotScope, WorkspaceAssetType } from '../../types/achilles';
@@ -116,17 +129,36 @@ export const HomeModule: React.FC = () => {
     sendCopilotPrompt,
     confirmCopilotAction,
     dismissCopilotAction,
-    notifications,
-    markNotificationRead,
-    markAllNotificationsRead,
-    dndEnabled,
-    toggleDnd,
     agents,
     homeSelectedAgentId,
     setHomeSelectedAgentId,
     invokeAgentPrompt,
     openAgentsDirectory,
   } = useAchilles();
+  const { canAccess } = useAccess();
+  const canNotifications = canAccess('notifications');
+  const notificationsQuery = useNotificationsList({ enabled: canNotifications });
+  const unreadQuery = useUnreadNotificationCount({ enabled: canNotifications });
+  const settingsQuery = useNotificationSettings({ enabled: canNotifications });
+  const markOneReadMutation = useMarkNotificationRead();
+  const markAllReadMutation = useMarkAllNotificationsRead();
+  const updateSettingsMutation = useUpdateNotificationSettings();
+
+  const notifications = useMemo(
+    () => flattenNotificationPages(notificationsQuery.data),
+    [notificationsQuery.data]
+  );
+  const dndEnabled = settingsQuery.data?.isDndActive ?? false;
+  const toggleDnd = () => {
+    if (!canNotifications) return;
+    updateSettingsMutation.mutate({ isDndEnabled: !dndEnabled, dndEndsAt: null });
+  };
+  const markNotificationRead = (id: string) => {
+    markOneReadMutation.mutate(id);
+  };
+  const markAllNotificationsRead = () => {
+    markAllReadMutation.mutate(newestLoadedOccurredAt(notifications));
+  };
 
   const [promptInput, setPromptInput] = useState('');
   const [railTab, setRailTab] = useState<RailTab>('inbox');
@@ -294,15 +326,18 @@ export const HomeModule: React.FC = () => {
   const visibleNotifications = useMemo(() => {
     if (inboxFilter === 'approvals') return [];
     if (inboxFilter === 'mentions') {
-      return userNotifications.filter((n) => n.kind === 'mention' || n.kind === 'comment');
+      return userNotifications.filter(
+        (n) =>
+          n.kind === 'chat_mention' ||
+          n.kind === 'chat_buzz' ||
+          n.kind === 'mention' ||
+          n.kind === 'comment'
+      );
     }
     return userNotifications;
   }, [userNotifications, inboxFilter]);
 
-  const unreadCount = useMemo(
-    () => userNotifications.filter((n) => n.unread).length,
-    [userNotifications]
-  );
+  const unreadCount = unreadQuery.data?.unreadCount ?? 0;
 
   const inboxBadgeCount = unreadCount + pendingApprovals.length;
 
@@ -485,27 +520,53 @@ export const HomeModule: React.FC = () => {
     </Menu.Root>
   );
 
-  const renderDndButton = (showLabel = false) => (
-    <Tooltip
-      content={dndEnabled ? 'Disable Do Not Disturb' : 'Enable Do Not Disturb'}
-      side="bottom"
-    >
-      <button
-        type="button"
-        onClick={toggleDnd}
-        aria-label={dndEnabled ? 'Disable Do Not Disturb' : 'Enable Do Not Disturb'}
-        className={cn(
-          'h-8 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer',
-          showLabel ? 'px-2.5' : 'w-8',
-          dndEnabled
-            ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-            : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
-        )}
+  const renderDndButton = (showLabel = false) =>
+    canNotifications ? (
+      <Tooltip
+        content={dndEnabled ? 'Disable Do Not Disturb' : 'Enable Do Not Disturb'}
+        side="bottom"
       >
-        {dndEnabled ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
-        {showLabel && <span>DND</span>}
-      </button>
-    </Tooltip>
+        <button
+          type="button"
+          onClick={toggleDnd}
+          aria-label={dndEnabled ? 'Disable Do Not Disturb' : 'Enable Do Not Disturb'}
+          className={cn(
+            'h-8 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer',
+            showLabel ? 'px-2.5' : 'w-8',
+            dndEnabled
+              ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+              : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
+          )}
+        >
+          {dndEnabled ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+          {showLabel && <span>DND</span>}
+        </button>
+      </Tooltip>
+    ) : null;
+
+  const renderHomeNotificationRow = (
+    notif: (typeof visibleNotifications)[number],
+    compact: boolean
+  ) => (
+    <HomeNotificationRow
+      key={notif.id}
+      notif={notif}
+      actor={notif.actorId && !notif.isRestricted ? getUserById(notif.actorId) : null}
+      compact={compact}
+      sparkleBtnClass={hoverSparkleBtnClass}
+      onOpen={(item) => {
+        if (item.isRestricted) return;
+        if (!item.isRead) markNotificationRead(item.id);
+        openNotificationTarget(item, navigateToEntity);
+      }}
+      onHandoffToCopilot={(item, title, body) => {
+        if (!item.isRead) markNotificationRead(item.id);
+        handleHandoffToCopilot(
+          `Summarize and suggest next steps for: ${title}${body ? ` (${body})` : ''}`,
+          'comms'
+        );
+      }}
+    />
   );
 
   const renderNewMenu = () => (
@@ -1108,71 +1169,7 @@ export const HomeModule: React.FC = () => {
                   })}
 
                 {/* Notifications & Mentions */}
-                {visibleNotifications.map((notif) => {
-                  const actor = getUserById(notif.actorId);
-                  return (
-                    <div
-                      key={notif.id}
-                      className="group px-4 py-3 flex items-start justify-between gap-2.5 hover:bg-muted/30 transition-colors"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          markNotificationRead(notif.id);
-                          navigateToEntity(notif.targetModule, notif.targetEntityId);
-                        }}
-                        className="flex-1 min-w-0 flex items-start gap-2.5 text-left cursor-pointer"
-                      >
-                        <div className="relative shrink-0 mt-0.5">
-                          <UserAvatar user={actor} size="sm" />
-                          {notif.unread && (
-                            <span
-                              className="absolute -left-1.5 top-1/2 -translate-y-1/2 h-1.5 w-1.5 rounded-full bg-primary"
-                              aria-label="Unread"
-                            />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={cn(
-                              'text-sm truncate',
-                              notif.unread
-                                ? 'font-semibold text-foreground'
-                                : 'font-medium text-foreground/85'
-                            )}
-                          >
-                            {notif.title}
-                          </p>
-                          <p className="text-xs text-muted-foreground truncate mt-0.5">
-                            {notif.preview}
-                          </p>
-                        </div>
-                      </button>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <Tooltip content="Ask Copilot about this" side="left">
-                          <button
-                            type="button"
-                            aria-label={`Ask Copilot about ${notif.title}`}
-                            onClick={() => {
-                              markNotificationRead(notif.id);
-                              handleHandoffToCopilot(
-                                `Summarize and suggest next steps for: ${notif.title} (${notif.preview})`,
-                                'comms'
-                              );
-                            }}
-                            className={hoverSparkleBtnClass}
-                          >
-                            <Sparkles className="h-3.5 w-3.5" />
-                          </button>
-                        </Tooltip>
-                        <span className="text-xs text-muted-foreground tabular-nums">
-                          {notif.timestamp}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
+                {visibleNotifications.map((notif) => renderHomeNotificationRow(notif, false))}
 
                 {inboxFilter === 'approvals' && pendingApprovals.length === 0 && (
                   <div className="px-4 py-8 text-center text-sm text-muted-foreground">
@@ -1813,71 +1810,7 @@ export const HomeModule: React.FC = () => {
               {/* Notifications & Mentions */}
               {visibleNotifications.length > 0 && (
                 <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
-                  {visibleNotifications.map((notif) => {
-                    const actor = getUserById(notif.actorId);
-                    return (
-                      <div
-                        key={notif.id}
-                        className="group px-3.5 py-3 flex items-start justify-between gap-2 hover:bg-muted/35 transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            markNotificationRead(notif.id);
-                            navigateToEntity(notif.targetModule, notif.targetEntityId);
-                          }}
-                          className="flex-1 min-w-0 flex items-start gap-2.5 text-left cursor-pointer"
-                        >
-                          <div className="relative shrink-0 mt-0.5">
-                            <UserAvatar user={actor} size="sm" />
-                            {notif.unread && (
-                              <span
-                                className="absolute -left-1.5 top-1/2 -translate-y-1/2 h-1.5 w-1.5 rounded-full bg-primary"
-                                aria-label="Unread"
-                              />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={cn(
-                                'text-sm truncate',
-                                notif.unread
-                                  ? 'font-semibold text-foreground'
-                                  : 'font-medium text-foreground/85'
-                              )}
-                            >
-                              {notif.title}
-                            </p>
-                            <p className="text-xs text-muted-foreground truncate mt-0.5">
-                              {notif.preview}
-                            </p>
-                          </div>
-                        </button>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <Tooltip content="Ask Copilot about this" side="left">
-                            <button
-                              type="button"
-                              aria-label={`Ask Copilot about ${notif.title}`}
-                              onClick={() => {
-                                markNotificationRead(notif.id);
-                                handleHandoffToCopilot(
-                                  `Summarize and suggest next steps for: ${notif.title} (${notif.preview})`,
-                                  'comms'
-                                );
-                              }}
-                              className={hoverSparkleBtnClass}
-                            >
-                              <Sparkles className="h-3.5 w-3.5" />
-                            </button>
-                          </Tooltip>
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
-                            {notif.timestamp}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {visibleNotifications.map((notif) => renderHomeNotificationRow(notif, true))}
                 </div>
               )}
 

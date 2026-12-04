@@ -85,7 +85,6 @@ export function emptyDataSource(me: MeResponse, origin = ''): WorkspaceDataSourc
       approvals: [],
       agents: [],
       agentAuditLogs: [],
-      notifications: [],
       auditLogs: [],
       aiExcludedFolders: [],
       copilotSessions: [],
