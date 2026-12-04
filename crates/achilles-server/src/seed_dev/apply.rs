@@ -11,7 +11,8 @@ use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_contacts::external::{ContactId, ExternalContactService};
 use achilles_contacts::teams::{CreateTeam, TeamService};
 use achilles_message::{
-    Caller as MessageCaller, ConversationKind, CreateChannelInput, MessageService,
+    Caller as MessageCaller, ConversationKind, CreateChannelInput, MessageService, PreparedChannel,
+    PreparedDm, PreparedExtDm, PreparedSend,
 };
 use achilles_perm::PgPermissionService;
 use sqlx::PgPool;
@@ -23,6 +24,14 @@ use super::fixtures::{OrgSpec, UserSpec, ValidatedFixtures};
 use super::plan::{
     ContactAction, ConversationAction, MessageAction, OrgAction, SeedPlan, TeamAction, UserAction,
 };
+
+/// A fixture conversation's validated write input, resolved against committed data before the
+/// seed's write transaction opens (decision 29).
+enum PreparedConversation {
+    Channel(PreparedChannel),
+    Dm(PreparedDm),
+    ExtDm(PreparedExtDm),
+}
 
 pub(super) async fn execute(
     pool: &PgPool,
@@ -254,18 +263,17 @@ async fn apply_chat(
     let notify = Arc::new(Notify::new());
     let service = MessageService::new(pool.clone(), perm, notify);
 
-    // One transaction for the whole chat write set: a failure mid-apply leaves no chat rows at
-    // all, so the next run starts clean. The outbox rows are marked published before the commit
-    // and nothing notifies the dispatcher, so seed data is never delivered as live events.
-    let mut tx = pool.begin().await.map_err(|err| err.to_string())?;
-    let mut outbox_ids: Vec<Uuid> = Vec::new();
-
+    // Decision 29 applies to the seed too: every read that takes its own pool connection (member
+    // resolution, the ext contact rule, message validation) runs against committed data before
+    // the transaction opens, so the write transaction below never waits on a second pool
+    // connection — with ACHILLES_DB_MAX_CONNECTIONS=1 that wait would time the seed out.
+    let mut prepared_convs: Vec<(Uuid, MessageCaller, PreparedConversation)> = Vec::new();
     for (conv, &action) in fixtures.conversations.iter().zip(plan.conversations.iter()) {
         if action != ConversationAction::Create {
             continue;
         }
         let caller = message_caller(&users_by_id, conv.created_by)?;
-        let created_outbox_id = match conv.kind {
+        let prepared = match conv.kind {
             ConversationKind::Channel => {
                 let member_ids: Vec<String> = conv
                     .member_ids
@@ -273,20 +281,20 @@ async fn apply_chat(
                     .filter(|id| **id != conv.created_by)
                     .map(Uuid::to_string)
                     .collect();
-                let (_conv, outbox_id) = service
-                    .create_channel_with_id_in_tx(
-                        &mut tx,
-                        &caller,
-                        conv.id,
-                        CreateChannelInput {
-                            name: conv.name.clone().unwrap_or_default(),
-                            description: conv.description.clone(),
-                            member_ids,
-                        },
-                    )
-                    .await
-                    .map_err(|err| err.to_string())?;
-                Some(outbox_id)
+                PreparedConversation::Channel(
+                    service
+                        .prepare_channel_with_id(
+                            &caller,
+                            conv.id,
+                            CreateChannelInput {
+                                name: conv.name.clone().unwrap_or_default(),
+                                description: conv.description.clone(),
+                                member_ids,
+                            },
+                        )
+                        .await
+                        .map_err(|err| err.to_string())?,
+                )
             }
             ConversationKind::Dm => {
                 let peer_id = conv
@@ -295,11 +303,12 @@ async fn apply_chat(
                     .copied()
                     .find(|id| *id != conv.created_by)
                     .ok_or_else(|| format!("dm {} missing peer", conv.id))?;
-                let (_outcome, outbox_id) = service
-                    .create_dm_with_id_in_tx(&mut tx, &caller, conv.id, peer_id)
-                    .await
-                    .map_err(|err| err.to_string())?;
-                outbox_id
+                PreparedConversation::Dm(
+                    service
+                        .prepare_dm_with_id(&caller, conv.id, peer_id)
+                        .await
+                        .map_err(|err| err.to_string())?,
+                )
             }
             ConversationKind::ExtDm => {
                 let peer_id = conv
@@ -308,8 +317,55 @@ async fn apply_chat(
                     .copied()
                     .find(|id| *id != conv.created_by)
                     .ok_or_else(|| format!("ext_dm {} missing peer", conv.id))?;
+                PreparedConversation::ExtDm(
+                    service
+                        .prepare_ext_dm_with_id(&caller, conv.id, peer_id)
+                        .await
+                        .map_err(|err| err.to_string())?,
+                )
+            }
+        };
+        prepared_convs.push((conv.id, caller, prepared));
+    }
+
+    let mut prepared_msgs: Vec<(Uuid, MessageCaller, Uuid, PreparedSend)> = Vec::new();
+    for (msg, &action) in fixtures.messages.iter().zip(plan.messages.iter()) {
+        if action != MessageAction::Create {
+            continue;
+        }
+        let sender = message_caller(&users_by_id, msg.sender_id)?;
+        let prepared = service
+            .prepare_send_with_id(&sender, msg.id, msg.body.clone(), Vec::new())
+            .await
+            .map_err(|err| err.to_string())?;
+        prepared_msgs.push((msg.conversation_id, sender, msg.id, prepared));
+    }
+
+    // One transaction for the whole chat write set: a failure mid-apply leaves no chat rows at
+    // all, so the next run starts clean. The outbox rows are marked published before the commit
+    // and nothing notifies the dispatcher, so seed data is never delivered as live events.
+    let mut tx = pool.begin().await.map_err(|err| err.to_string())?;
+    let mut outbox_ids: Vec<Uuid> = Vec::new();
+
+    for (conversation_id, caller, prepared) in prepared_convs {
+        let created_outbox_id = match prepared {
+            PreparedConversation::Channel(channel) => {
+                let (_conv, outbox_id) = service
+                    .create_channel_with_id_in_tx(&mut tx, &caller, conversation_id, channel)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                Some(outbox_id)
+            }
+            PreparedConversation::Dm(dm) => {
                 let (_outcome, outbox_id) = service
-                    .create_ext_dm_with_id_in_tx(&mut tx, &caller, conv.id, peer_id)
+                    .create_dm_with_id_in_tx(&mut tx, &caller, conversation_id, dm)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                outbox_id
+            }
+            PreparedConversation::ExtDm(ext_dm) => {
+                let (_outcome, outbox_id) = service
+                    .create_ext_dm_with_id_in_tx(&mut tx, &caller, conversation_id, ext_dm)
                     .await
                     .map_err(|err| err.to_string())?;
                 outbox_id
@@ -319,30 +375,19 @@ async fn apply_chat(
         let Some(outbox_id) = created_outbox_id else {
             return Err(format!(
                 "conversation {} collided with an existing conversation",
-                conv.id
+                conversation_id
             ));
         };
         outbox_ids.push(outbox_id);
     }
 
     let mut last_seq_by_conv: HashMap<Uuid, i64> = HashMap::new();
-    for (msg, &action) in fixtures.messages.iter().zip(plan.messages.iter()) {
-        if action != MessageAction::Create {
-            continue;
-        }
-        let sender = message_caller(&users_by_id, msg.sender_id)?;
+    for (conversation_id, sender, message_id, prepared) in prepared_msgs {
         let (sent, outbox_id) = service
-            .send_with_id_in_tx(
-                &mut tx,
-                &sender,
-                msg.conversation_id,
-                msg.id,
-                msg.body.clone(),
-                Vec::new(),
-            )
+            .send_with_id_in_tx(&mut tx, &sender, conversation_id, message_id, prepared)
             .await
             .map_err(|err| err.to_string())?;
-        last_seq_by_conv.insert(msg.conversation_id, sent.seq);
+        last_seq_by_conv.insert(conversation_id, sent.seq);
         if let Some(outbox_id) = outbox_id {
             outbox_ids.push(outbox_id);
         }

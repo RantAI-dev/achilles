@@ -1,8 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! `seed-dev` chat behaviour against a real PostgreSQL (W1-7 decision 13): the outbox marking
-//! touches only the rows the seed produced, never a live user's pending or failed row. Needs
-//! `--features pg-tests` and `TEST_DATABASE_URL`; `scripts/contract.sh` enables it there.
+//! `seed-dev` chat behaviour against a real PostgreSQL (W1-7 decisions 13 and 29): the outbox
+//! marking touches only the rows the seed produced, the chat write set is one transaction that
+//! leaves nothing behind on a mid-apply failure, and the transaction never waits on a second
+//! pool connection. Needs `--features pg-tests` and `TEST_DATABASE_URL`; `scripts/contract.sh`
+//! enables it there.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -50,7 +52,13 @@ impl TestDb {
 
     /// Runs the binary with a minimal environment, the way the seed-dev contract suite does.
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(BIN)
+        self.run_with_env(args, &[])
+    }
+
+    /// `run` plus extra environment variables, for configuration the test wants to pin.
+    fn run_with_env(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
+        let mut command = Command::new(BIN);
+        command
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", "/tmp")
@@ -60,9 +68,11 @@ impl TestDb {
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .expect("spawn achilles-server")
+            .stderr(Stdio::piped());
+        for (name, value) in envs {
+            command.env(name, value);
+        }
+        command.output().expect("spawn achilles-server")
     }
 
     async fn finish(self) {
@@ -211,6 +221,216 @@ async fn second_seed_never_touches_live_outbox_rows() {
             .expect("the live row");
         assert_eq!(status, expected, "live row {id} keeps its status");
     }
+
+    pool.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+    db.finish().await;
+}
+
+async fn connect_small(db: &TestDb) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&db.url())
+        .await
+        .expect("connect to the test database")
+}
+
+fn parse_chat(dir: &Path) -> serde_json::Value {
+    let raw = std::fs::read_to_string(dir.join("chat.json")).expect("read chat.json");
+    serde_json::from_str(&raw).expect("parse chat.json")
+}
+
+/// `max(0, last_seq - unreadByUser[userId])`, the decision 13 cursor for one member; a missing
+/// key means 0 unread, and a conversation's `last_seq` is its fixture message count (seq is
+/// contiguous from 1).
+fn expected_cursor(chat: &serde_json::Value, conv: &serde_json::Value, member: &str) -> i64 {
+    let last_seq = chat["messages"]
+        .as_array()
+        .expect("messages array")
+        .iter()
+        .filter(|m| m["conversationId"] == conv["id"])
+        .count() as i64;
+    let unread = conv["unreadByUser"]
+        .get(member)
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    (last_seq - unread).max(0)
+}
+
+/// The chat write set is one transaction (W1-7 decision 13): a guard trigger fails the LAST
+/// fixture message's insert, after every conversation and every other message is already
+/// written inside it, and the failed run must leave no chat row at all. A seed that committed
+/// per conversation would keep its earlier rows here. The clean run after dropping the trigger
+/// seeds everything and matches the fixture.
+#[tokio::test]
+async fn failed_seed_rolls_back_every_chat_row_and_clean_run_matches_the_fixture() {
+    let db = TestDb::new().await;
+    let dir = copy_fixtures();
+    let migrate = db.run(&["migrate"]);
+    assert_eq!(migrate.status.code(), Some(0), "{}", text(&migrate.stderr));
+
+    let pool = connect_small(&db).await;
+    let chat = parse_chat(&dir);
+    let last_message_id = Uuid::parse_str(
+        chat["messages"]
+            .as_array()
+            .expect("messages array")
+            .last()
+            .expect("a fixture message")["id"]
+            .as_str()
+            .expect("message id"),
+    )
+    .expect("message id parses");
+
+    sqlx::query(
+        "CREATE FUNCTION seed_rollback_guard() RETURNS trigger LANGUAGE plpgsql \
+         AS $$ BEGIN RAISE EXCEPTION 'seed-dev chat rollback test'; END; $$",
+    )
+    .execute(&pool)
+    .await
+    .expect("create the guard function");
+    // The WHEN clause is DDL, so the id goes in as a literal after parsing it as a UUID.
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "CREATE TRIGGER seed_rollback_guard BEFORE INSERT ON messages \
+         FOR EACH ROW WHEN (NEW.id = '{}') EXECUTE FUNCTION seed_rollback_guard()",
+        last_message_id.hyphenated()
+    )))
+    .execute(&pool)
+    .await
+    .expect("create the trigger");
+
+    let failed = db.run(&["seed-dev", dir.to_str().expect("temp path")]);
+    assert_ne!(
+        failed.status.code(),
+        Some(0),
+        "the guard trigger must fail the seed run: {}",
+        text(&failed.stdout)
+    );
+
+    let left: (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+            (SELECT count(*) FROM conversations), \
+            (SELECT count(*) FROM conversation_members), \
+            (SELECT count(*) FROM messages), \
+            (SELECT count(*) FROM chat_channel_counters), \
+            (SELECT count(*) FROM outbox_events), \
+            (SELECT count(*) FROM permission_tuples WHERE object_type = 'conversation')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count the rows the failed run left");
+    assert_eq!(
+        left,
+        (0, 0, 0, 0, 0, 0),
+        "a failed seed run must leave no chat row behind"
+    );
+
+    sqlx::query("DROP TRIGGER seed_rollback_guard ON messages")
+        .execute(&pool)
+        .await
+        .expect("drop the trigger");
+    sqlx::query("DROP FUNCTION seed_rollback_guard()")
+        .execute(&pool)
+        .await
+        .expect("drop the guard function");
+
+    let clean = db.run(&["seed-dev", dir.to_str().expect("temp path")]);
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean.stderr));
+
+    let expected_convs = chat["conversations"]
+        .as_array()
+        .expect("conversations array")
+        .len() as i64;
+    let expected_msgs = chat["messages"].as_array().expect("messages array").len() as i64;
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM conversations), (SELECT count(*) FROM messages)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count the clean run's rows");
+    assert_eq!(
+        counts,
+        (expected_convs, expected_msgs),
+        "the clean run seeds the fixture"
+    );
+
+    let unpublished: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox_events WHERE status <> 'published'")
+            .fetch_one(&pool)
+            .await
+            .expect("count the unpublished outbox rows");
+    assert_eq!(unpublished, 0, "every chat outbox row is published");
+    let outbox_total: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox_events")
+        .fetch_one(&pool)
+        .await
+        .expect("count the outbox rows");
+    assert_eq!(
+        outbox_total,
+        expected_convs + expected_msgs,
+        "one conversation.created and one message.created per fixture row"
+    );
+
+    for conv in chat["conversations"]
+        .as_array()
+        .expect("conversations array")
+    {
+        let conv_id = Uuid::parse_str(conv["id"].as_str().expect("conversation id"))
+            .expect("conversation id parses");
+        for member in conv["memberIds"].as_array().expect("memberIds array") {
+            let member_id = member.as_str().expect("member id");
+            let user_id = Uuid::parse_str(member_id).expect("member id parses");
+            let expected = expected_cursor(&chat, conv, member_id);
+            let stored: i64 = sqlx::query_scalar(
+                "SELECT last_read_seq FROM conversation_members \
+                     WHERE conversation_id = $1 AND user_id = $2",
+            )
+            .bind(conv_id)
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .expect("the member row");
+            assert_eq!(
+                stored, expected,
+                "conversation {conv_id} member {user_id} cursor"
+            );
+        }
+    }
+
+    pool.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+    db.finish().await;
+}
+
+/// `ACHILLES_DB_MAX_CONNECTIONS=1` is a valid configuration (decision 29): nothing inside the
+/// seed's chat transaction may wait on a second pool connection, so the seed must succeed with
+/// only one. Before the fix the in-transaction member and contact reads deadlocked the pool.
+#[tokio::test]
+async fn seed_succeeds_with_a_single_pool_connection() {
+    let db = TestDb::new().await;
+    let dir = copy_fixtures();
+    let migrate = db.run(&["migrate"]);
+    assert_eq!(migrate.status.code(), Some(0), "{}", text(&migrate.stderr));
+
+    let seeded = db.run_with_env(
+        &["seed-dev", dir.to_str().expect("temp path")],
+        &[("ACHILLES_DB_MAX_CONNECTIONS", "1")],
+    );
+    assert_eq!(seeded.status.code(), Some(0), "{}", text(&seeded.stderr));
+
+    let pool = connect_small(&db).await;
+    let chat = parse_chat(&dir);
+    let expected_convs = chat["conversations"]
+        .as_array()
+        .expect("conversations array")
+        .len() as i64;
+    let expected_msgs = chat["messages"].as_array().expect("messages array").len() as i64;
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM conversations), (SELECT count(*) FROM messages)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count the seeded rows");
+    assert_eq!(counts, (expected_convs, expected_msgs));
 
     pool.close().await;
     let _ = std::fs::remove_dir_all(&dir);
