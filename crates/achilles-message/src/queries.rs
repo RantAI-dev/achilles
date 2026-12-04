@@ -8,7 +8,9 @@ use uuid::Uuid;
 
 use crate::cursor::{ConversationCursor, MemberCursor};
 use crate::error::MessageError;
-use crate::types::{Attachment, Conversation, ConversationKind, Member, Message, Peer};
+use crate::types::{
+    Attachment, Conversation, ConversationKind, Member, Message, MessagePreview, Peer,
+};
 
 /// Shared `SELECT` projection for reading [`Conversation`] rows from a viewer's perspective.
 macro_rules! select_conversation_sql {
@@ -35,6 +37,17 @@ macro_rules! select_conversation_sql {
                 to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_message_at, \
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+                lm.id AS lm_id, \
+                lm.seq AS lm_seq, \
+                lm.sender_id AS lm_sender_id, \
+                lmu.display_name AS lm_sender_display_name, \
+                left(lm.body, 200) AS lm_body, \
+                ( \
+                    SELECT COUNT(*)::bigint \
+                    FROM message_attachments lma \
+                    WHERE lma.message_id = lm.id \
+                ) AS lm_attachment_count, \
+                to_char(lm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS lm_created_at, \
                 to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_lma, \
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
          FROM conversations c \
@@ -47,7 +60,11 @@ macro_rules! select_conversation_sql {
            ON c.kind IN ('dm', 'ext_dm') \
           AND pm.conversation_id = c.id \
           AND (pm.org_id, pm.user_id) <> ($1, $2) \
-         LEFT JOIN users pu ON pu.id = pm.user_id "
+         LEFT JOIN users pu ON pu.id = pm.user_id \
+         LEFT JOIN messages lm \
+           ON lm.conversation_id = c.id \
+          AND lm.seq = ccc.last_seq \
+         LEFT JOIN users lmu ON lmu.id = lm.sender_id "
     };
 }
 
@@ -86,12 +103,29 @@ fn parse_conversation_row(row: &sqlx::postgres::PgRow) -> Result<ConversationRow
             last_read_seq,
             unread_count: (last_seq - last_read_seq).max(0),
             last_message_at: row.try_get("last_message_at")?,
+            last_message: parse_preview(row)?,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
         },
         cursor_lma: row.try_get("cursor_lma")?,
         cursor_ca: row.try_get("cursor_ca")?,
     })
+}
+
+/// `left(body, 200)` in PostgreSQL counts characters, matching [`crate::types::preview_body`].
+fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, MessageError> {
+    let Some(id) = row.try_get::<Option<Uuid>, _>("lm_id")? else {
+        return Ok(None);
+    };
+    Ok(Some(MessagePreview {
+        id,
+        seq: row.try_get("lm_seq")?,
+        sender_id: row.try_get("lm_sender_id")?,
+        sender_display_name: row.try_get("lm_sender_display_name")?,
+        body: row.try_get("lm_body")?,
+        attachment_count: row.try_get("lm_attachment_count")?,
+        created_at: row.try_get("lm_created_at")?,
+    }))
 }
 
 pub(crate) async fn fetch_conversation<'e, E>(
@@ -190,7 +224,8 @@ where
                 lower(u.display_name) AS sort_name, \
                 (om.role = 'guest') AS is_guest, \
                 (cm.org_id <> $2) AS is_external, \
-                (om.deactivated_at IS NULL AND u.status = 'active') AS is_active \
+                (om.deactivated_at IS NULL AND u.status = 'active') AS is_active, \
+                cm.last_read_seq \
          FROM conversation_members cm \
          JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
          JOIN users u ON u.id = cm.user_id \
@@ -216,6 +251,7 @@ where
                     is_guest: row.try_get("is_guest")?,
                     is_external: row.try_get("is_external")?,
                     is_active: row.try_get("is_active")?,
+                    last_read_seq: row.try_get("last_read_seq")?,
                 },
                 sort_name: row.try_get("sort_name")?,
             })

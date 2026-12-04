@@ -73,3 +73,6 @@
 # W1-9 acceptance tests, written by the lead before the build (contract changes are under tests/contract/).
 ^apps/web/src/api/__tests__/chatTransport\.test\.ts$
 ^apps/web/src/modules/chat/__tests__/(messageLog|chatSync)\.test\.ts$
+
+# W2-1 acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
+^apps/web/src/modules/chat/__tests__/(conversationList|messageGroups)\.test\.ts$
