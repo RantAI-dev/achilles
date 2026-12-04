@@ -1,16 +1,26 @@
 import type { FeatureKey, FeatureRoute } from './access';
 import { ApiError } from './errors';
-import type { Transport, TransportRequest } from './http';
+import type { FetchLike, Transport, TransportRequest } from './http';
 
 export interface TransportRouter {
   readonly auth: Transport;
   forFeature(key: FeatureKey): Transport;
+  /**
+   * A fetch for absolute URLs outside `/v1` that one feature's calls hand out, such as presigned blob
+   * uploads and downloads. The api door uses the browser fetch without cookies; the demo door answers
+   * them in process.
+   */
+  external(key: FeatureKey): FetchLike;
 }
 
 export interface TransportRouterOptions {
   auth: Transport;
   api: Transport;
   demo: Transport | null;
+  /** Fetch for absolute URLs on the api door. */
+  apiExternal?: FetchLike;
+  /** Fetch for absolute URLs on the demo door (the demo `/v1` fetch). */
+  demoExternal?: FetchLike | null;
   route: (key: FeatureKey) => FeatureRoute;
 }
 
@@ -28,6 +38,9 @@ function notFoundError(): ApiError {
  */
 export function createTransportRouter(options: TransportRouterOptions): TransportRouter {
   const { auth, api, demo, route } = options;
+  const apiExternal: FetchLike =
+    options.apiExternal ?? ((input, init) => globalThis.fetch(input, { ...init, credentials: 'omit' }));
+  const demoExternal = options.demoExternal ?? null;
 
   return {
     auth,
@@ -46,6 +59,14 @@ export function createTransportRouter(options: TransportRouterOptions): Transpor
           }
           throw notFoundError();
         },
+      };
+    },
+    external(key: FeatureKey): FetchLike {
+      return async (input, init) => {
+        const target = route(key);
+        if (target === 'api') return apiExternal(input, init);
+        if (target === 'demo' && demoExternal !== null) return demoExternal(input, init);
+        throw notFoundError();
       };
     },
   };

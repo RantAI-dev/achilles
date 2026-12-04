@@ -6,6 +6,8 @@ export interface TransportRequest {
   method: HttpMethod;
   path: string;
   body?: unknown;
+  /** Extra request headers, such as `Idempotency-Key`; `Accept` and `Content-Type` stay the transport's. */
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -65,7 +67,8 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
 
   return {
     async request<T>(req: TransportRequest): Promise<T> {
-      const headers = new Headers({ Accept: 'application/json' });
+      const headers = new Headers(req.headers);
+      headers.set('Accept', 'application/json');
       const init: RequestInit = {
         method: req.method,
         credentials: 'include',
