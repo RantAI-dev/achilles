@@ -80,3 +80,7 @@
 # W2-2 contracts and acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-notify/src/(source|registry)\.rs$
 ^crates/achilles-notify/tests/registry\.rs$
+
+# W2-1 PR3a acceptance tests, written before the build (contract tests are under tests/contract/).
+^crates/achilles-message/tests/postgres/mentions_buzz_system\.rs$
+^apps/web/src/modules/chat/__tests__/mentionsBuzz\.test\.ts$
