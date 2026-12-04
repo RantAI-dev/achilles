@@ -270,12 +270,14 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
-  const resolvedGroups = resolveVisibleMentionGroups(ctx.store, caller, parsedMentions.rawGroupIds);
+  // The idempotency hash covers the ids the client sent, before visibility, so a replay after a
+  // group is deleted matches the first send (W2-12).
+  const resolvedGroups = resolveVisibleMentionGroups(ctx.store, caller, conv, parsedMentions.rawGroupIds);
   const mentionGroupIds = resolvedGroups.map((g) => g.groupId);
   const mentionsHash = normalizeMentionsForHash(
     parsedMentions.rawMentionIds,
     parsedMentions.hasMentionAll,
-    mentionGroupIds
+    parsedMentions.rawGroupIds
   );
   const attachmentIds = attachments.map((a) => a.blobId);
   const existing = ctx.store.chat.getIdempotency(convId, caller.userId, idempotencyKey);
@@ -374,7 +376,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   );
 
   // The hint is for this response only, as on the server: a replay returns the message alone.
-  const groupNotices = groupMentionNoticesFor(ctx.store, conv, caller.userId, resolvedGroups);
+  const groupNotices = groupMentionNoticesFor(resolvedGroups);
   return jsonResponse(
     groupNotices.length > 0 ? { ...wireMsg, groupMentionNotices: groupNotices } : wireMsg,
     201,

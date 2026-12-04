@@ -44,10 +44,9 @@ pub(crate) fn resolve_stored_mentions(
 
 /// Plans the recipients and sender hints for the groups a send mentioned (W2-12).
 ///
-/// A recipient is a group member who is active in the conversation, minus the sender. Recipients
-/// keep first-seen order and appear once even when several groups list them. A notice counts the
-/// members who are not in the conversation, so the sender learns they were not notified; groups
-/// with no such member produce no notice.
+/// Only visible groups count. A recipient is a member who is still active in the conversation and
+/// is not the sender, listed once even when several groups name them. The notice comes from each
+/// group's `outside_count`, which the resolver computed in the same query as the members.
 pub(crate) fn plan_group_mentions(
     active_members: &[(Uuid, Uuid)],
     caller_id: Uuid,
@@ -57,24 +56,16 @@ pub(crate) fn plan_group_mentions(
     let mut seen = HashSet::new();
     let mut recipients = Vec::new();
     let mut notices = Vec::new();
-    for group in groups {
-        let mut not_in_conversation = 0_i64;
+    for group in groups.iter().filter(|g| g.visible) {
         for &uid in &group.member_ids {
-            if uid == caller_id {
-                continue;
-            }
-            if active_set.contains(&uid) {
-                if seen.insert(uid) {
-                    recipients.push(uid);
-                }
-            } else {
-                not_in_conversation += 1;
+            if uid != caller_id && active_set.contains(&uid) && seen.insert(uid) {
+                recipients.push(uid);
             }
         }
-        if not_in_conversation > 0 {
+        if group.outside_count > 0 {
             notices.push(GroupMentionNotice {
                 group_id: group.group_id,
-                not_in_conversation,
+                not_in_conversation: group.outside_count,
             });
         }
     }
@@ -180,17 +171,26 @@ mod tests {
         assert_eq!(resolved, vec![b, a]);
     }
 
+    fn visible_group(
+        group_id: u128,
+        member_ids: Vec<Uuid>,
+        outside_count: i64,
+    ) -> ResolvedMentionGroup {
+        ResolvedMentionGroup {
+            group_id: Uuid::from_u128(group_id),
+            visible: true,
+            member_ids,
+            outside_count,
+        }
+    }
+
     #[test]
-    fn plan_group_mentions_intersects_with_conversation_and_counts_outsiders() {
+    fn plan_group_mentions_notifies_members_in_the_conversation_and_counts_outsiders() {
         let org = Uuid::from_u128(1);
         let sender = Uuid::from_u128(10);
         let a = Uuid::from_u128(20);
-        let outsider = Uuid::from_u128(40);
         let active = vec![(org, sender), (org, a)];
-        let group = ResolvedMentionGroup {
-            group_id: Uuid::from_u128(100),
-            member_ids: vec![a, outsider],
-        };
+        let group = visible_group(100, vec![a], 1);
 
         let (recipients, notices) =
             plan_group_mentions(&active, sender, std::slice::from_ref(&group));
@@ -214,14 +214,8 @@ mod tests {
         let c = Uuid::from_u128(50);
         let active = vec![(org, sender), (org, a), (org, b), (org, c)];
         let groups = vec![
-            ResolvedMentionGroup {
-                group_id: Uuid::from_u128(100),
-                member_ids: vec![sender, a, b],
-            },
-            ResolvedMentionGroup {
-                group_id: Uuid::from_u128(101),
-                member_ids: vec![b, c, a],
-            },
+            visible_group(100, vec![a, b], 0),
+            visible_group(101, vec![b, c, a], 0),
         ];
 
         let (recipients, notices) = plan_group_mentions(&active, sender, &groups);
@@ -231,16 +225,20 @@ mod tests {
     }
 
     #[test]
-    fn plan_group_mentions_never_notices_the_sender_as_outside() {
+    fn plan_group_mentions_ignores_invisible_groups_and_never_notices_the_sender() {
         let org = Uuid::from_u128(1);
         let sender = Uuid::from_u128(10);
-        let active = vec![(org, sender)];
-        let group = ResolvedMentionGroup {
+        let a = Uuid::from_u128(20);
+        let active = vec![(org, sender), (org, a)];
+        let hidden = ResolvedMentionGroup {
             group_id: Uuid::from_u128(100),
-            member_ids: vec![sender],
+            visible: false,
+            member_ids: vec![a],
+            outside_count: 3,
         };
+        let empty = visible_group(101, Vec::new(), 0);
 
-        let (recipients, notices) = plan_group_mentions(&active, sender, &[group]);
+        let (recipients, notices) = plan_group_mentions(&active, sender, &[hidden, empty]);
 
         assert!(recipients.is_empty());
         assert!(notices.is_empty());
