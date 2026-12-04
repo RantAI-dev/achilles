@@ -165,15 +165,9 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     if (log && log.loaded) {
       const applied = applyUpdated(log, message);
       if (applied.dirty) {
+        // The id is older than the loaded window; the page that later loads it carries its current
+        // state. Unloading the log here would make message.created drop every new message.
         if (hasLoadLatestInFlight(conversationId)) markLatestDirty(conversationId);
-        queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), {
-          ...log,
-          loaded: false,
-        });
-        void queryClient.invalidateQueries({
-          queryKey: chatKeys.messages(epoch, conversationId),
-          refetchType: 'none',
-        });
       } else if (applied.log !== log) {
         queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), applied.log);
       }
@@ -208,7 +202,7 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     if (pinsLog?.loaded) {
       const idx = pinsLog.pins.findIndex((m) => m.id === message.id);
       if (message.pinnedAt === null) {
-        if (idx !== -1) {
+        if (idx !== -1 && message.rev > pinsLog.pins[idx].rev) {
           queryClient.setQueryData<PinsLog>(pKey, {
             ...pinsLog,
             pins: pinsLog.pins.filter((m) => m.id !== message.id),

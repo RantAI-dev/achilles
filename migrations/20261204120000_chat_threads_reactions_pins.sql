@@ -27,7 +27,7 @@ CREATE INDEX idx_messages_conversation_id_pinned_at_id
 -- id is a UUID v7 and orders reactions and their users by reaction time.
 CREATE TABLE message_reactions (
     id uuid NOT NULL,
-    message_id uuid NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+    message_id uuid NOT NULL,
     conversation_id uuid NOT NULL,
     org_id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -35,6 +35,9 @@ CREATE TABLE message_reactions (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT pk_message_reactions PRIMARY KEY (message_id, user_id, emoji),
     CONSTRAINT uq_message_reactions_id UNIQUE (id),
+    -- A reaction's conversation_id must be its message's conversation.
+    CONSTRAINT fk_message_reactions_message FOREIGN KEY (conversation_id, message_id)
+        REFERENCES messages (conversation_id, id) ON DELETE CASCADE,
     CONSTRAINT fk_message_reactions_member FOREIGN KEY (org_id, user_id)
         REFERENCES org_members (org_id, user_id) ON DELETE CASCADE,
     CONSTRAINT ck_message_reactions_emoji CHECK (char_length(emoji) BETWEEN 1 AND 16)
