@@ -91,6 +91,11 @@ export function formatConversationListTime(
   }).format(d);
 }
 
+/** Preview text for a message that has attachments but no body, as the chat list and toasts show it. */
+export function attachmentCountLabel(count: number): string {
+  return `${count} attachment(s)`;
+}
+
 export function formatConversationPreview(c: Conversation, selfUserId: string): string {
   const preview = c.lastMessage;
   if (preview) {
@@ -99,7 +104,7 @@ export function formatConversationPreview(c: Conversation, selfUserId: string): 
       normalizedBody.length > 0
         ? normalizedBody
         : preview.attachmentCount > 0
-          ? `${preview.attachmentCount} attachment(s)`
+          ? attachmentCountLabel(preview.attachmentCount)
           : '';
     if (content) {
       const prefix =

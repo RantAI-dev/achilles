@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast, Toaster } from 'sonner';
 import type { NotificationView } from '../../../components/notifications/types';
-import { notifyIncoming, resetIncomingNotifyCounts } from '../incomingNotify';
+import { notifyIncoming } from '../incomingNotify';
 import { showNotificationToast } from '../notificationToast';
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
@@ -49,7 +49,6 @@ async function waitForToastCount(count: number): Promise<void> {
 }
 
 beforeEach(async () => {
-  resetIncomingNotifyCounts();
   // Sonner's ToastState is module-global and outlives the per-test DOM: drop leftover toasts
   // so a dismissed id from one test cannot bleed into the next.
   toast.dismiss();
@@ -69,12 +68,13 @@ describe('the live chat notification toast', () => {
     expect(screen.getByTestId('notification-toast-name').textContent).toBe('Jordan Lee');
     expect(screen.getByTestId('notification-toast-snippet').textContent).toBe('Meet at 10?');
 
-    await user.click(toastBody);
+    await user.click(screen.getByTestId('notification-toast-name'));
+    expect(toastBody).toBeTruthy();
     expect(onOpen).toHaveBeenCalledTimes(1);
     await waitForToastCount(0);
   });
 
-  it('updates one toast in place per conversation with the latest snippet and a count of 2', async () => {
+  it('updates one toast in place per conversation with the latest snippet and the server count', async () => {
     const onOpen = mock(() => {});
     const isVisible = () => true;
     renderToaster();
@@ -86,7 +86,8 @@ describe('the live chat notification toast', () => {
       { isVisible }
     );
     notifyIncoming(
-      makeNotification({ id: 'n-2', preview: 'Latest text' }),
+      // The server folds both messages into one open group and reports the group's count.
+      makeNotification({ id: 'n-2', preview: 'Latest text', count: 2 }),
       ACTOR,
       onOpen,
       { isVisible }
@@ -149,6 +150,36 @@ describe('the live chat notification toast', () => {
 
     await user.click(screen.getByRole('button', { name: 'Dismiss notification' }));
     expect(onOpen).not.toHaveBeenCalled();
+    await waitForToastCount(0);
+  });
+
+  it.each(['{Enter}', ' '])('dismisses from the keyboard close control on %p without opening', async (key) => {
+    const user = userEvent.setup();
+    const onOpen = mock(() => {});
+    renderToaster();
+
+    showNotificationToast(makeNotification(), ACTOR, onOpen);
+    await screen.findByTestId('notification-toast');
+
+    screen.getByRole('button', { name: 'Dismiss notification' }).focus();
+    await user.keyboard(key);
+    expect(onOpen).not.toHaveBeenCalled();
+    await waitForToastCount(0);
+  });
+
+  it('opens the conversation from the keyboard when the row is focused and Enter is pressed', async () => {
+    const user = userEvent.setup();
+    const onOpen = mock(() => {});
+    renderToaster();
+
+    showNotificationToast(makeNotification(), ACTOR, onOpen);
+    await screen.findByTestId('notification-toast');
+
+    const row = screen.getByTestId('notification-toast-name').closest('button');
+    if (!row) throw new Error('toast row is not a button');
+    row.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpen).toHaveBeenCalledTimes(1);
     await waitForToastCount(0);
   });
 });

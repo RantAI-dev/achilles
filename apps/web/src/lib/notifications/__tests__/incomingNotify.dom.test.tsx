@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { NotificationView } from '../../../components/notifications/types';
-import {
-  notifyIncoming,
-  resetIncomingNotifyCounts,
-} from '../incomingNotify';
+import { notifyIncoming } from '../incomingNotify';
 
 class FakeNotification {
   static permission: NotificationPermission = 'default';
@@ -65,7 +62,6 @@ const realFocus = window.focus;
 let focusMock: ReturnType<typeof mock>;
 
 beforeEach(() => {
-  resetIncomingNotifyCounts();
   FakeNotification.permission = 'default';
   FakeNotification.instances = [];
   toastSpy.custom.mockClear();
@@ -179,7 +175,7 @@ describe('notifyIncoming', () => {
     expect(instance.closed).toBe(true);
   });
 
-  it('folds the message count into the body and resets it after the notification closes', () => {
+  it('folds the server count into the body once it passes one', () => {
     FakeNotification.permission = 'granted';
     setVisibility('hidden');
     const onOpen = mock(() => {});
@@ -189,14 +185,37 @@ describe('notifyIncoming', () => {
       isVisible: () => document.visibilityState === 'visible',
     };
 
-    notifyIncoming(makeNotification(), ACTOR, onOpen, opts);
-    notifyIncoming(makeNotification({ id: 'n-2', preview: 'Latest text' }), ACTOR, onOpen, opts);
-    expect(FakeNotification.instances).toHaveLength(2);
-    expect(FakeNotification.instances[1].options.body).toBe('2 new messages · Latest text');
+    notifyIncoming(makeNotification({ count: 2, preview: 'Latest text' }), ACTOR, onOpen, opts);
+    expect(FakeNotification.instances).toHaveLength(1);
+    expect(FakeNotification.instances[0].options.body).toBe('2 new messages · Latest text');
 
-    FakeNotification.instances[1].onclick?.();
-    notifyIncoming(makeNotification({ id: 'n-3', preview: 'Back to one' }), ACTOR, onOpen, opts);
-    expect(FakeNotification.instances[2].options.body).toBe('Back to one');
+    notifyIncoming(makeNotification({ id: 'n-3', preview: 'Only one' }), ACTOR, onOpen, opts);
+    expect(FakeNotification.instances[1].options.body).toBe('Only one');
+  });
+
+  it('falls back to the in-app toast with the same count when the OS notification constructor throws', () => {
+    setVisibility('hidden');
+    const onOpen = mock(() => {});
+    const ThrowingNotification = Object.assign(
+      function ThrowingNotification() {
+        throw new Error('Notification blocked by the browser');
+      },
+      { permission: 'granted' as NotificationPermission }
+    );
+
+    expect(() =>
+      notifyIncoming(makeNotification({ count: 2, preview: 'Latest text' }), ACTOR, onOpen, {
+        NotificationCtor: ThrowingNotification as unknown as typeof Notification,
+        notify: toastSpy,
+        isVisible: () => false,
+      })
+    ).not.toThrow();
+
+    expect(toastSpy.custom).toHaveBeenCalledTimes(1);
+    const render = toastSpy.custom.mock.calls[0][0] as unknown as (id: string) => { props: Record<string, unknown> };
+    // The count comes from the server, so the fallback shows it once, not incremented.
+    expect(render('toast-id').props.count).toBe(2);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it('keys non-chat alerts by notification id and keeps the descriptive title', () => {

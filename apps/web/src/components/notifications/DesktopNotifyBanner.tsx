@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Bell } from 'lucide-react';
 
 type PermissionState = 'unsupported' | 'default' | 'granted' | 'denied';
@@ -32,28 +32,25 @@ function storeDeclined(userId: string): void {
 /**
  * Dismissible prompt to enable OS notifications, shown at the top of the Notification Center
  * while permission is unset and the user has not declined. Permission is only requested from
- * the Enable click, never on page load.
+ * the Enable click, never on page load. The caller renders it with `key={userId}`, so state is
+ * read once per user and a user switch remounts it.
  */
 export const DesktopNotifyBanner: React.FC<{ userId: string }> = ({ userId }) => {
   const [permission, setPermission] = useState<PermissionState>(readPermission);
   const [declined, setDeclined] = useState(() => readDeclined(userId));
 
-  useEffect(() => {
-    setPermission(readPermission());
-    setDeclined(readDeclined(userId));
-  }, [userId]);
-
   const handleEnable = useCallback(() => {
     if (typeof Notification === 'undefined' || typeof Notification.requestPermission !== 'function') {
       return;
     }
-    void Notification.requestPermission().then((result) => {
-      if (result) {
+    // Promise.resolve also covers a requestPermission that returns a non-promise.
+    Promise.resolve(Notification.requestPermission())
+      .then((result) => {
         setPermission(result as PermissionState);
-      } else {
+      })
+      .catch(() => {
         setPermission(readPermission());
-      }
-    });
+      });
   }, []);
 
   const handleDecline = useCallback(() => {

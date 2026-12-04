@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { NotificationView } from '../../../components/notifications/types';
-import { CHAT_TOAST_DURATION_MS, showNotificationToast } from '../notificationToast';
+import { NOTIFICATION_TOAST_DURATION_MS, showNotificationToast } from '../notificationToast';
 
 const customMock = mock(() => 'toast-id');
 const toastMock = { custom: customMock, dismiss: mock(() => {}) } as unknown as typeof import('sonner').toast;
@@ -70,7 +70,7 @@ describe('showNotificationToast', () => {
       { id: string; duration?: number },
     ];
     expect(options.id).toBe('conv-9');
-    expect(options.duration).toBe(CHAT_TOAST_DURATION_MS);
+    expect(options.duration).toBe(NOTIFICATION_TOAST_DURATION_MS);
     expect(options.duration).toBe(6000);
     expect((options as { action?: unknown }).action).toBeUndefined();
 
@@ -81,7 +81,7 @@ describe('showNotificationToast', () => {
     expect(body.props.channelLabel).toBeNull();
   });
 
-  it('keys non-chat toasts by notification id with the default duration', () => {
+  it('keys non-chat toasts by notification id with the same 6s duration', () => {
     showNotificationToast(
       makeNotification({ kind: 'task_assigned', target: { type: 'item', id: 'task-1', parentId: null } }),
       { name: 'Bob', avatarUrl: null },
@@ -95,15 +95,15 @@ describe('showNotificationToast', () => {
       { id: string; duration?: number },
     ];
     expect(options.id).toBe('notif-42');
-    expect(options.duration).toBeUndefined();
+    expect(options.duration).toBe(6000);
   });
 
-  it('shows the channel label and the message count once more than one message arrived', () => {
+  it('shows the channel label and the server count once more than one message arrived', () => {
     showNotificationToast(
       makeNotification({ kind: 'chat_dm', count: 3, preview: 'Latest of three' }),
       { name: 'Bob', avatarUrl: null },
       () => {},
-      { notify: toastMock, chatCount: 3, resolveConversationLabel: () => '#Design' }
+      { notify: toastMock, resolveConversationLabel: () => '#Design' }
     );
 
     const [render] = customMock.mock.calls[0] as unknown as [
