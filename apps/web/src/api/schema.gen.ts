@@ -38,6 +38,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the channels of the caller's org in one state, newest first. `state` is required:
+         *     `orphaned`, `archived` or `dissolved`. `limit` defaults to 50 and is capped at 200.
+         */
+        get: operations["list_admin_conversations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/conversations/{id}/assign-owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes a member the owner of a channel whose owner cannot run it: no owner, or an owner who is a
+         *     guest, deactivated or inactive. Refused while the channel has an eligible owner.
+         */
+        post: operations["assign_owner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/conversations/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restores a dissolved channel. It comes back archived with no members, so it is also orphaned until
+         *     an owner is assigned or someone is added. A channel that is not dissolved is a no-op.
+         */
+        post: operations["restore_conversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/users": {
         parameters: {
             query?: never;
@@ -531,6 +591,26 @@ export interface paths {
         put?: never;
         /** Posts a card message of a client-creatable type. */
         post: operations["create_card"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/dissolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dissolves a group chat: every member loses it at once, and nobody can write to it or read it until
+         *     an org admin restores it. The former members get `conversation.left` with reason `dissolved`.
+         */
+        post: operations["dissolve_conversation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1115,6 +1195,32 @@ export interface components {
         AddUserGroupMemberRequest: {
             userId: string;
         };
+        /**
+         * @description The state filter on the wire.
+         * @enum {string}
+         */
+        AdminChatStateResponse: "orphaned" | "archived" | "dissolved";
+        /** @description Page of the admin Chats list. */
+        AdminConversationPageResponse: {
+            data: components["schemas"]["AdminConversationResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description One channel in the admin list. Metadata only: never a message body, a preview or a description. */
+        AdminConversationResponse: {
+            archivedAt?: string | null;
+            archivedBy?: string | null;
+            createdAt: string;
+            createdBy: string;
+            dissolvedAt?: string | null;
+            dissolvedBy?: string | null;
+            id: string;
+            isOrphaned: boolean;
+            /** Format: int64 */
+            memberCount: number;
+            name?: string | null;
+            ownerId?: string | null;
+            state: components["schemas"]["AdminChatStateResponse"];
+        };
         AdminUserPage: {
             data: components["schemas"]["AdminUserResponse"][];
             nextCursor?: string | null;
@@ -1130,6 +1236,11 @@ export interface components {
         };
         /** @enum {string} */
         AdminUserStatus: "invited" | "active" | "deactivated";
+        /** @description Body of `POST /v1/admin/conversations/{id}/assign-owner`. Unknown fields are refused. */
+        AssignOwnerRequest: {
+            /** @description The active internal member who becomes the owner. The admin may name themselves. */
+            userId: string;
+        };
         /** @description Attachment metadata on a message. */
         AttachmentResponse: {
             blobId: string;
@@ -1861,6 +1972,187 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadyBody"];
+                };
+            };
+        };
+    };
+    list_admin_conversations: {
+        parameters: {
+            query: {
+                /** @description orphaned, archived or dissolved */
+                state: string;
+                /** @description Page size (1..=200, default 50) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page of the same state */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of channels */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminConversationPageResponse"];
+                };
+            };
+            /** @description Invalid state, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Owner or admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    assign_owner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignOwnerRequest"];
+            };
+        };
+        responses: {
+            /** @description Owner assigned, or the user already owns the channel */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid conversation id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Owner or admin role required, or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Channel or user not found in the caller's org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Dissolved, the channel has an eligible owner, or the target is not an active internal member */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    restore_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Restored, or not dissolved so nothing changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid conversation id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Owner or admin role required, or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Channel not found in the caller's org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -3818,6 +4110,72 @@ export interface operations {
             };
             /** @description Internal failure */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    dissolve_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dissolved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid conversation id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only the channel owner or an org admin of its org may dissolve, or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found or already dissolved */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cannot dissolve a dm or ext_dm */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
