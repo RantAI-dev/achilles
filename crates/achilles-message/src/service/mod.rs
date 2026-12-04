@@ -56,7 +56,9 @@ impl MessageService {
             return Err(MessageError::PermissionDenied);
         }
         self.require_member(caller, conversation_id).await?;
-        let (kind, _) = self.load_conversation_meta(caller, conversation_id).await?;
+        let (kind, _) = self
+            .load_conversation_meta(&self.pool, caller, conversation_id)
+            .await?;
         if kind != ConversationKind::Channel {
             return Err(MessageError::Conflict(
                 "Members can only be added to channels.",
@@ -73,7 +75,9 @@ impl MessageService {
         conversation_id: Uuid,
     ) -> Result<(), MessageError> {
         self.require_member(caller, conversation_id).await?;
-        let (kind, _) = self.load_conversation_meta(caller, conversation_id).await?;
+        let (kind, _) = self
+            .load_conversation_meta(&self.pool, caller, conversation_id)
+            .await?;
         if kind == ConversationKind::ExtDm {
             let mut conn = self.pool.acquire().await?;
             if !is_ext_dm_send_allowed(&mut conn, conversation_id, caller.org_id, caller.user_id)
@@ -144,11 +148,15 @@ impl MessageService {
         }
     }
 
-    pub(super) async fn load_conversation_meta(
+    pub(super) async fn load_conversation_meta<'e, E>(
         &self,
+        executor: E,
         caller: &Caller,
         conversation_id: Uuid,
-    ) -> Result<(ConversationKind, Option<Uuid>), MessageError> {
+    ) -> Result<(ConversationKind, Option<Uuid>), MessageError>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
         let row = sqlx::query_as::<_, (String, Option<Uuid>)>(
             "SELECT c.kind, c.org_id \
              FROM conversations c \
@@ -158,7 +166,7 @@ impl MessageService {
         .bind(conversation_id)
         .bind(caller.org_id)
         .bind(caller.user_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(executor)
         .await?
         .ok_or(MessageError::NotFound)?;
 

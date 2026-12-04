@@ -44,5 +44,9 @@ tower.workspace = true
 name = "postgres"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "seed_dev_chat_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
