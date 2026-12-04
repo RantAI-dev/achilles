@@ -52,41 +52,7 @@ export async function handleUpdateMemberProfile(ctx: RequestContext): Promise<Re
     return errorResponse('permission_denied', ctx.requestId);
   }
 
-  const targetMembership = ctx.store.findMembership(auth.caller.orgId, targetUserId);
-  const targetUser = targetMembership ? ctx.store.users.get(targetUserId) : undefined;
-  if (!targetMembership || !targetUser) {
-    return errorResponse('not_found', ctx.requestId);
-  }
-
-  if (computeMembershipStatus(targetUser, targetMembership) === 'deactivated') {
-    return errorResponse('conflict', ctx.requestId, {
-      message: 'Cannot update the profile of a deactivated member.',
-    });
-  }
-  if (targetMembership.role === 'guest') {
-    return errorResponse('invalid_request', ctx.requestId, {
-      errors: [fieldError('/userId', 'invalid', 'Guests do not have a directory profile.')],
-    });
-  }
-
   const errors: FieldError[] = [];
-  let nextDepartmentId: string | null | undefined;
-  if ('departmentId' in obj) {
-    if (obj.departmentId === null) {
-      nextDepartmentId = null;
-    } else {
-      const parsedDept = parseUuid(obj.departmentId as string);
-      const dept = parsedDept
-        ? ctx.store.directory.findOrgDepartment(auth.caller.orgId, parsedDept)
-        : undefined;
-      if (!dept) {
-        errors.push(fieldError('/departmentId', 'invalid', 'Department must belong to this organization.'));
-      } else {
-        nextDepartmentId = dept.id;
-      }
-    }
-  }
-
   let nextJobTitle: string | undefined;
   if ('jobTitle' in obj) {
     if (obj.jobTitle === null) {
@@ -122,6 +88,43 @@ export async function handleUpdateMemberProfile(ctx: RequestContext): Promise<Re
 
   if (errors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors });
+  }
+
+  const targetMembership = ctx.store.findMembership(auth.caller.orgId, targetUserId);
+  const targetUser = targetMembership ? ctx.store.users.get(targetUserId) : undefined;
+  if (!targetMembership || !targetUser) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+
+  if (computeMembershipStatus(targetUser, targetMembership) === 'deactivated') {
+    return errorResponse('conflict', ctx.requestId, {
+      message: 'Cannot update the profile of a deactivated member.',
+    });
+  }
+  if (targetMembership.role === 'guest') {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('/userId', 'invalid', 'Guests do not have a directory profile.')],
+    });
+  }
+
+  // The server validates the values first, then looks up the target, then checks the department
+  // inside the transaction, so a missing department is reported alone and after the target checks.
+  let nextDepartmentId: string | null | undefined;
+  if ('departmentId' in obj) {
+    if (obj.departmentId === null) {
+      nextDepartmentId = null;
+    } else {
+      const parsedDept = parseUuid(obj.departmentId as string);
+      const dept = parsedDept
+        ? ctx.store.directory.findOrgDepartment(auth.caller.orgId, parsedDept)
+        : undefined;
+      if (!dept) {
+        return errorResponse('invalid_request', ctx.requestId, {
+          errors: [fieldError('/departmentId', 'invalid', 'Department must belong to this organization.')],
+        });
+      }
+      nextDepartmentId = dept.id;
+    }
   }
 
   const current = ctx.store.directory.getProfile(auth.caller.orgId, targetUserId);
