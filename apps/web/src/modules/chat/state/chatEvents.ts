@@ -4,6 +4,17 @@ import { chatKeys } from '../../../api/queries/chatKeys';
 import { chatNav } from './chatNav';
 import { applyMessageSummaryToConversation, upsertConversation } from './conversationList';
 import { applyCreated, type MessageLog } from './messageLog';
+import { applyUpdated } from './messagePatches';
+import {
+  applyThreadCreated,
+  applyThreadUpdated,
+  messageQueryKey,
+  pinsQueryKey,
+  type PinsLog,
+  type ThreadLog,
+  threadNeedsCatchUp,
+  threadQueryKey,
+} from './threadLog';
 import { parseChatWsFrame } from './wsFrame';
 
 export interface ChatEventsDeps {
@@ -15,6 +26,7 @@ export interface ChatEventsDeps {
   track: <T>(p: Promise<T>) => Promise<T>;
   fetchAndUpsertConversation: (id: string) => Promise<Conversation | null>;
   ensureCatchUp: (id: string) => Promise<void>;
+  ensureThreadCatchUp?: (conversationId: string, rootId: string) => Promise<void>;
   refreshAndCatchUp: () => Promise<void>;
   hasLoadLatestInFlight: (id: string) => boolean;
   markLatestDirty: (id: string) => void;
@@ -38,6 +50,7 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     track,
     fetchAndUpsertConversation,
     ensureCatchUp,
+    ensureThreadCatchUp,
     refreshAndCatchUp,
     hasLoadLatestInFlight,
     markLatestDirty,
@@ -120,6 +133,17 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     applyMessageToConversationList(conversationId, message);
     applySenderReadToMembersCache(conversationId, message.senderId, message.seq);
 
+    if (message.threadRootId !== null) {
+      const tKey = threadQueryKey(epoch, conversationId, message.threadRootId);
+      const tLog = queryClient.getQueryData<ThreadLog>(tKey);
+      if (tLog?.loaded) {
+        const nextThread = applyThreadCreated(tLog, message);
+        if (nextThread !== tLog) {
+          queryClient.setQueryData<ThreadLog>(tKey, nextThread);
+        }
+      }
+    }
+
     const log = queryClient.getQueryData<MessageLog>(chatKeys.messages(epoch, conversationId));
     // No log, or one holding only own sends, was never loaded: it must not page history for a gap.
     // If its initial load is in flight, mark it dirty so the load catches up past its page.
@@ -133,6 +157,73 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
       void ensureCatchUp(conversationId).catch(() => {});
     } else if (applied.log !== log) {
       queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), applied.log);
+    }
+  }
+
+  function handleMessageUpdated(conversationId: string, message: Message): void {
+    const log = queryClient.getQueryData<MessageLog>(chatKeys.messages(epoch, conversationId));
+    if (log && log.loaded) {
+      const applied = applyUpdated(log, message);
+      if (applied.dirty) {
+        if (hasLoadLatestInFlight(conversationId)) markLatestDirty(conversationId);
+        queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), {
+          ...log,
+          loaded: false,
+        });
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.messages(epoch, conversationId),
+          refetchType: 'none',
+        });
+      } else if (applied.log !== log) {
+        queryClient.setQueryData<MessageLog>(chatKeys.messages(epoch, conversationId), applied.log);
+      }
+    } else if (hasLoadLatestInFlight(conversationId)) {
+      markLatestDirty(conversationId);
+    }
+
+    if (message.threadRootId !== null) {
+      const tKey = threadQueryKey(epoch, conversationId, message.threadRootId);
+      const tLog = queryClient.getQueryData<ThreadLog>(tKey);
+      if (tLog?.loaded) {
+        const nextThread = applyThreadUpdated(tLog, message);
+        if (nextThread !== tLog) {
+          queryClient.setQueryData<ThreadLog>(tKey, nextThread);
+        }
+      }
+    } else {
+      const tKey = threadQueryKey(epoch, conversationId, message.id);
+      const tLog = queryClient.getQueryData<ThreadLog>(tKey);
+      if (tLog?.loaded && threadNeedsCatchUp(tLog, message)) {
+        void ensureThreadCatchUp?.(conversationId, message.id).catch(() => {});
+      }
+    }
+
+    queryClient.setQueryData<Message>(
+      messageQueryKey(epoch, conversationId, message.id),
+      (prev) => (prev && message.rev > prev.rev ? message : prev)
+    );
+
+    const pKey = pinsQueryKey(epoch, conversationId);
+    const pinsLog = queryClient.getQueryData<PinsLog>(pKey);
+    if (pinsLog?.loaded) {
+      const idx = pinsLog.pins.findIndex((m) => m.id === message.id);
+      if (message.pinnedAt === null) {
+        if (idx !== -1) {
+          queryClient.setQueryData<PinsLog>(pKey, {
+            ...pinsLog,
+            pins: pinsLog.pins.filter((m) => m.id !== message.id),
+          });
+        }
+      } else if (idx !== -1) {
+        if (message.rev > pinsLog.pins[idx].rev) {
+          queryClient.setQueryData<PinsLog>(pKey, {
+            ...pinsLog,
+            pins: pinsLog.pins.map((m, i) => (i === idx ? message : m)),
+          });
+        }
+      } else {
+        void queryClient.invalidateQueries({ queryKey: pKey });
+      }
     }
   }
 
@@ -173,6 +264,9 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     );
     queryClient.removeQueries({ queryKey: chatKeys.messages(epoch, conversationId), exact: true });
     queryClient.removeQueries({ queryKey: chatKeys.members(epoch, conversationId), exact: true });
+    queryClient.removeQueries({ queryKey: ['chat', epoch, 'thread', conversationId] });
+    queryClient.removeQueries({ queryKey: ['chat', epoch, 'pins', conversationId] });
+    queryClient.removeQueries({ queryKey: ['chat', epoch, 'message', conversationId] });
     if (chatNav.getSnapshot().activeConversationId === conversationId) {
       chatNav.setActiveConversationId(null);
     }
@@ -210,6 +304,9 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
         break;
       case 'message.created':
         handleMessageCreated(parsed.conversationId, parsed.message);
+        break;
+      case 'message.updated':
+        handleMessageUpdated(parsed.conversationId, parsed.message);
         break;
       case 'conversation.created':
         void fetchAndUpsertConversation(parsed.conversationId).catch(() => {});

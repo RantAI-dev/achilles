@@ -3,6 +3,7 @@ import type { Conversation, Message } from '../../../api/clients/chat';
 export type ChatWsFrame =
   | { kind: 'ready' }
   | { kind: 'message.created'; conversationId: string; message: Message }
+  | { kind: 'message.updated'; conversationId: string; message: Message }
   | { kind: 'conversation.created'; conversationId: string }
   | { kind: 'conversation.read'; conversationId: string; lastReadSeq: number; unreadCount?: number }
   | { kind: 'conversation.members_added'; conversationId: string; userIds: string[] }
@@ -41,6 +42,13 @@ export function parseChatWsFrame(frame: unknown): ChatWsFrame | null {
       const message = asRecord(data.message) as Message | null;
       if (!conversationId || !message || typeof message.seq !== 'number') return null;
       return { kind: 'message.created', conversationId, message };
+    }
+    case 'message.updated': {
+      const message = asRecord(data.message) as Message | null;
+      if (!conversationId || !message || typeof message.id !== 'string' || typeof message.rev !== 'number') {
+        return null;
+      }
+      return { kind: 'message.updated', conversationId, message };
     }
     case 'conversation.created': {
       const conv = asRecord(data.conversation) as Partial<Conversation> | null;

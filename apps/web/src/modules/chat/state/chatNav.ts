@@ -9,14 +9,19 @@ export type ChatDialogRequest =
 export interface ChatNavState {
   activeConversationId: string | null;
   dialog: ChatDialogRequest | null;
+  openThreadRootId: string | null;
+  pinsOpen: boolean;
 }
 
 const INITIAL_STATE: ChatNavState = {
   activeConversationId: null,
   dialog: null,
+  openThreadRootId: null,
+  pinsOpen: false,
 };
 
 let state: ChatNavState = INITIAL_STATE;
+let navigated = false;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -36,9 +41,31 @@ export function subscribeChatNav(listener: () => void): () => void {
   };
 }
 
+export function hasChatNavigated(): boolean {
+  return navigated;
+}
+
 export function setActiveConversationId(id: string | null): void {
+  navigated = true;
   if (state.activeConversationId === id) return;
-  state = { ...state, activeConversationId: id };
+  state = {
+    ...state,
+    activeConversationId: id,
+    openThreadRootId: null,
+    pinsOpen: false,
+  };
+  emit();
+}
+
+export function setOpenThread(rootId: string | null): void {
+  if (state.openThreadRootId === rootId) return;
+  state = { ...state, openThreadRootId: rootId };
+  emit();
+}
+
+export function setPinsOpen(open: boolean): void {
+  if (state.pinsOpen === open) return;
+  state = { ...state, pinsOpen: open };
   emit();
 }
 
@@ -67,7 +94,15 @@ export function closeChatDialog(): void {
 }
 
 export function resetChatNav(): void {
-  if (state.activeConversationId === null && state.dialog === null) return;
+  navigated = false;
+  if (
+    state.activeConversationId === null &&
+    state.dialog === null &&
+    state.openThreadRootId === null &&
+    !state.pinsOpen
+  ) {
+    return;
+  }
   state = INITIAL_STATE;
   emit();
 }
@@ -82,6 +117,8 @@ export const chatNav = {
   getSnapshot: getChatNavSnapshot,
   subscribe: subscribeChatNav,
   setActiveConversationId,
+  setOpenThread,
+  setPinsOpen,
   openGroupDialog,
   openDmDialog,
   openMembersDialog,
