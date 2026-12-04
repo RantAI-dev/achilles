@@ -6224,9 +6224,6 @@ export const AchillesProvider: React.FC<{
         return;
       }
 
-      const channelMembers: UserProfile[] | null = null;
-      const hasGuestChannelMember = false;
-
       const lower = trimmed.toLowerCase();
 
       // 1. Evaluate all assets in agent scope (plus scoped restricted-asset probes)
@@ -6238,7 +6235,6 @@ export const AchillesProvider: React.FC<{
       const allowRestrictedProbes =
         currentUser.orgRole !== 'guest' &&
         !agent.allowExternalGuests &&
-        !hasGuestChannelMember &&
         agent.visibility !== 'project';
 
       const agentSpaces = spaces.filter((s) => agent.knowledgeSpaceIds.includes(s.id));
@@ -6324,10 +6320,11 @@ export const AchillesProvider: React.FC<{
       const blockedAssets: { asset: WorkspaceAsset; reason: string }[] = [];
 
       for (const asset of candidateAssets) {
+        // No channel-member context exists in the chat slice, so the Zero-Leak intersection runs with null members.
         const check = canAgentRetrieveAssetInContext(
           agent,
           currentUser,
-          channelMembers,
+          null,
           asset,
           spaces,
           teams,
@@ -6358,7 +6355,6 @@ export const AchillesProvider: React.FC<{
       const isTriageCapableAgent =
         currentUser.orgRole !== 'guest' &&
         !agent.allowExternalGuests &&
-        !hasGuestChannelMember &&
         agent.visibility !== 'project' &&
         agent.visibility !== 'personal' &&
         agent.allowedTools.includes('search_tasks') &&
@@ -6390,8 +6386,7 @@ export const AchillesProvider: React.FC<{
               currentUser.orgRole === 'guest' ||
               agent.allowExternalGuests ||
               agent.visibility === 'project' ||
-              Boolean(agent.projectId) ||
-              hasGuestChannelMember
+              Boolean(agent.projectId)
             ) {
               suppressedTasksCount += 1;
               continue;
@@ -6491,7 +6486,6 @@ export const AchillesProvider: React.FC<{
         agent.allowedTools.includes('search_approvals') &&
         currentUser.orgRole !== 'guest' &&
         !agent.allowExternalGuests &&
-        !hasGuestChannelMember &&
         agent.visibility !== 'project'
       ) {
         for (const apr of approvals) {
@@ -6509,7 +6503,6 @@ export const AchillesProvider: React.FC<{
 
       // 5. Personal/Draft Email retrieval (never in shared group chats or for guests)
       const allowedEmails: EmailMessage[] =
-        !channelMembers &&
         currentUser.orgRole !== 'guest' &&
         (agent.allowedTools.includes('draft_email') || agent.visibility === 'personal')
           ? emails.filter((e) => canViewEmail(currentUser, e))
@@ -6548,7 +6541,7 @@ export const AchillesProvider: React.FC<{
       );
 
       const maskBlockedAssetNames =
-        currentUser.orgRole === 'guest' || agent.allowExternalGuests || hasGuestChannelMember;
+        currentUser.orgRole === 'guest' || agent.allowExternalGuests;
 
       const canRevealBlockedAssetTitle = (asset: WorkspaceAsset): boolean => {
         if (maskBlockedAssetNames) return false;
@@ -6620,7 +6613,7 @@ export const AchillesProvider: React.FC<{
           return canAgentRetrieveAssetInContext(
             agent,
             currentUser,
-            channelMembers,
+            null,
             asset,
             spaces,
             teams,
@@ -6637,7 +6630,6 @@ export const AchillesProvider: React.FC<{
               !agent.allowExternalGuests &&
               agent.visibility !== 'project' &&
               !agent.projectId &&
-              !hasGuestChannelMember &&
               (task.status === 'triage'
                 ? isTriageCapableAgent
                 : task.assigneeId === currentUser.id || task.reporterId === currentUser.id)
@@ -6651,7 +6643,7 @@ export const AchillesProvider: React.FC<{
           );
         }
         if (c.module === 'approvals') {
-          if (currentUser.orgRole === 'guest' || hasGuestChannelMember) return false;
+          if (currentUser.orgRole === 'guest') return false;
           const apr = allowedApprovals.find((a) => a.id === c.entityId);
           return Boolean(apr && canViewApproval(currentUser, apr));
         }
