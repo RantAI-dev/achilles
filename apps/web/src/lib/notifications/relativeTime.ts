@@ -4,7 +4,8 @@ const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
 });
 
 /**
- * Format an ISO timestamp relative to `now` ("now", "5m", "3h", "2d" up to 6 days, then "1 Dec").
+ * Format an ISO timestamp relative to `now` ("now", "5m", "3h", "2d" up to 6 days,
+ * then "1 Dec"; a date in an earlier year includes the year, like the day header).
  */
 export function formatRelative(iso: string, now: Date): string {
   const date = new Date(iso);
@@ -32,5 +33,8 @@ export function formatRelative(iso: string, now: Date): string {
     return `${diffDays}d`;
   }
 
-  return SHORT_DATE_FORMATTER.format(date);
+  const base = SHORT_DATE_FORMATTER.format(date);
+  return date.getFullYear() !== now.getFullYear()
+    ? `${base} ${date.getFullYear()}`
+    : base;
 }

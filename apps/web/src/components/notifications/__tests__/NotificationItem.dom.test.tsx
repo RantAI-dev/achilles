@@ -81,4 +81,89 @@ describe('NotificationItem', () => {
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(onOpen).not.toHaveBeenCalled();
   });
+
+  it('calls onMarkRead with the row when the mark-as-read button is clicked', async () => {
+    const user = userEvent.setup();
+    const onOpen = mock(() => {});
+    const onMarkRead = mock(() => {});
+    const notification = makeNotification();
+
+    render(
+      <NotificationItem
+        notification={notification}
+        actor={{ name: 'Alice Chen', avatarUrl: null }}
+        onOpen={onOpen}
+        onMarkRead={onMarkRead}
+        now={now}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Mark as read' }));
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+    expect(onMarkRead.mock.calls[0]).toEqual([notification]);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('omits the mark-as-read button on read rows', () => {
+    const onOpen = mock(() => {});
+    const onMarkRead = mock(() => {});
+
+    render(
+      <NotificationItem
+        notification={makeNotification({ isRead: true, readAt: new Date(now).toISOString() })}
+        actor={{ name: 'Alice Chen', avatarUrl: null }}
+        onOpen={onOpen}
+        onMarkRead={onMarkRead}
+        now={now}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: 'Mark as read' })).toBeNull();
+  });
+
+  it('keeps the mark-as-read button on a restricted unread row', async () => {
+    const user = userEvent.setup();
+    const onOpen = mock(() => {});
+    const onMarkRead = mock(() => {});
+    const restricted = makeNotification({ isRestricted: true });
+
+    render(
+      <NotificationItem
+        notification={restricted}
+        actor={{ name: 'Alice Chen', avatarUrl: null }}
+        onOpen={onOpen}
+        onMarkRead={onMarkRead}
+        now={now}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Mark as read' }));
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+    expect(onMarkRead.mock.calls[0]).toEqual([restricted]);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('exposes the unread state in the accessible name and drops it once read', () => {
+    const onOpen = mock(() => {});
+
+    const { rerender } = render(
+      <NotificationItem
+        notification={makeNotification()}
+        actor={{ name: 'Alice Chen', avatarUrl: null }}
+        onOpen={onOpen}
+        now={now}
+      />
+    );
+    expect(screen.getByRole('button', { name: /Unread/ })).toBeTruthy();
+
+    rerender(
+      <NotificationItem
+        notification={makeNotification({ isRead: true, readAt: new Date(now).toISOString() })}
+        actor={{ name: 'Alice Chen', avatarUrl: null }}
+        onOpen={onOpen}
+        now={now}
+      />
+    );
+    expect(screen.queryByRole('button', { name: /Unread/ })).toBeNull();
+  });
 });

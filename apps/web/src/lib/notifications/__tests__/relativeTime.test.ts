@@ -37,4 +37,9 @@ describe('formatRelative', () => {
     const decOne = new Date(2026, 11, 1, 12, 0, 0).toISOString();
     expect(formatRelative(decOne, now)).toBe('1 Dec');
   });
+
+  it('includes the year for a date in an earlier year', () => {
+    const decOneLastYear = new Date(2025, 11, 1, 12, 0, 0).toISOString();
+    expect(formatRelative(decOneLastYear, now)).toBe('1 Dec 2025');
+  });
 });
