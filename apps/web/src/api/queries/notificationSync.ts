@@ -37,6 +37,8 @@ export interface NotificationSyncDeps {
   ws: WsTransport;
   queryClient: QueryClient;
   epoch: number;
+  /** The signed-in user. Frames for anyone else are ignored, and OS alerts are scoped to this id. */
+  userId: string;
   getActiveConversationId: () => string | null;
   resolveActor: (actorId: string) => ActorView | null;
   onOpenNotification: (n: NotificationResponse) => void;
@@ -144,6 +146,7 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
     ws,
     queryClient,
     epoch,
+    userId,
     getActiveConversationId,
     resolveActor,
     onOpenNotification,
@@ -179,9 +182,6 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
         (prev) => upsertNotificationInPages(prev, notification, unreadOnly)
       );
     }
-
-    tabs?.setUserId(notification.recipientId);
-    leader?.claim(notification.recipientId);
 
     if (shouldToastNotification(notification, getActiveConversationId())) {
       const actor =
@@ -241,6 +241,13 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
         break;
       case 'notification.created':
       case 'notification.updated':
+        if (parsed.notification.recipientId !== userId) {
+          console.warn('notification frame for another user ignored', {
+            expected: userId,
+            received: parsed.notification.recipientId,
+          });
+          break;
+        }
         applyUpsert(parsed.notification, parsed.unreadCount);
         break;
       case 'notification.read':
@@ -253,10 +260,12 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
     stopped = false;
     if (tabs === null) {
       tabs = createTabPresence();
+      tabs.setUserId(userId);
       leader = createOsAlertLeader({
         tabId: tabs.tabId,
         siblings: () => tabs?.siblings() ?? [],
       });
+      leader.claim(userId);
     }
     if (unsubFrame === null) {
       unsubFrame = ws.onFrame(handleFrame);

@@ -11,6 +11,7 @@ import type { IncomingNotifier } from '../queries/notificationSync';
 import { notificationKeys } from '../queries/notificationKeys';
 import { createNotificationSync } from '../queries/notificationSync';
 import { setDesktopNotifyEnabled } from '../../lib/notifications/desktopOptIn';
+import { FakeLockManager } from '../../lib/notifications/__tests__/fakeLocks';
 import {
   flattenNotificationPages,
   useMarkAllNotificationsRead,
@@ -200,6 +201,7 @@ describe('createNotificationSync realtime and toast rules', () => {
       ws: fakeWs.ws,
       queryClient,
       epoch: 0,
+      userId: 'u-1',
       getActiveConversationId: () => activeConversationId,
       resolveActor: () => ({ name: 'Jordan Lee', avatarUrl: null }),
       onOpenNotification: onOpen,
@@ -457,56 +459,85 @@ describe('useNotificationSettings DND end timer', () => {
   });
 });
 
+class FakeNotification {
+  static permission: NotificationPermission = 'granted';
+  static instances: FakeNotification[] = [];
+  closed = false;
+  onclick: (() => void) | null = null;
+  constructor(public title: string, public options: NotificationOptions) {
+    FakeNotification.instances.push(this);
+  }
+  close(): void {
+    this.closed = true;
+  }
+}
+
+/** Replaces `globalThis.navigator` with one that has the given lock manager; returns a restore. */
+function installNavigatorLocks(locks: unknown): () => void {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { locks }, configurable: true });
+  return () => {
+    if (real) Object.defineProperty(globalThis, 'navigator', real);
+  };
+}
+
+function hiddenDocument(): () => void {
+  const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+  return () => {
+    if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+  };
+}
+
+function seedNotificationCache(queryClient: QueryClient): void {
+  queryClient.setQueryData(notificationKeys.unreadCount(0), { unreadCount: 0 });
+  queryClient.setQueryData(notificationKeys.list(0, false), {
+    pages: [{ data: [], nextCursor: null }],
+    pageParams: [null],
+  });
+}
+
+function emitCreated(fakeWs: ReturnType<typeof createFakeWs>, n: NotificationResponse): void {
+  fakeWs.emitFrame({
+    type: 'event',
+    event: {
+      id: `ev-${n.id}`,
+      type: 'notification.created',
+      occurredAt: n.occurredAt,
+      tenantId: 'org-1',
+      data: { notification: n, unreadCount: 1 },
+    },
+  });
+}
+
 describe('createNotificationSync OS alerts without an injected notifier', () => {
-  it('shows an OS alert by default, closes it on a read frame, and closes what is left on stop', () => {
-    class FakeNotification {
-      static permission: NotificationPermission = 'granted';
-      static instances: FakeNotification[] = [];
-      closed = false;
-      onclick: (() => void) | null = null;
-      constructor(public title: string, public options: NotificationOptions) {
-        FakeNotification.instances.push(this);
-      }
-      close(): void {
-        this.closed = true;
-      }
-    }
+  it('shows an OS alert through the lock, closes it on a read frame, and closes what is left on stop', async () => {
+    FakeNotification.instances = [];
     const GLOBAL = globalThis as { Notification?: unknown };
     const realNotification = GLOBAL.Notification;
-    const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
     GLOBAL.Notification = FakeNotification;
-    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    const restoreDocument = hiddenDocument();
+    const restoreNavigator = installNavigatorLocks(new FakeLockManager());
     setDesktopNotifyEnabled('u-1', true);
 
     try {
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       const fakeWs = createFakeWs();
-      queryClient.setQueryData(notificationKeys.unreadCount(0), { unreadCount: 0 });
-      queryClient.setQueryData(notificationKeys.list(0, false), {
-        pages: [{ data: [], nextCursor: null }],
-        pageParams: [null],
-      });
+      seedNotificationCache(queryClient);
       const sync = createNotificationSync({
         ws: fakeWs.ws,
         queryClient,
         epoch: 0,
+        userId: 'u-1',
         getActiveConversationId: () => null,
         resolveActor: () => ({ name: 'Jordan Lee', avatarUrl: null }),
         onOpenNotification: () => {},
       });
       sync.start();
+      await Promise.resolve();
 
       const n1 = makeNotification({ id: 'n-1', preview: 'First' });
-      fakeWs.emitFrame({
-        type: 'event',
-        event: {
-          id: 'ev-1',
-          type: 'notification.created',
-          occurredAt: n1.occurredAt,
-          tenantId: 'org-1',
-          data: { notification: n1, unreadCount: 1 },
-        },
-      });
+      emitCreated(fakeWs, n1);
       expect(FakeNotification.instances).toHaveLength(1);
       expect(FakeNotification.instances[0].title).toBe('Jordan Lee');
       expect(FakeNotification.instances[0].closed).toBe(false);
@@ -524,23 +555,90 @@ describe('createNotificationSync OS alerts without an injected notifier', () => 
       expect(FakeNotification.instances[0].closed).toBe(true);
 
       const n2 = makeNotification({ id: 'n-2', preview: 'Second', occurredAt: '2026-12-04T09:10:00.000Z' });
-      fakeWs.emitFrame({
-        type: 'event',
-        event: {
-          id: 'ev-3',
-          type: 'notification.created',
-          occurredAt: n2.occurredAt,
-          tenantId: 'org-1',
-          data: { notification: n2, unreadCount: 1 },
-        },
-      });
+      emitCreated(fakeWs, n2);
       expect(FakeNotification.instances[1].closed).toBe(false);
       sync.stop();
       expect(FakeNotification.instances[1].closed).toBe(true);
     } finally {
       GLOBAL.Notification = realNotification;
-      if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+      restoreNavigator();
+      restoreDocument();
       setDesktopNotifyEnabled('u-1', false);
+    }
+  });
+
+  it('two hidden tabs: the very first frame gives exactly one OS alert, with no flush after it', async () => {
+    FakeNotification.instances = [];
+    const GLOBAL = globalThis as { Notification?: unknown };
+    const realNotification = GLOBAL.Notification;
+    GLOBAL.Notification = FakeNotification;
+    const restoreDocument = hiddenDocument();
+    const restoreNavigator = installNavigatorLocks(new FakeLockManager());
+    setDesktopNotifyEnabled('u-1', true);
+
+    const syncs: Array<{ stop(): void }> = [];
+    try {
+      const fakeWsA = createFakeWs();
+      const fakeWsB = createFakeWs();
+      const queryClientA = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const queryClientB = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      seedNotificationCache(queryClientA);
+      seedNotificationCache(queryClientB);
+      const common = {
+        epoch: 0,
+        userId: 'u-1',
+        getActiveConversationId: () => null,
+        resolveActor: () => ({ name: 'Jordan Lee', avatarUrl: null }),
+        onOpenNotification: () => {},
+      };
+      const syncA = createNotificationSync({ ...common, ws: fakeWsA.ws, queryClient: queryClientA });
+      const syncB = createNotificationSync({ ...common, ws: fakeWsB.ws, queryClient: queryClientB });
+      syncs.push(syncA, syncB);
+      syncA.start();
+      syncB.start();
+      // One microtask: enough for the first tab's lock grant, which the frame below relies on.
+      await Promise.resolve();
+
+      const n1 = makeNotification({ id: 'n-1', preview: 'First' });
+      emitCreated(fakeWsA, n1);
+      emitCreated(fakeWsB, n1);
+      expect(FakeNotification.instances).toHaveLength(1);
+    } finally {
+      for (const sync of syncs) sync.stop();
+      GLOBAL.Notification = realNotification;
+      restoreNavigator();
+      restoreDocument();
+      setDesktopNotifyEnabled('u-1', false);
+    }
+  });
+
+  it('ignores a frame for another user and warns instead of throwing', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fakeWs = createFakeWs();
+    seedNotificationCache(queryClient);
+    const warn = mock(() => {});
+    const realWarn = console.warn;
+    console.warn = warn as unknown as typeof console.warn;
+    const notifyMock = mock(() => null);
+    try {
+      const sync = createNotificationSync({
+        ws: fakeWs.ws,
+        queryClient,
+        epoch: 0,
+        userId: 'u-1',
+        getActiveConversationId: () => null,
+        resolveActor: () => null,
+        onOpenNotification: () => {},
+        notify: notifyMock as unknown as IncomingNotifier,
+      });
+      sync.start();
+      emitCreated(fakeWs, makeNotification({ id: 'n-9', recipientId: 'u-2' }));
+      expect(notifyMock).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryData(notificationKeys.unreadCount(0))).toEqual({ unreadCount: 0 });
+      sync.stop();
+    } finally {
+      console.warn = realWarn;
     }
   });
 });
