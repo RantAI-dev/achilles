@@ -41,8 +41,29 @@ export interface GroupOperatorInput {
   kind: Conversation['kind'];
   callerRole: Member['role'] | undefined;
   orgRole: OrgRole | undefined;
-  /** True when the conversation belongs to the caller's org. The client list holds only that org's channels. */
+  /** True when the conversation belongs to the caller's org: false in an external group joined from a guest org. */
   sameOrg: boolean;
+}
+
+/**
+ * The archive and dissolve input for the caller in `conversation`. An org role counts only in the group's own org,
+ * so not for a guest org's admin in an external group; until the roster loads, an external group counts as another
+ * org's, so the menu never offers what the server refuses.
+ */
+export function groupOperatorFor(
+  conversation: Pick<Conversation, 'kind' | 'isExternal' | 'createdBy'> | null,
+  members: readonly GroupPerson[],
+  membersPending: boolean,
+  callerId: string,
+  orgRole: OrgRole | undefined
+): GroupOperatorInput {
+  const external = conversation?.isExternal ?? false;
+  return {
+    kind: conversation?.kind ?? 'channel',
+    callerRole: members.find((m) => m.userId === callerId)?.role,
+    orgRole,
+    sameOrg: !external || (!membersPending && !viewerInGuestOrg(true, conversation?.createdBy ?? '', members)),
+  };
 }
 
 function isOrgAdmin(input: Pick<GroupOperatorInput, 'orgRole' | 'sameOrg'>): boolean {
@@ -68,10 +89,20 @@ export function canDissolveGroup(input: GroupOperatorInput): boolean {
 }
 
 /**
+ * Whether the viewer joined an external group from a guest org: the group's owner, admins or creator
+ * (always host-org members) are external from the viewer's side.
+ */
+export function viewerInGuestOrg(isExternalGroup: boolean, createdBy: string, members: readonly GroupPerson[]): boolean {
+  if (!isExternalGroup) return false;
+  // The creator joins in the host org too, which still tells the sides apart in a group left
+  // without an owner or admins.
+  return members.some((m) => (m.role !== 'member' || m.userId === createdBy) && m.isExternal);
+}
+
+/**
  * Actions an org owner or admin of a guest org has in an external group: removing the members who
  * joined in their own org. Those members never hold a group role, so no group owner could be asked
- * to do it for them. The viewer's own org is a guest org when the group's owner, admins or creator
- * (always host-org members) are external from the viewer's side. The server enforces the same rule.
+ * to do it for them. The server enforces the same rule.
  */
 export function guestOrgActionsFor(
   isExternalGroup: boolean,
@@ -83,10 +114,7 @@ export function guestOrgActionsFor(
 ): GroupMemberAction[] {
   if (!isExternalGroup || !caller || caller.userId === target.userId) return [];
   if (callerOrgRole !== 'owner' && callerOrgRole !== 'admin') return [];
-  // The creator joins in the host org too, which still tells the sides apart in a group left
-  // without an owner or admins.
-  const viewerInGuestOrg = members.some((m) => (m.role !== 'member' || m.userId === createdBy) && m.isExternal);
-  return viewerInGuestOrg && !target.isExternal ? ['remove_from_group'] : [];
+  return viewerInGuestOrg(isExternalGroup, createdBy, members) && !target.isExternal ? ['remove_from_group'] : [];
 }
 
 /** Members who may take over ownership when `callerUserId` leaves: eligible, and not the caller. */
