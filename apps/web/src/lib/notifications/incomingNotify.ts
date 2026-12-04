@@ -38,8 +38,11 @@ export function notifyIncoming(
 
   const isChat = n.kind.startsWith('chat_');
   const stackKey = isChat ? (targetConversationId(n) ?? n.id) : n.id;
-  const count = (chatStackCounts.get(stackKey) ?? 0) + 1;
-  chatStackCounts.set(stackKey, count);
+  // Only chat alerts count stacked messages; a repeated non-chat id must not grow a counter.
+  const count = isChat ? (chatStackCounts.get(stackKey) ?? 0) + 1 : 1;
+  if (isChat) {
+    chatStackCounts.set(stackKey, count);
+  }
   const onStackEnd = isChat
     ? () => {
         chatStackCounts.delete(stackKey);
