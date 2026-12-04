@@ -1,10 +1,13 @@
 import React from 'react';
 import { Bot, Building2, ChevronRight, Globe, Users, UsersRound } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { useDepartments } from '../../api/queries/useDepartments';
 import { canViewAgent } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ContactsTab } from '../../store/types';
 import { effectiveContactsTab, isContactsTabVisible } from './contactsAccess';
+import { useContactsStore } from './contactsStore';
+import { buildDepartmentForest, type DepartmentNode } from './departmentTree';
 
 export const ContactsSidebarSection: React.FC = () => {
   const {
@@ -14,11 +17,12 @@ export const ContactsSidebarSection: React.FC = () => {
     projects,
     contactsTab,
     setContactsTab,
-    departments,
-    selectedDepartmentId,
-    setSelectedDepartmentId,
   } = useAchilles();
   const { canAccess } = useAccess();
+  const { data: departments = [] } = useDepartments();
+  const selectedDepartmentId = useContactsStore((s) => s.selectedDepartmentId);
+  const setSelectedDepartmentId = useContactsStore((s) => s.setSelectedDepartmentId);
+  const forest = buildDepartmentForest(departments);
 
   const isGuest = currentUser.orgRole === 'guest';
   const effectiveTab = effectiveContactsTab(contactsTab, isGuest, canAccess);
@@ -46,6 +50,35 @@ export const ContactsSidebarSection: React.FC = () => {
   const directoryTabs = allTabs.filter((tab) =>
     isContactsTabVisible(tab.id, isGuest, canAccess)
   );
+
+  const renderDepartments = (nodes: DepartmentNode[], depth: number): React.ReactNode =>
+    nodes.map((node) => {
+      const dept = node.department;
+      return (
+        <React.Fragment key={dept.id}>
+          <button
+            type="button"
+            onClick={() => setSelectedDepartmentId(dept.id)}
+            className={`w-full h-9 flex items-center justify-between rounded-md pr-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+              depth >= 2 ? 'pl-8' : depth === 1 ? 'pl-5' : 'pl-3'
+            } ${
+              selectedDepartmentId === dept.id
+                ? 'bg-primary/10 text-primary font-semibold'
+                : 'text-foreground hover:bg-sidebar-accent'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <ChevronRight className="h-3.5 w-3.5 opacity-50 shrink-0" />
+              <span className="truncate">{dept.name}</span>
+            </span>
+            <span className="text-xs font-mono text-muted-foreground tabular-nums">
+              {node.subtreeMemberCount}
+            </span>
+          </button>
+          {renderDepartments(node.children, depth + 1)}
+        </React.Fragment>
+      );
+    });
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -83,36 +116,7 @@ export const ContactsSidebarSection: React.FC = () => {
         {!isGuest && effectiveTab === 'org' && canAccess('contacts.departments') && (
           <>
             <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">Departments</p>
-            <div className="space-y-0.5">
-              {departments.map((dept) => {
-                const isChild = Boolean(dept.parentId);
-                const isGrandChild = Boolean(
-                  dept.parentId && departments.find((p) => p.id === dept.parentId)?.parentId
-                );
-                return (
-                  <button
-                    key={dept.id}
-                    type="button"
-                    onClick={() => setSelectedDepartmentId(dept.id)}
-                    className={`w-full h-9 flex items-center justify-between rounded-md pr-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                      isGrandChild ? 'pl-8' : isChild ? 'pl-5' : 'pl-3'
-                    } ${
-                      selectedDepartmentId === dept.id
-                        ? 'bg-primary/10 text-primary font-semibold'
-                        : 'text-foreground hover:bg-sidebar-accent'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5 truncate">
-                      <ChevronRight className="h-3.5 w-3.5 opacity-50 shrink-0" />
-                      <span className="truncate">{dept.name}</span>
-                    </span>
-                    <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                      {dept.memberCount}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <div className="space-y-0.5">{renderDepartments(forest, 0)}</div>
           </>
         )}
       </div>

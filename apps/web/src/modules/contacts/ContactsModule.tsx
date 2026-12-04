@@ -1,13 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import {
-  MessageSquare,
-  Plus,
-  Settings2,
-  Users,
-  UsersRound,
-} from 'lucide-react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Plus, Search, Settings2, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
-import { useExternalContacts } from '../../api/queries/useContacts';
+import { useDirectory, useExternalContacts } from '../../api/queries/useContacts';
+import { useUserGroups } from '../../api/queries/useUserGroups';
 import { chatNav } from '../chat/state/chatNav';
 import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 import { useAchilles } from '../../store/AchillesContext';
@@ -24,19 +19,21 @@ import {
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
 import { effectiveContactsTab } from './contactsAccess';
 import { ExternalContactsTab, filterExternalContacts } from './ExternalContactsTab';
+import { OrgChartView } from './OrgChartView';
 import { OrgContactsTab } from './OrgContactsTab';
+import { PeopleSearch } from './PeopleSearch';
+import { UserGroupsTab } from './UserGroupsTab';
+import { useContactsPeople } from './useContactsPeople';
+import { useContactsSearchShortcut } from './useContactsSearchShortcut';
 
 export const ContactsModule: React.FC = () => {
   const {
     currentUser,
     contactsTab,
-    departments,
-    selectedDepartmentId,
     users,
     projects,
     teams,
     spaces,
-    groups,
     agents,
     getUserById,
     setAppMode,
@@ -49,6 +46,7 @@ export const ContactsModule: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
+  const [peopleOpen, setPeopleOpen] = useState(false);
 
   const isGuest = currentUser.orgRole === 'guest';
   const effectiveTab = effectiveContactsTab(contactsTab, isGuest, canAccess);
@@ -61,6 +59,11 @@ export const ContactsModule: React.FC = () => {
   const { data: externalContacts = [] } = useExternalContacts(undefined, {
     enabled: canAccess('contacts') && !isGuest,
   });
+  const { data: directory = [] } = useDirectory({ enabled: canAccess('contacts') && !isGuest });
+  const { data: groups = [] } = useUserGroups({ enabled: effectiveTab === 'groups' });
+  const people = useContactsPeople();
+  const openPeopleSearch = useCallback(() => setPeopleOpen(true), []);
+  useContactsSearchShortcut(openPeopleSearch, !isGuest && canAccess('contacts'));
 
   const managingTeam = useMemo(
     () => (managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null),
@@ -81,28 +84,21 @@ export const ContactsModule: React.FC = () => {
     );
   }, [teams, search, isGuest]);
 
-  const activeDept = departments.find((d) => d.id === selectedDepartmentId) ?? departments[0];
-
-  const deptMembers = useMemo(() => {
-    const internalUsers = users.filter((u) => {
-      if (u.orgRole === 'guest') return false;
-      if (guestCollaboratorIds) return guestCollaboratorIds.has(u.id);
-      return true;
-    });
-    const base =
-      !showDepartments || (activeDept && !activeDept.parentId) || guestCollaboratorIds
-        ? internalUsers
-        : internalUsers.filter((u) => u.departmentId === selectedDepartmentId);
+  // Flat list for guests (their shared collaborators) and for callers without departments. The
+  // department chart reads the directory itself, through OrgChartView.
+  const flatMembers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter(
-      (u) =>
+    return users.filter((u) => {
+      if (u.orgRole === 'guest') return false;
+      if (guestCollaboratorIds && !guestCollaboratorIds.has(u.id)) return false;
+      if (!q) return true;
+      return (
         u.name.toLowerCase().includes(q) ||
         u.role.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        (showDepartments && u.departmentName.toLowerCase().includes(q))
-    );
-  }, [users, selectedDepartmentId, activeDept, search, guestCollaboratorIds, showDepartments]);
+        u.email.toLowerCase().includes(q)
+      );
+    });
+  }, [users, search, guestCollaboratorIds]);
 
   const visibleExternalCount = useMemo(
     () => (isGuest ? 0 : filterExternalContacts(externalContacts, search).length),
@@ -148,7 +144,7 @@ export const ContactsModule: React.FC = () => {
     effectiveTab === 'agents'
       ? filteredAgents.length
       : effectiveTab === 'org'
-        ? deptMembers.length
+        ? showDepartments && !isGuest ? directory.length : flatMembers.length
         : effectiveTab === 'teams'
           ? filteredTeams.length
           : effectiveTab === 'groups'
@@ -181,6 +177,13 @@ export const ContactsModule: React.FC = () => {
             }
             className="w-52 sm:w-56"
           />
+          {!isGuest && canAccess('contacts') && (
+            <Button variant="outline" size="md" onClick={openPeopleSearch} className="shrink-0">
+              <Search className="h-4 w-4" />
+              <span>Find people</span>
+              <kbd className="ml-1 rounded border border-border px-1 font-mono text-[11px] text-muted-foreground">/</kbd>
+            </Button>
+          )}
           {!isGuest && showChat && (
             <Button
               variant="default"
@@ -197,14 +200,11 @@ export const ContactsModule: React.FC = () => {
 
       <div className="flex-1 overflow-y-auto p-6 pb-24">
         <div className="max-w-5xl mx-auto space-y-4">
-          {effectiveTab === 'org' && (
-            <OrgContactsTab
-              isGuest={isGuest}
-              activeDept={activeDept}
-              deptMembers={deptMembers}
-              search={search}
-            />
-          )}
+          {effectiveTab === 'org' && (isGuest || !showDepartments ? (
+            <OrgContactsTab isGuest={isGuest} members={flatMembers} search={search} />
+          ) : (
+            <OrgChartView search={search} />
+          ))}
 
           {effectiveTab === 'teams' && (
             <div className="space-y-4">
@@ -339,60 +339,7 @@ export const ContactsModule: React.FC = () => {
             </div>
           )}
 
-          {effectiveTab === 'groups' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <UsersRound className="h-4 w-4 text-primary" />
-                  <h2 className="text-base font-semibold text-foreground">
-                    Cross-Department User Groups
-                  </h2>
-                </div>
-                <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                  {groups.length} groups
-                </span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                {groups.map((g) => (
-                  <div
-                    key={g.id}
-                    className="rounded-lg border border-border bg-card p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div>
-                      <span className="font-mono text-xs font-semibold text-primary">
-                        {g.handle}
-                      </span>
-                      <h3 className="text-sm font-semibold text-foreground mt-0.5">{g.name}</h3>
-                      <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                        {g.description}
-                      </p>
-                    </div>
-                    <div className="pt-3 border-t border-border space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex -space-x-1.5">
-                          {g.memberIds.map((uid) => (
-                            <UserAvatar key={uid} user={getUserById(uid)} size="xs" />
-                          ))}
-                        </div>
-                        <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                          {g.memberIds.length} members
-                        </span>
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="w-full"
-                        onClick={() => { setAppMode('prototype'); setActiveModule('chat'); chatNav.openGroupDialog(g.memberIds); }}
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" />
-                        Start Group Chat
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          {effectiveTab === 'groups' && <UserGroupsTab search={search} />}
 
           {effectiveTab === 'external' && <ExternalContactsTab search={search} />}
 
@@ -411,6 +358,10 @@ export const ContactsModule: React.FC = () => {
             filteredAgents.length > 0 && <InlineAgentsSearch agents={filteredAgents} />}
         </div>
       </div>
+
+      {!isGuest && (
+        <PeopleSearch open={peopleOpen} onOpenChange={setPeopleOpen} people={people} />
+      )}
 
       <ManageTeamDialog
         team={managingTeam}
