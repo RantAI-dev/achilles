@@ -37,22 +37,6 @@ export interface UserProfile {
   avatarColor: string;
 }
 
-export interface DepartmentNode {
-  id: string;
-  name: string;
-  headId: string;
-  parentId?: string;
-  memberCount: number;
-}
-
-export interface UserGroup {
-  id: string;
-  name: string;
-  handle: string;
-  description: string;
-  memberIds: string[];
-}
-
 export interface Team {
   id: string;
   name: string;

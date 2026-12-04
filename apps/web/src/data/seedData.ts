@@ -1,6 +1,7 @@
 import orgFixture from '../demo/fixtures/org.json';
 import teamsFixture from '../demo/fixtures/teams.json';
 import usersFixture from '../demo/fixtures/users.json';
+import { formatWorkingHours } from '../lib/workingHours';
 import {
   addDays,
   getCompatDayIndex,
@@ -24,7 +25,6 @@ import type {
   CalendarEvent,
   CopilotMessage,
   CopilotSession,
-  DepartmentNode,
   EmailMessage,
   InboxNotification,
   MeetingRecord,
@@ -33,7 +33,6 @@ import type {
   TaskProject,
   TaskSprint,
   Team,
-  UserGroup,
   UserProfile,
   WorkspaceAsset,
   WorkspaceOrganization,
@@ -107,44 +106,13 @@ export const SEED_ORGANIZATION: WorkspaceOrganization = {
   },
 };
 
-export const SEED_USERS: UserProfile[] = usersFixture as UserProfile[];
+export const SEED_USERS: UserProfile[] = usersFixture.map(({ timeZone, workHours, ...user }) => ({
+  ...user,
+  timezone: timeZone ?? '',
+  workingHours: formatWorkingHours(workHours),
+})) as UserProfile[];
 
 export const CURRENT_USER_ID = SEED_USERS[0].id;
-
-// External guests (Taylor Scott) are excluded from the org chart, so their departmentId intentionally has no row here.
-export const SEED_DEPARTMENTS: DepartmentNode[] = [
-  { id: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', name: 'RantAI', headId: 'cfee272a-fb45-51e4-ae97-94771712ebae', memberCount: 36 },
-  { id: 'd1db066f-da69-589d-a6f0-39ab7c42ec51', name: 'Product', headId: '94bcde57-5863-5a56-8dac-48bc39c90cef', parentId: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', memberCount: 7 },
-  { id: '0a894cc9-7dc2-5f6d-bfee-fe4628bf882e', name: 'Engineering', headId: 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', parentId: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', memberCount: 12 },
-  { id: 'ad8d4a1c-48ca-5a6a-b1d5-d5f6a3e67125', name: 'Design', headId: '784de967-6af3-5f40-9bb5-287dd2f528e8', parentId: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', memberCount: 5 },
-  { id: '83a133b7-a1f4-5dd3-b3c3-c455a753d556', name: 'Operations', headId: 'cfee272a-fb45-51e4-ae97-94771712ebae', parentId: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', memberCount: 5 },
-  { id: '50f884c9-d895-5625-874c-5a478e3794ce', name: 'Finance', headId: 'd4cc8050-8209-5c02-b950-b6469d957f36', parentId: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', memberCount: 3 },
-  { id: '2afa12bb-5eae-539b-b99d-a49796a4729f', name: 'Marketing', headId: '1e061d35-5269-5635-b4d2-b8f0f04352ba', parentId: 'c5857554-0fd0-55d0-8acc-33a6eb0ece03', memberCount: 4 },
-];
-
-export const SEED_GROUPS: UserGroup[] = [
-  {
-    id: 'd506ec13-0ffa-5617-a4b6-1e8666ec7af6',
-    name: 'Q4 Launch Team',
-    handle: '@q4-launch',
-    description: 'Cross-functional team coordinating Q4 product launch milestones.',
-    memberIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', '784de967-6af3-5f40-9bb5-287dd2f528e8', '1e061d35-5269-5635-b4d2-b8f0f04352ba'],
-  },
-  {
-    id: 'd0f74296-c7c3-5040-ad50-ddbb90e1c085',
-    name: 'Engineering Team',
-    handle: '@engineering',
-    description: 'Product engineering, frontend, and quality assurance.',
-    memberIds: ['bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', 'ac096b88-e5d9-5f54-b911-206c27aecfd2', '94bcde57-5863-5a56-8dac-48bc39c90cef'],
-  },
-  {
-    id: 'fda5c317-006a-5c41-9cf7-6e4944357157',
-    name: 'Budget & Leave Approvers',
-    handle: '@approvers',
-    description: 'Managers and finance leads reviewing equipment, software, and leave requests.',
-    memberIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'cfee272a-fb45-51e4-ae97-94771712ebae', 'd4cc8050-8209-5c02-b950-b6469d957f36'],
-  },
-];
 
 export const INITIAL_TEAMS: Team[] = teamsFixture as Team[];
 

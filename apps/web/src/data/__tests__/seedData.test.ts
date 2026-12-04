@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import chatFixture from '../../demo/fixtures/chat.json';
+import departmentsFixture from '../../demo/fixtures/departments.json';
 import orgFixture from '../../demo/fixtures/org.json';
 import teamsFixture from '../../demo/fixtures/teams.json';
+import userGroupsFixture from '../../demo/fixtures/user-groups.json';
 import usersFixture from '../../demo/fixtures/users.json';
 import type { ModuleId } from '../../types/achilles';
 import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
@@ -27,7 +29,7 @@ function assertRef(value: string | undefined, targetIds: Set<string>, label: str
 
 function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
   const userIds = new Set(snap.users.map((u) => u.id));
-  const deptIds = new Set(snap.departments.map((d) => d.id));
+  const deptIds = new Set(departmentsFixture.map((d) => d.id));
   const teamIds = new Set(snap.teams.map((t) => t.id));
   const spaceIds = new Set(snap.spaces.map((s) => s.id));
   const assetIds = new Set(snap.assets.map((a) => a.id));
@@ -69,12 +71,12 @@ function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
     assertRef(u.managerId, userIds, `user(${u.name}).managerId`);
   }
 
-  for (const d of snap.departments) {
+  for (const d of departmentsFixture) {
     assertRef(d.headId, userIds, `department(${d.name}).headId`);
-    assertRef(d.parentId, deptIds, `department(${d.name}).parentId`);
+    assertRef(d.parentId ?? undefined, deptIds, `department(${d.name}).parentId`);
   }
 
-  for (const g of snap.groups) {
+  for (const g of userGroupsFixture) {
     for (const m of g.memberIds) assertRef(m, userIds, `group(${g.name}).memberIds`);
   }
 
@@ -264,13 +266,13 @@ describe('seedData UUIDs and fixtures', () => {
       if (u.managerId) assertUuid(u.managerId, `user ${u.name} managerId`);
     }
 
-    for (const d of snap.departments) {
+    for (const d of departmentsFixture) {
       assertUuid(d.id, `department ${d.name}`);
       assertUuid(d.headId, `department ${d.name} headId`);
       if (d.parentId) assertUuid(d.parentId, `department ${d.name} parentId`);
     }
 
-    for (const g of snap.groups) {
+    for (const g of userGroupsFixture) {
       assertUuid(g.id, `group ${g.name}`);
       for (const m of g.memberIds) assertUuid(m, `group ${g.name} memberId`);
     }
@@ -476,7 +478,10 @@ describe('seedData UUIDs and fixtures', () => {
   it('derives org, users, and teams from shared JSON fixtures and bumps persistence version', () => {
     expect(SEED_ORGANIZATION.id).toBe(orgFixture.id);
     expect(SEED_ORGANIZATION.name).toBe(orgFixture.name);
-    expect(SEED_USERS).toEqual(usersFixture as typeof SEED_USERS);
+    expect(SEED_USERS.map((u) => u.id)).toEqual(usersFixture.map((u) => u.id));
+    expect(SEED_USERS[0].timezone).toBe(usersFixture[0].timeZone);
+    expect(SEED_USERS[0].workingHours).toBe('Mon–Fri · 09:00–18:00');
+    expect(usersFixture.some((u) => 'timezone' in u || 'workingHours' in u)).toBe(false);
     expect(INITIAL_TEAMS).toEqual(teamsFixture as typeof INITIAL_TEAMS);
     expect(CURRENT_USER_ID).toBe(SEED_USERS[0].id);
     expect(PERSISTENCE_SCHEMA_VERSION).toBe(2);

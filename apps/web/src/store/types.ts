@@ -29,7 +29,6 @@ import type {
   CreateAgentInput,
   CreateProjectInput,
   CreateSpaceInput,
-  DepartmentNode,
   DriveSection,
   EmailMessage,
   InboxNotification,
@@ -52,7 +51,6 @@ import type {
   UpdateAgentInput,
   UpdateProjectInput,
   UpdateSpaceInput,
-  UserGroup,
   UserProfile,
   WorkspaceAsset,
   WorkspaceAssetType,
@@ -133,20 +131,17 @@ export interface AchillesContextValue {
   users: UserProfile[];
   setCurrentUserStatus: (status: PresenceStatus) => void;
   getUserById: (id: string) => UserProfile;
-  departments: DepartmentNode[];
-  groups: UserGroup[];
   teams: Team[];
   applyDirectory: (
     entries: components['schemas']['DirectoryEntryResponse'][],
-    teams?: components['schemas']['TeamResponse'][]
+    teams?: components['schemas']['TeamResponse'][],
+    departments?: ReadonlyArray<{ id: string; name: string }>
   ) => void;
   setTeamDefaultSpace: (teamId: string, spaceId: string | null) => void;
   spaceCreationPolicy: SpaceCreationPolicy;
   setSpaceCreationPolicy: (policy: SpaceCreationPolicy) => void;
   contactsTab: ContactsTab;
   setContactsTab: (tab: ContactsTab) => void;
-  selectedDepartmentId: string;
-  setSelectedDepartmentId: (id: string) => void;
 
   // Mail
   emails: EmailMessage[];

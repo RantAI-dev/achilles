@@ -15,7 +15,6 @@ import type {
   BaseTemplateDefinition,
   CalendarEvent,
   CopilotSession,
-  DepartmentNode,
   EmailMessage,
   InboxNotification,
   MeetingRecord,
@@ -24,7 +23,6 @@ import type {
   TaskProject,
   TaskSprint,
   Team,
-  UserGroup,
   UserProfile,
   WorkspaceAsset,
   WorkspaceOrganization,
@@ -36,8 +34,6 @@ export interface WorkspaceSnapshot {
   users: UserProfile[];
   teams: Team[];
   spaces: WorkspaceSpace[];
-  departments: DepartmentNode[];
-  groups: UserGroup[];
   projects: TaskProject[];
   sprints: TaskSprint[];
   assets: WorkspaceAsset[];

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useAccess } from '../api/AccessProvider';
+import { useDepartments } from '../api/queries/useDepartments';
 import { useDirectory } from '../api/queries/useContacts';
 import { useTeams } from '../api/queries/useTeams';
 import { useAchilles } from './AchillesContext';
@@ -16,11 +17,16 @@ export function DirectorySyncBridge(): null {
 
   const directoryQuery = useDirectory({ enabled: canReadContacts });
   const teamsQuery = useTeams({ enabled: canReadTeams });
+  const departmentsQuery = useDepartments({ enabled: canReadContacts });
 
   useEffect(() => {
     if (!directoryQuery.data) return;
-    applyDirectory(directoryQuery.data, canReadTeams ? teamsQuery.data : undefined);
-  }, [directoryQuery.data, teamsQuery.data, canReadTeams, applyDirectory]);
+    applyDirectory(
+      directoryQuery.data,
+      canReadTeams ? teamsQuery.data : undefined,
+      departmentsQuery.data
+    );
+  }, [directoryQuery.data, teamsQuery.data, departmentsQuery.data, canReadTeams, applyDirectory]);
 
   return null;
 }
