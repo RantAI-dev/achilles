@@ -4,6 +4,7 @@ import { findMessageInConversation } from '../chatStoreMessages';
 import { errorResponse, fieldError, jsonResponse, parseUuid } from '../http';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { publishMessageReacted, publishMessageUpdated } from './chatEvents';
+import { archivedRefusal } from './chatArchive';
 import { isExtDmSendAllowed, requireConversationMember } from './chatShared';
 
 function decodeEmojiSegment(raw: string): string | null {
@@ -66,6 +67,7 @@ function validateReactionRequest(ctx: RequestContext):
       }),
     };
   }
+  if (conv.archivedAt !== null) return { ok: false, response: archivedRefusal(ctx) };
   if (msg.kind === 'system') {
     return {
       ok: false,
