@@ -6,7 +6,9 @@ set -euo pipefail
 RESTORE_TEST_CONTAINER="achilles-staging-restore-test"
 
 cleanup_restore_container() {
-  docker rm -f "$RESTORE_TEST_CONTAINER" >/dev/null 2>&1 || true
+  # The pgvector image declares VOLUME /var/lib/postgresql/data, so -f alone leaks one anonymous
+  # volume per restore test until the disk fills.
+  docker rm -fv "$RESTORE_TEST_CONTAINER" >/dev/null 2>&1 || true
 }
 
 live_psql() {
