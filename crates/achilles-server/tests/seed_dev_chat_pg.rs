@@ -110,6 +110,8 @@ fn copy_fixtures() -> PathBuf {
         "teams.json",
         "external.json",
         "chat.json",
+        "departments.json",
+        "user-groups.json",
     ] {
         std::fs::copy(source.join(file), dir.join(file)).expect("copy fixture file");
     }
