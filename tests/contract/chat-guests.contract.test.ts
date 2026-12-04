@@ -36,6 +36,8 @@ describeContract("chat", (target) => {
   test("G1: a guest lists only conversations it was added to, each through a direct guest tuple", async () => {
     const { org, joined } = await setup();
     expect((await listAll(target(), org.guest)).map((c) => c.id)).toEqual([joined.id]);
+    // Permission tuples are PostgreSQL rows; the demo store has no tuple table to read (W1-9).
+    if (target().name !== "server") return;
     const tuples = await rows<{ subject_type: string; subject_relation: string | null }>(
       "SELECT subject_type, subject_relation FROM permission_tuples WHERE org_id = $1 AND object_type = 'conversation' AND object_id = $2 AND subject_id = $3",
       org.orgId,
