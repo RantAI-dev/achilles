@@ -118,14 +118,14 @@ afterEach(async () => {
 describe('Archive group menu', () => {
   it('offers Archive to the owner, an admin and an org admin, and to nobody else (role table)', async () => {
     const cases: Array<{ who: string; input: Parameters<typeof canArchiveGroup>[0]; expected: boolean }> = [
-      { who: 'channel owner', input: { kind: 'channel', callerRole: 'owner', orgRole: 'member' }, expected: true },
-      { who: 'channel admin', input: { kind: 'channel', callerRole: 'admin', orgRole: 'member' }, expected: true },
-      { who: 'org admin, plain member row', input: { kind: 'channel', callerRole: 'member', orgRole: 'admin' }, expected: true },
-      { who: 'org owner, plain member row', input: { kind: 'channel', callerRole: 'member', orgRole: 'owner' }, expected: true },
-      { who: 'plain member', input: { kind: 'channel', callerRole: 'member', orgRole: 'member' }, expected: false },
-      { who: 'guest', input: { kind: 'channel', callerRole: 'member', orgRole: 'guest' }, expected: false },
-      { who: 'DM', input: { kind: 'dm', callerRole: 'owner', orgRole: 'owner' }, expected: false },
-      { who: 'ext DM', input: { kind: 'ext_dm', callerRole: undefined, orgRole: 'owner' }, expected: false },
+      { who: 'channel owner', input: { kind: 'channel', callerRole: 'owner', orgRole: 'member', sameOrg: true }, expected: true },
+      { who: 'channel admin', input: { kind: 'channel', callerRole: 'admin', orgRole: 'member', sameOrg: true }, expected: true },
+      { who: 'org admin, plain member row', input: { kind: 'channel', callerRole: 'member', orgRole: 'admin', sameOrg: true }, expected: true },
+      { who: 'org owner, plain member row', input: { kind: 'channel', callerRole: 'member', orgRole: 'owner', sameOrg: true }, expected: true },
+      { who: 'plain member', input: { kind: 'channel', callerRole: 'member', orgRole: 'member', sameOrg: true }, expected: false },
+      { who: 'guest', input: { kind: 'channel', callerRole: 'member', orgRole: 'guest', sameOrg: true }, expected: false },
+      { who: 'DM', input: { kind: 'dm', callerRole: 'owner', orgRole: 'owner', sameOrg: true }, expected: false },
+      { who: 'ext DM', input: { kind: 'ext_dm', callerRole: undefined, orgRole: 'owner', sameOrg: true }, expected: false },
     ];
     const user = userEvent.setup();
     for (const c of cases) {

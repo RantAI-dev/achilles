@@ -63,16 +63,16 @@ function handlerFor(qc: QueryClient, fetched: string[]) {
 
 describe('canArchiveGroup', () => {
   it('is false for every DM kind, whatever the roles', () => {
-    expect(canArchiveGroup({ kind: 'dm', callerRole: 'owner', orgRole: 'owner' })).toBe(false);
-    expect(canArchiveGroup({ kind: 'ext_dm', callerRole: 'admin', orgRole: 'admin' })).toBe(false);
+    expect(canArchiveGroup({ kind: 'dm', callerRole: 'owner', orgRole: 'owner', sameOrg: true })).toBe(false);
+    expect(canArchiveGroup({ kind: 'ext_dm', callerRole: 'admin', orgRole: 'admin', sameOrg: true })).toBe(false);
   });
 
   it('is true for a channel owner or admin, or an org owner or admin, and false otherwise', () => {
-    expect(canArchiveGroup({ kind: 'channel', callerRole: 'owner', orgRole: 'guest' })).toBe(true);
-    expect(canArchiveGroup({ kind: 'channel', callerRole: 'admin', orgRole: 'member' })).toBe(true);
-    expect(canArchiveGroup({ kind: 'channel', callerRole: undefined, orgRole: 'admin' })).toBe(true);
-    expect(canArchiveGroup({ kind: 'channel', callerRole: 'member', orgRole: 'member' })).toBe(false);
-    expect(canArchiveGroup({ kind: 'channel', callerRole: 'member', orgRole: 'guest' })).toBe(false);
+    expect(canArchiveGroup({ kind: 'channel', callerRole: 'owner', orgRole: 'guest', sameOrg: true })).toBe(true);
+    expect(canArchiveGroup({ kind: 'channel', callerRole: 'admin', orgRole: 'member', sameOrg: true })).toBe(true);
+    expect(canArchiveGroup({ kind: 'channel', callerRole: undefined, orgRole: 'admin', sameOrg: true })).toBe(true);
+    expect(canArchiveGroup({ kind: 'channel', callerRole: 'member', orgRole: 'member', sameOrg: true })).toBe(false);
+    expect(canArchiveGroup({ kind: 'channel', callerRole: 'member', orgRole: 'guest', sameOrg: true })).toBe(false);
   });
 });
 

@@ -36,22 +36,35 @@ export function memberActionsFor(caller: GroupPerson | undefined, target: GroupP
   return target.role === 'member' ? ['remove_from_group'] : [];
 }
 
-/**
- * May archive or unarchive a group: its owner or admin, or an org owner or admin (docs/chat.md "W2-10
- * additions"). Never a DM or ext_dm, and never a plain member, guest member or guest.
- */
-export function canArchiveGroup(input: {
+/** The org role check counts only for a conversation of the caller's org (docs/chat.md "W2-10 additions"). */
+export interface GroupOperatorInput {
   kind: Conversation['kind'];
   callerRole: Member['role'] | undefined;
   orgRole: OrgRole | undefined;
-}): boolean {
+  /** True when the conversation belongs to the caller's org. The client list holds only that org's channels. */
+  sameOrg: boolean;
+}
+
+function isOrgAdmin(input: Pick<GroupOperatorInput, 'orgRole' | 'sameOrg'>): boolean {
+  return input.sameOrg && (input.orgRole === 'owner' || input.orgRole === 'admin');
+}
+
+/**
+ * May archive or unarchive a group: its owner or admin, or an org owner or admin of its org (docs/chat.md
+ * "W2-10 additions"). Never a DM or ext_dm, and never a plain member, guest member or guest.
+ */
+export function canArchiveGroup(input: GroupOperatorInput): boolean {
   if (input.kind !== 'channel') return false;
-  return (
-    input.callerRole === 'owner' ||
-    input.callerRole === 'admin' ||
-    input.orgRole === 'owner' ||
-    input.orgRole === 'admin'
-  );
+  return input.callerRole === 'owner' || input.callerRole === 'admin' || isOrgAdmin(input);
+}
+
+/**
+ * May dissolve a group (docs/chat.md "W2-11 additions"): the channel owner, or an org owner or admin of its
+ * org. A channel admin is not enough, unlike archive. Never a DM, and never a member or guest.
+ */
+export function canDissolveGroup(input: GroupOperatorInput): boolean {
+  if (input.kind !== 'channel') return false;
+  return input.callerRole === 'owner' || isOrgAdmin(input);
 }
 
 /**

@@ -368,6 +368,13 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     toast(`You were removed from ${name}`);
   }
 
+  /** A dissolve removes the room for everyone in it; the toast names the group before the room is evicted. */
+  function notifyDissolved(conversationId: string): void {
+    const conv = getConversations()?.find((c) => c.id === conversationId);
+    const name = conv ? conversationDisplayName(conv) : 'A group';
+    toast(`${name} was dissolved. You no longer have access to it.`);
+  }
+
   function handleMemberUpdated(conversationId: string, userId: string, isActive: boolean): void {
     patchMember(conversationId, userId, (m) => (m.isActive === isActive ? m : { ...m, isActive }));
   }
@@ -411,6 +418,7 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
         break;
       case 'conversation.left':
         if (parsed.reason === 'removed') notifyRemoved(parsed.conversationId);
+        if (parsed.reason === 'dissolved') notifyDissolved(parsed.conversationId);
         evictConversation(parsed.conversationId);
         break;
       case 'conversation.roles_changed':

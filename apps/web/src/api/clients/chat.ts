@@ -79,6 +79,14 @@ export function unarchiveConversation(t: Transport, id: string): Promise<void> {
   return t.request<void>({ method: 'POST', path: `/v1/conversations/${enc(id)}/unarchive` });
 }
 
+/**
+ * Dissolves a group chat (docs/chat.md "W2-11 additions"): the channel owner or an org admin. The roster goes,
+ * former members get `conversation.left` with reason `dissolved`. Answers 204; an org admin's restore brings it back.
+ */
+export function dissolveConversation(t: Transport, id: string): Promise<void> {
+  return t.request<void>({ method: 'POST', path: `/v1/conversations/${enc(id)}/dissolve` });
+}
+
 /** Removes a member from a channel (route 5, docs/chat.md). Owner or admin only. */
 export function removeMember(t: Transport, id: string, userId: string): Promise<void> {
   return t.request<void>({
