@@ -9,22 +9,23 @@ use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::MessageService;
+use super::mentions::{emit_mention_events, resolve_stored_mentions};
 use super::threads::{apply_reply, emit_reply_events, lock_and_validate_root};
 use crate::caller::Caller;
 use crate::cursor::{MessageCursor, MessageDirection, encode_cursor, parse_message_page};
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::queries::{
-    fetch_message_by_id, fetch_message_rows, hydrate_one_message, hydrate_page_messages,
-    is_ext_dm_send_allowed,
+    active_direct_members, fetch_message_by_id, fetch_message_rows, hydrate_one_message,
+    hydrate_page_messages, is_ext_dm_send_allowed,
 };
 use crate::types::{
-    Attachment, AttachmentTarget, ConversationKind, Message, MessageListParams, Page, ReadState,
+    Attachment, AttachmentTarget, ConversationKind, Message, MessageKind, MessageListParams, Page,
     SendMessageInput,
 };
 use crate::validation::{
-    compute_request_hash, field_error, parse_attachment_ids, parse_thread_root_id,
-    validate_idempotency_key, validate_message_body,
+    compute_request_hash, field_error, parse_attachment_ids, parse_mention_user_ids,
+    parse_thread_root_id, validate_idempotency_key, validate_message_body,
 };
 
 #[derive(Serialize)]
@@ -32,22 +33,6 @@ use crate::validation::{
 struct MessageCreatedPayload<'a> {
     conversation_id: String,
     message: &'a Message,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConversationReadPayload {
-    conversation_id: String,
-    last_read_seq: i64,
-    unread_count: i64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConversationMemberReadPayload {
-    conversation_id: String,
-    user_id: String,
-    last_read_seq: i64,
 }
 
 /// A send validated against committed data (idempotency key, body, and attachments), ready for
@@ -58,6 +43,8 @@ pub struct PreparedSend {
     stored_body: String,
     attachments: Vec<Attachment>,
     thread_root_id: Option<Uuid>,
+    mention_user_ids: Vec<Uuid>,
+    has_mention_all: bool,
     request_hash: [u8; 32],
 }
 
@@ -69,7 +56,20 @@ impl MessageService {
         conversation_id: Uuid,
         input: SendMessageInput,
     ) -> Result<Message, MessageError> {
-        self.send_inner(caller, conversation_id, None, input).await
+        self.send_inner(caller, conversation_id, None, input, Vec::new())
+            .await
+    }
+
+    /// HTTP entry point for route 8 carrying any JSON type errors from `Option<Value>` fields.
+    pub async fn send_message_with_pre_errors(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        input: SendMessageInput,
+        pre_errors: Vec<FieldError>,
+    ) -> Result<Message, MessageError> {
+        self.send_inner(caller, conversation_id, None, input, pre_errors)
+            .await
     }
 
     /// Sends a message with a fixed id (for `seed-dev`), using the same seq, idempotency, and
@@ -94,8 +94,10 @@ impl MessageService {
             attachment_ids,
             idempotency_key: Some(message_id.hyphenated().to_string()),
             thread_root_id: None,
+            mention_user_ids: Vec::new(),
+            has_mention_all: false,
         };
-        self.send_inner(caller, conversation_id, Some(message_id), input)
+        self.send_inner(caller, conversation_id, Some(message_id), input, Vec::new())
             .await
     }
 
@@ -121,8 +123,10 @@ impl MessageService {
             attachment_ids,
             idempotency_key: Some(message_id.hyphenated().to_string()),
             thread_root_id: None,
+            mention_user_ids: Vec::new(),
+            has_mention_all: false,
         };
-        self.prepare_send(caller, input).await
+        self.prepare_send(caller, input, Vec::new()).await
     }
 
     /// Seed-only send inside the caller's transaction, from data prepared by
@@ -167,6 +171,7 @@ impl MessageService {
         conversation_id: Uuid,
         fixed_message_id: Option<Uuid>,
         input: SendMessageInput,
+        pre_errors: Vec<FieldError>,
     ) -> Result<Message, MessageError> {
         self.require_member(caller, conversation_id).await?;
         let (kind, conv_org_id) = self
@@ -182,7 +187,11 @@ impl MessageService {
             }
         }
 
-        let prepared = self.prepare_send(caller, input).await?;
+        if caller.is_guest() && input.has_mention_all {
+            return Err(MessageError::PermissionDenied);
+        }
+
+        let prepared = self.prepare_send(caller, input, pre_errors).await?;
         let mut tx = self.pool.begin().await?;
         let (message, _) = send_core(
             &mut tx,
@@ -198,20 +207,27 @@ impl MessageService {
         Ok(message)
     }
 
-    /// Validates a send: idempotency key, body, and attachments. Shared by the pool and the
-    /// transactional form; the seed passes no attachments, so its blob reads stay off the
-    /// uncommitted seed data.
+    /// Validates a send: idempotency key, body, attachments, thread root, and mentions. Shared by
+    /// the pool and the transactional form; the seed passes no attachments, so its blob reads stay
+    /// off the uncommitted seed data.
     async fn prepare_send(
         &self,
         caller: &Caller,
         input: SendMessageInput,
+        pre_errors: Vec<FieldError>,
     ) -> Result<PreparedSend, MessageError> {
-        let mut errors = Vec::new();
+        let mut errors = pre_errors;
+        let has_mention_type_error = errors.iter().any(|e| e.field == "/mentionUserIds");
         let client_msg_id = validate_idempotency_key(input.idempotency_key.as_deref(), &mut errors);
         let parsed_attachments = parse_attachment_ids(&input.attachment_ids, &mut errors);
         let has_attachments = !input.attachment_ids.is_empty();
         let stored_body = validate_message_body(&input.body, has_attachments, &mut errors);
         let thread_root_id = parse_thread_root_id(input.thread_root_id.as_deref(), &mut errors);
+        let mention_user_ids = if has_mention_type_error {
+            Vec::new()
+        } else {
+            parse_mention_user_ids(&input.mention_user_ids, &mut errors)
+        };
 
         let attachments = self
             .validate_and_load_attachments(caller, &parsed_attachments, &mut errors)
@@ -222,12 +238,20 @@ impl MessageService {
         }
 
         let attachment_ids: Vec<Uuid> = attachments.iter().map(|a| a.blob_id).collect();
-        let request_hash = compute_request_hash(&stored_body, &attachment_ids, thread_root_id)?;
+        let request_hash = compute_request_hash(
+            &stored_body,
+            &attachment_ids,
+            thread_root_id,
+            &mention_user_ids,
+            input.has_mention_all,
+        )?;
         Ok(PreparedSend {
             client_msg_id,
             stored_body,
             attachments,
             thread_root_id,
+            mention_user_ids,
+            has_mention_all: input.has_mention_all,
             request_hash,
         })
     }
@@ -289,126 +313,6 @@ impl MessageService {
         Ok(Page { data, next_cursor })
     }
 
-    /// Advances the caller's read cursor monotonically, clamped to `lastSeq`.
-    pub async fn mark_read(
-        &self,
-        caller: &Caller,
-        conversation_id: Uuid,
-        last_read_seq: i64,
-    ) -> Result<ReadState, MessageError> {
-        self.require_member(caller, conversation_id).await?;
-        self.ensure_member_row(&self.pool, conversation_id, caller)
-            .await?;
-
-        if last_read_seq < 0 {
-            return Err(MessageError::field(
-                "/lastReadSeq",
-                "invalid",
-                "lastReadSeq must be a non-negative integer.",
-            ));
-        }
-
-        let mut tx = self.pool.begin().await?;
-        let current = sqlx::query_scalar::<_, i64>(
-            "SELECT last_read_seq \
-             FROM conversation_members \
-             WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3 \
-             FOR UPDATE",
-        )
-        .bind(conversation_id)
-        .bind(caller.org_id)
-        .bind(caller.user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(MessageError::NotFound)?;
-
-        let (last_seq, conv_org_id) = sqlx::query_as::<_, (i64, Option<Uuid>)>(
-            "SELECT COALESCE(ccc.last_seq, 0), c.org_id \
-             FROM conversations c \
-             LEFT JOIN chat_channel_counters ccc ON ccc.conversation_id = c.id \
-             WHERE c.id = $1",
-        )
-        .bind(conversation_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(MessageError::NotFound)?;
-
-        let target = last_read_seq.min(last_seq);
-        let next_seq = current.max(target);
-        let unread_count = (last_seq - next_seq).max(0);
-        let moved = next_seq > current;
-
-        if moved {
-            sqlx::query(
-                "UPDATE conversation_members \
-                 SET last_read_seq = $4, updated_at = now() \
-                 WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
-            )
-            .bind(conversation_id)
-            .bind(caller.org_id)
-            .bind(caller.user_id)
-            .bind(next_seq)
-            .execute(&mut *tx)
-            .await?;
-
-            let conv_id_str = conversation_id.hyphenated().to_string();
-            let read_payload = serde_json::to_value(ConversationReadPayload {
-                conversation_id: conv_id_str.clone(),
-                last_read_seq: next_seq,
-                unread_count,
-            })
-            .map_err(|err| MessageError::Internal(format!("serialize conversation.read: {err}")))?;
-
-            insert_outbox_event(
-                &mut tx,
-                NewOutboxEvent {
-                    id: Uuid::now_v7(),
-                    org_id: conv_org_id,
-                    event_type: "conversation.read",
-                    conversation_id,
-                    target: Some((caller.org_id, caller.user_id)),
-                    payload: read_payload,
-                    timestamp_from_send_lock: false,
-                },
-            )
-            .await?;
-
-            let member_read_payload = serde_json::to_value(ConversationMemberReadPayload {
-                conversation_id: conv_id_str,
-                user_id: caller.user_id.hyphenated().to_string(),
-                last_read_seq: next_seq,
-            })
-            .map_err(|err| {
-                MessageError::Internal(format!("serialize conversation.member_read: {err}"))
-            })?;
-
-            insert_outbox_event(
-                &mut tx,
-                NewOutboxEvent {
-                    id: Uuid::now_v7(),
-                    org_id: conv_org_id,
-                    event_type: "conversation.member_read",
-                    conversation_id,
-                    target: None,
-                    payload: member_read_payload,
-                    timestamp_from_send_lock: false,
-                },
-            )
-            .await?;
-        }
-
-        tx.commit().await?;
-        if moved {
-            self.notify.notify_one();
-        }
-
-        Ok(ReadState {
-            conversation_id,
-            last_read_seq: next_seq,
-            unread_count,
-        })
-    }
-
     /// Resolves an attachment linked to `conversation_id` after verifying the caller's membership.
     pub async fn resolve_attachment_download(
         &self,
@@ -439,95 +343,6 @@ impl MessageService {
             blob_id,
             blob_org_id,
         })
-    }
-
-    /// Seed-only setter: writes `last_read_seq` directly without `GREATEST` or emitting an outbox
-    /// row (decision 13).
-    pub async fn seed_set_last_read_seq(
-        &self,
-        conversation_id: Uuid,
-        org_id: Uuid,
-        user_id: Uuid,
-        last_read_seq: i64,
-    ) -> Result<(), MessageError> {
-        if last_read_seq < 0 {
-            return Err(MessageError::field(
-                "/lastReadSeq",
-                "invalid",
-                "lastReadSeq must be a non-negative integer.",
-            ));
-        }
-        let result = sqlx::query(
-            "UPDATE conversation_members \
-             SET last_read_seq = $4, updated_at = now() \
-             WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
-        )
-        .bind(conversation_id)
-        .bind(org_id)
-        .bind(user_id)
-        .bind(last_read_seq)
-        .execute(&self.pool)
-        .await?;
-        if result.rows_affected() == 0 {
-            return Err(MessageError::NotFound);
-        }
-        Ok(())
-    }
-
-    /// Seed-only setter inside the caller's transaction: the same direct `last_read_seq` write
-    /// without `GREATEST` or an outbox row (decision 13).
-    pub async fn seed_set_last_read_seq_in_tx(
-        &self,
-        tx: &mut Transaction<'_, Postgres>,
-        conversation_id: Uuid,
-        org_id: Uuid,
-        user_id: Uuid,
-        last_read_seq: i64,
-    ) -> Result<(), MessageError> {
-        if last_read_seq < 0 {
-            return Err(MessageError::field(
-                "/lastReadSeq",
-                "invalid",
-                "lastReadSeq must be a non-negative integer.",
-            ));
-        }
-        let result = sqlx::query(
-            "UPDATE conversation_members \
-             SET last_read_seq = $4, updated_at = now() \
-             WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
-        )
-        .bind(conversation_id)
-        .bind(org_id)
-        .bind(user_id)
-        .bind(last_read_seq)
-        .execute(&mut **tx)
-        .await?;
-        if result.rows_affected() == 0 {
-            return Err(MessageError::NotFound);
-        }
-        Ok(())
-    }
-
-    /// Seed-only helper inside the caller's transaction: marks exactly the given outbox rows —
-    /// the ids this seed run produced — as `published`, so a live user's `pending` or `failed`
-    /// row is never touched and the dispatcher never sees a seeded row pending (decision 13).
-    pub async fn seed_mark_outbox_published_in_tx(
-        &self,
-        tx: &mut Transaction<'_, Postgres>,
-        outbox_ids: &[Uuid],
-    ) -> Result<(), MessageError> {
-        if outbox_ids.is_empty() {
-            return Ok(());
-        }
-        sqlx::query(
-            "UPDATE outbox_events \
-             SET status = 'published', published_at = COALESCE(published_at, now()), updated_at = now() \
-             WHERE id = ANY($1) AND status <> 'published'",
-        )
-        .bind(outbox_ids)
-        .execute(&mut **tx)
-        .await?;
-        Ok(())
     }
 
     async fn validate_and_load_attachments(
@@ -615,6 +430,8 @@ async fn send_core(
         stored_body,
         attachments,
         thread_root_id,
+        mention_user_ids,
+        has_mention_all,
         request_hash,
     } = prepared;
 
@@ -674,11 +491,19 @@ async fn send_core(
     let outbox_id = Uuid::now_v7();
     let message_id = fixed_message_id.unwrap_or_else(Uuid::now_v7);
 
+    let (active_members, stored_mentions) = if !mention_user_ids.is_empty() || has_mention_all {
+        let active = active_direct_members(conn, conversation_id).await?;
+        let stored = resolve_stored_mentions(&active, caller.user_id, &mention_user_ids);
+        (active, stored)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
     let created_at = sqlx::query_scalar::<_, String>(
         "INSERT INTO messages \
          (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, \
-          kind, body, payload, thread_root_id, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'text', $8, NULL, $9, \
+          kind, body, payload, thread_root_id, mention_user_ids, has_mention_all, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'text', $8, NULL, $9, $10, $11, \
                  clock_timestamp(), clock_timestamp()) \
          RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
@@ -691,6 +516,8 @@ async fn send_core(
     .bind(request_hash.as_slice())
     .bind(&stored_body)
     .bind(thread_root_id)
+    .bind(&stored_mentions)
+    .bind(has_mention_all)
     .fetch_one(&mut *conn)
     .await?;
 
@@ -747,6 +574,7 @@ async fn send_core(
         conversation_id,
         seq,
         sender_id: caller.user_id,
+        kind: MessageKind::Text,
         body: stored_body,
         attachments,
         created_at,
@@ -756,6 +584,9 @@ async fn send_core(
         reactions: Vec::new(),
         pinned_at: None,
         pinned_by: None,
+        mention_user_ids: stored_mentions.clone(),
+        has_mention_all,
+        buzzed_at: None,
         rev: 0,
     };
 
@@ -791,6 +622,19 @@ async fn send_core(
         )
         .await?;
     }
+
+    emit_mention_events(
+        conn,
+        caller,
+        conversation_id,
+        conv_org_id,
+        message.id,
+        &message.body,
+        &stored_mentions,
+        has_mention_all,
+        &active_members,
+    )
+    .await?;
 
     Ok((message, Some(outbox_id)))
 }

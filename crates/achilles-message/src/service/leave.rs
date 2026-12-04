@@ -37,6 +37,18 @@ impl MessageService {
         self.require_member(caller, conversation_id).await?;
 
         let mut tx = self.pool.begin().await?;
+        // Lock the conversation counter row before the roster row so targeted outbox rows on
+        // send/buzz never target a member whose leave already committed (docs/chat.md).
+        let counter_exists = sqlx::query_scalar::<_, i64>(
+            "SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE",
+        )
+        .bind(conversation_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if counter_exists.is_none() {
+            return Err(MessageError::NotFound);
+        }
+
         let meta = sqlx::query_as::<_, (String, Option<Uuid>)>(
             "SELECT c.kind, c.org_id \
              FROM conversation_members cm \

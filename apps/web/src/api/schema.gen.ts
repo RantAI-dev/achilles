@@ -311,6 +311,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/buzzes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the caller's unacknowledged buzzes across conversations, newest first (route 24). */
+        get: operations["list_pending_buzzes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/directory": {
         parameters: {
             query?: never;
@@ -529,6 +546,41 @@ export interface paths {
         /** Fetches a single message in a conversation (route 14). */
         get: operations["get_message"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/messages/{messageId}/buzzes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists buzzes and read/ack receipts on a message (route 22). */
+        get: operations["list_buzzes"];
+        put?: never;
+        /** Sends an Urgent/Buzz notification for a message (route 21). */
+        post: operations["buzz_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/messages/{messageId}/buzzes/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Acknowledges every pending buzz for the caller on a message (route 23). */
+        put: operations["ack_buzz"];
         post?: never;
         delete?: never;
         options?: never;
@@ -864,6 +916,37 @@ export interface components {
          * @enum {string}
          */
         BlobStatus: "pending" | "ready";
+        /** @description Response body for `PUT /v1/conversations/{id}/messages/{messageId}/buzzes/ack`. */
+        BuzzAckResponse: {
+            acknowledgedAt: string;
+            messageId: string;
+        };
+        /** @description Page of buzzes for a message. */
+        BuzzPageResponse: {
+            data: components["schemas"]["BuzzResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description One recipient's receipt state on a buzz. */
+        BuzzRecipientResponse: {
+            acknowledgedAt: string | null;
+            isRead: boolean;
+            userId: string;
+        };
+        /** @description Request body for `POST /v1/conversations/{id}/messages/{messageId}/buzzes`. */
+        BuzzRequest: {
+            isAll?: boolean | null;
+            recipientIds?: string[] | null;
+        };
+        /** @description Urgent/Buzz record with its recipient receipts. */
+        BuzzResponse: {
+            conversationId: string;
+            createdAt: string;
+            id: string;
+            isAll: boolean;
+            messageId: string;
+            recipients: components["schemas"]["BuzzRecipientResponse"][];
+            senderId: string;
+        };
         /** @description The password-reset confirmation body. */
         ConfirmPasswordResetRequest: {
             password: string;
@@ -1079,6 +1162,11 @@ export interface components {
             lastReadSeq: number;
             userId: string;
         };
+        /**
+         * @description Message kind on the wire.
+         * @enum {string}
+         */
+        MessageKind: "text" | "system" | "card";
         /** @description Page of messages. */
         MessagePageResponse: {
             data: components["schemas"]["MessageResponse"][];
@@ -1091,6 +1179,7 @@ export interface components {
             body: string;
             createdAt: string;
             id: string;
+            kind: components["schemas"]["MessageKind"];
             senderDisplayName: string;
             senderId: string;
             /** Format: int64 */
@@ -1101,10 +1190,14 @@ export interface components {
         MessageResponse: {
             attachments: components["schemas"]["AttachmentResponse"][];
             body: string;
+            buzzedAt: string | null;
             conversationId: string;
             createdAt: string;
+            hasMentionAll: boolean;
             id: string;
+            kind: components["schemas"]["MessageKind"];
             lastReplyAt: string | null;
+            mentionUserIds: string[];
             pinnedAt: string | null;
             pinnedBy: string | null;
             reactions: components["schemas"]["ReactionResponse"][];
@@ -1170,6 +1263,20 @@ export interface components {
             displayName: string;
             userId: string;
         };
+        /** @description Page of pending unacknowledged buzzes. */
+        PendingBuzzPageResponse: {
+            data: components["schemas"]["PendingBuzzResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description Pending unacknowledged buzz returned by `GET /v1/buzzes`. */
+        PendingBuzzResponse: {
+            buzzId: string;
+            conversationId: string;
+            createdAt: string;
+            messageId: string;
+            preview: string | null;
+            senderId: string;
+        };
         /** @description Emoji reaction summary on a message. */
         ReactionResponse: {
             /** Format: int64 */
@@ -1199,6 +1306,8 @@ export interface components {
         SendMessageRequest: {
             attachmentIds?: string[] | null;
             body: string;
+            hasMentionAll?: boolean | null;
+            mentionUserIds?: string[] | null;
             threadRootId?: string | null;
         };
         SetManagerRequest: {
@@ -2382,6 +2491,49 @@ export interface operations {
             };
         };
     };
+    list_pending_buzzes: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=100, default 50) */
+                limit?: string;
+                /** @description Opaque cursor from previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of pending buzzes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingBuzzPageResponse"];
+                };
+            };
+            /** @description Invalid limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_directory: {
         parameters: {
             query?: {
@@ -3389,6 +3541,196 @@ export interface operations {
                 };
             };
             /** @description Conversation or message not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_buzzes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Message id */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Buzz receipts for the message */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuzzPageResponse"];
+                };
+            };
+            /** @description Malformed id or messageId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation, message, or caller buzz access not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    buzz_message: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1-128 chars of [A-Za-z0-9._-] not starting with sys. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Message id */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuzzRequest"];
+            };
+        };
+        responses: {
+            /** @description Buzz created or replayed */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuzzResponse"];
+                };
+            };
+            /** @description Invalid path id, body, recipientIds, or Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guest, non-author, inactive ext_dm pair, or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation or message not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description System message, 0 or >499 recipients, 6th buzz, or Idempotency-Key conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    ack_buzz: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Message id */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Acknowledgement timestamp */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuzzAckResponse"];
+                };
+            };
+            /** @description Malformed id or messageId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation, message, or buzz recipient row not found */
             404: {
                 headers: {
                     [name: string]: unknown;

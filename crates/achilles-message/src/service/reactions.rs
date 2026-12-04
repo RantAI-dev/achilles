@@ -87,7 +87,7 @@ impl MessageService {
         // Decision 10: react locks the message row first (no counter lock needed), then re-checks
         // membership FOR SHARE (decision 10a) so a reaction cannot land after a leave commits.
         let msg_row = sqlx::query(
-            "SELECT sender_id, body, rev \
+            "SELECT sender_id, kind, body, rev \
              FROM messages \
              WHERE conversation_id = $1 AND id = $2 \
              FOR UPDATE",
@@ -99,6 +99,7 @@ impl MessageService {
         .ok_or(MessageError::NotFound)?;
 
         let sender_id: Uuid = msg_row.try_get("sender_id")?;
+        let kind: String = msg_row.try_get("kind")?;
         let body: String = msg_row.try_get("body")?;
         let current_rev: i64 = msg_row.try_get("rev")?;
 
@@ -116,6 +117,12 @@ impl MessageService {
         .is_some();
         if !member_still_present {
             return Err(MessageError::NotFound);
+        }
+
+        if kind == "system" {
+            return Err(MessageError::Conflict(
+                "System messages cannot be reacted to.",
+            ));
         }
 
         let already_reacted = sqlx::query_scalar::<_, bool>(
@@ -255,8 +262,8 @@ impl MessageService {
 
         let mut tx = self.pool.begin().await?;
 
-        let current_rev = sqlx::query_scalar::<_, i64>(
-            "SELECT rev \
+        let msg_row = sqlx::query(
+            "SELECT kind, rev \
              FROM messages \
              WHERE conversation_id = $1 AND id = $2 \
              FOR UPDATE",
@@ -266,6 +273,9 @@ impl MessageService {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(MessageError::NotFound)?;
+
+        let kind: String = msg_row.try_get("kind")?;
+        let current_rev: i64 = msg_row.try_get("rev")?;
 
         let member_still_present = sqlx::query_scalar::<_, i32>(
             "SELECT 1 \
@@ -281,6 +291,12 @@ impl MessageService {
         .is_some();
         if !member_still_present {
             return Err(MessageError::NotFound);
+        }
+
+        if kind == "system" {
+            return Err(MessageError::Conflict(
+                "System messages cannot be reacted to.",
+            ));
         }
 
         let deleted = sqlx::query(

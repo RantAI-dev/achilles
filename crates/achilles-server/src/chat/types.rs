@@ -1,8 +1,9 @@
 //! Wire DTOs and OpenAPI schemas for `/v1/conversations*`.
 
 use achilles_message::{
-    Attachment, Conversation, ConversationKind as DomainKind, Member, Message, MessagePreview,
-    Page, Peer, Reaction, ReactionSet, ReadState,
+    Attachment, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind as DomainKind, Member,
+    Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer, PendingBuzz, Reaction,
+    ReactionSet, ReadState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +22,25 @@ impl From<DomainKind> for ConversationKind {
             DomainKind::Channel => Self::Channel,
             DomainKind::Dm => Self::Dm,
             DomainKind::ExtDm => Self::ExtDm,
+        }
+    }
+}
+
+/// Message kind on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MessageKind {
+    Text,
+    System,
+    Card,
+}
+
+impl From<DomainMessageKind> for MessageKind {
+    fn from(kind: DomainMessageKind) -> Self {
+        match kind {
+            DomainMessageKind::Text => Self::Text,
+            DomainMessageKind::System => Self::System,
+            DomainMessageKind::Card => Self::Card,
         }
     }
 }
@@ -80,6 +100,7 @@ pub(crate) struct MessagePreviewResponse {
     pub created_at: String,
     #[schema(required = true)]
     pub thread_root_id: Option<String>,
+    pub kind: MessageKind,
 }
 
 impl From<MessagePreview> for MessagePreviewResponse {
@@ -93,6 +114,7 @@ impl From<MessagePreview> for MessagePreviewResponse {
             attachment_count: p.attachment_count,
             created_at: p.created_at,
             thread_root_id: p.thread_root_id.map(|id| id.to_string()),
+            kind: MessageKind::from(p.kind),
         }
     }
 }
@@ -279,6 +301,7 @@ pub(crate) struct MessageResponse {
     pub conversation_id: String,
     pub seq: i64,
     pub sender_id: String,
+    pub kind: MessageKind,
     pub body: String,
     pub attachments: Vec<AttachmentResponse>,
     pub created_at: String,
@@ -292,6 +315,10 @@ pub(crate) struct MessageResponse {
     pub pinned_at: Option<String>,
     #[schema(required = true)]
     pub pinned_by: Option<String>,
+    pub mention_user_ids: Vec<String>,
+    pub has_mention_all: bool,
+    #[schema(required = true)]
+    pub buzzed_at: Option<String>,
     pub rev: i64,
 }
 
@@ -302,6 +329,7 @@ impl From<Message> for MessageResponse {
             conversation_id: msg.conversation_id.to_string(),
             seq: msg.seq,
             sender_id: msg.sender_id.to_string(),
+            kind: MessageKind::from(msg.kind),
             body: msg.body,
             attachments: msg
                 .attachments
@@ -319,6 +347,13 @@ impl From<Message> for MessageResponse {
                 .collect(),
             pinned_at: msg.pinned_at,
             pinned_by: msg.pinned_by.map(|id| id.to_string()),
+            mention_user_ids: msg
+                .mention_user_ids
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect(),
+            has_mention_all: msg.has_mention_all,
+            buzzed_at: msg.buzzed_at,
             rev: msg.rev,
         }
     }
@@ -350,6 +385,151 @@ pub(crate) struct SendMessageRequest {
     pub body: String,
     pub attachment_ids: Option<Vec<String>>,
     pub thread_root_id: Option<String>,
+    pub mention_user_ids: Option<Vec<String>>,
+    pub has_mention_all: Option<bool>,
+}
+
+/// Request body for `POST /v1/conversations/{id}/messages/{messageId}/buzzes`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code, reason = "used for OpenAPI schema generation")]
+pub(crate) struct BuzzRequest {
+    pub recipient_ids: Option<Vec<String>>,
+    pub is_all: Option<bool>,
+}
+
+/// One recipient's receipt state on a buzz.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BuzzRecipientResponse {
+    pub user_id: String,
+    pub is_read: bool,
+    #[schema(required = true)]
+    pub acknowledged_at: Option<String>,
+}
+
+impl From<BuzzRecipient> for BuzzRecipientResponse {
+    fn from(r: BuzzRecipient) -> Self {
+        Self {
+            user_id: r.user_id.to_string(),
+            is_read: r.is_read,
+            acknowledged_at: r.acknowledged_at,
+        }
+    }
+}
+
+/// Urgent/Buzz record with its recipient receipts.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BuzzResponse {
+    pub id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub sender_id: String,
+    pub is_all: bool,
+    pub created_at: String,
+    pub recipients: Vec<BuzzRecipientResponse>,
+}
+
+impl From<Buzz> for BuzzResponse {
+    fn from(b: Buzz) -> Self {
+        Self {
+            id: b.id.to_string(),
+            conversation_id: b.conversation_id.to_string(),
+            message_id: b.message_id.to_string(),
+            sender_id: b.sender_id.to_string(),
+            is_all: b.is_all,
+            created_at: b.created_at,
+            recipients: b
+                .recipients
+                .into_iter()
+                .map(BuzzRecipientResponse::from)
+                .collect(),
+        }
+    }
+}
+
+/// Page of buzzes for a message.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BuzzPageResponse {
+    pub data: Vec<BuzzResponse>,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<Buzz>> for BuzzPageResponse {
+    fn from(page: Page<Buzz>) -> Self {
+        Self {
+            data: page.data.into_iter().map(BuzzResponse::from).collect(),
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+/// Pending unacknowledged buzz returned by `GET /v1/buzzes`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PendingBuzzResponse {
+    pub buzz_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub sender_id: String,
+    #[schema(required = true)]
+    pub preview: Option<String>,
+    pub created_at: String,
+}
+
+impl From<PendingBuzz> for PendingBuzzResponse {
+    fn from(p: PendingBuzz) -> Self {
+        Self {
+            buzz_id: p.buzz_id.to_string(),
+            conversation_id: p.conversation_id.to_string(),
+            message_id: p.message_id.to_string(),
+            sender_id: p.sender_id.to_string(),
+            preview: p.preview,
+            created_at: p.created_at,
+        }
+    }
+}
+
+/// Page of pending unacknowledged buzzes.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PendingBuzzPageResponse {
+    pub data: Vec<PendingBuzzResponse>,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<PendingBuzz>> for PendingBuzzPageResponse {
+    fn from(page: Page<PendingBuzz>) -> Self {
+        Self {
+            data: page
+                .data
+                .into_iter()
+                .map(PendingBuzzResponse::from)
+                .collect(),
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+/// Response body for `PUT /v1/conversations/{id}/messages/{messageId}/buzzes/ack`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BuzzAckResponse {
+    pub message_id: String,
+    pub acknowledged_at: String,
+}
+
+impl From<BuzzAck> for BuzzAckResponse {
+    fn from(ack: BuzzAck) -> Self {
+        Self {
+            message_id: ack.message_id.to_string(),
+            acknowledged_at: ack.acknowledged_at,
+        }
+    }
 }
 
 /// Request body for `PUT /v1/conversations/{id}/read`.

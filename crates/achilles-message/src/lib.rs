@@ -1,6 +1,7 @@
 //! Chat domain service: conversations, rosters, contiguous message sequences, attachments,
 //! and the transactional outbox dispatcher (W1-7).
 
+mod buzz_queries;
 mod caller;
 mod cursor;
 mod cursor_w2;
@@ -20,12 +21,14 @@ pub use membership::ChatMembershipHook;
 pub use outbox::{Fanout, RealtimeEvent, process_one_outbox_row, run_dispatcher};
 pub use service::{MessageService, PreparedChannel, PreparedDm, PreparedExtDm, PreparedSend};
 pub use types::{
-    Attachment, AttachmentTarget, Conversation, ConversationKind, ConversationOutcome,
-    CreateChannelInput, Member, Message, MessageListParams, MessagePreview, PREVIEW_BODY_CHARS,
-    Page, Peer, Reaction, ReactionSet, ReadState, SendMessageInput, preview_body,
+    Attachment, AttachmentTarget, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind,
+    ConversationOutcome, CreateChannelInput, Member, Message, MessageKind, MessageListParams,
+    MessagePreview, PREVIEW_BODY_CHARS, Page, Peer, PendingBuzz, Reaction, ReactionSet, ReadState,
+    SendMessageInput, preview_body,
 };
 pub use validation::{
-    MAX_ADD_MEMBERS_INPUT, MAX_ATTACHMENTS_PER_MESSAGE, MAX_CHANNEL_MEMBERS_INPUT,
-    MAX_CHANNEL_NAME_LEN, MAX_DESCRIPTION_LEN, MAX_IDEMPOTENCY_KEY_LEN, MAX_MESSAGE_BODY_LEN,
-    ext_dm_key, org_dm_key,
+    MAX_ADD_MEMBERS_INPUT, MAX_ATTACHMENTS_PER_MESSAGE, MAX_BUZZ_RECIPIENTS,
+    MAX_BUZZES_PER_MESSAGE, MAX_CHANNEL_MEMBERS_INPUT, MAX_CHANNEL_NAME_LEN, MAX_DESCRIPTION_LEN,
+    MAX_IDEMPOTENCY_KEY_LEN, MAX_MENTIONS_PER_MESSAGE, MAX_MESSAGE_BODY_LEN, ext_dm_key,
+    org_dm_key,
 };

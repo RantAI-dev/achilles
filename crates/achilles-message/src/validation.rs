@@ -14,6 +14,9 @@ pub const MAX_CHANNEL_MEMBERS_INPUT: usize = 499;
 pub const MAX_ADD_MEMBERS_INPUT: usize = 100;
 pub const MAX_MESSAGE_BODY_LEN: usize = 4000;
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
+pub const MAX_MENTIONS_PER_MESSAGE: usize = 50;
+pub const MAX_BUZZ_RECIPIENTS: usize = 499;
+pub const MAX_BUZZES_PER_MESSAGE: i64 = 5;
 pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
 
 pub(crate) fn field_error(field: &str, code: &str, message: &str) -> FieldError {
@@ -90,11 +93,12 @@ pub(crate) fn validate_message_body(
     trimmed.to_owned()
 }
 
-/// Validates the `Idempotency-Key` header: `1..=128` chars of `[A-Za-z0-9._-]`.
+/// Validates the `Idempotency-Key` header: `1..=128` chars of `[A-Za-z0-9._-]`, never `sys.*`.
 pub(crate) fn validate_idempotency_key(key: Option<&str>, errors: &mut Vec<FieldError>) -> String {
     match key {
         Some(k)
             if !k.is_empty()
+                && !k.starts_with("sys.")
                 && k.len() <= MAX_IDEMPOTENCY_KEY_LEN
                 && k.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) =>
@@ -105,7 +109,7 @@ pub(crate) fn validate_idempotency_key(key: Option<&str>, errors: &mut Vec<Field
             errors.push(field_error(
                 "Idempotency-Key",
                 "invalid",
-                "Provide an Idempotency-Key header of 1 to 128 [A-Za-z0-9._-] characters.",
+                "Provide an Idempotency-Key header of 1 to 128 [A-Za-z0-9._-] characters not starting with sys..",
             ));
             String::new()
         }
@@ -131,26 +135,143 @@ pub(crate) fn parse_thread_root_id(
     }
 }
 
-/// Computes `sha256(serde_json::to_vec(&(stored_body, attachment_ids)))` for plain messages, or
-/// appends the lowercase hyphenated `threadRootId` when replying in a thread (decision 13b).
+/// Computes `sha256` over the canonicalized send request: `(body, attachmentIds)`, adding
+/// `threadRootId` when replying and `(mentionUserIds sorted+deduped, hasMentionAll)` only when
+/// mentions are present.
 pub(crate) fn compute_request_hash(
     stored_body: &str,
     attachment_ids: &[Uuid],
     thread_root_id: Option<Uuid>,
+    mention_user_ids: &[Uuid],
+    has_mention_all: bool,
 ) -> Result<[u8; 32], MessageError> {
     let attachment_strings: Vec<String> = attachment_ids
         .iter()
         .map(|id| id.hyphenated().to_string())
         .collect();
-    let encoded = match thread_root_id {
-        Some(root_id) => serde_json::to_vec(&(
+    let mut mention_strings: Vec<String> = mention_user_ids
+        .iter()
+        .map(|id| id.hyphenated().to_string())
+        .collect();
+    mention_strings.sort_unstable();
+    mention_strings.dedup();
+    let has_mentions = !mention_strings.is_empty() || has_mention_all;
+
+    let encoded = match (thread_root_id, has_mentions) {
+        (Some(root_id), true) => serde_json::to_vec(&(
+            stored_body,
+            attachment_strings,
+            root_id.hyphenated().to_string(),
+            mention_strings,
+            has_mention_all,
+        )),
+        (Some(root_id), false) => serde_json::to_vec(&(
             stored_body,
             attachment_strings,
             root_id.hyphenated().to_string(),
         )),
-        None => serde_json::to_vec(&(stored_body, attachment_strings)),
+        (None, true) => serde_json::to_vec(&(
+            stored_body,
+            attachment_strings,
+            mention_strings,
+            has_mention_all,
+        )),
+        (None, false) => serde_json::to_vec(&(stored_body, attachment_strings)),
     }
     .map_err(|err| MessageError::Internal(format!("request hash serialization failed: {err}")))?;
+    let digest: [u8; 32] = Sha256::digest(&encoded).into();
+    Ok(digest)
+}
+
+/// Parses `mentionUserIds` (at most 50 non-nil UUIDs; duplicates allowed for request hashing).
+pub(crate) fn parse_mention_user_ids(
+    raw_ids: &[String],
+    errors: &mut Vec<FieldError>,
+) -> Vec<Uuid> {
+    if raw_ids.len() > MAX_MENTIONS_PER_MESSAGE {
+        errors.push(field_error(
+            "/mentionUserIds",
+            "too_many",
+            "Mention at most 50 users per message.",
+        ));
+        return Vec::new();
+    }
+
+    let mut parsed = Vec::with_capacity(raw_ids.len());
+    for (idx, raw) in raw_ids.iter().enumerate() {
+        match Uuid::parse_str(raw) {
+            Ok(id) if !id.is_nil() => parsed.push(id),
+            _ => errors.push(field_error(
+                &format!("/mentionUserIds/{idx}"),
+                "invalid",
+                "Use a valid userId.",
+            )),
+        }
+    }
+    parsed
+}
+
+/// Parses `recipientIds` for a buzz (1 to 499 distinct non-nil UUIDs).
+pub(crate) fn parse_buzz_recipients(raw_ids: &[String], errors: &mut Vec<FieldError>) -> Vec<Uuid> {
+    if raw_ids.is_empty() {
+        errors.push(field_error(
+            "/recipientIds",
+            "invalid",
+            "Provide at least 1 recipientId.",
+        ));
+        return Vec::new();
+    }
+    if raw_ids.len() > MAX_BUZZ_RECIPIENTS {
+        errors.push(field_error(
+            "/recipientIds",
+            "too_many",
+            "Buzz at most 499 recipients at once.",
+        ));
+        return Vec::new();
+    }
+
+    let mut seen = HashSet::with_capacity(raw_ids.len());
+    let mut parsed = Vec::with_capacity(raw_ids.len());
+    for (idx, raw) in raw_ids.iter().enumerate() {
+        match Uuid::parse_str(raw) {
+            Ok(id) if !id.is_nil() => {
+                if seen.insert(id) {
+                    parsed.push(id);
+                } else {
+                    errors.push(field_error(
+                        &format!("/recipientIds/{idx}"),
+                        "duplicate",
+                        "Duplicate recipient id.",
+                    ));
+                }
+            }
+            _ => errors.push(field_error(
+                &format!("/recipientIds/{idx}"),
+                "invalid",
+                "Use a valid recipientId.",
+            )),
+        }
+    }
+    parsed
+}
+
+/// Computes `sha256` over the canonicalized buzz request `(isAll, sorted recipientIds)`.
+pub(crate) fn compute_buzz_request_hash(
+    is_all: bool,
+    recipient_ids: &[Uuid],
+) -> Result<[u8; 32], MessageError> {
+    let mut recipient_strings: Vec<String> = if is_all {
+        Vec::new()
+    } else {
+        recipient_ids
+            .iter()
+            .map(|id| id.hyphenated().to_string())
+            .collect()
+    };
+    recipient_strings.sort_unstable();
+    recipient_strings.dedup();
+    let encoded = serde_json::to_vec(&(is_all, recipient_strings))
+        .map_err(|err| MessageError::Internal(format!("buzz hash serialization failed: {err}")))?;
     let digest: [u8; 32] = Sha256::digest(&encoded).into();
     Ok(digest)
 }
@@ -278,15 +399,59 @@ mod tests {
         let a = Uuid::from_u128(1);
         let b = Uuid::from_u128(2);
         let root = Uuid::from_u128(3);
-        let h1 = compute_request_hash("hello", &[a, b], None).unwrap();
-        let h2 = compute_request_hash("hello", &[a, b], None).unwrap();
-        let h_reordered = compute_request_hash("hello", &[b, a], None).unwrap();
-        let h_body = compute_request_hash("world", &[a, b], None).unwrap();
-        let h_reply = compute_request_hash("hello", &[a, b], Some(root)).unwrap();
+        let h1 = compute_request_hash("hello", &[a, b], None, &[], false).unwrap();
+        let h2 = compute_request_hash("hello", &[a, b], None, &[], false).unwrap();
+        let h_reordered = compute_request_hash("hello", &[b, a], None, &[], false).unwrap();
+        let h_body = compute_request_hash("world", &[a, b], None, &[], false).unwrap();
+        let h_reply = compute_request_hash("hello", &[a, b], Some(root), &[], false).unwrap();
         assert_eq!(h1, h2);
         assert_ne!(h1, h_reordered);
         assert_ne!(h1, h_body);
         assert_ne!(h1, h_reply);
+    }
+
+    #[test]
+    fn mention_and_buzz_hash_normalization() {
+        let a = Uuid::from_u128(10);
+        let b = Uuid::from_u128(20);
+        let root = Uuid::from_u128(30);
+
+        // Empty mentions match omitted mentions, both top-level and reply.
+        assert_eq!(
+            compute_request_hash("hi", &[], None, &[], false).unwrap(),
+            compute_request_hash("hi", &[], None, &[], false).unwrap()
+        );
+        // Mention duplicates and order normalize away in the request hash.
+        let m1 = compute_request_hash("hi", &[], None, &[b, a, b], false).unwrap();
+        let m2 = compute_request_hash("hi", &[], None, &[a, b], false).unwrap();
+        assert_eq!(m1, m2);
+
+        // Mentioning someone differs from no mentions and from hasMentionAll.
+        assert_ne!(
+            m1,
+            compute_request_hash("hi", &[], None, &[], false).unwrap()
+        );
+        assert_ne!(
+            m1,
+            compute_request_hash("hi", &[], None, &[a, b], true).unwrap()
+        );
+        // Reply + mentions differs from reply-only and top-level + mentions.
+        let r_m = compute_request_hash("hi", &[], Some(root), &[a], false).unwrap();
+        assert_ne!(
+            r_m,
+            compute_request_hash("hi", &[], Some(root), &[], false).unwrap()
+        );
+        assert_ne!(
+            r_m,
+            compute_request_hash("hi", &[], None, &[a], false).unwrap()
+        );
+
+        // Buzz hash normalizes recipient order and separates isAll from explicit recipients.
+        let bz1 = compute_buzz_request_hash(false, &[b, a]).unwrap();
+        let bz2 = compute_buzz_request_hash(false, &[a, b]).unwrap();
+        assert_eq!(bz1, bz2);
+        assert_ne!(bz1, compute_buzz_request_hash(true, &[]).unwrap());
+        assert_ne!(bz1, compute_buzz_request_hash(false, &[a]).unwrap());
     }
 
     #[test]
@@ -325,7 +490,14 @@ mod tests {
             validate_idempotency_key(Some(ok), &mut errs);
             assert!(errs.is_empty(), "{ok}");
         }
-        for bad in [None, Some(""), Some("bad key!"), Some(&"x".repeat(129))] {
+        for bad in [
+            None,
+            Some(""),
+            Some("bad key!"),
+            Some("sys."),
+            Some("sys.reserved"),
+            Some(&"x".repeat(129)),
+        ] {
             let mut errs = Vec::new();
             validate_idempotency_key(bad, &mut errs);
             assert_eq!(errs.len(), 1, "{bad:?}");

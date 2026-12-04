@@ -11,7 +11,8 @@ use crate::cursor_w2::PinCursor;
 use crate::error::MessageError;
 use crate::reactions::MAX_LISTED_REACTORS;
 use crate::types::{
-    Attachment, Conversation, ConversationKind, Member, Message, MessagePreview, Peer, Reaction,
+    Attachment, Conversation, ConversationKind, Member, Message, MessageKind, MessagePreview, Peer,
+    Reaction,
 };
 
 /// Shared `SELECT` projection for reading [`Conversation`] rows from a viewer's perspective.
@@ -51,6 +52,7 @@ macro_rules! select_conversation_sql {
                 ) AS lm_attachment_count, \
                 to_char(lm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS lm_created_at, \
                 lm.thread_root_id AS lm_thread_root_id, \
+                lm.kind AS lm_kind, \
                 to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_lma, \
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
          FROM conversations c \
@@ -120,6 +122,9 @@ fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, 
     let Some(id) = row.try_get::<Option<Uuid>, _>("lm_id")? else {
         return Ok(None);
     };
+    let kind_raw: String = row.try_get("lm_kind")?;
+    let kind = MessageKind::parse(&kind_raw)
+        .ok_or_else(|| MessageError::Internal(format!("unknown message kind: {kind_raw}")))?;
     Ok(Some(MessagePreview {
         id,
         seq: row.try_get("lm_seq")?,
@@ -129,6 +134,7 @@ fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, 
         attachment_count: row.try_get("lm_attachment_count")?,
         created_at: row.try_get("lm_created_at")?,
         thread_root_id: row.try_get("lm_thread_root_id")?,
+        kind,
     }))
 }
 
@@ -564,13 +570,16 @@ where
 
 macro_rules! message_select_cols {
     () => {
-        "id, conversation_id, seq, sender_id, body, \
+        "id, conversation_id, seq, sender_id, kind, body, \
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
          thread_root_id, \
          reply_count::bigint AS reply_count, \
          to_char(last_reply_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_reply_at, \
          to_char(pinned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS pinned_at, \
          pinned_by, \
+         mention_user_ids, \
+         has_mention_all, \
+         to_char(buzzed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS buzzed_at, \
          rev"
     };
 }
@@ -580,6 +589,7 @@ pub(crate) struct RawMessageRow {
     pub conversation_id: Uuid,
     pub seq: i64,
     pub sender_id: Uuid,
+    pub kind: MessageKind,
     pub body: String,
     pub created_at: String,
     pub thread_root_id: Option<Uuid>,
@@ -587,6 +597,9 @@ pub(crate) struct RawMessageRow {
     pub last_reply_at: Option<String>,
     pub pinned_at: Option<String>,
     pub pinned_by: Option<Uuid>,
+    pub mention_user_ids: Vec<Uuid>,
+    pub has_mention_all: bool,
+    pub buzzed_at: Option<String>,
     pub rev: i64,
 }
 
@@ -597,6 +610,7 @@ impl RawMessageRow {
             conversation_id: self.conversation_id,
             seq: self.seq,
             sender_id: self.sender_id,
+            kind: self.kind,
             body: self.body,
             attachments,
             created_at: self.created_at,
@@ -606,6 +620,9 @@ impl RawMessageRow {
             reactions,
             pinned_at: self.pinned_at,
             pinned_by: self.pinned_by,
+            mention_user_ids: self.mention_user_ids,
+            has_mention_all: self.has_mention_all,
+            buzzed_at: self.buzzed_at,
             rev: self.rev,
         }
     }
@@ -614,11 +631,15 @@ impl RawMessageRow {
 pub(crate) fn parse_raw_message_row(
     row: &sqlx::postgres::PgRow,
 ) -> Result<RawMessageRow, MessageError> {
+    let kind_raw: String = row.try_get("kind")?;
+    let kind = MessageKind::parse(&kind_raw)
+        .ok_or_else(|| MessageError::Internal(format!("unknown message kind: {kind_raw}")))?;
     Ok(RawMessageRow {
         id: row.try_get("id")?,
         conversation_id: row.try_get("conversation_id")?,
         seq: row.try_get("seq")?,
         sender_id: row.try_get("sender_id")?,
+        kind,
         body: row.try_get("body")?,
         created_at: row.try_get("created_at")?,
         thread_root_id: row.try_get("thread_root_id")?,
@@ -626,6 +647,9 @@ pub(crate) fn parse_raw_message_row(
         last_reply_at: row.try_get("last_reply_at")?,
         pinned_at: row.try_get("pinned_at")?,
         pinned_by: row.try_get("pinned_by")?,
+        mention_user_ids: row.try_get("mention_user_ids")?,
+        has_mention_all: row.try_get("has_mention_all")?,
+        buzzed_at: row.try_get("buzzed_at")?,
         rev: row.try_get("rev")?,
     })
 }

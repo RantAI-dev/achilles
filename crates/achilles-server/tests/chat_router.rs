@@ -153,6 +153,19 @@ async fn all_chat_routes_require_session_before_503_or_path_validation() {
             format!("/v1/conversations/{id}/messages/{id}/pin"),
         ),
         ("GET", format!("/v1/conversations/{id}/pins")),
+        (
+            "POST",
+            format!("/v1/conversations/{id}/messages/{id}/buzzes"),
+        ),
+        (
+            "GET",
+            format!("/v1/conversations/{id}/messages/{id}/buzzes"),
+        ),
+        (
+            "PUT",
+            format!("/v1/conversations/{id}/messages/{id}/buzzes/ack"),
+        ),
+        ("GET", "/v1/buzzes".to_owned()),
         ("PUT", format!("/v1/conversations/{id}/read")),
         (
             "GET",
@@ -199,6 +212,14 @@ async fn mutating_chat_routes_sit_behind_origin_guard() {
         (
             "DELETE",
             format!("/v1/conversations/{id}/messages/{id}/pin"),
+        ),
+        (
+            "POST",
+            format!("/v1/conversations/{id}/messages/{id}/buzzes"),
+        ),
+        (
+            "PUT",
+            format!("/v1/conversations/{id}/messages/{id}/buzzes/ack"),
         ),
         ("PUT", format!("/v1/conversations/{id}/read")),
     ] {

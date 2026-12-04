@@ -1351,6 +1351,65 @@
         }
       }
     },
+    "/v1/buzzes": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the caller's unacknowledged buzzes across conversations, newest first (route 24).",
+        "operationId": "list_pending_buzzes",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=100, default 50)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of pending buzzes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingBuzzPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/contacts/directory": {
       "get": {
         "tags": [],
@@ -2640,6 +2699,260 @@
           },
           "404": {
             "description": "Conversation or message not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/messages/{messageId}/buzzes": {
+      "get": {
+        "tags": [],
+        "summary": "Lists buzzes and read/ack receipts on a message (route 22).",
+        "operationId": "list_buzzes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "Message id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Buzz receipts for the message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuzzPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed id or messageId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation, message, or caller buzz access not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Sends an Urgent/Buzz notification for a message (route 21).",
+        "operationId": "buzz_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "Message id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "1-128 chars of [A-Za-z0-9._-] not starting with sys.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuzzRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Buzz created or replayed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuzzResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path id, body, recipientIds, or Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guest, non-author, inactive ext_dm pair, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation or message not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "System message, 0 or >499 recipients, 6th buzz, or Idempotency-Key conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/messages/{messageId}/buzzes/ack": {
+      "put": {
+        "tags": [],
+        "summary": "Acknowledges every pending buzz for the caller on a message (route 23).",
+        "operationId": "ack_buzz",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "description": "Message id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Acknowledgement timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuzzAckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed id or messageId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation, message, or buzz recipient row not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -4461,6 +4774,128 @@
           "ready"
         ]
       },
+      "BuzzAckResponse": {
+        "type": "object",
+        "description": "Response body for `PUT /v1/conversations/{id}/messages/{messageId}/buzzes/ack`.",
+        "required": [
+          "messageId",
+          "acknowledgedAt"
+        ],
+        "properties": {
+          "acknowledgedAt": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          }
+        }
+      },
+      "BuzzPageResponse": {
+        "type": "object",
+        "description": "Page of buzzes for a message.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BuzzResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BuzzRecipientResponse": {
+        "type": "object",
+        "description": "One recipient's receipt state on a buzz.",
+        "required": [
+          "userId",
+          "isRead",
+          "acknowledgedAt"
+        ],
+        "properties": {
+          "acknowledgedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isRead": {
+            "type": "boolean"
+          },
+          "userId": {
+            "type": "string"
+          }
+        }
+      },
+      "BuzzRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/conversations/{id}/messages/{messageId}/buzzes`.",
+        "properties": {
+          "isAll": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "recipientIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "BuzzResponse": {
+        "type": "object",
+        "description": "Urgent/Buzz record with its recipient receipts.",
+        "required": [
+          "id",
+          "conversationId",
+          "messageId",
+          "senderId",
+          "isAll",
+          "createdAt",
+          "recipients"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isAll": {
+            "type": "boolean"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BuzzRecipientResponse"
+            }
+          },
+          "senderId": {
+            "type": "string"
+          }
+        }
+      },
       "ConfirmPasswordResetRequest": {
         "type": "object",
         "description": "The password-reset confirmation body.",
@@ -5235,6 +5670,15 @@
           }
         }
       },
+      "MessageKind": {
+        "type": "string",
+        "description": "Message kind on the wire.",
+        "enum": [
+          "text",
+          "system",
+          "card"
+        ]
+      },
       "MessagePageResponse": {
         "type": "object",
         "description": "Page of messages.",
@@ -5268,7 +5712,8 @@
           "body",
           "attachmentCount",
           "createdAt",
-          "threadRootId"
+          "threadRootId",
+          "kind"
         ],
         "properties": {
           "attachmentCount": {
@@ -5283,6 +5728,9 @@
           },
           "id": {
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKind"
           },
           "senderDisplayName": {
             "type": "string"
@@ -5310,6 +5758,7 @@
           "conversationId",
           "seq",
           "senderId",
+          "kind",
           "body",
           "attachments",
           "createdAt",
@@ -5319,6 +5768,9 @@
           "reactions",
           "pinnedAt",
           "pinnedBy",
+          "mentionUserIds",
+          "hasMentionAll",
+          "buzzedAt",
           "rev"
         ],
         "properties": {
@@ -5331,20 +5783,38 @@
           "body": {
             "type": "string"
           },
+          "buzzedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "conversationId": {
             "type": "string"
           },
           "createdAt": {
             "type": "string"
           },
+          "hasMentionAll": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKind"
           },
           "lastReplyAt": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "mentionUserIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "pinnedAt": {
             "type": [
@@ -5584,6 +6054,63 @@
           }
         }
       },
+      "PendingBuzzPageResponse": {
+        "type": "object",
+        "description": "Page of pending unacknowledged buzzes.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingBuzzResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PendingBuzzResponse": {
+        "type": "object",
+        "description": "Pending unacknowledged buzz returned by `GET /v1/buzzes`.",
+        "required": [
+          "buzzId",
+          "conversationId",
+          "messageId",
+          "senderId",
+          "preview",
+          "createdAt"
+        ],
+        "properties": {
+          "buzzId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "preview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "senderId": {
+            "type": "string"
+          }
+        }
+      },
       "ReactionResponse": {
         "type": "object",
         "description": "Emoji reaction summary on a message.",
@@ -5692,6 +6219,21 @@
           },
           "body": {
             "type": "string"
+          },
+          "hasMentionAll": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mentionUserIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "threadRootId": {
             "type": [
