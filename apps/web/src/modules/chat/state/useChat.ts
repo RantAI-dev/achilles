@@ -35,6 +35,7 @@ import {
   upsertConversation,
   type ChatSync,
 } from './chatSync';
+import { refreshIfArchived } from './archivedRefresh';
 import { mergeServerConversations } from './conversationList';
 import { useDocumentVisible } from './useDocumentVisible';
 import { EMPTY_LOG, type MessageLog } from './messageLog';
@@ -346,6 +347,7 @@ export function useAddMembers() {
           queryKey: chatKeys.members(epoch, vars.conversationId),
         });
       },
+      onError: (err) => refreshIfArchived(err, queryClient, epoch),
     },
     queryClient
   );
