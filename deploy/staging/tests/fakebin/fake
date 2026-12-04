@@ -50,9 +50,26 @@ pg_rename() {
   { grep -vxF "$from" "$FAKE_DIR/databases" || :; grep -qxF "$to" "$FAKE_DIR/databases" || printf '%s\n' "$to"; } >"$FAKE_DIR/databases.new"
   mv "$FAKE_DIR/databases.new" "$FAKE_DIR/databases"
 }
-# restore.sh lists only pre-restore databases (LIKE 'achilles_prev\_%'); listing the whole catalog
-# would let a loosened filter drop the live database without a test noticing.
-pg_list() { pg_catalog; grep '^achilles_prev_' "$FAKE_DIR/databases" || :; }
+# Applies the query's `datname LIKE '...'` filter the way PostgreSQL does (`%` any run, `_` one
+# character, `\_` a literal underscore), so a loosened filter in restore.sh lists the live database.
+pg_list() {
+  pg_catalog
+  local q="$1" pat="" re="" i c db
+  [[ "$q" =~ LIKE\ \'([^\']*)\' ]] && pat="${BASH_REMATCH[1]}"
+  if [ -z "$pat" ]; then cat "$FAKE_DIR/databases"; return; fi
+  for ((i = 0; i < ${#pat}; i++)); do
+    c="${pat:i:1}"
+    case "$c" in
+      \\) i=$((i + 1)); re+="[${pat:i:1}]" ;;
+      %) re+=".*" ;;
+      _) re+="." ;;
+      [A-Za-z0-9]) re+="$c" ;;
+      *) re+="[$c]" ;;
+    esac
+  done
+  while IFS= read -r db; do [[ "$db" =~ ^${re}$ ]] && printf '%s\n' "$db"; done <"$FAKE_DIR/databases"
+  return 0
+}
 
 fake_docker() {
   case "${1:-}" in
@@ -76,7 +93,7 @@ fake_docker() {
         # (default 1).
         log "db $tag"
         if [[ "$args" == *"FROM pg_database"* ]]; then
-          pg_list; exit 0
+          pg_list "$args"; exit 0
         elif [[ "$args" == *"DROP DATABASE"* ]]; then
           if [[ "$args" =~ DROP\ DATABASE\ (IF\ EXISTS\ )?(\"?[A-Za-z0-9_]+\"?) ]]; then pg_drop "${BASH_REMATCH[2]}"; else log "drop-database"; fi
         elif [[ "$args" == *"CREATE DATABASE"* ]]; then
