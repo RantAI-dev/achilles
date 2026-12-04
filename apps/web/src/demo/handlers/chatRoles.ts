@@ -54,7 +54,10 @@ function pickSuccessor(
 export function handOverOwnedChannels(store: DemoStore, orgId: string, deactivatedUserId: string): void {
   for (const conv of store.chat.conversations.values()) {
     if (conv.kind !== 'channel') continue;
-    const owner = conv.members.find((m) => m.userId === deactivatedUserId && m.role === 'owner');
+    // Only the deactivated org's membership counts: the same user may own channels in another org.
+    const owner = conv.members.find(
+      (m) => m.orgId === orgId && m.userId === deactivatedUserId && m.role === 'owner'
+    );
     if (!owner) continue;
     owner.role = 'member';
     const successor = pickSuccessor(store, conv, deactivatedUserId);
