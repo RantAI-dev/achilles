@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Stands in for docker, git, curl, id, iptables and grep in deploy_test.sh (dispatch on the name it
-# is called by). Every call appends one event line to $FAKE_DIR/log. A step fails when its name is a
-# word in $FAKE_DIR/fail (for example "migrate" or "pull").
+# Stands in for docker, git, curl, id, iptables, grep, date, sed, awk and cat in deploy_test.sh
+# (dispatch on the name it is called by). Every call appends one event line to $FAKE_DIR/log. A
+# step fails when its name is a word in $FAKE_DIR/fail (for example "migrate" or "pull").
 set -uo pipefail
 : "${FAKE_DIR:?}"
 log() { printf '%s\n' "$*" >>"$FAKE_DIR/log"; }
@@ -9,14 +9,18 @@ fails() { [ -f "$FAKE_DIR/fail" ] && grep -qw "$1" "$FAKE_DIR/fail"; }
 # Raw argv, one line per psql call, so tests can hold the line that a secret never rides a command
 # line.
 record_psql_args() { printf '%s\n' "$*" >>"$FAKE_DIR/psql-argv"; }
-# Raw argv of the other commands a test must keep secret-free (grep today), one line per call.
+# Raw argv of the other commands a test must keep secret-free (grep, date, sed, awk, cat), one
+# line per call.
 record_args() { printf '%s\n' "$*" >>"$FAKE_DIR/argv"; }
 
-# The grep stand-in: records the raw argv, then execs the real grep, so a recorded call behaves
-# exactly like a real one while the test can still inspect what landed on the command line.
-fake_grep() {
-  record_args "$@"
-  exec "${FAKE_REAL_GREP:?FAKE_REAL_GREP must name the real grep}" "$@"
+# Stand-ins for the text tools a test must keep secret-free (grep, date, sed, awk, cat): each
+# records its raw argv, then execs the real binary by the absolute path the test captured before
+# any fakebin PATH, so a recorded call behaves exactly like a real one while the test can still
+# inspect what landed on a command line.
+fake_record() {
+  local real="FAKE_REAL_${1^^}"
+  record_args "${@:2}"
+  exec "${!real:?FAKE_REAL_${1^^} must name the real $1}" "${@:2}"
 }
 
 # The tag in the release.env passed with --env-file, so a test can see which release a step used.
@@ -260,6 +264,12 @@ case "$(basename "$0")" in
   curl) fake_curl "$@" ;;
   id) [ "${1:-}" = -u ] && { echo 0; exit 0; }; echo "uid=0(root)"; exit 0 ;;
   iptables) fake_iptables "$@" ;;
-  grep) fake_grep "$@" ;;
+  grep) fake_record grep "$@" ;;
+  date) fake_record date "$@" ;;
+  sed) fake_record sed "$@" ;;
+  # The dedupe stage of the mail-link merge in lib.sh. Fails when "awk" is in the fail file, so a
+  # test can break the merge halfway without touching the kept file or the compose log.
+  awk) fails awk && exit 1; fake_record awk "$@" ;;
+  cat) fake_record cat "$@" ;;
   *) echo "fake: unknown name $0" >&2; exit 2 ;;
 esac

@@ -80,7 +80,7 @@ stg_compose() {
 # discarded, and any failure becomes one warning line that carries no log content.
 stg_save_mail_links() {
   local tmp="$STG_STATE/.mail-links.tmp" new="$STG_STATE/.mail-links.new"
-  local cutoff line ts age
+  local cutoff line ts epoch
   (
     umask 077
     mkdir -p "$STG_STATE" || exit 1
@@ -96,17 +96,22 @@ stg_save_mail_links() {
     # dedupe runs over the whole merged stream: a line's fate in the loop depends only on the line
     # itself, so dropping a duplicate before the loop cannot change which lines survive. Lines ride
     # stdin and files only: a line handed to grep as a pattern would sit on its argv.
-    { cat "$STG_MAIL_LINKS" 2>/dev/null || :; cat "$tmp"; } |
+    # errexit is suppressed inside this subshell (it is the left side of an ||), so the merge
+    # checks its own status: pipefail fails the pipeline when the kept file cannot be read, awk
+    # dies or the write hits a full disk, and only then does mv replace the kept file.
+    set -o pipefail
+    { if [ -e "$STG_MAIL_LINKS" ]; then cat "$STG_MAIL_LINKS" 2>/dev/null || exit 1; fi; cat "$tmp"; } |
       awk '!seen[$0]++' |
       while IFS= read -r line; do
         [ -n "$line" ] || continue
         ts="$(sed -n 's/.*"ts":"\([^"]*\)".*/\1/p' <<<"$line")"
         [ -n "$ts" ] || continue
-        age="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
-        [ "$age" -ge "$cutoff" ] || continue
+        [[ "$ts" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] || continue
+        epoch="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
+        [ "$epoch" -ge "$cutoff" ] || continue
         printf '%s\n' "$line"
-      done >"$new"
-    mv -f "$new" "$STG_MAIL_LINKS"
+      done >"$new" || exit 1
+    mv -f "$new" "$STG_MAIL_LINKS" || exit 1
   ) || { rm -f "$tmp" "$new"; stg_log "warning: could not save mail links before the server was recreated"; return 0; }
   rm -f "$tmp"
 }
