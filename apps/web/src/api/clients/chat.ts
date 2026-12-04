@@ -69,6 +69,16 @@ export function leaveConversation(t: Transport, id: string, transferTo?: string)
   });
 }
 
+/** Archives a group chat (docs/chat.md "W2-10 additions"): owner, admin or org admin. Answers 204. */
+export function archiveConversation(t: Transport, id: string): Promise<void> {
+  return t.request<void>({ method: 'POST', path: `/v1/conversations/${enc(id)}/archive` });
+}
+
+/** Unarchives a group chat. Refused with `409 conflict` while no eligible member is left. Answers 204. */
+export function unarchiveConversation(t: Transport, id: string): Promise<void> {
+  return t.request<void>({ method: 'POST', path: `/v1/conversations/${enc(id)}/unarchive` });
+}
+
 /** Removes a member from a channel (route 5, docs/chat.md). Owner or admin only. */
 export function removeMember(t: Transport, id: string, userId: string): Promise<void> {
   return t.request<void>({
