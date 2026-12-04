@@ -96,6 +96,14 @@ run; expect_rc 0
 lacks "^db " # no psql call for the invalid token
 teardown
 
+setup "a mail line whose kind and path disagree is skipped"
+log_line "" invite "reset-password/$RESET_TOKEN" >>"$FAKE_DIR/server-log"
+log_line "" password_reset "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
+run; expect_rc 0
+[ ! -s "$T/out" ] || fail "output for a mismatched kind and path: $(cat "$T/out")"
+lacks "^db " # no psql call for either mismatched line
+teardown
+
 setup "no mail lines prints nothing and exits 0"
 : >"$FAKE_DIR/server-log"
 run; expect_rc 0
