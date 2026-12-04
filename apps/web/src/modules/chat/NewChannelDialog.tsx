@@ -1,0 +1,223 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Search, X } from 'lucide-react';
+import { formatMutationError } from '../../api/errors';
+import { Button } from '../../components/ui/button';
+import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+import { useAchilles } from '../../store/AchillesContext';
+import { chatNav } from './state/chatNav';
+import { useCreateChannel } from './state/useChat';
+
+interface NewChannelDialogProps {
+  open: boolean;
+  preselectedUserIds: string[];
+  isGuest: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
+  open,
+  preselectedUserIds,
+  isGuest,
+  onOpenChange,
+}) => {
+  const { currentUser, users, getUserById } = useAchilles();
+  const createChannel = useCreateChannel();
+
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [memberSearch, setMemberSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setName('');
+      setDescription('');
+      setMemberSearch('');
+      setSelectedIds(preselectedUserIds.filter((id) => id !== currentUser.id));
+      setErrorMsg(null);
+    }
+  }, [open, preselectedUserIds, currentUser.id]);
+
+  const candidates = useMemo(() => {
+    const others = users.filter((u) => u.id !== currentUser.id);
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return others;
+    return others.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        u.departmentName.toLowerCase().includes(q)
+    );
+  }, [users, currentUser.id, memberSearch]);
+
+  const toggleMember = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = name.trim();
+    if (!cleaned || createChannel.isPending) return;
+    setErrorMsg(null);
+    try {
+      const conv = await createChannel.mutateAsync({
+        name: cleaned,
+        description: description.trim() || undefined,
+        memberIds: selectedIds,
+      });
+      chatNav.setActiveConversationId(conv.id);
+      onOpenChange(false);
+    } catch (err) {
+      setErrorMsg(formatMutationError(err));
+    }
+  };
+
+  return (
+    <Dialog open={open && !isGuest} onOpenChange={onOpenChange}>
+      <DialogContent
+        title="New Group Chat"
+        description="Create a group conversation with members of your organization."
+        className="max-w-lg p-0 overflow-hidden max-h-[82vh] flex flex-col"
+      >
+        <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
+          <div className="p-5 space-y-3.5 flex-1 min-h-0 overflow-y-auto">
+            {errorMsg && (
+              <p
+                role="alert"
+                className="rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+              >
+                {errorMsg}
+              </p>
+            )}
+
+            <div>
+              <label
+                htmlFor="new-channel-name"
+                className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5"
+              >
+                Group Name
+              </label>
+              <input
+                id="new-channel-name"
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. q4-launch or design-reviews"
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-channel-desc"
+                className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5"
+              >
+                Description (Optional)
+              </label>
+              <input
+                id="new-channel-desc"
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Purpose of this group..."
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">
+                  Add Members ({selectedIds.length} selected)
+                </label>
+              </div>
+
+              {selectedIds.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {selectedIds.map((uid) => {
+                    const u = getUserById(uid);
+                    return (
+                      <button
+                        key={uid}
+                        type="button"
+                        onClick={() => toggleMember(uid)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 pl-1.5 pr-2.5 py-0.5 text-xs font-medium text-foreground hover:bg-accent cursor-pointer"
+                      >
+                        <UserAvatar user={u} size="xs" />
+                        <span>{u.name}</span>
+                        <X className="h-3.5 w-3.5 text-muted-foreground" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="relative mb-2">
+                <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Search Contacts by name, role, or department..."
+                  className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div className="max-h-44 overflow-y-auto rounded-md border border-border divide-y divide-border">
+                {candidates.map((u) => {
+                  const selected = selectedIds.includes(u.id);
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => toggleMember(u.id)}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                        selected ? 'bg-primary/8' : 'hover:bg-accent/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <UserAvatar user={u} size="sm" showPresence />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {[u.role, u.departmentName].filter(Boolean).join(' · ') || u.email}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+                          selected
+                            ? 'bg-primary border-primary text-primary-foreground'
+                            : 'border-input'
+                        }`}
+                      >
+                        {selected && <Check className="h-3 w-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0">
+            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!name.trim() || createChannel.isPending}
+            >
+              {createChannel.isPending ? 'Creating…' : 'Create Group'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+};
