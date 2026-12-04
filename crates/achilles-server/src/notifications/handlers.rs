@@ -17,7 +17,7 @@ use super::types::{
     UpdateNotificationSettingsRequest,
 };
 use super::{NotificationsState, NotifyCaller};
-use crate::chat::{parse_json_value, parse_path_uuid, query_param};
+use crate::chat::{deserialize_value, parse_json_value, parse_path_uuid, query_param};
 use crate::middleware::ErrorEnvelope;
 
 #[derive(utoipa::OpenApi)]
@@ -157,10 +157,14 @@ pub(crate) async fn mark_all_read(
         Err(err) => return err.into_response(),
     };
     let up_to = match parse_read_all_body(&value) {
-        Ok(up_to) => up_to,
+        Ok(body) => body,
         Err(err) => return err.into_response(),
     };
-    match state.service().mark_all_read(&caller, up_to).await {
+    match state
+        .service()
+        .mark_all_read(&caller, up_to.up_to_occurred_at.as_deref())
+        .await
+    {
         Ok(unread_count) => {
             (StatusCode::OK, Json(UnreadCountResponse { unread_count })).into_response()
         }
@@ -214,12 +218,12 @@ pub(crate) async fn put_settings(
         Err(err) => return err.into_response(),
     };
     let (is_dnd_enabled, dnd_ends_at) = match parse_settings_body(&value) {
-        Ok(parsed) => parsed,
+        Ok(body) => (body.is_dnd_enabled, body.dnd_ends_at),
         Err(err) => return err.into_response(),
     };
     match state
         .service()
-        .put_settings(&caller, is_dnd_enabled, dnd_ends_at)
+        .put_settings(&caller, is_dnd_enabled, dnd_ends_at.as_deref())
         .await
     {
         Ok(settings) => (
@@ -247,7 +251,9 @@ fn collect_unknown_fields(
     }
 }
 
-fn parse_read_all_body(value: &Value) -> Result<Option<&str>, ApiError> {
+/// Raw checks name each field so every error points at it; only after they pass does the body
+/// deserialize into the typed request struct, whose fields the handlers then read.
+fn parse_read_all_body(value: &Value) -> Result<ReadAllNotificationsRequest, ApiError> {
     let Some(obj) = value.as_object() else {
         return Err(ApiError::invalid(vec![FieldError {
             field: "/upToOccurredAt".to_owned(),
@@ -259,46 +265,48 @@ fn parse_read_all_body(value: &Value) -> Result<Option<&str>, ApiError> {
     let mut errors = Vec::new();
     collect_unknown_fields(obj, &["upToOccurredAt"], &mut errors);
 
-    let up_to = match obj.get("upToOccurredAt") {
+    match obj.get("upToOccurredAt") {
         None => {
             errors.push(FieldError {
                 field: "/upToOccurredAt".to_owned(),
                 code: "required".to_owned(),
                 message: "Provide upToOccurredAt as an RFC 3339 instant or null.".to_owned(),
             });
-            None
         }
-        Some(Value::Null) => None,
-        Some(Value::String(raw)) => {
-            if ParsedInstant::parse_rfc3339(raw).is_err() {
-                errors.push(FieldError {
-                    field: "/upToOccurredAt".to_owned(),
-                    code: "invalid".to_owned(),
-                    message: "Use a valid RFC 3339 instant or null.".to_owned(),
-                });
-                None
-            } else {
-                Some(raw.as_str())
-            }
-        }
+        Some(Value::Null | Value::String(_)) => {}
         Some(_) => {
             errors.push(FieldError {
                 field: "/upToOccurredAt".to_owned(),
                 code: "invalid".to_owned(),
                 message: "Provide upToOccurredAt as an RFC 3339 instant or null.".to_owned(),
             });
-            None
         }
-    };
+    }
 
     if errors.is_empty() {
-        Ok(up_to)
+        let body: ReadAllNotificationsRequest = deserialize_value(value.clone())?;
+        if let Some(raw) = body.up_to_occurred_at.as_deref()
+            && ParsedInstant::parse_rfc3339(raw).is_err()
+        {
+            errors.push(FieldError {
+                field: "/upToOccurredAt".to_owned(),
+                code: "invalid".to_owned(),
+                message: "Use a valid RFC 3339 instant or null.".to_owned(),
+            });
+        }
+        if errors.is_empty() {
+            Ok(body)
+        } else {
+            Err(ApiError::invalid(errors))
+        }
     } else {
         Err(ApiError::invalid(errors))
     }
 }
 
-fn parse_settings_body(value: &Value) -> Result<(bool, Option<&str>), ApiError> {
+/// Raw checks name each field so every error points at it; only after they pass does the body
+/// deserialize into the typed request struct, whose fields the handlers then read.
+fn parse_settings_body(value: &Value) -> Result<UpdateNotificationSettingsRequest, ApiError> {
     let Some(obj) = value.as_object() else {
         return Err(ApiError::invalid(vec![FieldError {
             field: "/isDndEnabled".to_owned(),
@@ -310,15 +318,14 @@ fn parse_settings_body(value: &Value) -> Result<(bool, Option<&str>), ApiError> 
     let mut errors = Vec::new();
     collect_unknown_fields(obj, &["isDndEnabled", "dndEndsAt"], &mut errors);
 
-    let is_dnd_enabled = match obj.get("isDndEnabled") {
-        Some(Value::Bool(enabled)) => *enabled,
+    match obj.get("isDndEnabled") {
+        Some(Value::Bool(_)) => {}
         None => {
             errors.push(FieldError {
                 field: "/isDndEnabled".to_owned(),
                 code: "required".to_owned(),
                 message: "Provide isDndEnabled as a boolean.".to_owned(),
             });
-            false
         }
         Some(_) => {
             errors.push(FieldError {
@@ -326,33 +333,29 @@ fn parse_settings_body(value: &Value) -> Result<(bool, Option<&str>), ApiError> 
                 code: "invalid".to_owned(),
                 message: "isDndEnabled must be a boolean.".to_owned(),
             });
-            false
         }
-    };
+    }
 
-    let dnd_ends_at = match obj.get("dndEndsAt") {
+    match obj.get("dndEndsAt") {
+        Some(Value::Null | Value::String(_)) => {}
         None => {
             errors.push(FieldError {
                 field: "/dndEndsAt".to_owned(),
                 code: "required".to_owned(),
                 message: "Provide dndEndsAt as an RFC 3339 instant or null.".to_owned(),
             });
-            None
         }
-        Some(Value::Null) => None,
-        Some(Value::String(raw)) => Some(raw.as_str()),
         Some(_) => {
             errors.push(FieldError {
                 field: "/dndEndsAt".to_owned(),
                 code: "invalid".to_owned(),
                 message: "Provide dndEndsAt as an RFC 3339 instant or null.".to_owned(),
             });
-            None
         }
-    };
+    }
 
     if errors.is_empty() {
-        Ok((is_dnd_enabled, dnd_ends_at))
+        deserialize_value(value.clone())
     } else {
         Err(ApiError::invalid(errors))
     }
