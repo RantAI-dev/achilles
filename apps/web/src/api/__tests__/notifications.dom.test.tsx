@@ -1,0 +1,340 @@
+import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { API_ONLY, scriptedRuntime, tick } from '../../auth/__tests__/fakeServer';
+import { resetAllStores } from '../../store/resetRegistry';
+import { AccessProvider } from '../AccessProvider';
+import { RuntimeProvider } from '../RuntimeProvider';
+import type { NotificationResponse } from '../clients/notifications';
+import { notificationKeys } from '../queries/notificationKeys';
+import { createNotificationSync } from '../queries/notificationSync';
+import {
+  flattenNotificationPages,
+  useMarkAllNotificationsRead,
+  useMarkNotificationRead,
+  useNotificationsList,
+  useNotificationSettings,
+  useUnreadNotificationCount,
+  useUpdateNotificationSettings,
+} from '../queries/useNotifications';
+import type { WsState, WsTransport } from '../ws';
+
+function makeNotification(overrides: Partial<NotificationResponse> = {}): NotificationResponse {
+  return {
+    id: 'n-1',
+    recipientId: 'u-1',
+    kind: 'chat_dm',
+    source: 'chat',
+    actorId: 'a-1',
+    target: { type: 'conversation', id: 'conv-1', parentId: null },
+    preview: 'Hey there',
+    count: 1,
+    isRead: false,
+    readAt: null,
+    isSilent: false,
+    isRestricted: false,
+    occurredAt: '2026-12-04T09:00:00.000Z',
+    createdAt: '2026-12-04T09:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function createFakeWs() {
+  const frameHandlers = new Set<(frame: unknown) => void>();
+  const resyncHandlers = new Set<() => void>();
+  let state: WsState = 'idle';
+  const ws: WsTransport = {
+    connect() {
+      state = 'open';
+    },
+    disconnect() {
+      state = 'closed';
+    },
+    send() {},
+    onFrame(h) {
+      frameHandlers.add(h);
+      return () => frameHandlers.delete(h);
+    },
+    onResync(h) {
+      resyncHandlers.add(h);
+      return () => resyncHandlers.delete(h);
+    },
+    state() {
+      return state;
+    },
+  };
+  return {
+    ws,
+    emitFrame(frame: unknown) {
+      for (const h of [...frameHandlers]) h(frame);
+    },
+    emitResync() {
+      for (const h of [...resyncHandlers]) h();
+    },
+  };
+}
+
+afterEach(async () => {
+  resetAllStores();
+  await tick(10);
+});
+
+describe('notification React Query hooks', () => {
+  it('pages cursor lists, reads unread count, marks one & all read, and updates DND settings', async () => {
+    const n2 = makeNotification({ id: 'n-2', occurredAt: '2026-12-04T10:00:00.000Z', preview: 'Newer' });
+    const n1 = makeNotification({ id: 'n-1', occurredAt: '2026-12-04T09:00:00.000Z', preview: 'Older' });
+
+    const { runtime, calls } = scriptedRuntime(
+      {
+        'GET /v1/notifications?limit=1&unreadOnly=false': () =>
+          Response.json({ data: [n2], nextCursor: 'cur-1' }),
+        'GET /v1/notifications?limit=1&cursor=cur-1&unreadOnly=false': () =>
+          Response.json({ data: [n1], nextCursor: null }),
+        'GET /v1/notifications/unread-count': () => Response.json({ unreadCount: 2 }),
+        'POST /v1/notifications/n-2/read': () => new Response(null, { status: 204 }),
+        'POST /v1/notifications/read-all': () => Response.json({ unreadCount: 0 }),
+        'GET /v1/notification-settings': () =>
+          Response.json({ isDndEnabled: false, dndEndsAt: null, isDndActive: false }),
+        'PUT /v1/notification-settings': (body) =>
+          Response.json({ ...(body as object), isDndActive: true }),
+      },
+      { migrated: ['notifications'] }
+    );
+    runtime.setCapabilities(['notifications']);
+
+    function Probe() {
+      const list = useNotificationsList({ limit: 1 });
+      const unread = useUnreadNotificationCount();
+      const settings = useNotificationSettings();
+      const markOne = useMarkNotificationRead();
+      const markAll = useMarkAllNotificationsRead();
+      const updateDnd = useUpdateNotificationSettings();
+
+      const items = flattenNotificationPages(list.data);
+      return (
+        <div>
+          <span data-testid="items">{items.map((i) => `${i.id}:${i.isRead}`).join(',')}</span>
+          <span data-testid="unread">{unread.data?.unreadCount ?? -1}</span>
+          <span data-testid="dnd">{String(settings.data?.isDndActive ?? false)}</span>
+          <button type="button" onClick={() => void list.fetchNextPage()}>
+            more
+          </button>
+          <button type="button" onClick={() => markOne.mutate('n-2')}>
+            read-one
+          </button>
+          <button type="button" onClick={() => markAll.mutate(n2.occurredAt)}>
+            read-all
+          </button>
+          <button
+            type="button"
+            onClick={() => updateDnd.mutate({ isDndEnabled: true, dndEndsAt: null })}
+          >
+            enable-dnd
+          </button>
+        </div>
+      );
+    }
+
+    const user = userEvent.setup();
+    render(
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider config={API_ONLY} capabilities={['notifications']} migrated={['notifications']}>
+          <Probe />
+        </AccessProvider>
+      </RuntimeProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('items').textContent).toBe('n-2:false');
+      expect(screen.getByTestId('unread').textContent).toBe('2');
+    });
+
+    await user.click(screen.getByText('more'));
+    await waitFor(() => {
+      expect(screen.getByTestId('items').textContent).toBe('n-2:false,n-1:false');
+    });
+
+    await user.click(screen.getByText('read-one'));
+    await waitFor(() => {
+      expect(screen.getByTestId('items').textContent).toBe('n-2:true,n-1:false');
+      expect(screen.getByTestId('unread').textContent).toBe('1');
+    });
+
+    await user.click(screen.getByText('read-all'));
+    await waitFor(() => {
+      expect(screen.getByTestId('items').textContent).toBe('n-2:true,n-1:true');
+      expect(screen.getByTestId('unread').textContent).toBe('0');
+    });
+    expect(calls.find((c) => c.key === 'POST /v1/notifications/read-all')?.body).toEqual({
+      upToOccurredAt: n2.occurredAt,
+    });
+
+    await user.click(screen.getByText('enable-dnd'));
+    await waitFor(() => {
+      expect(screen.getByTestId('dnd').textContent).toBe('true');
+    });
+  });
+});
+
+describe('createNotificationSync realtime and toast rules', () => {
+  it('updates cache on created/updated/read frames, refetches on resync, and gates toasts on isSilent and active conversation', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fakeWs = createFakeWs();
+    let activeConversationId: string | null = null;
+    const toastMock = mock(() => 'toast-id');
+    const onOpen = mock(() => {});
+
+    let unreadFromServer = 0;
+    queryClient.setQueryData(notificationKeys.unreadCount(0), { unreadCount: 0 });
+    queryClient.setQueryData(notificationKeys.list(0, false), {
+      pages: [{ data: [], nextCursor: null }],
+      pageParams: [null],
+    });
+
+    let refetchCount = 0;
+
+    const sync = createNotificationSync({
+      ws: fakeWs.ws,
+      queryClient,
+      epoch: 0,
+      getActiveConversationId: () => activeConversationId,
+      resolveActor: () => ({ name: 'Jordan Lee', avatarUrl: null }),
+      onOpenNotification: onOpen,
+      notify: toastMock as unknown as typeof import('sonner').toast,
+    });
+    sync.start();
+
+    const n1 = makeNotification({ id: 'n-1', preview: 'First', isSilent: false });
+    fakeWs.emitFrame({
+      type: 'event',
+      event: {
+        id: 'ev-1',
+        type: 'notification.created',
+        occurredAt: n1.occurredAt,
+        tenantId: 'org-1',
+        data: { notification: n1, unreadCount: 1 },
+      },
+    });
+
+    expect(queryClient.getQueryData(notificationKeys.unreadCount(0))).toEqual({ unreadCount: 1 });
+    expect(toastMock).toHaveBeenCalledTimes(1);
+
+    // Silent frame updates cache without showing a toast.
+    const n2Silent = makeNotification({
+      id: 'n-2',
+      preview: 'Quiet',
+      isSilent: true,
+      target: { type: 'conversation', id: 'conv-2', parentId: null },
+      occurredAt: '2026-12-04T09:05:00.000Z',
+    });
+    fakeWs.emitFrame({
+      type: 'event',
+      event: {
+        id: 'ev-2',
+        type: 'notification.created',
+        occurredAt: n2Silent.occurredAt,
+        tenantId: 'org-1',
+        data: { notification: n2Silent, unreadCount: 2 },
+      },
+    });
+    expect(queryClient.getQueryData(notificationKeys.unreadCount(0))).toEqual({ unreadCount: 2 });
+    expect(toastMock).toHaveBeenCalledTimes(1);
+
+    // Viewing the target conversation in Chat suppresses the toast on notification.updated.
+    activeConversationId = 'conv-1';
+    const n1Updated = { ...n1, count: 2, preview: 'Second', isSilent: false, occurredAt: '2026-12-04T09:06:00.000Z' };
+    fakeWs.emitFrame({
+      type: 'event',
+      event: {
+        id: 'ev-3',
+        type: 'notification.updated',
+        occurredAt: n1Updated.occurredAt,
+        tenantId: 'org-1',
+        data: { notification: n1Updated, unreadCount: 2 },
+      },
+    });
+    expect(toastMock).toHaveBeenCalledTimes(1);
+
+    // Viewing a different conversation shows the toast for a non-silent frame.
+    activeConversationId = 'conv-other';
+    const n3 = makeNotification({
+      id: 'n-3',
+      kind: 'chat_mention',
+      target: { type: 'message', id: 'msg-1', parentId: 'conv-3' },
+      isSilent: false,
+      occurredAt: '2026-12-04T09:07:00.000Z',
+    });
+    fakeWs.emitFrame({
+      type: 'event',
+      event: {
+        id: 'ev-4',
+        type: 'notification.created',
+        occurredAt: n3.occurredAt,
+        tenantId: 'org-1',
+        data: { notification: n3, unreadCount: 3 },
+      },
+    });
+    expect(toastMock).toHaveBeenCalledTimes(2);
+
+    // notification.read updates unreadCount and list read state.
+    fakeWs.emitFrame({
+      type: 'event',
+      event: {
+        id: 'ev-5',
+        type: 'notification.read',
+        occurredAt: '2026-12-04T09:08:00.000Z',
+        tenantId: 'org-1',
+        data: { ids: ['n-1'], upToOccurredAt: null, unreadCount: 2 },
+      },
+    });
+    expect(queryClient.getQueryData(notificationKeys.unreadCount(0))).toEqual({ unreadCount: 2 });
+
+    // Resync invalidates/refetches unreadCount and list via the real hook and transport.
+    unreadFromServer = 5;
+    const { runtime: resyncRuntime, calls: resyncCalls } = scriptedRuntime(
+      {
+        'GET /v1/notifications/unread-count': () => {
+          refetchCount += 1;
+          return Response.json({ unreadCount: unreadFromServer });
+        },
+      },
+      { migrated: ['notifications'] }
+    );
+    resyncRuntime.setCapabilities(['notifications']);
+
+    function Observer() {
+      const q = useUnreadNotificationCount();
+      return <span data-testid="resync-unread">{q.data?.unreadCount ?? -1}</span>;
+    }
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <RuntimeProvider runtime={resyncRuntime}>
+          <AccessProvider
+            config={API_ONLY}
+            capabilities={['notifications']}
+            migrated={['notifications']}
+          >
+            <Observer />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('resync-unread').textContent).toBe('2');
+    });
+    const callsBefore = resyncCalls.length;
+    await act(async () => {
+      fakeWs.emitResync();
+      await tick(20);
+    });
+    await waitFor(() => {
+      expect(refetchCount).toBeGreaterThanOrEqual(1);
+      expect(resyncCalls.length).toBeGreaterThan(callsBefore);
+      expect(screen.getByTestId('resync-unread').textContent).toBe('5');
+    });
+
+    unmount();
+    sync.stop();
+  });
+});

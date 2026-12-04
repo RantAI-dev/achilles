@@ -3,7 +3,7 @@ import { emptyDataSource, meToUserProfile } from '../data/emptySnapshot';
 import { type FeatureKey, type FeatureRoute, routeFeature } from './access';
 import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
-import type { DemoRuntime } from './demoRuntimeTypes';
+import type { DemoNotifyDraft, DemoRuntime } from './demoRuntimeTypes';
 import { createFetchTransport, type FetchLike } from './http';
 import { MIGRATED_MODULES } from './migratedModules';
 import { createTransportRouter, type TransportRouter } from './router';
@@ -30,6 +30,8 @@ export interface AppRuntime {
   setActingUser(userId: string): void;
   /** Restores the demo transport's store when there is one (demo door and hybrid). */
   resetDemo(): void;
+  /** Sends a demo-only notification when the notifications route is `demo`. */
+  notifyDemo(draft: DemoNotifyDraft): void;
   createDataSource(me: MeResponse): WorkspaceDataSource;
 }
 
@@ -63,10 +65,11 @@ function createRoutedWs(options: {
     bindTarget(demoWs);
   }
 
-  // The socket carries chat events and presence. The server names `chat` in its capabilities and no
-  // `presence`, so routing on `presence` alone would leave api mode without a socket.
+  // The socket carries chat events, presence, and notifications. The server names `chat` and
+  // `notifications` in its capabilities and no `presence`, so routing on `presence` alone would
+  // leave api mode without a socket.
   function resolveWs(): WsTransport {
-    const targets = [route('chat'), route('presence')];
+    const targets = [route('chat'), route('presence'), route('notifications')];
     if (targets.includes('api')) return browserWs;
     if (targets.includes('demo')) return demoWs ?? noopWs;
     return noopWs;
@@ -226,6 +229,10 @@ export function createAppRuntime(
     },
     resetDemo() {
       demo?.fetch.reset();
+    },
+    notifyDemo(draft: DemoNotifyDraft) {
+      if (route('notifications') !== 'demo') return;
+      demo?.notify?.(draft);
     },
     createDataSource(me: MeResponse): WorkspaceDataSource {
       if (config.mode === 'demo') {
