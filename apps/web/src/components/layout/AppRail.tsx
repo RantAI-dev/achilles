@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useConversations } from '../../modules/chat/state/useChat';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ModuleId } from '../../types/achilles';
 import { Tooltip } from '../ui/tooltip';
@@ -51,7 +52,7 @@ export const AppRail: React.FC = () => {
   const {
     activeModule,
     setActiveModule,
-    navExpanded,
+    navExpanded: navExpandedPreference,
     toggleNavExpanded,
     darkMode,
     toggleDarkMode,
@@ -61,6 +62,9 @@ export const AppRail: React.FC = () => {
     openTasksCount,
     pendingApprovalsCount,
   } = useAchilles();
+  // Below md the rail stays icon-only so a 390px screen keeps room for the module.
+  const isNarrow = useMediaQuery('(max-width: 767px)');
+  const navExpanded = navExpandedPreference && !isNarrow;
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
   const { data: conversations = [] } = useConversations();

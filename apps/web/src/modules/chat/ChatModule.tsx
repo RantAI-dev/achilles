@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
 import { AddMembersDialog } from './AddMembersDialog';
@@ -11,6 +12,7 @@ import { MessageList } from './MessageList';
 import { NewChannelDialog } from './NewChannelDialog';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
+import { stageFiles } from './state/composerDrafts';
 import { useDocumentVisible } from './state/useDocumentVisible';
 import {
   useChatActions,
@@ -98,9 +100,11 @@ export const ChatModule: React.FC = () => {
     chatNav.setActiveConversationId(null);
   };
 
+  const transport = useFeatureTransport('chat');
+  const runtime = useRuntime();
+
   const handleSendDocument = (conversationId: string, files: File[]) => {
-    // Integration point: S2's composerDrafts.stageFiles(conversationId, files) wires here at merge.
-    void files;
+    stageFiles(conversationId, files, { transport, external: runtime.router.external('chat') });
     chatNav.setActiveConversationId(conversationId);
   };
 
@@ -158,6 +162,7 @@ export const ChatModule: React.FC = () => {
             isGuest={isGuest}
             usersById={usersById}
             onBack={handleCloseRoom}
+            onLeave={() => void chatActions.leave(activeConversation.id)}
             onOpenAddMembers={() => chatNav.openMembersDialog()}
           />
 
