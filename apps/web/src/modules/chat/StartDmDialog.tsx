@@ -5,11 +5,11 @@ import { formatMutationError } from '../../api/errors';
 import { useExternalContacts } from '../../api/queries/useContacts';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { getCollaboratorIdsForGuest } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
 import { syntheticUserProfile } from './chatHelpers';
+import { useGuestCollaboratorIds } from './useGuestCollaboratorIds';
 import { chatNav } from './state/chatNav';
-import { useChatPeerIds, useOpenDm } from './state/useChat';
+import { useOpenDm } from './state/useChat';
 
 interface StartDmDialogProps {
   open: boolean;
@@ -18,10 +18,10 @@ interface StartDmDialogProps {
 }
 
 export const StartDmDialog: React.FC<StartDmDialogProps> = ({ open, isGuest, onOpenChange }) => {
-  const { currentUser, users, projects, spaces, teams } = useAchilles();
+  const { currentUser, users } = useAchilles();
   const { canAccess } = useAccess();
   const openDm = useOpenDm();
-  const chatPeerIds = useChatPeerIds({ enabled: open && isGuest && canAccess('chat') });
+  const guestCollaboratorIds = useGuestCollaboratorIds();
   const { data: acceptedExternals = [] } = useExternalContacts(
     { status: 'accepted' },
     { enabled: open && !isGuest && canAccess('contacts') }
@@ -36,13 +36,6 @@ export const StartDmDialog: React.FC<StartDmDialogProps> = ({ open, isGuest, onO
       setErrorMsg(null);
     }
   }, [open]);
-
-  const guestCollaboratorIds = useMemo(() => {
-    if (!isGuest) return null;
-    const ids = getCollaboratorIdsForGuest(currentUser, [], projects, spaces, teams);
-    for (const id of chatPeerIds) ids.add(id);
-    return ids;
-  }, [isGuest, currentUser, projects, spaces, teams, chatPeerIds]);
 
   const orgCandidates = useMemo(() => {
     const q = search.trim().toLowerCase();
