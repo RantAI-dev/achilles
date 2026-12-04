@@ -457,7 +457,6 @@ impl BlobService {
     pub async fn download(&self, caller: &Caller, id: Uuid) -> Result<BlobDownload, BlobError> {
         let org = caller.org()?;
         let subject = caller.subject()?;
-        let actor = caller.actor()?;
         let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
 
         let row = self.load_row(caller.org_id, id).await?;
@@ -465,6 +464,28 @@ impl BlobService {
         let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
 
+        self.issue_download(caller, row).await
+    }
+
+    /// Issues a presigned GET URL for a ready blob attached to a conversation without checking a
+    /// blob permission tuple, recording `blob.download_issued` in the downloader's org.
+    pub async fn download_attachment(
+        &self,
+        downloader: &Caller,
+        blob_org_id: Uuid,
+        blob_id: Uuid,
+    ) -> Result<BlobDownload, BlobError> {
+        let _ = downloader.org()?;
+        let row = self.load_row(blob_org_id, blob_id).await?;
+        self.issue_download(downloader, row).await
+    }
+
+    async fn issue_download(
+        &self,
+        caller: &Caller,
+        row: StoredBlob,
+    ) -> Result<BlobDownload, BlobError> {
+        let actor = caller.actor()?;
         if row.status != BlobStatus::Ready {
             return Err(BlobError::Conflict);
         }
@@ -497,7 +518,7 @@ impl BlobService {
                 request_id: caller.request_id.clone(),
                 action: "blob.download_issued".to_owned(),
                 object_type: Some("blob".to_owned()),
-                object_id: Some(id),
+                object_id: Some(row.id),
                 outcome: Outcome::Succeeded,
                 metadata: json!({}),
             },
