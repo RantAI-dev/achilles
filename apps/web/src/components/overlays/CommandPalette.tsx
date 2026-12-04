@@ -9,7 +9,6 @@ import {
   Mail,
   Search,
   Sparkles,
-  User,
   Video,
   X,
 } from 'lucide-react';
@@ -38,6 +37,7 @@ import { Dialog, DialogContent } from '../ui/dialog';
 import { GroupAvatar } from '../ui/GroupAvatar';
 import { UserAvatar } from '../ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
+import { PeopleCommandItems, type PersonItem } from '../profile/PeopleCommandItems';
 import { buildQuickActions } from './buildQuickActions';
 
 export const CommandPalette: React.FC = () => {
@@ -160,6 +160,24 @@ export const CommandPalette: React.FC = () => {
     setAgentDialogOpen,
     openComposeMail,
   });
+
+  const paletteContacts = useMemo<PersonItem[]>(
+    () =>
+      users
+        .filter((u) => {
+          if (u.id === currentUser.id) return false;
+          if (guestCollaboratorIds) return guestCollaboratorIds.has(u.id);
+          return true;
+        })
+        .map((u) => ({
+          id: u.id,
+          name: u.name,
+          role: u.role,
+          departmentName: u.departmentName,
+          email: u.email,
+        })),
+    [users, currentUser.id, guestCollaboratorIds]
+  );
 
   const visibleApprovals = useMemo(
     () => approvals.filter((a) => canViewApproval(currentUser, a)),
@@ -512,31 +530,11 @@ export const CommandPalette: React.FC = () => {
                 heading="Contacts"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
-              {users
-                .filter((u) => {
-                  if (u.id === currentUser.id) return false;
-                  if (guestCollaboratorIds) return guestCollaboratorIds.has(u.id);
-                  return true;
-                })
-                .map((u) => (
-                  <Command.Item
-                    key={u.id}
-                    value={`contact ${u.name} ${u.role} ${u.departmentName} ${u.email}`}
-                    onSelect={() => closeAnd(() => void openChatDm(u.id, 'dm'))}
-                    className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <User className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
-                        <p className="text-xs text-muted-foreground truncate">
-                          {u.role} · {u.departmentName}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-xs text-muted-foreground">DM in Chat</span>
-                  </Command.Item>
-                ))}
+              <PeopleCommandItems
+                people={paletteContacts}
+                actionLabel="DM in Chat"
+                onSelect={(id) => closeAnd(() => void openChatDm(id, 'dm'))}
+              />
               </Command.Group>
             )}
 
