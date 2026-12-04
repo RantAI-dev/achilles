@@ -4,15 +4,16 @@
  * `renotify` each one would sound.
  *
  * With `navigator.locks`, a background tab asks for the lock named for the user with
- * `ifAvailable`, so the browser answers at once: granted, or held by another tab. A granted tab
- * holds the lock while it is in the background and releases it when the user comes back, when
- * the page is frozen (bfcache), or on stop. A tab another tab holds retries every `retryMs`.
- * Without locks, the lowest background tab id among the recently heard peers of the same user
- * alerts.
+ * `ifAvailable`, so the browser answers at once: granted, or held by another tab. A tab that is
+ * refused queues a normal request for the same lock. The browser grants it the moment the holder
+ * releases the lock, so the alert hands over with no gap and no retry. A granted tab holds the
+ * lock while it is in the background and releases it when the user comes back, when the page is
+ * frozen (bfcache), or on stop. Without locks, the lowest background tab id among the recently
+ * heard peers of the same user alerts.
  */
 import {
   defaultLocalState,
-  TAB_PRESENCE_HEARTBEAT_MS,
+  TAB_PRESENCE_STALE_MS,
   type TabLocalState,
   type TabPresenceState,
 } from './tabPresence';
@@ -39,8 +40,6 @@ export interface OsAlertLeaderOptions {
   /** Defaults to `navigator.locks`; null forces the fallback. */
   locks?: LockManagerLike | null;
   now?: () => number;
-  /** How long a tab waits before it asks for a lock another tab held. */
-  retryMs?: number;
 }
 
 export interface OsAlertLeader {
@@ -51,6 +50,11 @@ export interface OsAlertLeader {
   stop(): void;
 }
 
+/**
+ * `idle`: no lock and no request. `requesting`: the immediate request is in flight.
+ * `other`: another tab holds the lock and a queued request waits for it. `holding`: this tab
+ * holds the lock.
+ */
 type LockState = 'idle' | 'requesting' | 'holding' | 'other';
 
 function defaultLocks(): LockManagerLike | null {
@@ -63,11 +67,11 @@ export function createOsAlertLeader(options: OsAlertLeaderOptions): OsAlertLeade
   const getLocal = options.getLocal ?? defaultLocalState;
   const locks = options.locks === undefined ? defaultLocks() : options.locks;
   const now = options.now ?? Date.now;
-  const retryMs = options.retryMs ?? TAB_PRESENCE_HEARTBEAT_MS;
   let claimedUser: string | null = null;
   let state: LockState = 'idle';
-  let otherSince = 0;
   let release: (() => void) | null = null;
+  /** The live request (immediate or queued). Aborting it cancels that request. */
+  let pending: AbortController | null = null;
   let paused = false;
   let disposed = false;
 
@@ -76,35 +80,67 @@ export function createOsAlertLeader(options: OsAlertLeaderOptions): OsAlertLeade
     return !(local.visible && local.focused);
   };
 
-  function request(lockManager: LockManagerLike): void {
-    state = 'requesting';
+  const lockName = (): string => `${OS_ALERT_LOCK_PREFIX}:${claimedUser}`;
+
+  function takeLock(): Promise<void> | undefined {
+    if (disposed || paused || !inBackground()) {
+      // The tab came back or froze while the request was waiting: give the lock straight back.
+      state = 'idle';
+      return undefined;
+    }
+    state = 'holding';
+    return new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  }
+
+  /**
+   * Sends the request for `attempt`. The immediate form answers at once; when another tab holds
+   * the lock it queues a normal request, which the browser grants on release.
+   */
+  function requestLock(lockManager: LockManagerLike, attempt: AbortController, immediate: boolean): void {
+    const options = immediate
+      ? { ifAvailable: true, signal: attempt.signal }
+      : { signal: attempt.signal };
     lockManager
-      .request(`${OS_ALERT_LOCK_PREFIX}:${claimedUser}`, { ifAvailable: true }, (lock) => {
+      .request(lockName(), options, (lock) => {
+        if (pending !== attempt) return undefined; // cancelled while the request was in flight
         if (lock === null) {
-          // Another tab holds the lock: that tab alerts for this user.
-          if (state === 'requesting') {
-            state = 'other';
-            otherSince = now();
+          if (disposed || paused || !inBackground()) {
+            pending = null;
+            state = 'idle';
+            return undefined;
           }
+          // Another tab holds the lock: that tab alerts for this user. Wait in line for it.
+          state = 'other';
+          requestLock(lockManager, attempt, false);
           return undefined;
         }
-        if (disposed || paused || !inBackground()) {
-          // The tab came back or froze while the request was in flight: give the lock back.
-          if (state === 'requesting') state = 'idle';
-          return undefined;
-        }
-        state = 'holding';
-        return new Promise<void>((resolve) => {
-          release = resolve;
-        });
+        pending = null;
+        return takeLock();
       })
       .catch(() => {
-        // A failed request must not block later ones: the next alert asks again.
-        if (state === 'requesting') state = 'idle';
+        // A failed request must not block later ones: the next alert asks again. An abort is
+        // a cancel, which already cleared `pending`.
+        if (pending === attempt) {
+          pending = null;
+          state = 'idle';
+        }
       });
   }
 
+  function startRequest(lockManager: LockManagerLike): void {
+    const attempt = new AbortController();
+    pending = attempt;
+    state = 'requesting';
+    requestLock(lockManager, attempt, true);
+  }
+
+  /** Gives up the lock or the request in flight. A queued request leaves the queue. */
   function dropLock(): void {
+    const cancelled = pending;
+    pending = null;
+    cancelled?.abort();
     const letGo = release;
     release = null;
     state = 'idle';
@@ -117,7 +153,7 @@ export function createOsAlertLeader(options: OsAlertLeaderOptions): OsAlertLeade
     if (!inBackground()) {
       dropLock();
     } else if (state === 'idle') {
-      request(locks);
+      startRequest(locks);
     }
   }
 
@@ -149,14 +185,16 @@ export function createOsAlertLeader(options: OsAlertLeaderOptions): OsAlertLeade
     },
 
     role(userId) {
-      if (disposed || claimedUser !== userId || !inBackground()) return 'other';
+      // A stopped leader cannot tell whether another tab took over, so the alert becomes a toast.
+      if (disposed) return 'pending';
+      if (claimedUser !== userId || !inBackground()) return 'other';
       if (locks === null) {
         const lowerRecentPeer = (options.siblings?.() ?? []).some(
           (peer) =>
             peer.userId === userId &&
             !(peer.visible && peer.focused) &&
             peer.tabId < options.tabId &&
-            peer.receivedAt >= now() - retryMs
+            peer.receivedAt >= now() - TAB_PRESENCE_STALE_MS
         );
         return lowerRecentPeer ? 'other' : 'leader';
       }
@@ -165,15 +203,11 @@ export function createOsAlertLeader(options: OsAlertLeaderOptions): OsAlertLeade
           return 'leader';
         case 'requesting':
           return 'pending';
-        case 'idle':
-          if (!paused) request(locks);
-          return 'pending';
         case 'other':
-          if (now() - otherSince >= retryMs && !paused) {
-            request(locks);
-            return 'pending';
-          }
           return 'other';
+        case 'idle':
+          if (!paused) startRequest(locks);
+          return 'pending';
       }
     },
 
