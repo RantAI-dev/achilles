@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { listMessages, type Conversation } from '../../../api/clients/chat';
 import type { Transport } from '../../../api/http';
 import { chatKeys } from '../../../api/queries/chatKeys';
-import type { MessageLog } from './messageLog';
+import { type MessageLog, mergeNewer } from './messageLog';
 import { mergeRefresh } from './messagePatches';
 import { pinsQueryKey, threadQueryKey } from './threadLog';
 
@@ -112,5 +112,58 @@ export async function executeResyncPlan(opts: {
   }
   if (tasks.length > 0) {
     await Promise.all(tasks);
+  }
+}
+
+export async function catchUpLoadedConversations(opts: {
+  convs: readonly Conversation[];
+  getLog: (id: string) => MessageLog | undefined;
+  hasLoadLatestInFlight: (id: string) => boolean;
+  markLatestDirty: (id: string) => void;
+  ensureCatchUp: (id: string) => Promise<void>;
+}): Promise<void> {
+  const catchUps: Promise<void>[] = [];
+  for (const conv of opts.convs) {
+    const log = opts.getLog(conv.id);
+    if (log?.loaded) {
+      if (conv.lastSeq > log.loadedSeq) {
+        catchUps.push(opts.ensureCatchUp(conv.id));
+      }
+    } else if (opts.hasLoadLatestInFlight(conv.id) && conv.lastSeq > 0) {
+      opts.markLatestDirty(conv.id);
+    }
+  }
+  if (catchUps.length > 0) {
+    await Promise.all(catchUps);
+  }
+}
+
+export async function runAfterSeqCatchUp(opts: {
+  id: string;
+  limit: number;
+  transport: Transport;
+  isStopped: () => boolean;
+  getLog: (id: string) => MessageLog | undefined;
+  updateLog: (id: string, updater: (prev: MessageLog) => MessageLog) => MessageLog;
+}): Promise<void> {
+  const current = opts.getLog(opts.id);
+  // Catch-up pages a loaded log forward; an unloaded log holds sends until its page is loaded.
+  if (!current || !current.loaded) return;
+  let cursor: string | undefined;
+  const afterSeq = current.loadedSeq;
+
+  for (;;) {
+    if (opts.isStopped()) return;
+    const page = await listMessages(
+      opts.transport,
+      opts.id,
+      cursor !== undefined ? { cursor, limit: opts.limit } : { afterSeq, limit: opts.limit }
+    );
+    if (opts.isStopped()) return;
+    if (page.data.length > 0) {
+      opts.updateLog(opts.id, (prev) => mergeNewer(prev, page.data));
+    }
+    if (page.nextCursor === null) break;
+    cursor = page.nextCursor;
   }
 }

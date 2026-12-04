@@ -37,6 +37,7 @@ function makeMsg(seq: number, over: Partial<Message> = {}): Message {
     conversationId: 'c1',
     seq,
     senderId: 'u-1',
+    kind: 'text',
     body: `body-${seq}`,
     attachments: [],
     createdAt: `2026-12-04T10:${String(seq).padStart(2, '0')}:00.000Z`,
@@ -46,6 +47,9 @@ function makeMsg(seq: number, over: Partial<Message> = {}): Message {
     reactions: [],
     pinnedAt: null,
     pinnedBy: null,
+    mentionUserIds: [],
+    hasMentionAll: false,
+    buzzedAt: null,
     rev: 0,
     ...over,
   };

@@ -54,6 +54,7 @@ const NOOP_CHAT_ACTIONS: ChatActions = {
 
 const ChatSyncContext = createContext<ChatActions>(NOOP_CHAT_ACTIONS);
 const ChatSyncActiveContext = createContext(false);
+const ChatSelfUserIdContext = createContext('');
 
 /**
  * Mounts one `ChatSync` per runtime and session epoch and owns the WebSocket connection lifecycle
@@ -139,7 +140,8 @@ export function ChatSyncProvider({
       loadConversations: () => sync.loadConversations(),
       loadLatest: (id) => sync.loadLatest(id),
       loadOlder: (id) => sync.loadOlder(id),
-      send: (id, body, attachmentIds, threadRootId) => sync.send(id, body, attachmentIds, threadRootId),
+      send: (id, body, attachmentIds, threadRootId, mentions) =>
+        sync.send(id, body, attachmentIds, threadRootId, mentions),
       retry: (id, key) => sync.retry(id, key),
       markRead: (id) => sync.markRead(id),
       leave: (id) => sync.leave(id),
@@ -148,9 +150,13 @@ export function ChatSyncProvider({
   }, [sync]);
 
   return createElement(
-    ChatSyncActiveContext.Provider,
-    { value: sync !== null },
-    createElement(ChatSyncContext.Provider, { value: actions }, children)
+    ChatSelfUserIdContext.Provider,
+    { value: effectiveUserId },
+    createElement(
+      ChatSyncActiveContext.Provider,
+      { value: sync !== null },
+      createElement(ChatSyncContext.Provider, { value: actions }, children)
+    )
   );
 }
 
@@ -160,6 +166,10 @@ export function useChatActions(): ChatActions {
 
 export function useHasChatSync(): boolean {
   return useContext(ChatSyncActiveContext);
+}
+
+export function useChatSelfUserId(): string {
+  return useContext(ChatSelfUserIdContext);
 }
 
 /**

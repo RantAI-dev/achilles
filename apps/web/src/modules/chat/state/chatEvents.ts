@@ -1,10 +1,20 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { Conversation, Member, Message } from '../../../api/clients/chat';
+import type { PendingBuzz } from '../../../api/clients/chatBuzz';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import { chatNav } from './chatNav';
 import { applyMessageSummaryToConversation, upsertConversation } from './conversationList';
 import { applyCreated, type MessageLog } from './messageLog';
 import { applyUpdated } from './messagePatches';
+import {
+  applyBuzzAcknowledged,
+  applyBuzzed,
+  dropConversation,
+  type MessageBuzzAcknowledgedEvent,
+  type MessageBuzzedEvent,
+  patchBuzzReceiptsAcknowledged,
+  pendingBuzzesQueryKey,
+} from './pendingBuzzes';
 import {
   applyThreadCreated,
   applyThreadUpdated,
@@ -261,9 +271,28 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     queryClient.removeQueries({ queryKey: ['chat', epoch, 'thread', conversationId] });
     queryClient.removeQueries({ queryKey: ['chat', epoch, 'pins', conversationId] });
     queryClient.removeQueries({ queryKey: ['chat', epoch, 'message', conversationId] });
+    queryClient.removeQueries({ queryKey: ['chat', epoch, 'buzzReceipts', conversationId] });
+    queryClient.setQueryData<PendingBuzz[]>(pendingBuzzesQueryKey(epoch), (prev) =>
+      prev ? dropConversation(prev, conversationId) : prev
+    );
     if (chatNav.getSnapshot().activeConversationId === conversationId) {
       chatNav.setActiveConversationId(null);
     }
+  }
+
+  function handleMessageBuzzed(event: MessageBuzzedEvent): void {
+    queryClient.setQueryData<PendingBuzz[]>(pendingBuzzesQueryKey(epoch), (prev) => {
+      const base = prev ?? [];
+      const next = applyBuzzed(base, event, selfUserId);
+      return next === base ? prev : next;
+    });
+  }
+
+  function handleMessageBuzzAcknowledged(event: MessageBuzzAcknowledgedEvent): void {
+    queryClient.setQueryData<PendingBuzz[]>(pendingBuzzesQueryKey(epoch), (prev) =>
+      prev ? applyBuzzAcknowledged(prev, event, selfUserId) : prev
+    );
+    patchBuzzReceiptsAcknowledged(queryClient, epoch, event);
   }
 
   function handleMembersRemoved(conversationId: string, userIds: string[]): void {
@@ -301,6 +330,12 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
         break;
       case 'message.updated':
         handleMessageUpdated(parsed.conversationId, parsed.message);
+        break;
+      case 'message.buzzed':
+        handleMessageBuzzed(parsed);
+        break;
+      case 'message.buzz_acknowledged':
+        handleMessageBuzzAcknowledged(parsed);
         break;
       case 'conversation.created':
         void fetchAndUpsertConversation(parsed.conversationId).catch(() => {});

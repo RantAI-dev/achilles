@@ -245,6 +245,7 @@ describe('ChatSyncProvider & hooks', () => {
       conversationId: 'c1',
       seq,
       senderId: 'u-2',
+      kind: 'text',
       body: `m${seq}`,
       attachments: [],
       createdAt: `2026-12-04T08:31:${String(seq).padStart(2, '0')}.000Z`,
@@ -254,6 +255,9 @@ describe('ChatSyncProvider & hooks', () => {
       reactions: [],
       pinnedAt: null,
       pinnedBy: null,
+      mentionUserIds: [],
+      hasMentionAll: false,
+      buzzedAt: null,
       rev: 0,
     });
     const emit = async (seq: number, id: string) => {

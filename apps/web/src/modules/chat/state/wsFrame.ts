@@ -1,9 +1,15 @@
 import type { Conversation, Message } from '../../../api/clients/chat';
+import type {
+  MessageBuzzAcknowledgedEvent,
+  MessageBuzzedEvent,
+} from './pendingBuzzes';
 
 export type ChatWsFrame =
   | { kind: 'ready' }
   | { kind: 'message.created'; conversationId: string; message: Message }
   | { kind: 'message.updated'; conversationId: string; message: Message }
+  | ({ kind: 'message.buzzed' } & MessageBuzzedEvent)
+  | ({ kind: 'message.buzz_acknowledged' } & MessageBuzzAcknowledgedEvent)
   | { kind: 'conversation.created'; conversationId: string }
   | { kind: 'conversation.read'; conversationId: string; lastReadSeq: number; unreadCount?: number }
   | { kind: 'conversation.members_added'; conversationId: string; userIds: string[] }
@@ -50,6 +56,48 @@ export function parseChatWsFrame(frame: unknown): ChatWsFrame | null {
       }
       return { kind: 'message.updated', conversationId, message };
     }
+    case 'message.buzzed': {
+      const messageId = typeof data.messageId === 'string' ? data.messageId : null;
+      const senderId = typeof data.senderId === 'string' ? data.senderId : null;
+      const buzzId = typeof data.buzzId === 'string' ? data.buzzId : null;
+      const recipientId = typeof data.recipientId === 'string' ? data.recipientId : null;
+      const preview = typeof data.preview === 'string' ? data.preview : null;
+      const createdAt =
+        typeof data.createdAt === 'string'
+          ? data.createdAt
+          : typeof event.occurredAt === 'string'
+            ? event.occurredAt
+            : new Date().toISOString();
+      if (!conversationId || !messageId || !senderId || !buzzId || !recipientId) return null;
+      return {
+        kind: 'message.buzzed',
+        conversationId,
+        messageId,
+        senderId,
+        buzzId,
+        recipientId,
+        preview,
+        createdAt,
+      };
+    }
+    case 'message.buzz_acknowledged': {
+      const messageId = typeof data.messageId === 'string' ? data.messageId : null;
+      const buzzId = typeof data.buzzId === 'string' ? data.buzzId : null;
+      const userId = typeof data.userId === 'string' ? data.userId : null;
+      const acknowledgedAt = typeof data.acknowledgedAt === 'string' ? data.acknowledgedAt : null;
+      if (!conversationId || !messageId || !buzzId || !userId || !acknowledgedAt) return null;
+      return {
+        kind: 'message.buzz_acknowledged',
+        conversationId,
+        messageId,
+        buzzId,
+        userId,
+        acknowledgedAt,
+      };
+    }
+    case 'message.mentioned':
+      // W2-2 notification center consumes message.mentioned.
+      return null;
     case 'conversation.created': {
       const conv = asRecord(data.conversation) as Partial<Conversation> | null;
       const resolvedId = (conv && typeof conv.id === 'string' ? conv.id : null) ?? conversationId;

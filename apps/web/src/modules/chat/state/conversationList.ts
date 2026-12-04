@@ -122,6 +122,7 @@ export function applyMessageSummaryToConversation(
       attachmentCount: message.attachments.length,
       createdAt: message.createdAt,
       threadRootId: message.threadRootId,
+      kind: message.kind ?? 'text',
     },
     updatedAt: message.createdAt > existing.updatedAt ? message.createdAt : existing.updatedAt,
     lastReadSeq: isSelf ? Math.max(existing.lastReadSeq, message.seq) : existing.lastReadSeq,

@@ -33,6 +33,7 @@ function makeConv(over: Partial<Conversation> = {}): Conversation {
       attachmentCount: 0,
       createdAt: at,
       threadRootId: null,
+      kind: 'text',
     },
     createdAt: at,
     updatedAt: at,
@@ -61,6 +62,7 @@ describe('formatConversationPreview', () => {
         attachmentCount: 0,
         createdAt: '2026-12-04T09:15:00.000Z',
         threadRootId: null,
+        kind: 'text',
       },
     });
     expect(formatConversationPreview(ownChannel, SELF)).toBe('You: Looks good');
@@ -81,6 +83,7 @@ describe('formatConversationPreview', () => {
         attachmentCount: 2,
         createdAt: '2026-12-04T09:15:00.000Z',
         threadRootId: null,
+        kind: 'text',
       },
     });
     expect(formatConversationPreview(attChannel, SELF)).toBe('Jordan Lee: 2 attachment(s)');
@@ -96,6 +99,7 @@ describe('formatConversationPreview', () => {
         attachmentCount: 1,
         createdAt: '2026-12-04T09:15:00.000Z',
         threadRootId: null,
+        kind: 'text',
       },
     });
     expect(formatConversationPreview(ownAttDm, SELF)).toBe('You: 1 attachment(s)');
