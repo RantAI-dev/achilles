@@ -17,6 +17,7 @@ export const ERROR_CODES = {
   unavailable: { status: 503, message: "The service is temporarily unavailable. Try again later." },
   timeout: { status: 504, message: "The request took too long." },
   invite_not_pending: { status: 409, message: "This member has no pending invite." },
+  owner_transfer_required: { status: 409, message: "Transfer ownership to another member before you leave." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

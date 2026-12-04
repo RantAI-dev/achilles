@@ -157,6 +157,7 @@ Sistem komunikasi real-time internal dan kolaborasi tamu terisolasi berkecepatan
 - **Tipe Percakapan (Lark-Style — Tanpa Open "Browse Channels"):**
   - *Direct Message (1:1)* dan *Group Chat* berbasis undangan keanggotaan eksplisit (`memberIds[]`) tanpa model Slack-style open *Browse Channels* agar batas privasi antar tim tetap bersih.
   - *Team-Synced Group Chat* (`deptSynced`) yang menyinkronkan anggota dari Team / Contacts secara terkendali.
+  - *Peran Grup:* setiap Group Chat punya satu `owner`, beberapa `admin`, dan `member`; owner dan admin mengeluarkan anggota, hanya owner yang mengangkat atau menurunkan admin dan menyerahkan kepemilikan, tamu tidak pernah menjadi owner atau admin, owner harus menyerahkan kepemilikan sebelum keluar, dan saat owner dinonaktifkan kepemilikan pindah otomatis ke admin aktif tertua, lalu ke anggota internal aktif tertua.
 - **Per-User Read/Unread Tracking (`unreadByUser`):**
   - Status belum dibaca disimpan per pengguna (`unreadByUser[userId]`) — membaca atau mengirim pesan di satu akun tidak mengosongkan counter unread anggota lain.
 - **External Guest Isolation & Badge:**
