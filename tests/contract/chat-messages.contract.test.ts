@@ -103,7 +103,7 @@ describeContract("chat", (target) => {
     const senders = [org.member, org.admin, org.owner];
     const answers = await Promise.all(range(1, 30).map((i) => say(target(), senders[i % 3], channel.id, `n${i}`)));
     expect(answers.map((m) => m.seq).sort((a, b) => a - b)).toEqual(range(1, 30));
-    const stored = await rows<{ seq: string }>("SELECT seq::text FROM messages WHERE conversation_id = $1 ORDER BY seq", channel.id);
+    const stored = await rows<{ seq: string }>("SELECT seq::text AS seq FROM messages WHERE conversation_id = $1 ORDER BY messages.seq", channel.id);
     expect(stored.map((r) => Number(r.seq))).toEqual(range(1, 30));
   });
 
