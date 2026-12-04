@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
+import { isApiError, formatMutationError } from '../../api/errors';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
 import { AddMembersDialog } from './AddMembersDialog';
+import { ArchivedComposerNotice, ArchivedRoomBanner, RoomArchivedProvider } from './ArchivedRoom';
 import { Composer } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
 import { EmptyRoomPane } from './EmptyRoomPane';
@@ -27,6 +30,8 @@ import {
 } from './state/useChat';
 import { useDocumentVisible } from './state/useDocumentVisible';
 import { useFillTimeline } from './state/fillTimeline';
+import { useArchiveConversation } from './state/useArchiveConversation';
+import { canArchiveGroup } from './groupPermissions';
 import { useJumpToMessage, useMessageActions } from './state/useMessageActions';
 
 function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
@@ -59,6 +64,8 @@ export const ChatModule: React.FC = () => {
   );
 
   const activeId = activeConversation?.id ?? null;
+  const isArchived = activeConversation?.archivedAt != null;
+  const { archive, unarchive } = useArchiveConversation();
 
   const messageLogQuery = useMessageLog(activeId);
   const membersQuery = useMembers(activeId);
@@ -120,6 +127,40 @@ export const ChatModule: React.FC = () => {
       await chatActions.loadOlder(activeId);
     } finally {
       setLoadingOlder(false);
+    }
+  };
+
+  // The owner, an admin of the group, or an org admin may archive (docs/chat.md "W2-10 additions").
+  const callerRole = members.find((m) => m.userId === currentUser.id)?.role;
+  const canArchive =
+    activeConversation !== null &&
+    canArchiveGroup({
+      kind: activeConversation.kind,
+      callerRole,
+      orgRole: currentUser.orgRole,
+    });
+
+  const handleArchive = async () => {
+    if (!activeId) return;
+    try {
+      await archive.mutateAsync(activeId);
+      toast.success('Group archived');
+    } catch (err) {
+      toast.error(formatMutationError(err));
+    }
+  };
+
+  const handleUnarchive = async () => {
+    if (!activeId) return;
+    try {
+      await unarchive.mutateAsync(activeId);
+      toast.success('Group unarchived');
+    } catch (err) {
+      toast.error(
+        isApiError(err, 'conflict')
+          ? 'Nobody can run this group yet, so it stays archived. Add an active internal member first.'
+          : formatMutationError(err)
+      );
     }
   };
 
@@ -237,7 +278,7 @@ export const ChatModule: React.FC = () => {
           />
         )
       ) : (
-        <>
+        <RoomArchivedProvider archived={isArchived}>
           <ConversationHeader
             conversation={activeConversation}
             memberCount={members.length > 0 ? members.length : activeConversation.memberCount}
@@ -252,10 +293,18 @@ export const ChatModule: React.FC = () => {
             pinnedCount={pinnedCount}
             pinsOpen={pinsOpen}
             onTogglePins={handleTogglePins}
+            canArchive={canArchive}
+            onArchive={() => void handleArchive()}
+            onUnarchive={() => void handleUnarchive()}
           />
 
           <div className="relative flex-1 min-h-0 flex overflow-hidden">
             <div className="flex-1 min-w-0 flex flex-col">
+              <ArchivedRoomBanner
+                conversation={activeConversation}
+                members={members}
+                usersById={usersById}
+              />
               <BuzzBanner
                 pending={roomBuzz.roomPending}
                 nameOf={nameOf}
@@ -285,12 +334,16 @@ export const ChatModule: React.FC = () => {
                 {...roomBuzz.listProps}
               />
 
-              <Composer
-                conversation={activeConversation}
-                mentionCandidates={mentionCandidates}
-                canMentionAll={!isGuest}
-                onSend={handleSend}
-              />
+              {isArchived ? (
+                <ArchivedComposerNotice />
+              ) : (
+                <Composer
+                  conversation={activeConversation}
+                  mentionCandidates={mentionCandidates}
+                  canMentionAll={!isGuest}
+                  onSend={handleSend}
+                />
+              )}
             </div>
 
             <RoomSidePanel
@@ -314,13 +367,13 @@ export const ChatModule: React.FC = () => {
           </div>
 
           <AddMembersDialog
-            open={dialog?.kind === 'members'}
+            open={dialog?.kind === 'members' && !isArchived}
             conversation={activeConversation}
             members={members}
             isGuest={isGuest}
             onOpenChange={(open) => handleDialogOpenChange('members', open)}
           />
-        </>
+        </RoomArchivedProvider>
       )}
 
       <NewChannelDialog

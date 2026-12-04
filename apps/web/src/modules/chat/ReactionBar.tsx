@@ -1,5 +1,6 @@
 import React from 'react';
 import { Tooltip } from '../../components/ui/tooltip';
+import { useRoomArchived } from './ArchivedRoom';
 
 export interface MessageReaction {
   emoji: string;
@@ -49,6 +50,7 @@ export const ReactionBar: React.FC<ReactionBarProps> = ({
   align = 'start',
   className = '',
 }) => {
+  const archived = useRoomArchived();
   if (reactions.length === 0) return null;
 
   return (
@@ -68,6 +70,7 @@ export const ReactionBar: React.FC<ReactionBarProps> = ({
               type="button"
               aria-pressed={reacted}
               aria-label={`${reaction.emoji} ${reaction.count}, ${tooltip}`}
+              disabled={archived}
               onClick={() => onToggle(reaction.emoji, reacted)}
               className={`inline-flex items-center gap-1 h-6 rounded-full border px-2 text-xs leading-none select-none cursor-pointer transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 motion-reduce:transition-none ${
                 reacted

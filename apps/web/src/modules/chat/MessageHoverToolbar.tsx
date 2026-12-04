@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { MessageSquare, Pin, Smile, Zap } from 'lucide-react';
 import { Tooltip } from '../../components/ui/tooltip';
 import { chatFeatures } from './chatFeatures';
+import { useRoomArchived } from './ArchivedRoom';
 import type { MessageKind } from './mentionBuzzTypes';
 import { ReactionPicker } from './ReactionPicker';
 
@@ -33,12 +34,14 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
   onBuzz,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
+  // An archived room refuses every write here (docs/chat.md "W2-10 additions"), so none is offered.
+  const archived = useRoomArchived();
 
   const isSystem = messageKind === 'system';
-  const showReactions = chatFeatures.reactions && !isSystem;
-  const showThreads = chatFeatures.threads && canReply && !isSystem;
-  const showPins = chatFeatures.pins && canPin && !isSystem;
-  const showBuzz = Boolean(canBuzz && isSelf && !isSystem);
+  const showReactions = chatFeatures.reactions && !isSystem && !archived;
+  const showThreads = chatFeatures.threads && canReply && !isSystem && !archived;
+  const showPins = chatFeatures.pins && canPin && !isSystem && !archived;
+  const showBuzz = Boolean(canBuzz && isSelf && !isSystem && !archived);
 
   if (!showReactions && !showThreads && !showPins && !showBuzz) {
     return null;
