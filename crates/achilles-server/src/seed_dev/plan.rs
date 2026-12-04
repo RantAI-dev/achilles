@@ -1,9 +1,15 @@
 //! Read-only preflight classification for `seed-dev`: `Create`, `Skip` or `Conflict`.
 
+#[path = "plan_chat.rs"]
+mod chat;
+
 use std::collections::{BTreeSet, HashMap};
 
 use sqlx::PgPool;
 use sqlx::types::Uuid;
+
+pub(super) use chat::{ConversationAction, MessageAction};
+use chat::{check_chat_consistency, classify_conversation, classify_message};
 
 use super::fixtures::{ContactSpec, OrgSpec, TeamSpec, UserSpec, ValidatedFixtures};
 
@@ -39,6 +45,8 @@ pub(super) struct SeedPlan {
     pub users: Vec<UserAction>,
     pub teams: Vec<TeamAction>,
     pub contacts: Vec<ContactAction>,
+    pub conversations: Vec<ConversationAction>,
+    pub messages: Vec<MessageAction>,
 }
 
 impl SeedPlan {
@@ -62,6 +70,16 @@ impl SeedPlan {
                 .iter()
                 .filter(|a| matches!(a, ContactAction::Create | ContactAction::Accept))
                 .count()
+            + self
+                .conversations
+                .iter()
+                .filter(|a| matches!(a, ConversationAction::Create))
+                .count()
+            + self
+                .messages
+                .iter()
+                .filter(|a| matches!(a, MessageAction::Create))
+                .count()
     }
 
     pub(super) fn skipped_count(&self) -> usize {
@@ -83,6 +101,16 @@ impl SeedPlan {
                 .contacts
                 .iter()
                 .filter(|a| matches!(a, ContactAction::Skip))
+                .count()
+            + self
+                .conversations
+                .iter()
+                .filter(|a| matches!(a, ConversationAction::Skip))
+                .count()
+            + self
+                .messages
+                .iter()
+                .filter(|a| matches!(a, MessageAction::Skip))
                 .count()
     }
 
@@ -116,11 +144,25 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
         contact_actions.push(classify_contact(&mut conn, contact).await?);
     }
 
+    let mut conv_actions = Vec::with_capacity(fixtures.conversations.len());
+    for conv in &fixtures.conversations {
+        conv_actions.push(classify_conversation(&mut conn, conv).await?);
+    }
+
+    let mut msg_actions = Vec::with_capacity(fixtures.messages.len());
+    for msg in &fixtures.messages {
+        msg_actions.push(classify_message(&mut conn, msg).await?);
+    }
+
+    check_chat_consistency(fixtures, &conv_actions, &msg_actions)?;
+
     Ok(SeedPlan {
         orgs: org_actions,
         users: user_actions,
         teams: team_actions,
         contacts: contact_actions,
+        conversations: conv_actions,
+        messages: msg_actions,
     })
 }
 

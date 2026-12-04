@@ -1,6 +1,6 @@
 //! Executes the `Create`, `SetManager`, and `Accept` steps through the domain services.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
@@ -10,13 +10,20 @@ use achilles_contacts::admin::{InviteUserInput, OrgAdminService};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_contacts::external::{ContactId, ExternalContactService};
 use achilles_contacts::teams::{CreateTeam, TeamService};
+use achilles_message::{
+    Caller as MessageCaller, ConversationKind, ConversationOutcome, CreateChannelInput,
+    MessageService,
+};
 use achilles_perm::PgPermissionService;
 use sqlx::PgPool;
 use sqlx::types::Uuid;
+use tokio::sync::Notify;
 
 use super::DEV_PASSWORD;
 use super::fixtures::{OrgSpec, UserSpec, ValidatedFixtures};
-use super::plan::{ContactAction, OrgAction, SeedPlan, TeamAction, UserAction};
+use super::plan::{
+    ContactAction, ConversationAction, MessageAction, OrgAction, SeedPlan, TeamAction, UserAction,
+};
 
 pub(super) async fn execute(
     pool: &PgPool,
@@ -37,6 +44,7 @@ pub(super) async fn execute(
     apply_managers(&org_admin, fixtures, plan, &owners_by_org).await?;
     create_teams(pool, fixtures, plan, &owners_by_org).await?;
     apply_contacts(pool, fixtures, plan).await?;
+    apply_chat(pool, fixtures, plan).await?;
 
     Ok(())
 }
@@ -229,6 +237,154 @@ async fn apply_contacts(
         }
     }
     Ok(())
+}
+
+async fn apply_chat(
+    pool: &PgPool,
+    fixtures: &ValidatedFixtures,
+    plan: &SeedPlan,
+) -> Result<(), String> {
+    let has_chat_writes = plan.conversations.contains(&ConversationAction::Create)
+        || plan.messages.contains(&MessageAction::Create);
+    if !has_chat_writes {
+        return Ok(());
+    }
+
+    let users_by_id: HashMap<Uuid, &UserSpec> = fixtures.users.iter().map(|u| (u.id, u)).collect();
+    let perm = Arc::new(PgPermissionService::new(pool.clone()));
+    let notify = Arc::new(Notify::new());
+    let service = MessageService::new(pool.clone(), perm, notify);
+
+    let mut touched_conv_ids = BTreeSet::new();
+
+    for (conv, &action) in fixtures.conversations.iter().zip(plan.conversations.iter()) {
+        if action != ConversationAction::Create {
+            continue;
+        }
+        let caller = message_caller(&users_by_id, conv.created_by)?;
+        match conv.kind {
+            ConversationKind::Channel => {
+                let member_ids: Vec<String> = conv
+                    .member_ids
+                    .iter()
+                    .filter(|id| **id != conv.created_by)
+                    .map(Uuid::to_string)
+                    .collect();
+                service
+                    .create_channel_with_id(
+                        &caller,
+                        conv.id,
+                        CreateChannelInput {
+                            name: conv.name.clone().unwrap_or_default(),
+                            description: conv.description.clone(),
+                            member_ids,
+                        },
+                    )
+                    .await
+                    .map_err(|err| err.to_string())?;
+            }
+            ConversationKind::Dm => {
+                let peer_id = conv
+                    .member_ids
+                    .iter()
+                    .copied()
+                    .find(|id| *id != conv.created_by)
+                    .ok_or_else(|| format!("dm {} missing peer", conv.id))?;
+                let outcome = service
+                    .create_dm_with_id(&caller, conv.id, peer_id)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                if !matches!(outcome, ConversationOutcome::Created(_)) {
+                    return Err(format!(
+                        "dm {} collided with existing conversation",
+                        conv.id
+                    ));
+                }
+            }
+            ConversationKind::ExtDm => {
+                let peer_id = conv
+                    .member_ids
+                    .iter()
+                    .copied()
+                    .find(|id| *id != conv.created_by)
+                    .ok_or_else(|| format!("ext_dm {} missing peer", conv.id))?;
+                let outcome = service
+                    .create_ext_dm_with_id(&caller, conv.id, peer_id)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                if !matches!(outcome, ConversationOutcome::Created(_)) {
+                    return Err(format!(
+                        "ext_dm {} collided with existing conversation",
+                        conv.id
+                    ));
+                }
+            }
+        }
+        touched_conv_ids.insert(conv.id);
+    }
+
+    let mut last_seq_by_conv: HashMap<Uuid, i64> = HashMap::new();
+    for (msg, &action) in fixtures.messages.iter().zip(plan.messages.iter()) {
+        if action != MessageAction::Create {
+            continue;
+        }
+        let sender = message_caller(&users_by_id, msg.sender_id)?;
+        let sent = service
+            .send_with_id(
+                &sender,
+                msg.conversation_id,
+                msg.id,
+                msg.body.clone(),
+                Vec::new(),
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+        last_seq_by_conv.insert(msg.conversation_id, sent.seq);
+        touched_conv_ids.insert(msg.conversation_id);
+    }
+
+    // Only set read cursors on conversations created in this run (decision 13); skip existing
+    // conversations so live users' cursors are never moved backward.
+    for (conv, &action) in fixtures.conversations.iter().zip(plan.conversations.iter()) {
+        if action != ConversationAction::Create {
+            continue;
+        }
+        let last_seq = last_seq_by_conv.get(&conv.id).copied().unwrap_or(0);
+        for &member_id in &conv.member_ids {
+            let member = users_by_id
+                .get(&member_id)
+                .ok_or_else(|| format!("unknown fixture user {member_id}"))?;
+            let unread = conv.unread_by_user.get(&member_id).copied().unwrap_or(0);
+            let target_seq = (last_seq - unread).max(0);
+            service
+                .seed_set_last_read_seq(conv.id, member.org_id, member.id, target_seq)
+                .await
+                .map_err(|err| err.to_string())?;
+        }
+    }
+
+    let touched: Vec<Uuid> = touched_conv_ids.into_iter().collect();
+    service
+        .seed_mark_outbox_published(&touched)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    Ok(())
+}
+
+fn message_caller(
+    users_by_id: &HashMap<Uuid, &UserSpec>,
+    user_id: Uuid,
+) -> Result<MessageCaller, String> {
+    let user = users_by_id
+        .get(&user_id)
+        .ok_or_else(|| format!("unknown fixture user {user_id}"))?;
+    Ok(MessageCaller {
+        user_id: user.id,
+        org_id: user.org_id,
+        role: user.role,
+        request_id: None,
+    })
 }
 
 fn owner_caller(owners_by_org: &HashMap<Uuid, &UserSpec>, org_id: Uuid) -> Result<Caller, String> {
