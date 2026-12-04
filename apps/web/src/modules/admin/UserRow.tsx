@@ -9,6 +9,7 @@ import {
   useSetUserManager,
 } from '../../api/queries/useAdminUsers';
 import { Button } from '../../components/ui/button';
+import { Select, type SelectOption } from '../../components/ui/select';
 import { formatMutationError } from '../../api/errors';
 import { MemberProfileDialog } from './MemberProfileDialog';
 
@@ -55,8 +56,13 @@ export const UserRow: React.FC<UserRowProps> = ({
     Boolean(user.managerId) && !managerOptions.some((m) => m.id === user.managerId);
   const currentManagerFallback = currentManagerMissing && user.managerId ? usersById.get(user.managerId) : undefined;
 
-  const handleManagerChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const nextValue = e.target.value;
+  const managerSelectOptions: SelectOption<string>[] = [
+    { value: '', label: 'No manager' },
+    ...(currentManagerFallback ? [{ value: currentManagerFallback.id, label: currentManagerFallback.displayName }] : []),
+    ...managerOptions.map((m) => ({ value: m.id, label: m.displayName })),
+  ];
+
+  const handleManagerChange = async (nextValue: string) => {
     setRowError(null);
     setPendingManagerId(nextValue);
     try {
@@ -137,23 +143,15 @@ export const UserRow: React.FC<UserRowProps> = ({
         </span>
       </td>
       <td className="py-3 px-3 whitespace-nowrap">
-        <select
+        <Select
+          size="sm"
           aria-label={`Manager for ${user.displayName}`}
           value={selectValue}
           disabled={setManagerMutation.isPending}
-          onChange={handleManagerChange}
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:opacity-60"
-        >
-          <option value="">No manager</option>
-          {currentManagerFallback && (
-            <option value={currentManagerFallback.id}>{currentManagerFallback.displayName}</option>
-          )}
-          {managerOptions.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.displayName}
-            </option>
-          ))}
-        </select>
+          onValueChange={handleManagerChange}
+          options={managerSelectOptions}
+          className="min-w-[10rem]"
+        />
       </td>
       <td className="py-3 px-4 text-right whitespace-nowrap">
         <div className="inline-flex items-center justify-end gap-2 flex-wrap">

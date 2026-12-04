@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
+import { Checkbox } from '../../components/ui/checkbox';
 import {
   ArrowRight,
   ArrowUp,
@@ -1243,12 +1244,11 @@ export const HomeModule: React.FC = () => {
                           className="group px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-muted/30 transition-colors"
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            <input
-                              type="checkbox"
+                            <Checkbox
                               checked={t.completed}
-                              onChange={() => toggleTask(t.id)}
+                              onCheckedChange={() => toggleTask(t.id)}
                               aria-label={`Complete ${t.title}`}
-                              className="h-4 w-4 rounded border-input accent-primary cursor-pointer shrink-0"
+                              className="h-4 w-4"
                             />
                             <button
                               type="button"
@@ -1887,12 +1887,11 @@ export const HomeModule: React.FC = () => {
                           className="group px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-muted/35 transition-colors"
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            <input
-                              type="checkbox"
+                            <Checkbox
                               checked={t.completed}
-                              onChange={() => toggleTask(t.id)}
+                              onCheckedChange={() => toggleTask(t.id)}
                               aria-label={`Complete ${t.title}`}
-                              className="h-4 w-4 rounded border-input accent-primary cursor-pointer shrink-0"
+                              className="h-4 w-4"
                             />
                             <button
                               type="button"

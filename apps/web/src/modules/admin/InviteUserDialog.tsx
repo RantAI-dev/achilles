@@ -3,6 +3,7 @@ import { UserPlus } from 'lucide-react';
 import { useInviteUser } from '../../api/queries/useAdminUsers';
 import type { components } from '../../api/schema.gen';
 import { Button } from '../../components/ui/button';
+import { Select, type SelectOption } from '../../components/ui/select';
 import {
   Dialog,
   DialogClose,
@@ -14,6 +15,13 @@ import type { OrgRole } from '../../types/achilles';
 import { formatMutationError } from '../../api/errors';
 
 type InviteRole = components['schemas']['InviteRole'];
+
+const ROLE_OPTIONS: ReadonlyArray<SelectOption<InviteRole>> = [
+  { value: 'member', label: 'Member' },
+  { value: 'guest', label: 'Guest' },
+  { value: 'admin', label: 'Admin' },
+  { value: 'owner', label: 'Owner' },
+];
 
 interface InviteUserDialogProps {
   open: boolean;
@@ -111,17 +119,13 @@ export const InviteUserDialog: React.FC<InviteUserDialogProps> = ({
               <label htmlFor="invite-user-role" className="text-xs font-medium text-foreground block">
                 Role
               </label>
-              <select
+              <Select<InviteRole>
                 id="invite-user-role"
+                className="w-full"
                 value={role}
-                onChange={(e) => setRole(e.target.value as InviteRole)}
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              >
-                <option value="member">Member</option>
-                <option value="guest">Guest</option>
-                <option value="admin">Admin</option>
-                {callerRole === 'owner' && <option value="owner">Owner</option>}
-              </select>
+                onValueChange={setRole}
+                options={ROLE_OPTIONS.filter((option) => option.value !== 'owner' || callerRole === 'owner')}
+              />
             </div>
 
             {error && (
