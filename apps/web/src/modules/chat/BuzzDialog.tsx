@@ -61,8 +61,10 @@ export const BuzzDialog: React.FC<BuzzDialogProps> = ({
     try {
       const target: BuzzTarget =
         mode === 'all' ? { isAll: true } : { recipientIds: selectedIds };
-      await onBuzz(target);
-      onOpenChange(false);
+      const sent = await onBuzz(target);
+      // Exactly `false` means the buzz failed (already reported): keep the dialog open with the
+      // selection so it can be retried.
+      if (sent !== false) onOpenChange(false);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Could not send urgent buzz.');
     } finally {

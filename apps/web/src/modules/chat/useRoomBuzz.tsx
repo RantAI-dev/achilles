@@ -35,12 +35,14 @@ export function useRoomBuzz(conversationId: string, candidates: readonly Mention
     setReceiptsFor((current) => (open ? messageId : current === messageId ? null : current));
   }, []);
 
-  const handleBuzz = async (target: BuzzTarget) => {
-    if (!buzzFor) return;
+  const handleBuzz = async (target: BuzzTarget): Promise<unknown> => {
+    if (!buzzFor) return undefined;
     setSubmitting(true);
     try {
-      await buzz(buzzFor, target);
-      setBuzzFor(null);
+      const sent = await buzz(buzzFor, target);
+      // Returning false keeps the dialog open with the selection (BuzzDialog honors it); a
+      // failed buzz must not close itself.
+      return sent;
     } finally {
       setSubmitting(false);
     }

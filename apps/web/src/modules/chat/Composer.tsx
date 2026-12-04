@@ -6,7 +6,7 @@ import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { conversationDisplayName, formatFileSize } from './chatHelpers';
 import { hasMentionAllInText } from './mentionHelpers';
-import { pruneMentions } from './state/mentions';
+import { MAX_MENTIONS_PER_MESSAGE, pruneMentions } from './state/mentions';
 import { filterMentionItems, MentionPicker, type MentionPickerItem } from './MentionPicker';
 import type { ComposerMentions, MentionCandidate, PickedMention } from './mentionBuzzTypes';
 import {
@@ -95,9 +95,14 @@ export const Composer: React.FC<ComposerProps> = ({
   );
 
   const hasAnyCandidates = mentionCandidates.length > 0 || canMentionAll;
+  // The server rejects sends with more than 50 mention ids, and a retry would resend them, so the
+  // picker stops being offered once 50 distinct mentions are picked (typing text still works).
+  const mentionLimitReached =
+    new Set(pickedMentions.map((m) => m.userId)).size >= MAX_MENTIONS_PER_MESSAGE;
   const pickerOpen = Boolean(
     mentionTrigger &&
       hasAnyCandidates &&
+      !mentionLimitReached &&
       dismissedAtStart !== mentionTrigger.start &&
       !(mentionTrigger.query.includes(' ') && mentionItems.length === 0)
   );
@@ -135,10 +140,11 @@ export const Composer: React.FC<ComposerProps> = ({
     if (item.kind === 'all') {
       setPickedAll(true);
     } else {
-      setPickedMentions((prev) => [
-        ...prev,
-        { userId: item.userId, displayName: item.displayName },
-      ]);
+      // Guard against picks racing the re-render that closes the picker at the cap.
+      setPickedMentions((prev) => {
+        if (new Set(prev.map((m) => m.userId)).size >= MAX_MENTIONS_PER_MESSAGE) return prev;
+        return [...prev, { userId: item.userId, displayName: item.displayName }];
+      });
     }
 
     requestAnimationFrame(() => {
