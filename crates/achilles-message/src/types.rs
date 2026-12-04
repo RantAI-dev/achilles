@@ -198,6 +198,9 @@ pub struct Message {
     pub pinned_by: Option<Uuid>,
     #[serde(serialize_with = "uuid_vec_strings")]
     pub mention_user_ids: Vec<Uuid>,
+    /// User groups the message mentioned that resolved for the sender (W2-12).
+    #[serde(serialize_with = "uuid_vec_strings")]
+    pub mention_group_ids: Vec<Uuid>,
     pub has_mention_all: bool,
     pub buzzed_at: Option<String>,
     pub rev: i64,
@@ -354,6 +357,31 @@ pub struct SendMessageInput {
     pub thread_root_id: Option<String>,
     pub mention_user_ids: Vec<String>,
     pub has_mention_all: bool,
+    /// Groups the sender may see, already resolved to their active non-guest members by the
+    /// caller. A group the sender cannot see, or that was deleted, is not listed here.
+    pub mention_groups: Vec<ResolvedMentionGroup>,
+}
+
+/// A user group mentioned by a send, with its active non-guest members in the organization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedMentionGroup {
+    pub group_id: Uuid,
+    pub member_ids: Vec<Uuid>,
+}
+
+/// Sender-only hint for a group mention: members of the group who are not in the conversation,
+/// so they were not notified. Returned with the send, never stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupMentionNotice {
+    pub group_id: Uuid,
+    pub not_in_conversation: i64,
+}
+
+/// A committed send and its sender-only group hints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SendOutcome {
+    pub message: Message,
+    pub group_mention_notices: Vec<GroupMentionNotice>,
 }
 
 /// Outcome of `create_dm` or `create_ext_dm`: `201 Created` or `200 Existing`.

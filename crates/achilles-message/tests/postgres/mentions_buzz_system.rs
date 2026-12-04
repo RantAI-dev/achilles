@@ -3,7 +3,9 @@
 
 use super::{Fixture, caller};
 use achilles_auth::OrgRole;
-use achilles_message::{CreateChannelInput, MessageError, SendMessageInput};
+use achilles_message::{
+    CreateChannelInput, GroupMentionNotice, MessageError, ResolvedMentionGroup, SendMessageInput,
+};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -455,6 +457,7 @@ async fn p1_leave_racing_mention_all_never_targets_leaver_after_leave() {
                     thread_root_id: None,
                     mention_user_ids: Vec::new(),
                     has_mention_all: true,
+                    mention_groups: Vec::new(),
                 },
             )
             .await
@@ -477,6 +480,7 @@ async fn p1_leave_racing_mention_all_never_targets_leaver_after_leave() {
                     thread_root_id: None,
                     mention_user_ids: Vec::new(),
                     has_mention_all: true,
+                    mention_groups: Vec::new(),
                 },
             )
             .await
@@ -530,6 +534,7 @@ async fn p2_buzz_racing_sender_leave_never_writes_buzz_after_leave() {
                 thread_root_id: None,
                 mention_user_ids: Vec::new(),
                 has_mention_all: false,
+                mention_groups: Vec::new(),
             },
         )
         .await
@@ -614,6 +619,7 @@ async fn p3_ack_racing_second_buzz_leaves_second_buzz_pending() {
                 thread_root_id: None,
                 mention_user_ids: Vec::new(),
                 has_mention_all: false,
+                mention_groups: Vec::new(),
             },
         )
         .await
@@ -724,6 +730,7 @@ async fn p4_targeted_outbox_rows_use_recipient_roster_org_id() {
                 thread_root_id: None,
                 mention_user_ids: vec![u_b.to_string()],
                 has_mention_all: false,
+                mention_groups: Vec::new(),
             },
         )
         .await
@@ -826,6 +833,166 @@ async fn p5_system_message_buzz_actor_is_conflict_and_other_is_permission_denied
             )
             .await,
         Err(MessageError::PermissionDenied)
+    ));
+    f.finish().await;
+}
+
+/// Outbox recipients of `message.mentioned` for one message, sorted, so a duplicate shows up.
+async fn mentioned_targets(
+    pool: &sqlx::PgPool,
+    conversation_id: Uuid,
+    message_id: Uuid,
+) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT target_user_id FROM outbox_events \
+         WHERE aggregate_id = $1 AND event_type = 'message.mentioned' \
+           AND (payload->>'messageId')::uuid = $2",
+    )
+    .bind(conversation_id)
+    .bind(message_id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    ids.sort();
+    ids
+}
+
+/// W2-12: a group mention notifies each group member who is in the conversation, once, and never
+/// the sender. A member outside the conversation is notified of nothing and counted in the hint.
+#[tokio::test]
+async fn w2_12_group_mention_notifies_conversation_members_once_and_never_the_sender() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u_sender = f.create_user(org_id, "member", "Sender").await;
+    let u_a = f.create_user(org_id, "member", "Ann").await;
+    let u_b = f.create_user(org_id, "member", "Ben").await;
+    let u_outside = f.create_user(org_id, "member", "Cy").await;
+    let c_sender = caller(org_id, u_sender, OrgRole::Member);
+
+    let room = f
+        .service
+        .create_channel(
+            &c_sender,
+            CreateChannelInput {
+                is_external: false,
+                name: "groups".to_owned(),
+                description: String::new(),
+                member_ids: vec![u_a.to_string(), u_b.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+    let group_id = Uuid::from_u128(0x0057_2012);
+
+    // Ann is also mentioned directly, so she must still be notified only once.
+    let input = SendMessageInput {
+        body: "@engineers and @Ann look".to_owned(),
+        attachment_ids: Vec::new(),
+        idempotency_key: Some("w212-group-once".to_owned()),
+        thread_root_id: None,
+        mention_user_ids: vec![u_a.to_string()],
+        has_mention_all: false,
+        mention_groups: vec![ResolvedMentionGroup {
+            group_id,
+            member_ids: vec![u_sender, u_a, u_b, u_outside],
+        }],
+    };
+    let outcome = f
+        .service
+        .send_message_with_pre_errors_outcome(&c_sender, room.id, input, Vec::new())
+        .await
+        .unwrap();
+
+    assert_eq!(outcome.message.mention_group_ids, vec![group_id]);
+    assert_eq!(
+        outcome.group_mention_notices,
+        vec![GroupMentionNotice {
+            group_id,
+            not_in_conversation: 1,
+        }]
+    );
+    let mut expected = vec![u_a, u_b];
+    expected.sort();
+    assert_eq!(
+        mentioned_targets(&f.db.pool, room.id, outcome.message.id).await,
+        expected
+    );
+    f.finish().await;
+}
+
+/// W2-12: `@all` plus a group notifies each conversation member once, and a replayed send returns
+/// the stored message with no group hint, while the same key with another group conflicts.
+#[tokio::test]
+async fn w2_12_group_mention_dedupes_with_mention_all_and_checks_the_hash() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u_sender = f.create_user(org_id, "member", "Sender").await;
+    let u_a = f.create_user(org_id, "member", "Ann").await;
+    let u_b = f.create_user(org_id, "member", "Ben").await;
+    let c_sender = caller(org_id, u_sender, OrgRole::Member);
+
+    let room = f
+        .service
+        .create_channel(
+            &c_sender,
+            CreateChannelInput {
+                is_external: false,
+                name: "groups-all".to_owned(),
+                description: String::new(),
+                member_ids: vec![u_a.to_string(), u_b.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+    let group_id = Uuid::from_u128(0x0057_2013);
+    let other_group = Uuid::from_u128(0x0057_2014);
+    let send = |groups: Vec<Uuid>| SendMessageInput {
+        body: "@all and @engineers".to_owned(),
+        attachment_ids: Vec::new(),
+        idempotency_key: Some("w212-group-all".to_owned()),
+        thread_root_id: None,
+        mention_user_ids: Vec::new(),
+        has_mention_all: true,
+        mention_groups: groups
+            .into_iter()
+            .map(|group_id| ResolvedMentionGroup {
+                group_id,
+                member_ids: vec![u_a, u_b],
+            })
+            .collect(),
+    };
+
+    let first = f
+        .service
+        .send_message_with_pre_errors_outcome(&c_sender, room.id, send(vec![group_id]), Vec::new())
+        .await
+        .unwrap();
+    let mut expected = vec![u_a, u_b];
+    expected.sort();
+    assert_eq!(
+        mentioned_targets(&f.db.pool, room.id, first.message.id).await,
+        expected
+    );
+    assert!(first.group_mention_notices.is_empty());
+
+    let replay = f
+        .service
+        .send_message_with_pre_errors_outcome(&c_sender, room.id, send(vec![group_id]), Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(replay.message.id, first.message.id);
+    assert!(replay.group_mention_notices.is_empty());
+
+    assert!(matches!(
+        f.service
+            .send_message_with_pre_errors_outcome(
+                &c_sender,
+                room.id,
+                send(vec![other_group]),
+                Vec::new()
+            )
+            .await,
+        Err(MessageError::Conflict(_))
     ));
     f.finish().await;
 }

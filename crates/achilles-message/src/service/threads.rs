@@ -94,6 +94,7 @@ pub(crate) async fn apply_reply(
                    to_char(root.pinned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS pinned_at, \
                    root.pinned_by, \
                    root.mention_user_ids, \
+                   root.mention_group_ids, \
                    root.has_mention_all, \
                    to_char(root.buzzed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS buzzed_at, \
                    root.rev, \

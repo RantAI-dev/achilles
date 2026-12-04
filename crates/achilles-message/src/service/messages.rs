@@ -9,7 +9,7 @@ use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::MessageService;
-use super::mentions::{emit_mention_events, resolve_stored_mentions};
+use super::mentions::{emit_mention_events, plan_group_mentions, resolve_stored_mentions};
 use super::threads::{apply_reply, emit_reply_events, lock_and_validate_root};
 use crate::archive::ensure_writable;
 use crate::caller::Caller;
@@ -21,8 +21,8 @@ use crate::queries::{
     hydrate_one_message, hydrate_page_messages, is_ext_dm_send_allowed,
 };
 use crate::types::{
-    Attachment, AttachmentTarget, CardView, ConversationKind, Message, MessageKind,
-    MessageListParams, Page, SendMessageInput,
+    Attachment, AttachmentTarget, CardView, ConversationKind, GroupMentionNotice, Message,
+    MessageKind, MessageListParams, Page, ResolvedMentionGroup, SendMessageInput, SendOutcome,
 };
 use crate::validation::{
     compute_request_hash, field_error, parse_attachment_ids, parse_mention_user_ids,
@@ -45,6 +45,7 @@ pub struct PreparedSend {
     attachments: Vec<Attachment>,
     thread_root_id: Option<Uuid>,
     mention_user_ids: Vec<Uuid>,
+    mention_groups: Vec<ResolvedMentionGroup>,
     has_mention_all: bool,
     request_hash: [u8; 32],
     card: Option<CardPayload>,
@@ -70,6 +71,7 @@ impl PreparedSend {
             attachments: Vec::new(),
             thread_root_id: None,
             mention_user_ids: Vec::new(),
+            mention_groups: Vec::new(),
             has_mention_all: false,
             request_hash,
             card: Some(CardPayload { payload, view }),
@@ -87,6 +89,7 @@ impl MessageService {
     ) -> Result<Message, MessageError> {
         self.send_inner(caller, conversation_id, None, input, Vec::new())
             .await
+            .map(|outcome| outcome.message)
     }
 
     /// HTTP entry point for route 8 carrying any JSON type errors from `Option<Value>` fields.
@@ -97,6 +100,19 @@ impl MessageService {
         input: SendMessageInput,
         pre_errors: Vec<FieldError>,
     ) -> Result<Message, MessageError> {
+        self.send_message_with_pre_errors_outcome(caller, conversation_id, input, pre_errors)
+            .await
+            .map(|outcome| outcome.message)
+    }
+
+    /// The HTTP send: the committed message plus the sender-only group hints (W2-12).
+    pub async fn send_message_with_pre_errors_outcome(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        input: SendMessageInput,
+        pre_errors: Vec<FieldError>,
+    ) -> Result<SendOutcome, MessageError> {
         self.send_inner(caller, conversation_id, None, input, pre_errors)
             .await
     }
@@ -124,10 +140,12 @@ impl MessageService {
             idempotency_key: Some(message_id.hyphenated().to_string()),
             thread_root_id: None,
             mention_user_ids: Vec::new(),
+            mention_groups: Vec::new(),
             has_mention_all: false,
         };
         self.send_inner(caller, conversation_id, Some(message_id), input, Vec::new())
             .await
+            .map(|outcome| outcome.message)
     }
 
     /// Validates a seed send (idempotency key = the message id, body, and attachments) against
@@ -153,6 +171,7 @@ impl MessageService {
             idempotency_key: Some(message_id.hyphenated().to_string()),
             thread_root_id: None,
             mention_user_ids: Vec::new(),
+            mention_groups: Vec::new(),
             has_mention_all: false,
         };
         self.prepare_send(caller, input, Vec::new()).await
@@ -183,7 +202,8 @@ impl MessageService {
         {
             return Err(MessageError::PermissionDenied);
         }
-        send_core(
+        // The seed sends no mentions, so there are no group hints to return.
+        let (message, outbox_id, _) = send_core(
             tx,
             caller,
             conversation_id,
@@ -191,7 +211,8 @@ impl MessageService {
             prepared,
             conv_org_id,
         )
-        .await
+        .await?;
+        Ok((message, outbox_id))
     }
 
     async fn send_inner(
@@ -201,7 +222,7 @@ impl MessageService {
         fixed_message_id: Option<Uuid>,
         input: SendMessageInput,
         pre_errors: Vec<FieldError>,
-    ) -> Result<Message, MessageError> {
+    ) -> Result<SendOutcome, MessageError> {
         self.require_member(caller, conversation_id).await?;
         let (kind, conv_org_id) = self
             .load_conversation_meta(&self.pool, caller, conversation_id)
@@ -222,7 +243,7 @@ impl MessageService {
 
         let prepared = self.prepare_send(caller, input, pre_errors).await?;
         let mut tx = self.pool.begin().await?;
-        let (message, _) = send_core(
+        let (message, _, group_mention_notices) = send_core(
             &mut tx,
             caller,
             conversation_id,
@@ -233,7 +254,10 @@ impl MessageService {
         .await?;
         tx.commit().await?;
         self.notify.notify_one();
-        Ok(message)
+        Ok(SendOutcome {
+            message,
+            group_mention_notices,
+        })
     }
 
     /// Validates a send: idempotency key, body, attachments, thread root, and mentions. Shared by
@@ -267,11 +291,13 @@ impl MessageService {
         }
 
         let attachment_ids: Vec<Uuid> = attachments.iter().map(|a| a.blob_id).collect();
+        let group_ids: Vec<Uuid> = input.mention_groups.iter().map(|g| g.group_id).collect();
         let request_hash = compute_request_hash(
             &stored_body,
             &attachment_ids,
             thread_root_id,
             &mention_user_ids,
+            &group_ids,
             input.has_mention_all,
         )?;
         Ok(PreparedSend {
@@ -280,6 +306,7 @@ impl MessageService {
             attachments,
             thread_root_id,
             mention_user_ids,
+            mention_groups: input.mention_groups,
             has_mention_all: input.has_mention_all,
             request_hash,
             card: None,
@@ -445,8 +472,9 @@ impl MessageService {
 
 /// The counter lock, idempotency replay, message insert, and outbox insert on `conn` — a
 /// transaction the caller owns and commits. Decision 6 locks the counter first; decision 7
-/// generates the outbox id after the lock so id order equals seq order. Returns the message and
-/// the inserted outbox row id (`None` on an idempotent replay, which writes nothing).
+/// generates the outbox id after the lock so id order equals seq order. Returns the message, the
+/// inserted outbox row id (`None` on an idempotent replay, which writes nothing), and the sender's
+/// group hints (always empty on a replay, since the hints are not stored).
 pub(super) async fn send_core(
     conn: &mut PgConnection,
     caller: &Caller,
@@ -454,13 +482,14 @@ pub(super) async fn send_core(
     fixed_message_id: Option<Uuid>,
     prepared: PreparedSend,
     conv_org_id: Option<Uuid>,
-) -> Result<(Message, Option<Uuid>), MessageError> {
+) -> Result<(Message, Option<Uuid>, Vec<GroupMentionNotice>), MessageError> {
     let PreparedSend {
         client_msg_id,
         stored_body,
         attachments,
         thread_root_id,
         mention_user_ids,
+        mention_groups,
         has_mention_all,
         request_hash,
         card,
@@ -509,7 +538,7 @@ pub(super) async fn send_core(
             .await?
             .ok_or(MessageError::NotFound)?;
         let message = hydrate_one_message(conn, raw).await?;
-        return Ok((message, None));
+        return Ok((message, None, Vec::new()));
     }
 
     // A replay of a send that committed before the archive returned above; a new write is refused.
@@ -537,19 +566,25 @@ pub(super) async fn send_core(
     let outbox_id = Uuid::now_v7();
     let message_id = fixed_message_id.unwrap_or_else(Uuid::now_v7);
 
-    let (active_members, stored_mentions) = if !mention_user_ids.is_empty() || has_mention_all {
+    let needs_members =
+        !mention_user_ids.is_empty() || has_mention_all || !mention_groups.is_empty();
+    let (active_members, stored_mentions) = if needs_members {
         let active = active_direct_members(conn, conversation_id).await?;
         let stored = resolve_stored_mentions(&active, caller.user_id, &mention_user_ids);
         (active, stored)
     } else {
         (Vec::new(), Vec::new())
     };
+    let (group_recipients, group_mention_notices) =
+        plan_group_mentions(&active_members, caller.user_id, &mention_groups);
+    let stored_group_ids: Vec<Uuid> = mention_groups.iter().map(|g| g.group_id).collect();
 
     let created_at = sqlx::query_scalar::<_, String>(
         "INSERT INTO messages \
          (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, \
-          kind, body, payload, thread_root_id, mention_user_ids, has_mention_all, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
+          kind, body, payload, thread_root_id, mention_user_ids, mention_group_ids, has_mention_all, \
+          created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
                  clock_timestamp(), clock_timestamp()) \
          RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
@@ -565,6 +600,7 @@ pub(super) async fn send_core(
     .bind(payload)
     .bind(thread_root_id)
     .bind(&stored_mentions)
+    .bind(&stored_group_ids)
     .bind(has_mention_all)
     .fetch_one(&mut *conn)
     .await?;
@@ -633,6 +669,7 @@ pub(super) async fn send_core(
         pinned_at: None,
         pinned_by: None,
         mention_user_ids: stored_mentions.clone(),
+        mention_group_ids: stored_group_ids.clone(),
         has_mention_all,
         buzzed_at: None,
         rev: 0,
@@ -681,10 +718,11 @@ pub(super) async fn send_core(
         message.id,
         &message.body,
         &stored_mentions,
+        &group_recipients,
         has_mention_all,
         &active_members,
     )
     .await?;
 
-    Ok((message, Some(outbox_id)))
+    Ok((message, Some(outbox_id), group_mention_notices))
 }

@@ -150,7 +150,7 @@ export interface UseThreadResult {
   loading: boolean;
   hasOlder: boolean;
   loadOlder(): void;
-  send(body: string, attachmentIds?: string[], mentions?: SendMentions): Promise<void>;
+  send(body: string, attachmentIds?: string[], mentions?: SendMentions): Promise<Message | null>;
 }
 
 /** Loads, catches up, paginates, and sends replies for an open thread panel. */
@@ -267,8 +267,12 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
   }, [transport, queryClient, epoch, conversationId, rootId, loadingOlder]);
 
   const send = useCallback(
-    async (body: string, attachmentIds: string[] = [], mentions?: SendMentions): Promise<void> => {
-      if (!conversationId || !rootId) return;
+    async (
+      body: string,
+      attachmentIds: string[] = [],
+      mentions?: SendMentions
+    ): Promise<Message | null> => {
+      if (!conversationId || !rootId) return null;
       try {
         const msg = hasChatSync
           ? await chatActions.send(conversationId, body, attachmentIds, rootId, mentions)
@@ -283,14 +287,16 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
             );
         if (!msg) {
           toast.error('Could not send reply. Try again.');
-          return;
+          return null;
         }
         const tKey = threadQueryKey(epoch, conversationId, rootId);
         queryClient.setQueryData<ThreadLog>(tKey, (prev) =>
           prev ? applyThreadCreated(prev, msg) : prev
         );
+        return msg;
       } catch (err) {
         toast.error(formatMutationError(err));
+        return null;
       }
     },
     [conversationId, rootId, hasChatSync, chatActions, transport, epoch, queryClient]

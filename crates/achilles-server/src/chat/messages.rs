@@ -1,9 +1,11 @@
 //! Message send/history, read cursor updates, and conversation attachment downloads.
 
 use achilles_blobs::Caller as BlobCaller;
+use achilles_contacts::ContactsError;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_message::{
-    MAX_MENTIONS_PER_MESSAGE, MessageError, MessageListParams, SendMessageInput,
+    Caller as MessageCaller, MAX_MENTIONS_PER_MESSAGE, MessageError, MessageListParams,
+    ResolvedMentionGroup, SendMessageInput,
 };
 use axum::Json;
 use axum::Router;
@@ -14,10 +16,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use serde::Deserialize;
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::types::{
-    AttachmentResponse, MarkReadRequest, MarkReadResponse, MessageKind, MessagePageResponse,
-    MessageResponse, ReactionResponse, SendMessageRequest,
+    AttachmentResponse, GroupMentionNoticeResponse, MarkReadRequest, MarkReadResponse, MessageKind,
+    MessagePageResponse, MessageResponse, ReactionResponse, SendMessageRequest,
 };
 use super::{
     ChatCaller, ChatState, ReadyChatBlobService, deserialize_value, parse_json_value,
@@ -34,6 +37,7 @@ use crate::middleware::ErrorEnvelope;
         MessageKind,
         ReactionResponse,
         MessageResponse,
+        GroupMentionNoticeResponse,
         MessagePageResponse,
         SendMessageRequest,
         MarkReadRequest,
@@ -49,6 +53,7 @@ struct RawSendMessageRequest {
     attachment_ids: Option<Vec<String>>,
     thread_root_id: Option<Value>,
     mention_user_ids: Option<Value>,
+    mention_group_ids: Option<Value>,
     has_mention_all: Option<Value>,
 }
 
@@ -136,6 +141,11 @@ pub(crate) async fn send_message(
         }
     };
     let mention_user_ids = parse_raw_mention_ids(req.mention_user_ids, &mut pre_errors);
+    let mention_group_ids = parse_raw_mention_group_ids(req.mention_group_ids, &mut pre_errors);
+    let mention_groups = match resolve_mention_groups(&state, &caller, &mention_group_ids).await {
+        Ok(groups) => groups,
+        Err(err) => return err.into_response(),
+    };
 
     let idempotency_key = headers
         .get("idempotency-key")
@@ -149,15 +159,96 @@ pub(crate) async fn send_message(
         thread_root_id,
         mention_user_ids,
         has_mention_all,
+        mention_groups,
     };
 
     match service
-        .send_message_with_pre_errors(&caller, id, input, pre_errors)
+        .send_message_with_pre_errors_outcome(&caller, id, input, pre_errors)
         .await
     {
-        Ok(msg) => (StatusCode::CREATED, Json(MessageResponse::from(msg))).into_response(),
+        Ok(outcome) => {
+            let mut response = MessageResponse::from(outcome.message);
+            response.group_mention_notices = outcome
+                .group_mention_notices
+                .into_iter()
+                .map(GroupMentionNoticeResponse::from)
+                .collect();
+            (StatusCode::CREATED, Json(response)).into_response()
+        }
         Err(err) => ApiError::from(err).into_response(),
     }
+}
+
+/// Most user groups one message may mention (docs/chat.md "W2-12 additions").
+const MAX_MENTION_GROUPS: usize = 10;
+
+fn parse_raw_mention_group_ids(raw: Option<Value>, errors: &mut Vec<FieldError>) -> Vec<Uuid> {
+    match raw {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            if items.len() > MAX_MENTION_GROUPS {
+                errors.push(FieldError {
+                    field: "/mentionGroupIds".to_owned(),
+                    code: "too_many".to_owned(),
+                    message: "Mention at most 10 groups per message.".to_owned(),
+                });
+                return Vec::new();
+            }
+            let mut ids: Vec<Uuid> = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                match item.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+                    Some(id) if !ids.contains(&id) => ids.push(id),
+                    Some(_) => {}
+                    None => errors.push(FieldError {
+                        field: format!("/mentionGroupIds/{index}"),
+                        code: "invalid".to_owned(),
+                        message: "Use a valid UUID.".to_owned(),
+                    }),
+                }
+            }
+            ids
+        }
+        Some(_) => {
+            errors.push(FieldError {
+                field: "/mentionGroupIds".to_owned(),
+                code: "invalid".to_owned(),
+                message: "mentionGroupIds must be an array of group ids.".to_owned(),
+            });
+            Vec::new()
+        }
+    }
+}
+
+/// Resolves each mentioned group the sender can see, to its active non-guest members. A group
+/// that is deleted, lies outside the organization, or is invisible to a guest sender is dropped,
+/// so it stays plain text and notifies nobody.
+async fn resolve_mention_groups(
+    state: &ChatState,
+    caller: &MessageCaller,
+    group_ids: &[Uuid],
+) -> Result<Vec<ResolvedMentionGroup>, ApiError> {
+    if group_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let service = state.user_group_service();
+    let contacts_caller = achilles_contacts::Caller {
+        user_id: caller.user_id,
+        org_id: caller.org_id,
+        role: caller.role,
+        request_id: caller.request_id.clone(),
+    };
+    let mut groups = Vec::with_capacity(group_ids.len());
+    for &group_id in group_ids {
+        match service.resolve_member_ids(&contacts_caller, group_id).await {
+            Ok(member_ids) => groups.push(ResolvedMentionGroup {
+                group_id,
+                member_ids,
+            }),
+            Err(ContactsError::NotFound | ContactsError::PermissionDenied) => {}
+            Err(err) => return Err(ApiError::from(err)),
+        }
+    }
+    Ok(groups)
 }
 
 fn parse_raw_mention_ids(raw: Option<Value>, errors: &mut Vec<FieldError>) -> Vec<String> {
