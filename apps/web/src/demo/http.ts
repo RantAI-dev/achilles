@@ -149,20 +149,24 @@ export function collectUnknownFields(
   return errors;
 }
 
-/** Parses a path id in every spelling `Uuid::parse_str` accepts (`teams/validate.rs:33`), normalized to the lower-case hyphenated form. */
+/**
+ * Parses a path id in every spelling `Uuid::parse_str` accepts (`teams/validate.rs:33`), normalized to
+ * the lower-case hyphenated form: 32 hex digits, or the hyphenated form bare, braced or after a
+ * case-insensitive `urn:uuid:`. Braces and the urn prefix never wrap the 32-digit form (uuid
+ * `parser.rs` `try_parse`).
+ */
 export function parseUuid(raw: string): string | null {
-  let candidate = raw;
-  if (candidate.length >= 2 && candidate.startsWith('{') && candidate.endsWith('}')) {
-    candidate = candidate.slice(1, -1);
-  } else if (candidate.startsWith('urn:uuid:')) {
-    candidate = candidate.slice('urn:uuid:'.length);
+  if (raw.length === 32) {
+    if (!UUID_SIMPLE_RE.test(raw)) return null;
+    return `${raw.slice(0, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}-${raw.slice(16, 20)}-${raw.slice(20)}`.toLowerCase();
   }
-  if (UUID_HYPHENATED_RE.test(candidate)) return candidate.toLowerCase();
-  if (candidate.length === 32 && UUID_SIMPLE_RE.test(candidate)) {
-    const hyphenated = `${candidate.slice(0, 8)}-${candidate.slice(8, 12)}-${candidate.slice(12, 16)}-${candidate.slice(16, 20)}-${candidate.slice(20)}`;
-    return hyphenated.toLowerCase();
+  let hyphenated = raw;
+  if (raw.length === 38 && raw.startsWith('{') && raw.endsWith('}')) {
+    hyphenated = raw.slice(1, -1);
+  } else if (raw.length === 45 && raw.slice(0, 9).toLowerCase() === 'urn:uuid:') {
+    hyphenated = raw.slice(9);
   }
-  return null;
+  return hyphenated.length === 36 && UUID_HYPHENATED_RE.test(hyphenated) ? hyphenated.toLowerCase() : null;
 }
 
 export function hasControlChars(value: string): boolean {
