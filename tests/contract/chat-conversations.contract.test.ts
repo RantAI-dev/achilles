@@ -85,7 +85,7 @@ describeContract("chat", (target) => {
     const org = await orgWithRoles(target());
     const other = await person(target(), "member");
     const gone = await person(target(), "member", org.orgId);
-    await deactivateInDb(org.orgId, gone.userId);
+    await deactivateInDb(target(), org.orgId, gone.userId);
     const channel = (extra: Record<string, unknown>) => create(org.member.cookie, { kind: "channel", name: "ok", ...extra });
     expect(await fields(await channel({ name: "   " }))).toContain("/name");
     expect(await fields(await channel({ name: "x".repeat(81) }))).toContain("/name");
@@ -132,7 +132,7 @@ describeContract("chat", (target) => {
     const org = await orgWithRoles(target());
     const other = await person(target(), "member");
     const gone = await person(target(), "member", org.orgId);
-    await deactivateInDb(org.orgId, gone.userId);
+    await deactivateInDb(target(), org.orgId, gone.userId);
     expect(await fields(await openDm(target(), org.member, "dm", org.member.userId))).toContain("/userId");
     expect(await fields(await openDm(target(), org.member, "dm", "not-a-uuid"))).toContain("/userId");
     expect(await fields(await create(org.member.cookie, { kind: "dm" }))).toContain("/userId");
@@ -225,7 +225,7 @@ describeContract("chat", (target) => {
     const org = await orgWithRoles(target());
     const extra = await person(target(), "member", org.orgId);
     const room = await createChannel(target(), org.member, [org.admin.userId, org.owner.userId, extra.userId, org.guest.userId]);
-    await deactivateInDb(org.orgId, extra.userId);
+    await deactivateInDb(target(), org.orgId, extra.userId);
     const all = await members(org.member.cookie, room.id);
     expect(all.data.length).toBe(5);
     for (const m of all.data) {

@@ -6,7 +6,8 @@
 // edit to make them pass.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
-import { expectErrorEnvelope } from "./harness.ts";
+import { serverFixtures } from "./fixtures.ts";
+import { type ContractTarget, expectErrorEnvelope } from "./harness.ts";
 import { api, json, orgWithRoles } from "./org-fixtures.ts";
 import {
   type Conversation,
@@ -25,10 +26,10 @@ import { connect, type Frame, type Socket } from "./ws-fixtures.ts";
 
 setDefaultTimeout(60_000);
 
-const server = () => {
+const server = (): ContractTarget => {
   const base = process.env.CONTRACT_BASE_URL;
   if (!base) throw new Error("CONTRACT_BASE_URL is unset. Run the suite with scripts/check.sh --part contract.");
-  return { name: "server" as const, fetch: (path: string, init?: RequestInit) => fetch(new URL(path, base), init) };
+  return { name: "server", fetch: (path, init) => fetch(new URL(path, base), init), fixtures: serverFixtures };
 };
 
 interface ChatEvent {
