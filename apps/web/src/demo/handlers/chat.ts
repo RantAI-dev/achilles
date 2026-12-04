@@ -241,6 +241,8 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
+    archivedAt: null,
+    archivedBy: null,
     members: roster.map((userId): ConversationMemberRecord => ({
       orgId: caller.orgId,
       userId,
@@ -315,6 +317,8 @@ function handleCreateDm(ctx: RequestContext, caller: CallerContext, obj: Record<
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
+    archivedAt: null,
+    archivedBy: null,
     members: pair.map((userId): ConversationMemberRecord => ({
       orgId: caller.orgId,
       userId,
@@ -384,6 +388,8 @@ function handleCreateExtDm(ctx: RequestContext, caller: CallerContext, obj: Reco
     createdAt: now,
     createdOrder: ctx.store.chat.nextOrder(),
     updatedAt: now,
+    archivedAt: null,
+    archivedBy: null,
     members: pair.map((p): ConversationMemberRecord => ({
       orgId: p.orgId,
       userId: p.userId,

@@ -41,6 +41,10 @@ import {
   handleListBuzzes,
   handleListPendingBuzzes,
 } from './handlers/chatBuzz';
+import {
+  handleArchiveConversation,
+  handleUnarchiveConversation,
+} from './handlers/chatArchive';
 import { handleAddMembers, handleLeaveConversation, handleListMembers } from './handlers/chatMembers';
 import {
   handleChangeMemberRole,
@@ -177,6 +181,8 @@ const ROUTES: RouteEntry[] = [
   route('/v1/contacts/external/:id/block', true, { POST: handleBlockExternalContact }),
   route('/v1/conversations', true, { GET: handleListConversations, POST: handleCreateConversation }),
   route('/v1/conversations/:id', true, { GET: handleGetConversation }),
+  route('/v1/conversations/:id/archive', true, { POST: handleArchiveConversation }),
+  route('/v1/conversations/:id/unarchive', true, { POST: handleUnarchiveConversation }),
   route('/v1/conversations/:id/leave', true, { POST: handleLeaveConversation }),
   route('/v1/conversations/:id/members', true, { GET: handleListMembers, POST: handleAddMembers }),
   route('/v1/conversations/:id/members/:userId', true, {

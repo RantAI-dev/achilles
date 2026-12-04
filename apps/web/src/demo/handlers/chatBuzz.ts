@@ -19,6 +19,7 @@ import {
   parseRawQuery,
   parseUuid,
 } from '../http';
+import { archivedRefusal } from './chatArchive';
 import { isActiveOrgMember } from './chatShared';
 import type { DemoStore } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
@@ -262,14 +263,7 @@ export async function handleBuzzMessage(ctx: RequestContext): Promise<Response> 
   }
 
   let targets: ConversationMemberRecord[] = [];
-  if (isAll) {
-    targets = activeEligibleMembers(ctx.store, conv).filter((m) => m.userId !== caller.userId);
-    if (targets.length === 0 || targets.length > MAX_BUZZ_RECIPIENTS) {
-      return errorResponse('conflict', ctx.requestId, {
-        message: 'No eligible recipients to buzz in this conversation.',
-      });
-    }
-  } else {
+  if (!isAll) {
     const memberErrors: FieldError[] = [];
     for (let i = 0; i < parsedRecipientIds.length; i += 1) {
       const uid = parsedRecipientIds[i];
@@ -288,6 +282,16 @@ export async function handleBuzzMessage(ctx: RequestContext): Promise<Response> 
     }
     if (memberErrors.length > 0) {
       return errorResponse('invalid_request', ctx.requestId, { errors: memberErrors });
+    }
+  }
+  // Recipient 400s and the replay come first (plan decision 6); the no-recipient conflict comes after.
+  if (conv.archivedAt !== null) return archivedRefusal(ctx);
+  if (isAll) {
+    targets = activeEligibleMembers(ctx.store, conv).filter((m) => m.userId !== caller.userId);
+    if (targets.length === 0 || targets.length > MAX_BUZZ_RECIPIENTS) {
+      return errorResponse('conflict', ctx.requestId, {
+        message: 'No eligible recipients to buzz in this conversation.',
+      });
     }
   }
 
