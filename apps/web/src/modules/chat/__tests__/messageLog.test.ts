@@ -24,6 +24,13 @@ function msg(seq: number, body = `m${seq}`): Message {
     body,
     attachments: [],
     createdAt: '2026-12-04T08:30:00.000Z',
+    threadRootId: null,
+    replyCount: 0,
+    lastReplyAt: null,
+    reactions: [],
+    pinnedAt: null,
+    pinnedBy: null,
+    rev: 0,
   };
 }
 

@@ -175,12 +175,96 @@ A send racing a leave either commits before the leave or returns `404`; it never
 - A list refetch is a three-way merge of the snapshot taken when it started, the cache now and the
   answer: ids added meanwhile are kept, ids removed meanwhile stay removed, the rest follow the server.
 
+## W2-1 additions (PR2): threads, reactions, pins
+
+### Shapes
+
+- `Message` gains:
+  - `threadRootId: string | null`: the root this message replies to; `null` for a top-level message.
+  - `replyCount: number` and `lastReplyAt: string | null`: the root's reply stats (`0` and `null` on a reply).
+  - `reactions: [{ emoji, count, userIds }]`: ordered by each emoji's first reaction; `userIds` in
+    reaction order, at most the first 50; `count` is exact. No field depends on the caller.
+  - `pinnedAt: string | null`, `pinnedBy: string | null`: set together.
+  - `rev: number`: starts at `0` and rises by one with every change to the reactions, the pin or the
+    reply stats. `seq` never changes.
+- `MessagePreview` (`Conversation.lastMessage`) gains `threadRootId: string | null`.
+- `ReactionSet`: `{ messageId, reactions, rev }`.
+- Reaction emoji come from a closed list of 60 strings (`crates/achilles-message/src/reactions.rs`,
+  `apps/web/src/modules/chat/reactionSet.ts`), compared exactly with no Unicode normalization.
+
+### Threads
+
+A reply is a message whose `threadRootId` names a top-level message in the same conversation. It takes
+the next conversation `seq`, counts toward `unreadCount`, can be `lastMessage`, and arrives through
+route 9, `afterSeq` catch-up and `message.created` like any message. The `loadedSeq` rule is unchanged.
+
+### Routes
+
+Every route needs a session; writes pass the `Origin` guard. Checks run in this order, the same in
+both doors: `{id}` malformed `400` -> not a member `404` -> `{messageId}` malformed `400` -> message
+unknown or in another conversation `404` -> a guest pinning or unpinning `403 permission_denied` ->
+a write in an `ext_dm` whose contact pair or either membership is inactive `403` -> `emoji` outside
+the list `400` on `emoji` (a bad `%` sequence too) -> pinning a reply `409 conflict` -> a limit
+`409 conflict`.
+
+8. (changed) `POST /v1/conversations/{id}/messages` accepts `threadRootId`. Malformed, unknown, in
+   another conversation, or itself a reply is `400` on `/threadRootId`, checked before the idempotency
+   replay. With `threadRootId` the request hash covers `(body, attachments, threadRootId)` with the id
+   in lower-case hyphenated form; without it the hash is unchanged. A replay returns the message's
+   current state. In the reply's transaction the root's `replyCount` rises, `lastReplyAt` becomes the
+   reply's `createdAt` and its `rev` rises.
+14. `GET /v1/conversations/{id}/messages/{messageId}` -> `200 Message`.
+15. `GET /v1/conversations/{id}/messages/{messageId}/replies?afterSeq=N|beforeSeq=N|cursor=C&limit`
+    -> `200 { data: Message[], nextCursor }`: the root's replies, ascending by `seq`, with route 9's
+    paging rules. A `messageId` that is a reply is `400` on `messageId`. The cursor is bound to the
+    root; a route 9 cursor here, or this cursor on route 9, is `400` on `cursor`.
+16. `PUT /v1/conversations/{id}/messages/{messageId}/reactions/{emoji}` -> `200 ReactionSet`.
+    `emoji` is percent-encoded. Already reacted: `200`, nothing written. A 21st distinct emoji on
+    one message is `409`. Replies can be reacted to.
+17. `DELETE /v1/conversations/{id}/messages/{messageId}/reactions/{emoji}` -> `200 ReactionSet`. Not
+    reacted: `200`, nothing written.
+18. `PUT /v1/conversations/{id}/messages/{messageId}/pin` -> `200 Message`. Already pinned: `200`,
+    nothing written. The 101st pin in a conversation is `409`. Audits `message.pinned` in the
+    caller's org.
+19. `DELETE /v1/conversations/{id}/messages/{messageId}/pin` -> `200 Message`. Not pinned: `200`,
+    nothing written. Audits `message.unpinned` in the caller's org.
+20. `GET /v1/conversations/{id}/pins?limit&cursor` -> `200 { data: Message[], nextCursor }`, by
+    `pinnedAt` desc then `id` desc. `limit` default `50`, max `100`; the cursor is bound to `{id}`.
+
+Reaction and pin writes re-check the caller's roster row inside their transaction, so a write racing
+a leave either commits first or returns `404`. Writes take rows in one order: the conversation's
+counter row, the message row (the root for a reply), the caller's roster row, the conversation.
+
+### Events
+
+- `message.updated`: `{ conversationId, message }` -> every active member with a direct tuple: the
+  root after a reply, the message after a reaction change, a pin or an unpin. Never on a no-op.
+- `message.replied`: `{ conversationId, messageId, senderId, recipientId, preview, threadRootId }`,
+  one row per recipient with a target: the root's author and earlier repliers, minus the sender,
+  limited to active members with a direct tuple at write time.
+- `message.reacted`: `{ conversationId, messageId, senderId, recipientId, preview, emoji }`, one row
+  to the message's author when a reaction row is inserted; none for a self-reaction, a replay, or an
+  author who is no longer an active member.
+- `preview` is the trimmed body cut to its first 140 Unicode scalar values, `null` when empty.
+  `senderId` is the replier or the reactor.
+
+### Client rules
+
+- Apply `message.updated` only when `message.rev` is greater than the cached copy's; every merge of
+  pages and events keeps the copy with the higher `rev`. An event for a message that is not loaded
+  marks that conversation's log for reload.
+- The main timeline hides replies; they still advance `loadedSeq`. Group bubbles after hiding them.
+- On `ready` or `resync`, refetch the open conversation's newest page, the open thread and the open
+  pin list, and mark every other loaded conversation for reload. Reactions, pins and reply stats never
+  arrive through `afterSeq`.
+
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 
 - `ext_dm` `dm_key` encodes both `(org_id, user_id)` pairs (`ext:{orgA}/{userA}:{orgB}/{userB}`) so
   the same two users connecting from different org pairs receive distinct conversations.
 - Idempotency uniqueness is `(conversation_id, sender_id, client_msg_id)` rather than
   `(conversation_id, client_msg_id)` so one user's key never collides with another's.
+- Reactions use a closed emoji list instead of free text, so both doors validate identically without a Unicode crate.
 - Event types are `message.created` and `conversation.read` (matching W1-6's `<noun>.<past_tense>`
   convention) instead of `message.new` and `read.cursor`.
 - Query parameters are `camelCase` (`afterSeq`, `beforeSeq`) rather than `snake_case`.
