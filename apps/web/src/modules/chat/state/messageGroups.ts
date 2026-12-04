@@ -95,8 +95,15 @@ export function groupMessages(
     const prevMsg = currentRun.messages[currentRun.messages.length - 1];
     const prevTs = Date.parse(prevMsg.createdAt);
     const gapMs = Number.isNaN(ts) || Number.isNaN(prevTs) ? 0 : ts - prevTs;
+    const prevKind = prevMsg.kind ?? 'text';
+    const msgKind = msg.kind ?? 'text';
 
-    if (currentRun.senderId !== msg.senderId || gapMs > FIVE_MINUTES_MS) {
+    if (
+      prevKind !== 'text' ||
+      msgKind !== 'text' ||
+      currentRun.senderId !== msg.senderId ||
+      gapMs > FIVE_MINUTES_MS
+    ) {
       currentSection.runs.push({
         senderId: msg.senderId,
         isSelf: msg.senderId === selfUserId,

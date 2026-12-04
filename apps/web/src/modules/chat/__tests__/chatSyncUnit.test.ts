@@ -41,6 +41,7 @@ function makeMsg(conversationId: string, seq: number, senderId = OTHER, body = `
     conversationId,
     seq,
     senderId,
+    kind: 'text',
     body,
     attachments: [],
     createdAt: `2026-12-04T08:30:${String(seq).padStart(2, '0')}.000Z`,
@@ -50,6 +51,9 @@ function makeMsg(conversationId: string, seq: number, senderId = OTHER, body = `
     reactions: [],
     pinnedAt: null,
     pinnedBy: null,
+    mentionUserIds: [],
+    hasMentionAll: false,
+    buzzedAt: null,
     rev: 0,
   };
 }
@@ -802,6 +806,7 @@ describe('chatSync (scripted transport & fake ws)', () => {
       attachmentCount: 0,
       createdAt: m1.createdAt,
       threadRootId: null,
+      kind: 'text',
     });
     expect(Array.from(updated?.lastMessage?.body ?? '')).toHaveLength(200);
 

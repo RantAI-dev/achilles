@@ -268,6 +268,7 @@ describe('Chat messenger UI behaviours', () => {
           attachmentCount: 0,
           createdAt: today,
           threadRootId: null,
+          kind: 'text',
         },
       }),
       makeConv({
@@ -286,6 +287,7 @@ describe('Chat messenger UI behaviours', () => {
           attachmentCount: 2,
           createdAt: today,
           threadRootId: null,
+          kind: 'text',
         },
       }),
     ];
@@ -333,6 +335,7 @@ describe('Chat messenger UI behaviours', () => {
         conversationId: 'c-1',
         seq: 1,
         senderId: JORDAN_ID,
+        kind: 'text',
         body: 'Check https://example.com/docs for specs.',
         attachments: [],
         createdAt: '2026-12-04T09:00:00.000Z',
@@ -342,6 +345,9 @@ describe('Chat messenger UI behaviours', () => {
         reactions: [],
         pinnedAt: null,
         pinnedBy: null,
+        mentionUserIds: [],
+        hasMentionAll: false,
+        buzzedAt: null,
         rev: 0,
       },
       {
@@ -349,6 +355,7 @@ describe('Chat messenger UI behaviours', () => {
         conversationId: 'c-1',
         seq: 2,
         senderId: ALEX_ID,
+        kind: 'text',
         body: 'First own message',
         attachments: [],
         createdAt: '2026-12-04T09:01:00.000Z',
@@ -358,6 +365,9 @@ describe('Chat messenger UI behaviours', () => {
         reactions: [],
         pinnedAt: null,
         pinnedBy: null,
+        mentionUserIds: [],
+        hasMentionAll: false,
+        buzzedAt: null,
         rev: 0,
       },
       {
@@ -365,6 +375,7 @@ describe('Chat messenger UI behaviours', () => {
         conversationId: 'c-1',
         seq: 3,
         senderId: ALEX_ID,
+        kind: 'text',
         body: 'Second own message',
         attachments: [
           {
@@ -381,6 +392,9 @@ describe('Chat messenger UI behaviours', () => {
         reactions: [],
         pinnedAt: null,
         pinnedBy: null,
+        mentionUserIds: [],
+        hasMentionAll: false,
+        buzzedAt: null,
         rev: 0,
       },
     ];

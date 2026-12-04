@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useAccess } from '../../../api/AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../../../api/RuntimeProvider';
-import { sendMessage, type Message } from '../../../api/clients/chat';
+import { sendMessage, type Message, type SendMentions } from '../../../api/clients/chat';
 import {
   getMessage,
   listPins,
@@ -109,7 +109,7 @@ export interface UseThreadResult {
   loading: boolean;
   hasOlder: boolean;
   loadOlder(): void;
-  send(body: string, attachmentIds?: string[]): Promise<void>;
+  send(body: string, attachmentIds?: string[], mentions?: SendMentions): Promise<void>;
 }
 
 /** Loads, catches up, paginates, and sends replies for an open thread panel. */
@@ -226,18 +226,19 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
   }, [transport, queryClient, epoch, conversationId, rootId, loadingOlder]);
 
   const send = useCallback(
-    async (body: string, attachmentIds: string[] = []): Promise<void> => {
+    async (body: string, attachmentIds: string[] = [], mentions?: SendMentions): Promise<void> => {
       if (!conversationId || !rootId) return;
       try {
         const msg = hasChatSync
-          ? await chatActions.send(conversationId, body, attachmentIds, rootId)
+          ? await chatActions.send(conversationId, body, attachmentIds, rootId, mentions)
           : await sendMessage(
               transport,
               conversationId,
               defaultIdempotencyKey(),
               body,
               attachmentIds,
-              rootId
+              rootId,
+              mentions
             );
         if (!msg) {
           toast.error('Could not send reply. Try again.');

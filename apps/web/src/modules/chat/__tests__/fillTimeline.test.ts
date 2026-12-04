@@ -9,6 +9,7 @@ function msg(seq: number, threadRootId: string | null = null): Message {
     conversationId: '0193b2c4-0000-7000-8000-00000000c0de',
     seq,
     senderId: '0193b2c4-0000-7000-8000-0000000000a1',
+    kind: 'text',
     body: `m${seq}`,
     attachments: [],
     createdAt: '2026-12-04T10:00:00.000Z',
@@ -18,6 +19,9 @@ function msg(seq: number, threadRootId: string | null = null): Message {
     reactions: [],
     pinnedAt: null,
     pinnedBy: null,
+    mentionUserIds: [],
+    hasMentionAll: false,
+    buzzedAt: null,
     rev: 0,
   };
 }
