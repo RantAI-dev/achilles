@@ -6,6 +6,7 @@ import {
   canViewMeeting,
   canViewProject,
 } from '../lib/permissions';
+import type { Conversation } from '../api/clients/chat';
 import type {
   AiExcludedFolder,
   ApprovalRequest,
@@ -166,6 +167,7 @@ export interface CopilotCitationContext {
   emails: EmailMessage[];
   approvals: ApprovalRequest[];
   meetings: MeetingRecord[];
+  conversations: Conversation[];
 }
 
 export function filterCopilotCitations(
@@ -184,6 +186,7 @@ export function filterCopilotCitations(
     emails,
     approvals,
     meetings,
+    conversations,
   } = ctx;
   return candidates.filter((c) => {
     if (c.module === 'workspace') {
@@ -211,7 +214,10 @@ export function filterCopilotCitations(
       );
     }
     if (c.module === 'chat') {
-      return Boolean(c.entityId);
+      if (!c.entityId) return false;
+      // The conversations cache only holds conversations the user belongs to, so membership is the
+      // id being present in it (the chat slice moved to the W1-7 client cache).
+      return conversations.some((conv) => conv.id === c.entityId);
     }
     if (c.module === 'mail') {
       if (!c.entityId) return false;
