@@ -36,7 +36,7 @@ while IFS= read -r line; do
 done <<< "$guard_out"
 
 if [ "$guard_err" -ne 0 ]; then
-  if [ "$guard_err" -eq 1 ] && printf '%s\n' "$guard_out" | grep -Eq '^guard: [1-9][0-9]* block,'; then
+  if [ "$guard_err" -eq 1 ] && grep -Eq '^guard: [1-9][0-9]* block,' <<<"$guard_out"; then
     : # normal BLOCK findings are already in reasons
   else
     detail="$(printf '%s\n' "$guard_out" | awk 'NF { line = $0 } END { print line }')"

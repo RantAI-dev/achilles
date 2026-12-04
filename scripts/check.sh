@@ -106,8 +106,10 @@ elif [ "$mode" = staged ]; then
 fi
 
 # Which parts run. In --changed mode this fails closed: a shared or unknown file selects them all.
-present() { local var="$1_paths"; git ls-files | grep -Eq "${!var}"; }
-claims()  { local var="$1_paths"; printf '%s\n' "$2" | grep -Eq "${!var}"; }
+# grep -q exits on the first match and the producer then dies of SIGPIPE, which pipefail reports as a
+# failure. A here-string reads the producer to the end first, so grep -q never closes a pipe.
+present() { local var="$1_paths"; grep -Eq "${!var}" <<<"$(git ls-files)"; }
+claims()  { local var="$1_paths"; grep -Eq "${!var}" <<<"$2"; }
 selected=()
 if [ "$mode" = changed ]; then
   every=0
@@ -122,12 +124,22 @@ if [ "$mode" = changed ]; then
   done <<<"$files"
   for part in "${PARTS[@]}"; do
     if [ "$every" -eq 1 ]; then present "$part" && selected+=("$part")
-    elif printf '%s\n' "$files" | grep -Eq "$(v="${part}_paths"; echo "${!v}")"; then selected+=("$part"); fi
+    elif grep -Eq "$(v="${part}_paths"; echo "${!v}")" <<<"$files"; then selected+=("$part"); fi
   done
 else
   for part in "${PARTS[@]}"; do
     if [ "$mode" = staged ]; then claims "$part" "$files" && selected+=("$part")
     else present "$part" && selected+=("$part"); fi
+  done
+fi
+# Fail closed: in full mode a part that the repository has must be selected. A miss stops here
+# instead of letting the gate pass with that part skipped.
+if [ "$mode" = full ]; then
+  for part in "${PARTS[@]}"; do
+    if present "$part" && [[ " ${selected[*]} " != *" $part "* ]]; then
+      echo "check: $part is in the repository but was not selected, so the gate would be partial. Stopping." >&2
+      exit 1
+    fi
   done
 fi
 [ -n "$only" ] && { [ "$only" = repo ] && selected=() || selected=("$only"); }
