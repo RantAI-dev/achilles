@@ -22,6 +22,7 @@ import {
   MAX_SESSION_PENDING_BUZZES,
   pendingBuzzesQueryKey,
 } from './pendingBuzzes';
+import { refreshIfArchived } from './archivedRefresh';
 import { useChatSelfUserId } from './useChat';
 
 export function usePendingBuzzes(): {
@@ -89,6 +90,7 @@ export function useBuzzActions(conversationId: string): {
         });
         return true;
       } catch (err) {
+        refreshIfArchived(err, queryClient, epoch);
         toast.error(formatMutationError(err));
         return false;
       }

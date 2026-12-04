@@ -1,4 +1,5 @@
-import type { Member } from '../../api/clients/chat';
+import type { Conversation, Member } from '../../api/clients/chat';
+import type { OrgRole } from '../../types/achilles';
 
 /** The member actions the group info panel offers. The server enforces the same rules (docs/chat.md). */
 export type GroupMemberAction = 'make_admin' | 'remove_admin' | 'transfer_ownership' | 'remove_from_group';
@@ -33,6 +34,24 @@ export function memberActionsFor(caller: GroupPerson | undefined, target: GroupP
 
   // Admin: plain members and guests only.
   return target.role === 'member' ? ['remove_from_group'] : [];
+}
+
+/**
+ * May archive or unarchive a group: its owner or admin, or an org owner or admin (docs/chat.md "W2-10
+ * additions"). Never a DM or ext_dm, and never a plain member, guest member or guest.
+ */
+export function canArchiveGroup(input: {
+  kind: Conversation['kind'];
+  callerRole: Member['role'] | undefined;
+  orgRole: OrgRole | undefined;
+}): boolean {
+  if (input.kind !== 'channel') return false;
+  return (
+    input.callerRole === 'owner' ||
+    input.callerRole === 'admin' ||
+    input.orgRole === 'owner' ||
+    input.orgRole === 'admin'
+  );
 }
 
 /** Members who may take over ownership when `callerUserId` leaves: eligible, and not the caller. */
