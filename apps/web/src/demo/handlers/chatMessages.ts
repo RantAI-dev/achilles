@@ -14,7 +14,7 @@ import {
 } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
 import { issueDemoBlobDownload } from './blobs';
-import { archivedRefusal } from './chatArchive';
+import { unwritableRefusal } from './chatArchive';
 import {
   publishMessageCreated,
   publishMessageMentioned,
@@ -291,7 +291,8 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     return jsonResponse(replayMsg, 201, ctx.requestId);
   }
 
-  if (conv.archivedAt !== null) return archivedRefusal(ctx);
+  const unwritable = unwritableRefusal(ctx, conv);
+  if (unwritable) return unwritable;
 
   const storedMentionUserIds = filterStoredMentionUserIds(
     ctx.store,

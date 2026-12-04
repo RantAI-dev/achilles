@@ -47,6 +47,11 @@ export interface ConversationRecord {
   updatedAt: string;
   archivedAt: string | null;
   archivedBy: string | null;
+  /** W2-11: the admin list's newest-first order; `nextOrder()` ticks are unique, so ties never happen. */
+  archivedOrder: number | null;
+  dissolvedAt: string | null;
+  dissolvedBy: string | null;
+  dissolvedOrder: number | null;
   members: ConversationMemberRecord[];
 }
 
@@ -216,6 +221,10 @@ export class ChatStore {
         updatedAt: now,
         archivedAt: null,
         archivedBy: null,
+        archivedOrder: null,
+        dissolvedAt: null,
+        dissolvedBy: null,
+        dissolvedOrder: null,
         members,
       };
       if (kind === 'channel') {

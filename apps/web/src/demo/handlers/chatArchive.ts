@@ -16,9 +16,15 @@ import { isPlainObject, NIL_UUID, parseChatJsonBody } from './chatShared';
 
 const NO_BODY_KEYS: ReadonlySet<string> = new Set<string>();
 
-/** The refusal every content writer returns once the group is archived. */
-export function archivedRefusal(ctx: RequestContext): Response {
-  return errorResponse('conversation_archived', ctx.requestId);
+/**
+ * The refusal every content writer shares. A dissolved group answers `404` (it no longer exists for
+ * anyone, docs/chat.md "W2-11 additions"); an archived one answers `409 conversation_archived`. Null when
+ * the group is writable. Writers call it after their membership check, as the server's `ensure_writable`.
+ */
+export function unwritableRefusal(ctx: RequestContext, conv: ConversationRecord): Response | null {
+  if (conv.dissolvedAt !== null) return errorResponse('not_found', ctx.requestId);
+  if (conv.archivedAt !== null) return errorResponse('conversation_archived', ctx.requestId);
+  return null;
 }
 
 /** Whether at least one roster member may hold owner or admin. A channel without one is orphaned. */
@@ -35,16 +41,17 @@ export function archiveWhenRosterEmpty(store: DemoStore, conv: ConversationRecor
   const now = store.nowIso();
   conv.archivedAt = now;
   conv.archivedBy = null;
+  conv.archivedOrder = store.chat.nextOrder();
   conv.updatedAt = now;
   store.audit(conv.orgId, 'conversation.archived', 'conversation', conv.id);
 }
 
-function isOrgAdmin(caller: CallerContext): boolean {
+export function isOrgAdmin(caller: CallerContext): boolean {
   return caller.role === 'owner' || caller.role === 'admin';
 }
 
 /** The archive bodies take no fields: an empty body and `{}` are the same, any key is a 400. */
-async function parseNoFieldsBody(
+export async function parseNoFieldsBody(
   init: RequestInit,
   requestId: string
 ): Promise<{ ok: true } | { ok: false; response: Response }> {
@@ -87,7 +94,9 @@ async function handleSetArchived(ctx: RequestContext, archive: boolean): Promise
 
   // An org admin reaches a channel of their own org without being on its roster; anyone else is 404.
   const member = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
-  const orgAdminOfChannel = isOrgAdmin(caller) && conv.kind === 'channel' && conv.orgId === caller.orgId;
+  // A dissolved group is out of reach for org admins too, so the bypass stops at dissolve (decision 5).
+  const orgAdminOfChannel =
+    isOrgAdmin(caller) && conv.kind === 'channel' && conv.orgId === caller.orgId && conv.dissolvedAt === null;
   if (!member && !orgAdminOfChannel) return errorResponse('not_found', ctx.requestId);
 
   if (conv.kind !== 'channel') {
@@ -111,6 +120,7 @@ async function handleSetArchived(ctx: RequestContext, archive: boolean): Promise
   if (archive) {
     conv.archivedAt = now;
     conv.archivedBy = caller.userId;
+    conv.archivedOrder = ctx.store.chat.nextOrder();
     ctx.store.audit(caller.orgId, 'conversation.archived', 'conversation', conv.id);
     publishConversationEvent(ctx.store, conv, 'conversation.archived', {
       conversationId: conv.id,
@@ -120,6 +130,7 @@ async function handleSetArchived(ctx: RequestContext, archive: boolean): Promise
   } else {
     conv.archivedAt = null;
     conv.archivedBy = null;
+    conv.archivedOrder = null;
     ctx.store.audit(caller.orgId, 'conversation.unarchived', 'conversation', conv.id);
     publishConversationEvent(ctx.store, conv, 'conversation.unarchived', {
       conversationId: conv.id,

@@ -19,7 +19,7 @@ import {
   parseRawQuery,
   parseUuid,
 } from '../http';
-import { archivedRefusal } from './chatArchive';
+import { unwritableRefusal } from './chatArchive';
 import { isActiveOrgMember } from './chatShared';
 import type { DemoStore } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
@@ -285,7 +285,8 @@ export async function handleBuzzMessage(ctx: RequestContext): Promise<Response> 
     }
   }
   // Recipient 400s and the replay come first (plan decision 6); the no-recipient conflict comes after.
-  if (conv.archivedAt !== null) return archivedRefusal(ctx);
+  const unwritable = unwritableRefusal(ctx, conv);
+  if (unwritable) return unwritable;
   if (isAll) {
     targets = activeEligibleMembers(ctx.store, conv).filter((m) => m.userId !== caller.userId);
     if (targets.length === 0 || targets.length > MAX_BUZZ_RECIPIENTS) {
