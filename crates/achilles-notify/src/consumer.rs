@@ -335,13 +335,24 @@ async fn ingest_event(
                     )
                     .await?;
 
-                    let (event_type, notif_row) = match outcome {
-                        UpsertOutcome::Created(r) => ("notification.created", r),
-                        UpsertOutcome::Updated(r) => ("notification.updated", r),
+                    let (event_type, wire) = match outcome {
+                        UpsertOutcome::Created(r) => ("notification.created", r.into_wire(false)),
+                        UpsertOutcome::Updated {
+                            row,
+                            replaced_preview,
+                        } => {
+                            let mut wire = row.into_wire(false);
+                            if !replaced_preview {
+                                // The stored preview did not change, so a toast on this frame
+                                // would repeat stale text; the count still updates in place.
+                                wire.is_silent = true;
+                            }
+                            ("notification.updated", wire)
+                        }
                     };
 
                     let data = serde_json::to_value(NotificationUpsertEventData {
-                        notification: notif_row.into_wire(false),
+                        notification: wire,
                         unread_count,
                     })
                     .map_err(|err| SourceError::Other(err.to_string()))?;
