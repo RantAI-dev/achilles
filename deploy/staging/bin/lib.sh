@@ -106,7 +106,8 @@ stg_save_mail_links() {
       awk '!seen[$0]++' |
       while IFS= read -r line; do
         [ -n "$line" ] || continue
-        ts="$(sed -n 's/.*"ts":"\([^"]*\)".*/\1/p' <<<"$line")"
+        # sed exits 0 when nothing matches, so a non-zero exit means sed itself failed: abort rather than drop a kept line (date below continues, since its non-zero means a malformed timestamp).
+        ts="$(sed -n 's/.*"ts":"\([^"]*\)".*/\1/p' <<<"$line")" || exit 1
         [ -n "$ts" ] || continue
         [[ "$ts" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] || continue
         epoch="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
