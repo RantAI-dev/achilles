@@ -11,8 +11,8 @@ import {
   Plus,
   Zap,
 } from 'lucide-react';
+import { useConversations } from '../../chat/state/useChat';
 import { useAchilles } from '../../../store/AchillesContext';
-import { canViewChannel } from '../../../lib/permissions';
 import type { BaseAutomationRule, WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { Select, type SelectOption } from '../../../components/ui/select';
@@ -88,13 +88,12 @@ export const BaseAutomationsView: React.FC<BaseAutomationsViewProps> = ({
   canEdit = true,
 }) => {
   const {
-    currentUser,
-    channels,
     baseAutomations,
     addBaseAutomation,
     toggleBaseAutomation,
     runBaseAutomation,
   } = useAchilles();
+  const { data: conversations = [] } = useConversations();
 
   const [builderOpen, setBuilderOpen] = useState(false);
   const [ruleName, setRuleName] = useState('');
@@ -110,10 +109,10 @@ export const BaseAutomationsView: React.FC<BaseAutomationsViewProps> = ({
   // Group channels the current user can see. Direct messages are not valid targets.
   const targetChannelOptions = useMemo<SelectOption[]>(
     () =>
-      channels
-        .filter((c) => c.kind === 'channel' && canViewChannel(currentUser, c))
-        .map((c) => ({ value: c.id, label: c.name })),
-    [channels, currentUser]
+      conversations
+        .filter((c) => c.kind === 'channel')
+        .map((c) => ({ value: c.id, label: c.name ?? 'Channel' })),
+    [conversations]
   );
   // Fall back to the first visible channel when the stored choice is no longer valid.
   const effectiveTargetChannelId = targetChannelOptions.some((o) => o.value === targetChannelId)
@@ -138,7 +137,7 @@ export const BaseAutomationsView: React.FC<BaseAutomationsViewProps> = ({
     if (actionKind === 'chat_channel' && !effectiveTargetChannelId) return;
 
     const preset = TRIGGER_PRESETS.find((p) => p.key === triggerKey) ?? TRIGGER_PRESETS[0];
-    const targetChannel = channels.find((c) => c.id === effectiveTargetChannelId);
+    const targetChannel = conversations.find((c) => c.id === effectiveTargetChannelId);
     const actionDescription =
       actionKind === 'chat_channel'
         ? `Post summary to ${targetChannel?.name ?? 'chat'}`

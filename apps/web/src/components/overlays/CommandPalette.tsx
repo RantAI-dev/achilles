@@ -14,20 +14,20 @@ import {
   X,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { buildPeerUserProfile, conversationDisplayName } from '../../modules/chat/chatHelpers';
+import { useChatPeerIds, useConversations } from '../../modules/chat/state/useChat';
+import { useOpenChatDm } from '../../modules/chat/useOpenChatDm';
 import { useAchilles } from '../../store/AchillesContext';
 import {
   canViewAgent,
   canViewApproval,
   canViewAsset,
-  canViewChannel,
   canViewEmail,
   canViewMeeting,
   canViewProject,
   getAllowedAgentVisibilities,
   getCalendarEventVisibility,
-  getChannelUnreadCount,
   getCollaboratorIdsForGuest,
-  getDmPartnerId,
   isOrgAdmin,
 } from '../../lib/permissions';
 import { formatHour, formatShortDate } from '../../lib/schedule';
@@ -52,7 +52,6 @@ export const CommandPalette: React.FC = () => {
     agents,
     activeProjectScope,
     setActiveProjectScope,
-    channels,
     tasks,
     approvals,
     calendarEvents,
@@ -60,11 +59,9 @@ export const CommandPalette: React.FC = () => {
     meetings,
     users,
     emails,
-    getUserById,
     navigateToEntity,
     setActiveModule,
     openWorkspaceAsset,
-    openDmWithUser,
     openDocsSection,
     openAgent,
     openComposeMail,
@@ -80,6 +77,15 @@ export const CommandPalette: React.FC = () => {
 
   const [query, setQuery] = useState('');
   const isGuest = currentUser.orgRole === 'guest';
+  const canChat = canAccess('chat');
+  const { data: conversations = [] } = useConversations({ enabled: canChat });
+  const chatPeerIds = useChatPeerIds({ enabled: isGuest && canChat });
+  const openChatDm = useOpenChatDm();
+
+  const usersById = useMemo(() => {
+    const map = new Map(users.map((u) => [u.id, u] as const));
+    return map;
+  }, [users]);
 
   const handleOpenChange = (open: boolean) => {
     setSearchOpen(open);
@@ -117,29 +123,17 @@ export const CommandPalette: React.FC = () => {
     [agents, currentUser, teams, projects]
   );
 
-  const visibleChannels = useMemo(
-    () =>
-      channels.filter((c) => {
-        if (!canViewChannel(currentUser, c)) return false;
-        if (!c.agentDmId) return true;
-        const ag = agents.find((a) => a.id === c.agentDmId);
-        return Boolean(ag && canViewAgent(currentUser, ag, teams, projects));
-      }),
-    [channels, currentUser, agents, teams, projects]
-  );
-
   const unreadEmails = useMemo(
     () => emails.filter((e) => canViewEmail(currentUser, e)).slice(0, 4),
     [emails, currentUser]
   );
 
-  const guestCollaboratorIds = useMemo(
-    () =>
-      isGuest
-        ? getCollaboratorIdsForGuest(currentUser, channels, projects, spaces, teams)
-        : null,
-    [isGuest, currentUser, channels, projects, spaces, teams]
-  );
+  const guestCollaboratorIds = useMemo(() => {
+    if (!isGuest) return null;
+    const ids = getCollaboratorIdsForGuest(currentUser, [], projects, spaces, teams);
+    for (const id of chatPeerIds) ids.add(id);
+    return ids;
+  }, [isGuest, currentUser, projects, spaces, teams, chatPeerIds]);
 
   const visibleCalendarEvents = useMemo(
     () =>
@@ -452,45 +446,36 @@ export const CommandPalette: React.FC = () => {
               </Command.Group>
             )}
 
-            {canAccess('chat') && visibleChannels.length > 0 && (
+            {canChat && conversations.length > 0 && (
               <Command.Group
                 heading="Chats & Groups"
               className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
-              {visibleChannels.map((c) => {
-                const unreadCount = getChannelUnreadCount(c, currentUser.id);
-                const dmAgent = c.agentDmId ? agents.find((a) => a.id === c.agentDmId) ?? null : null;
-                const peerId = !dmAgent && c.kind === 'dm' ? getDmPartnerId(c, currentUser.id) : null;
-                const peer = peerId ? getUserById(peerId) : null;
-                const displayName =
-                  c.kind === 'channel'
-                    ? c.name
-                    : dmAgent
-                      ? dmAgent.name
-                      : peer?.name ?? c.name;
+              {conversations.map((c) => {
+                const displayName = conversationDisplayName(c);
+                const peerProfile =
+                  c.kind === 'channel' ? null : buildPeerUserProfile(c, usersById);
                 return (
                   <Command.Item
                     key={c.id}
-                    value={`chat ${displayName} ${c.name} ${c.description}`}
+                    value={`chat ${displayName} ${c.description}`}
                     onSelect={() => closeAnd(() => navigateToEntity('chat', c.id))}
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {dmAgent ? (
-                        <AgentAvatar icon={dmAgent.icon} tone={dmAgent.accentTone} size="xs" />
-                      ) : peer ? (
-                        <UserAvatar user={peer} size="xs" showPresence />
+                      {peerProfile ? (
+                        <UserAvatar user={peerProfile} size="xs" showPresence />
                       ) : (
-                        <GroupAvatar name={c.name} id={c.id} isPrivate={c.private} size="xs" />
+                        <GroupAvatar name={displayName} id={c.id} size="xs" />
                       )}
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-foreground truncate">{displayName}</p>
                         <p className="text-xs text-muted-foreground truncate">{c.description}</p>
                       </div>
                     </div>
-                    {unreadCount > 0 && (
+                    {c.unreadCount > 0 && (
                       <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground tabular-nums">
-                        {unreadCount}
+                        {c.unreadCount}
                       </span>
                     )}
                   </Command.Item>
@@ -543,7 +528,7 @@ export const CommandPalette: React.FC = () => {
                   <Command.Item
                     key={u.id}
                     value={`contact ${u.name} ${u.role} ${u.departmentName} ${u.email}`}
-                    onSelect={() => closeAnd(() => openDmWithUser(u.id))}
+                    onSelect={() => closeAnd(() => void openChatDm(u.id, 'dm'))}
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Bot, MessageSquare, Settings2 } from 'lucide-react';
+import { CHAT_FEATURES } from '../chat/chatFeatures';
 import { useAchilles } from '../../store/AchillesContext';
 import type { AgentDefinition, AgentVisibility } from '../../types/achilles';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
@@ -26,7 +27,7 @@ export const ContactsAgentsTab: React.FC<ContactsAgentsTabProps> = ({
   isGuest,
   guestCollaboratorIds,
 }) => {
-  const { currentUser, teams, projects, spaces, getUserById, openAgent, openOrCreateAgentDm } =
+  const { currentUser, teams, projects, spaces, getUserById, openAgent } =
     useAchilles();
 
   return (
@@ -112,14 +113,12 @@ export const ContactsAgentsTab: React.FC<ContactsAgentsTabProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openOrCreateAgentDm(agent.id)}
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    Message
-                  </Button>
+                  {CHAT_FEATURES.agentDms && (
+                    <Button variant="outline" size="sm" onClick={() => {}}>
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      Message
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -148,7 +147,7 @@ export const ContactsAgentsTab: React.FC<ContactsAgentsTabProps> = ({
 };
 
 export const InlineAgentsSearch: React.FC<{ agents: AgentDefinition[] }> = ({ agents }) => {
-  const { setContactsTab, openAgent, openOrCreateAgentDm } = useAchilles();
+  const { setContactsTab, openAgent } = useAchilles();
 
   return (
     <div className="space-y-2.5 pt-2">
@@ -189,10 +188,12 @@ export const InlineAgentsSearch: React.FC<{ agents: AgentDefinition[] }> = ({ ag
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <Button variant="outline" size="sm" onClick={() => openOrCreateAgentDm(agent.id)}>
-                <MessageSquare className="h-3.5 w-3.5" />
-                Message
-              </Button>
+              {CHAT_FEATURES.agentDms && (
+                <Button variant="outline" size="sm" onClick={() => {}}>
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  Message
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => openAgent(agent.id, 'playground')}>
                 Open
               </Button>

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { getAllowedAgentVisibilities } from '../../lib/permissions';
+import { chatNav } from '../../modules/chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
 import { Tooltip } from '../ui/tooltip';
 
@@ -35,11 +36,10 @@ export const QuickCreateMenu: React.FC<{ navExpanded: boolean }> = ({ navExpande
   const {
     currentUser,
     teams,
+    setAppMode,
     setActiveModule,
     createWorkspaceAsset,
     openBaseTemplateModal,
-    openCreateGroupModal,
-    openStartDmModal,
     openComposeMail,
     setAgentDialogOpen,
     setCreateIssueModalOpen,
@@ -149,7 +149,11 @@ export const QuickCreateMenu: React.FC<{ navExpanded: boolean }> = ({ navExpande
             id: 'new-group',
             label: 'New Group Chat',
             icon: <UsersRound className="h-4 w-4 text-primary shrink-0" />,
-            onSelect: () => openCreateGroupModal([]),
+            onSelect: () => {
+              setAppMode('prototype');
+              setActiveModule('chat');
+              chatNav.openGroupDialog([]);
+            },
           },
         ]
       : []),
@@ -161,7 +165,11 @@ export const QuickCreateMenu: React.FC<{ navExpanded: boolean }> = ({ navExpande
             icon: (
               <MessageSquarePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             ),
-            onSelect: () => openStartDmModal(),
+            onSelect: () => {
+              setAppMode('prototype');
+              setActiveModule('chat');
+              chatNav.openDmDialog();
+            },
           },
         ]
       : []),
