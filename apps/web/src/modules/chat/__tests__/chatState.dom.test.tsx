@@ -248,6 +248,13 @@ describe('ChatSyncProvider & hooks', () => {
       body: `m${seq}`,
       attachments: [],
       createdAt: `2026-12-04T08:31:${String(seq).padStart(2, '0')}.000Z`,
+      threadRootId: null,
+      replyCount: 0,
+      lastReplyAt: null,
+      reactions: [],
+      pinnedAt: null,
+      pinnedBy: null,
+      rev: 0,
     });
     const emit = async (seq: number, id: string) => {
       await act(async () => {

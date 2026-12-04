@@ -1,8 +1,8 @@
-import type { components } from '../api/schema.gen';
+import type { MessagePreview } from '../api/clients/chat';
 import type { ConversationRecord } from './chatStore';
 import type { DemoStore } from './store';
 
-export type MessagePreviewResponse = components['schemas']['MessagePreviewResponse'];
+export type MessagePreviewResponse = MessagePreview;
 
 /** Server rule (docs/chat.md, W2-1 additions): the first 200 Unicode scalar values, no ellipsis. */
 export const PREVIEW_BODY_CHARS = 200;
@@ -24,5 +24,6 @@ export function lastMessagePreview(store: DemoStore, conv: ConversationRecord): 
     body: previewBody(last.body),
     attachmentCount: last.attachments.length,
     createdAt: last.createdAt,
+    threadRootId: store.chat.extras.threadRootId(last.id),
   };
 }

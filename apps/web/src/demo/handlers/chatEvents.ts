@@ -1,9 +1,15 @@
+import type { Message } from '../../api/clients/chat';
 import {
   activeEligibleMembers,
   type ConversationRecord,
-  type MessageResponse,
+  type MessageRecord,
   renderConversation,
 } from '../chatStore';
+import {
+  buildEventPreview,
+  collectThreadRecipients,
+  findActiveEligibleMember,
+} from '../chatStoreMessages';
 import type { DemoStore } from '../store';
 
 export function publishConversationCreated(store: DemoStore, conv: ConversationRecord): void {
@@ -44,11 +50,78 @@ export function publishConversationEvent(
 export function publishMessageCreated(
   store: DemoStore,
   conv: ConversationRecord,
-  message: MessageResponse
+  message: Message
 ): void {
   publishConversationEvent(store, conv, 'message.created', {
     conversationId: conv.id,
     message,
+  });
+}
+
+export function publishMessageUpdated(
+  store: DemoStore,
+  conv: ConversationRecord,
+  message: Message
+): void {
+  publishConversationEvent(store, conv, 'message.updated', {
+    conversationId: conv.id,
+    message,
+  });
+}
+
+export function publishMessageReplied(
+  store: DemoStore,
+  conv: ConversationRecord,
+  rootMsg: MessageRecord,
+  replyMsg: MessageRecord,
+  senderUserId: string
+): void {
+  const recipients = collectThreadRecipients(store, conv, rootMsg, senderUserId);
+  if (recipients.length === 0) return;
+  const occurredAt = store.nowIso();
+  const preview = buildEventPreview(replyMsg.body);
+  for (const member of recipients) {
+    store.eventBus.publishToUser(member.orgId, member.userId, {
+      id: crypto.randomUUID(),
+      type: 'message.replied',
+      occurredAt,
+      tenantId: member.orgId,
+      data: {
+        conversationId: conv.id,
+        messageId: replyMsg.id,
+        senderId: senderUserId,
+        recipientId: member.userId,
+        preview,
+        threadRootId: rootMsg.id,
+      },
+    });
+  }
+}
+
+export function publishMessageReacted(
+  store: DemoStore,
+  conv: ConversationRecord,
+  targetMsg: MessageRecord,
+  reactorUserId: string,
+  emoji: string
+): void {
+  if (targetMsg.senderId === reactorUserId) return;
+  const authorMember = findActiveEligibleMember(store, conv, targetMsg.senderId);
+  if (!authorMember) return;
+  const occurredAt = store.nowIso();
+  store.eventBus.publishToUser(authorMember.orgId, authorMember.userId, {
+    id: crypto.randomUUID(),
+    type: 'message.reacted',
+    occurredAt,
+    tenantId: authorMember.orgId,
+    data: {
+      conversationId: conv.id,
+      messageId: targetMsg.id,
+      senderId: reactorUserId,
+      recipientId: authorMember.userId,
+      preview: buildEventPreview(targetMsg.body),
+      emoji,
+    },
   });
 }
 

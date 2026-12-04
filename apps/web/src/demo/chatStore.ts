@@ -1,6 +1,8 @@
+import type { Message } from '../api/clients/chat';
 import type { components } from '../api/schema.gen';
 import chatFixture from './fixtures/chat.json';
 import { lastMessagePreview } from './chatPreview';
+import { ChatMessageExtrasStore } from './chatStoreMessages';
 import { trimWhitespace } from './http';
 import type { DemoStore } from './store';
 
@@ -48,7 +50,9 @@ export interface MessageRecord {
 export interface IdempotencyRecord {
   storedBody: string;
   attachmentIds: string[];
-  message: MessageResponse;
+  threadRootId: string | null;
+  messageId: string;
+  message: Message;
 }
 
 export interface BlobRecord {
@@ -118,6 +122,7 @@ export class ChatStore {
   uploadTokens = new Map<string, UploadTokenRecord>();
   downloadTokens = new Map<string, DownloadTokenRecord>();
   wsTickets = new Map<string, WsTicketRecord>();
+  readonly extras = new ChatMessageExtrasStore();
   private ticketsBySession = new Map<string, string[]>();
   private orderCounter = 0;
 
@@ -135,6 +140,7 @@ export class ChatStore {
     this.uploadTokens.clear();
     this.downloadTokens.clear();
     this.wsTickets.clear();
+    this.extras.reset();
     this.ticketsBySession.clear();
     this.orderCounter = 0;
     this.seedFixtures(store);
@@ -206,11 +212,14 @@ export class ChatStore {
         attachments: [],
         createdAt: now,
       };
+      this.extras.initMessage(msg.id, null);
       this.messagesByConversation.get(conv.id)?.push(msg);
       this.setIdempotency(conv.id, m.senderId, m.id, {
         storedBody: body,
         attachmentIds: [],
-        message: toMessageResponse(msg),
+        threadRootId: null,
+        messageId: msg.id,
+        message: this.extras.toMessageResponse(msg),
       });
       conv.lastMessageAt = now;
       conv.lastMessageOrder = this.nextOrder();
@@ -317,7 +326,7 @@ export class ChatStore {
   }
 }
 
-export function toMessageResponse(msg: MessageRecord): MessageResponse {
+export function toMessageResponse(msg: MessageRecord): Message {
   return {
     id: msg.id,
     conversationId: msg.conversationId,
@@ -326,6 +335,13 @@ export function toMessageResponse(msg: MessageRecord): MessageResponse {
     body: msg.body,
     attachments: msg.attachments.map((a) => ({ ...a })),
     createdAt: msg.createdAt,
+    threadRootId: null,
+    replyCount: 0,
+    lastReplyAt: null,
+    reactions: [],
+    pinnedAt: null,
+    pinnedBy: null,
+    rev: 0,
   };
 }
 

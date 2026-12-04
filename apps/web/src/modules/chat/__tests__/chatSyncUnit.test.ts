@@ -44,6 +44,13 @@ function makeMsg(conversationId: string, seq: number, senderId = OTHER, body = `
     body,
     attachments: [],
     createdAt: `2026-12-04T08:30:${String(seq).padStart(2, '0')}.000Z`,
+    threadRootId: null,
+    replyCount: 0,
+    lastReplyAt: null,
+    reactions: [],
+    pinnedAt: null,
+    pinnedBy: null,
+    rev: 0,
   };
 }
 
@@ -794,6 +801,7 @@ describe('chatSync (scripted transport & fake ws)', () => {
       body: '😀'.repeat(200),
       attachmentCount: 0,
       createdAt: m1.createdAt,
+      threadRootId: null,
     });
     expect(Array.from(updated?.lastMessage?.body ?? '')).toHaveLength(200);
 
