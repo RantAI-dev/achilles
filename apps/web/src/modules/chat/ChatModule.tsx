@@ -32,7 +32,7 @@ import { useDocumentVisible } from './state/useDocumentVisible';
 import { useFillTimeline } from './state/fillTimeline';
 import { useArchiveConversation } from './state/useArchiveConversation';
 import { useDissolveConversation } from './state/useDissolveConversation';
-import { canArchiveGroup, canDissolveGroup } from './groupPermissions';
+import { canArchiveGroup, canDissolveGroup, groupOperatorFor } from './groupPermissions';
 import { useJumpToMessage, useMessageActions } from './state/useMessageActions';
 
 function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
@@ -133,14 +133,7 @@ export const ChatModule: React.FC = () => {
   };
 
   // The owner, an admin of the group, or an org admin may archive (docs/chat.md "W2-10 additions").
-  // The list holds only the caller's org's channels, so every channel here is sameOrg.
-  const callerRole = members.find((m) => m.userId === currentUser.id)?.role;
-  const operator = {
-    kind: activeConversation?.kind ?? 'channel',
-    callerRole,
-    orgRole: currentUser.orgRole,
-    sameOrg: true,
-  } as const;
+  const operator = groupOperatorFor(activeConversation, members, membersQuery.isPending, currentUser.id, currentUser.orgRole);
   const canArchive = activeConversation !== null && canArchiveGroup(operator);
   // The channel owner, or an org owner or admin: a channel admin may not dissolve (docs/chat.md "W2-11 additions").
   const canDissolve = activeConversation !== null && canDissolveGroup(operator);

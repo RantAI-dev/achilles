@@ -4,6 +4,7 @@ import {
   canArchiveGroup,
   canDissolveGroup,
   eligibleSuccessors,
+  groupOperatorFor,
   guestOrgActionsFor,
   isEligibleGroupMember,
   memberActionsFor,
@@ -154,5 +155,31 @@ describe('canDissolveGroup', () => {
   it('is false for every DM kind, whatever the roles', () => {
     expect(canDissolveGroup({ kind: 'dm', callerRole: 'owner', orgRole: 'owner', sameOrg: true })).toBe(false);
     expect(canDissolveGroup({ kind: 'ext_dm', callerRole: 'owner', orgRole: 'admin', sameOrg: true })).toBe(false);
+  });
+});
+
+describe('groupOperatorFor: an org role counts only in the group\'s own org', () => {
+  const VIEWER = person('viewer');
+  const internal = { kind: 'channel' as const, isExternal: false, createdBy: 'viewer' };
+  const external = { kind: 'channel' as const, isExternal: true, createdBy: 'host-owner' };
+
+  it('lets an org admin of the host org archive and dissolve an external group', () => {
+    const hostSide = [person('host-owner', { role: 'owner' }), VIEWER, person('guest-side', { isExternal: true })];
+    const input = groupOperatorFor(external, hostSide, false, 'viewer', 'admin');
+    expect(canArchiveGroup(input)).toBe(true);
+    expect(canDissolveGroup(input)).toBe(true);
+  });
+
+  it('offers neither to a guest org admin who joined an external group', () => {
+    const guestSide = [person('host-owner', { role: 'owner', isExternal: true }), VIEWER];
+    const input = groupOperatorFor(external, guestSide, false, 'viewer', 'admin');
+    expect(input.sameOrg).toBe(false);
+    expect(canArchiveGroup(input)).toBe(false);
+    expect(canDissolveGroup(input)).toBe(false);
+  });
+
+  it('offers neither on an external group until its roster loads, and keeps an internal group as it is', () => {
+    expect(canDissolveGroup(groupOperatorFor(external, [], true, 'viewer', 'owner'))).toBe(false);
+    expect(canDissolveGroup(groupOperatorFor(internal, [], true, 'viewer', 'owner'))).toBe(true);
   });
 });
