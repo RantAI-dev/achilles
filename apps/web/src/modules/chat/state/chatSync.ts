@@ -271,13 +271,13 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
             const catchUps: Promise<void>[] = [];
             for (const conv of convs) {
               const log = getLog(conv.id);
-              if (log) {
+              if (log?.loaded) {
                 if (conv.lastSeq > log.loadedSeq) {
                   catchUps.push(ensureCatchUp(conv.id));
                 }
               } else if (loadLatestLocks.has(conv.id) && conv.lastSeq > 0) {
-                // The initial load is still in flight; marking it dirty makes the load drain the
-                // tail through the shared per-conversation lock (decision 22).
+                // The initial load is still in flight (the log may already hold own sends);
+                // marking it dirty makes the load drain the tail through the shared lock (decision 22).
                 latestDirty.add(conv.id);
               }
             }
@@ -370,13 +370,12 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     applyMessageToConversationList(conversationId, message);
 
     const log = getLog(conversationId);
-    if (!log) {
+    // No log, or one holding only own sends, was never loaded: it must not page history for a gap.
+    // If its initial load is in flight, mark it dirty so the load catches up past its page.
+    if (!log || !log.loaded) {
       if (loadLatestLocks.has(conversationId)) latestDirty.add(conversationId);
       return;
     }
-    // An unloaded log (only pending/resolved sends) must not page history for a gap; its
-    // next loadLatest fetches the full window including this message (decision 22).
-    if (!log.loaded) return;
 
     const applied = applyCreated(log, message);
     if (applied.gap) {
