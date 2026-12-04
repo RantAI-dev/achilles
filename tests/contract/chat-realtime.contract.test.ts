@@ -156,7 +156,7 @@ describe("chat realtime (server)", () => {
     await withSockets([connect(target(), org.admin), connect(target(), org.admin), connect(target(), org.member)], async ([a1, a2, m]) => {
       await json(await markRead(target(), org.admin, room.id, 2), 200);
       for (const socket of [a1, a2]) {
-        expect((await nextEvent(socket, "conversation.read")).data).toEqual({ conversationId: room.id, lastReadSeq: 2 });
+        expect((await nextEvent(socket, "conversation.read")).data).toEqual({ conversationId: room.id, lastReadSeq: 2, unreadCount: 1 });
       }
       await json(await markRead(target(), org.admin, room.id, 1), 200);
       expect(await quietFor(a1, "conversation.read")).toEqual([]);
