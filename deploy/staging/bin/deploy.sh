@@ -13,7 +13,7 @@ restore_pre_migrate() {
   if [ -n "$sha" ]; then
     stg_release_set "$sha"
     git -C "$STG_REPO" checkout --detach "$sha" >/dev/null 2>&1 || true
-    stg_compose up -d --wait --remove-orphans >/dev/null 2>&1 || true
+    stg_up -d --wait --remove-orphans || true
   fi
 }
 
@@ -178,7 +178,7 @@ if ! stg_compose run --rm --no-deps server migrate >/dev/null 2>&1; then
 fi
 
 stg_log "starting stack for $target_sha"
-if ! stg_compose up -d --wait --remove-orphans >/dev/null 2>&1; then
+if ! stg_up -d --wait --remove-orphans; then
   mark_failed "$target_sha" "fail-up"
   stg_die "compose up failed for $target_sha"
 fi

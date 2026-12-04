@@ -14,6 +14,13 @@ STG_REPO="$STG_HOME/repo"
 STG_STATE="$STG_HOME/state"
 STG_ENV_FILE="$STG_ETC/staging.env"
 STG_RELEASE_FILE="$STG_STATE/release.env"
+# Mail-delivery lines saved before the server container is recreated, so invite and reset links
+# survive a deploy, rollback or restore (docs/staging.md, "Invite links"). The state directory is
+# root-only (install.sh creates it 700) and the file itself is written under umask 077.
+STG_MAIL_LINKS="$STG_STATE/mail-links.log"
+# Lines older than the longest-lived token can never match an unused one again: invites stay valid
+# for 7 days (INVITE_TTL_SECONDS in crates/achilles-auth/src/service.rs), resets for 1 hour.
+STG_MAIL_LINKS_TTL_DAYS=7
 STG_COMPOSE_FILE="$STG_REPO/deploy/staging/compose.yaml"
 STG_SERVER_IMAGE="$STG_REGISTRY/achilles-server"
 STG_WEB_IMAGE="$STG_REGISTRY/achilles-web"
@@ -63,6 +70,45 @@ stg_compose() {
   ACHILLES_STAGING_ETC="$STG_ETC" ACHILLES_REGISTRY="$STG_REGISTRY" \
     docker compose -p "$STG_PROJECT" -f "$STG_COMPOSE_FILE" \
     --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
+}
+
+# Appends the server log's mail-delivery lines to $STG_MAIL_LINKS: whole lines, deduplicated
+# against what is already kept and pruned past the invite TTL, so the file cannot grow forever.
+# Called before every `up` that can recreate the server container. It never fails the caller and
+# never prints a link: log content reaches only the file, compose's stderr is discarded, and any
+# failure becomes one warning line that carries no log content.
+stg_save_mail_links() {
+  local tmp="$STG_STATE/.mail-links.tmp" new="$STG_STATE/.mail-links.new"
+  local cutoff line ts age
+  (
+    umask 077
+    mkdir -p "$STG_STATE" || exit 1
+    stg_compose logs server 2>/dev/null | sed -n '/"msg":"mail delivered to log"/p' >"$tmp" || exit 1
+    [ -s "$tmp" ] || exit 0
+    cutoff=$(( $(date -u +%s) - STG_MAIL_LINKS_TTL_DAYS * 86400 ))
+    : >"$new"
+    # The kept file feeds in first, so a delivery still in the live log dedupes against it.
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      grep -Fxq -- "$line" "$new" && continue
+      ts="$(sed -n 's/.*"ts":"\([^"]*\)".*/\1/p' <<<"$line")"
+      [ -n "$ts" ] || continue
+      age="$(date -u -d "$ts" +%s 2>/dev/null)" || continue
+      [ "$age" -ge "$cutoff" ] || continue
+      printf '%s\n' "$line" >>"$new"
+    done < <(cat "$STG_MAIL_LINKS" 2>/dev/null || :; cat "$tmp")
+    mv -f "$new" "$STG_MAIL_LINKS"
+  ) || { rm -f "$tmp" "$new"; stg_log "warning: could not save mail links before the server was recreated"; return 0; }
+  rm -f "$tmp"
+}
+
+# Brings containers up after saving the server's mail lines: an `up` recreates the server container
+# whenever its configuration changed, and Docker drops a recreated container's log, which is where
+# Wave 1's invite and reset links exist (docs/staging.md, "Invite links"). The up's own output stays
+# discarded, as at every caller, while a failed save still warns on stderr.
+stg_up() {
+  stg_save_mail_links
+  stg_compose up "$@" >/dev/null 2>&1
 }
 
 # Writes a custom-format dump of the live database to $1, over the postgres container's local

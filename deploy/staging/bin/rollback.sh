@@ -49,7 +49,7 @@ revert_to_running() {
   [ -n "$running_sha" ] || return 0
   stg_release_set "$running_sha"
   git -C "$STG_REPO" checkout --detach "$running_sha" >/dev/null 2>&1 || stg_log "could not check out $running_sha again"
-  stg_compose up -d --wait --remove-orphans >/dev/null 2>&1 || stg_log "could not bring $running_sha back up"
+  stg_up -d --wait --remove-orphans || stg_log "could not bring $running_sha back up"
 }
 
 stg_release_set "$target_sha"
@@ -57,7 +57,7 @@ if ! git -C "$STG_REPO" checkout --detach "$target_sha" >/dev/null 2>&1; then
   revert_to_running
   stg_die "failed to checkout $target_sha"
 fi
-if ! stg_compose up -d --wait --remove-orphans >/dev/null 2>&1; then
+if ! stg_up -d --wait --remove-orphans; then
   revert_to_running
   stg_die "compose up failed rolling back to $target_sha"
 fi
