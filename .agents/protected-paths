@@ -76,3 +76,7 @@
 
 # W2-1 acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^apps/web/src/modules/chat/__tests__/(conversationList|messageGroups|messagePatches)\.test\.ts$
+
+# W2-2 contracts and acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
+^crates/achilles-notify/src/(source|registry)\.rs$
+^crates/achilles-notify/tests/registry\.rs$
