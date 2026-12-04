@@ -7,9 +7,14 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 BIN="$here/../bin"
-# The real grep, captured before any fakebin PATH: the fake grep records its argv, then execs this,
-# so the test can see what lands on a command line without changing grep's behaviour.
+# The real text tools, captured before any fakebin PATH: each fake wrapper records its argv, then
+# execs the real binary, so the test can see what lands on a command line without changing the
+# tool's behaviour.
 REAL_GREP="$(command -v grep)"
+REAL_DATE="$(command -v date)"
+REAL_SED="$(command -v sed)"
+REAL_AWK="$(command -v awk)"
+REAL_CAT="$(command -v cat)"
 A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 C=cccccccccccccccccccccccccccccccccccccccc
@@ -26,8 +31,9 @@ setup() {
   export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
   mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/.git" "$T/home/repo/deploy/staging" "$T/home/state"
   : >"$FAKE_DIR/log"; : >"$FAKE_DIR/ancestors"
-  for n in docker git curl id iptables grep; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
-  export FAKE_REAL_GREP="$REAL_GREP"
+  for n in docker git curl id iptables grep date sed awk cat; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
+  export FAKE_REAL_GREP="$REAL_GREP" FAKE_REAL_DATE="$REAL_DATE" FAKE_REAL_SED="$REAL_SED" \
+    FAKE_REAL_AWK="$REAL_AWK" FAKE_REAL_CAT="$REAL_CAT"
   printf 'ACHILLES_STAGING_HOST=10.9.8.7\nACHILLES_APP_PORT=8443\nACHILLES_S3_PORT=8444\n' >"$T/etc/staging.env"
   : >"$T/home/repo/deploy/staging/compose.yaml"
 }
@@ -197,6 +203,8 @@ deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
   mail_line "$ts" "invite/kept$M" >>"$T/home/state/mail-links.log" )
 mail_line "$ts" "invite/kept$M" >>"$FAKE_DIR/server-log"
 mail_line "$ts" "invite/new$M" >>"$FAKE_DIR/server-log"
+# A ts that date -d parses but that is not strict RFC3339 is dropped like an unparsable one.
+printf '{"ts":"Dec 4 2026 10:00:00","level":"info","msg":"mail delivered to log","mail_kind":"invite","link":"https://10.9.8.7:8443/invite/lax%s"}\n' "$M" >>"$FAKE_DIR/server-log"
 run deploy.sh
 expect_rc 0
 printf '%s\n%s\n' "$(mail_line "$ts" "invite/kept$M")" "$(mail_line "$ts" "invite/new$M")" >"$T/want"
@@ -205,16 +213,42 @@ diff -u "$T/want" "$T/home/state/mail-links.log" \
 [ "$(stat -c %a "$T/home/state/mail-links.log")" = 600 ] \
   || fail "saved file mode is $(stat -c %a "$T/home/state/mail-links.log"), want 600"
 grep -qF "old$M" "$T/home/state/mail-links.log" && fail "a line older than the invite TTL survived"
+grep -qF "lax$M" "$T/home/state/mail-links.log" && fail "a line with a non-RFC3339 ts survived"
+teardown
+
+setup "a failed merge keeps the saved mail links byte-identical"
+ts="$(recent_ts)"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+( umask 077
+  mail_line "$ts" "invite/kept$M" >"$T/home/state/mail-links.log" )
+mail_line "$ts" "invite/new$M" >>"$FAKE_DIR/server-log"
+cp "$T/home/state/mail-links.log" "$T/kept-before"
+failing awk # the fake awk dies at once, so the merge pipeline fails before it writes anything
+run deploy.sh
+expect_rc 0; expect_state current-sha "$C"
+cmp -s "$T/kept-before" "$T/home/state/mail-links.log" \
+  || fail "the kept file changed when the merge failed: $(saved)"
+grep -q "warning: could not save mail links" "$T/out" \
+  || fail "no warning for the failed merge: $(tail -3 "$T/out")"
+[ ! -e "$T/home/state/.mail-links.new" ] || fail "the failed merge left .mail-links.new behind"
+grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
 teardown
 
 setup "a save keeps the mail line out of every command argv the fake records"
 ts="$(recent_ts)"
 deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
 mail_line "$ts" "invite/$M" >>"$FAKE_DIR/server-log"
-# The harness check: one planted call proves the fake grep really records argv, so the assertion
+# The harness check: planted calls prove every fake wrapper really records argv, so the assertion
 # below cannot pass because recording silently broke.
-PATH="$T/fakebin:$PATH" grep -qF argv-probe "$FAKE_DIR/server-log" || :
-grep -qF "argv-probe" "$FAKE_DIR/argv" || fail "the fake grep recorded no argv"
+PATH="$T/fakebin:$PATH" grep -qF argv-probe-grep "$FAKE_DIR/server-log" || :
+PATH="$T/fakebin:$PATH" sed -n 's/argv-probe-sed/x/p' "$FAKE_DIR/server-log" >/dev/null
+PATH="$T/fakebin:$PATH" awk '/argv-probe-awk/' "$FAKE_DIR/server-log" >/dev/null
+PATH="$T/fakebin:$PATH" date -d argv-probe-date +%s >/dev/null 2>&1 || :
+: >"$T/argv-probe-cat"
+PATH="$T/fakebin:$PATH" cat "$T/argv-probe-cat" >/dev/null
+for probe in argv-probe-grep argv-probe-sed argv-probe-awk argv-probe-date argv-probe-cat; do
+  grep -qF "$probe" "$FAKE_DIR/argv" || fail "the fake recorder missed $probe in: $(cat "$FAKE_DIR/argv")"
+done
 run deploy.sh
 expect_rc 0
 [ "$(saved)" = "$(mail_line "$ts" "invite/$M")" ] || fail "the mail line was not saved: $(saved)"
