@@ -130,6 +130,13 @@ pub(crate) async fn hand_over_owned_channels(
     for (conversation_id, conversation_org_id) in owned {
         lock_roster(conn, conversation_id).await?;
         let roster = fetch_roster(conn, conversation_id, None).await?;
+        // The list above was read before the lock: a transfer or leave may have moved ownership since.
+        let still_owner = roster
+            .iter()
+            .any(|e| e.org_id == org_id && e.user_id == user_id && e.role == GroupRole::Owner);
+        if !still_owner {
+            continue;
+        }
         set_role(conn, conversation_id, user_id, GroupRole::Member).await?;
 
         if let Some(successor) = pick_successor(&roster, user_id) {
