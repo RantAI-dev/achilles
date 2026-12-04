@@ -1,0 +1,50 @@
+[
+  {
+    "id": "c5857554-0fd0-55d0-8acc-33a6eb0ece03",
+    "name": "RantAI",
+    "parentId": null,
+    "headId": "cfee272a-fb45-51e4-ae97-94771712ebae"
+  },
+  {
+    "id": "d1db066f-da69-589d-a6f0-39ab7c42ec51",
+    "name": "Product",
+    "parentId": "c5857554-0fd0-55d0-8acc-33a6eb0ece03",
+    "headId": "94bcde57-5863-5a56-8dac-48bc39c90cef"
+  },
+  {
+    "id": "0a894cc9-7dc2-5f6d-bfee-fe4628bf882e",
+    "name": "Engineering",
+    "parentId": "c5857554-0fd0-55d0-8acc-33a6eb0ece03",
+    "headId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e"
+  },
+  {
+    "id": "7676fb15-d94a-5f3d-9bcb-919f63a8798d",
+    "name": "Frontend",
+    "parentId": "0a894cc9-7dc2-5f6d-bfee-fe4628bf882e",
+    "headId": "ac096b88-e5d9-5f54-b911-206c27aecfd2"
+  },
+  {
+    "id": "ad8d4a1c-48ca-5a6a-b1d5-d5f6a3e67125",
+    "name": "Design",
+    "parentId": "c5857554-0fd0-55d0-8acc-33a6eb0ece03",
+    "headId": "784de967-6af3-5f40-9bb5-287dd2f528e8"
+  },
+  {
+    "id": "83a133b7-a1f4-5dd3-b3c3-c455a753d556",
+    "name": "Operations",
+    "parentId": "c5857554-0fd0-55d0-8acc-33a6eb0ece03",
+    "headId": "cfee272a-fb45-51e4-ae97-94771712ebae"
+  },
+  {
+    "id": "50f884c9-d895-5625-874c-5a478e3794ce",
+    "name": "Finance",
+    "parentId": "c5857554-0fd0-55d0-8acc-33a6eb0ece03",
+    "headId": "d4cc8050-8209-5c02-b950-b6469d957f36"
+  },
+  {
+    "id": "2afa12bb-5eae-539b-b99d-a49796a4729f",
+    "name": "Marketing",
+    "parentId": "c5857554-0fd0-55d0-8acc-33a6eb0ece03",
+    "headId": "1e061d35-5269-5635-b4d2-b8f0f04352ba"
+  }
+]

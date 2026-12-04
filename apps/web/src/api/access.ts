@@ -13,8 +13,9 @@ export type FeatureKey =
   | 'docs'
   | 'dlp'
   | 'presence'
-  // The departments directory; no server backs it yet (W1-8b).
+  // The department tree and user groups in Contacts (W2-7).
   | 'contacts.departments'
+  | 'contacts.groups'
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */

@@ -39,6 +39,8 @@ function requireNotGuest(caller: CallerContext, requestId: string): Response | n
   return caller.role === 'guest' ? errorResponse('permission_denied', requestId) : null;
 }
 
+const EMPTY_PROFILE = { departmentId: null, jobTitle: '', timeZone: null, workingHours: null } as const;
+
 function buildDirectoryEntry(store: DemoStore, caller: CallerContext, targetUserId: string): DirectoryEntryResponse | null {
   const membership = store.findMembership(caller.orgId, targetUserId);
   const user = store.users.get(targetUserId);
@@ -53,6 +55,7 @@ function buildDirectoryEntry(store: DemoStore, caller: CallerContext, targetUser
       role: membership.role,
       managerId: null,
       teamIds: [],
+      ...EMPTY_PROFILE,
     };
   }
   const teamIds = store.teamMembers
@@ -67,6 +70,8 @@ function buildDirectoryEntry(store: DemoStore, caller: CallerContext, targetUser
     role: membership.role,
     managerId: membership.managerId,
     teamIds,
+    // W2-7 contract stub: slice B fills these from the membership's profile.
+    ...EMPTY_PROFILE,
   };
 }
 

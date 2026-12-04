@@ -123,6 +123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/users/{userId}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Sets a member's department, job title, time zone and working hours. */
+        patch: operations["update_member_profile"];
+        trace?: never;
+    };
     "/v1/admin/users/{userId}/reactivate": {
         parameters: {
             query?: never;
@@ -501,6 +518,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/departments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the departments of the caller's organization in id order. */
+        get: operations["list_departments"];
+        put?: never;
+        /** Creates a department, as a root or under a parent. */
+        post: operations["create_department"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/departments/{departmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes a department that has no child department and no member. */
+        delete: operations["delete_department"];
+        options?: never;
+        head?: never;
+        /** Renames, moves, or changes the head of a department. */
+        patch: operations["update_department"];
+        trace?: never;
+    };
     "/v1/teams": {
         parameters: {
             query?: never;
@@ -573,6 +626,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/user-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the user groups of the caller's organization in id order. */
+        get: operations["list_user_groups"];
+        put?: never;
+        /** Creates a user group and its initial members. */
+        post: operations["create_user_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/user-groups/{groupId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns one user group. */
+        get: operations["get_user_group"];
+        put?: never;
+        post?: never;
+        /** Deletes a user group, its roster and its permission tuples. */
+        delete: operations["delete_user_group"];
+        options?: never;
+        head?: never;
+        /** Changes a user group's handle, name or description. */
+        patch: operations["update_user_group"];
+        trace?: never;
+    };
+    "/v1/user-groups/{groupId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolves a user group to its active members, in id order: the set an `@mention` or a bulk grant
+         *     reaches. Invited and deactivated members are left out.
+         */
+        get: operations["list_user_group_members"];
+        put?: never;
+        /** Adds a member to a user group. */
+        post: operations["add_user_group_member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/user-groups/{groupId}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a member from a user group. */
+        delete: operations["remove_user_group_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ws-ticket": {
         parameters: {
             query?: never;
@@ -609,6 +737,10 @@ export interface components {
         };
         /** @description Request body to add a member to a team. */
         AddTeamMemberRequest: {
+            userId: string;
+        };
+        /** @description Request body to add a member to a user group. */
+        AddUserGroupMemberRequest: {
             userId: string;
         };
         AdminUserPage: {
@@ -720,6 +852,13 @@ export interface components {
             kind: "ext_dm";
             userId: string;
         };
+        /** @description Request body to create a department. */
+        CreateDepartmentRequest: {
+            headId?: string | null;
+            name: string;
+            /** @description Absent or `null` creates a root department. */
+            parentId?: string | null;
+        };
         /** @description Request body to initiate an external contact connection. */
         CreateExternalContactRequest: {
             email: string;
@@ -733,13 +872,49 @@ export interface components {
             memberIds?: string[] | null;
             name: string;
         };
+        /** @description Request body to create a user group. */
+        CreateUserGroupRequest: {
+            description?: string | null;
+            handle: string;
+            memberIds?: string[] | null;
+            name: string;
+        };
+        /** @description A page of departments. */
+        DepartmentPage: {
+            data: components["schemas"]["DepartmentResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One node of the caller's organization department tree. */
+        DepartmentResponse: {
+            createdAt: string;
+            /** @description `null` when there is no head, or the head's membership is deactivated. */
+            headId?: string | null;
+            id: string;
+            /**
+             * Format: int64
+             * @description Direct members whose membership is not deactivated (invited members included). Children's
+             *     members are not counted.
+             */
+            memberCount: number;
+            name: string;
+            /** @description `null` for a root department. */
+            parentId?: string | null;
+            updatedAt: string;
+        };
         DirectoryEntryResponse: {
+            /** @description W2-7. `null` when unassigned, and always `null` for a guest caller. */
+            departmentId?: string | null;
             displayName: string;
             email: string;
             id: string;
+            /** @description W2-7. `""` when unset, and always `""` for a guest caller. */
+            jobTitle: string;
             managerId?: string | null;
             role: components["schemas"]["OrgRole"];
             teamIds: string[];
+            /** @description W2-7. An IANA name, `null` when unset, and always `null` for a guest caller. */
+            timeZone?: string | null;
+            workingHours?: null | components["schemas"]["WorkingHours"];
         };
         DirectoryPage: {
             data: components["schemas"]["DirectoryEntryResponse"][];
@@ -886,12 +1061,41 @@ export interface components {
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member" | "guest";
+        /**
+         * @description Request body to update a department. An absent key leaves the field unchanged; `null` makes the
+         *     department a root (`parentId`) or clears its head (`headId`); `null` on `name` is a `400`.
+         */
+        PatchDepartmentRequest: {
+            headId?: string | null;
+            name?: string | null;
+            parentId?: string | null;
+        };
+        /**
+         * @description Request body to change a member's profile. An absent key leaves the field unchanged; `null`
+         *     clears it (`jobTitle` is cleared with `""`, and `null` on it is a `400`).
+         */
+        PatchMemberProfileRequest: {
+            departmentId?: string | null;
+            jobTitle?: string | null;
+            /** @description An IANA time zone name, exactly as listed in `crates/achilles-contacts/data/time-zones.txt`. */
+            timeZone?: string | null;
+            workingHours?: null | components["schemas"]["WorkingHours"];
+        };
         /** @description Request body to update a team. Explicit `null` on any field is rejected with `400`. */
         PatchTeamRequest: {
             autoSpace?: boolean;
             description?: string;
             handle?: string;
             leadId?: string;
+            name?: string;
+        };
+        /**
+         * @description Request body to update a user group. An absent key leaves the field unchanged; `null` on any
+         *     field is a `400`.
+         */
+        PatchUserGroupRequest: {
+            description?: string;
+            handle?: string;
             name?: string;
         };
         /** @description The other member of a `dm` or `ext_dm` conversation. */
@@ -957,6 +1161,35 @@ export interface components {
             headers: components["schemas"]["UploadHeader"][];
             method: string;
             url: string;
+        };
+        /** @description A page of user groups. */
+        UserGroupPage: {
+            data: components["schemas"]["UserGroupResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description A user group in the caller's organization. */
+        UserGroupResponse: {
+            createdAt: string;
+            description: string;
+            /** @description `@mention` handle without the `@`; a separate namespace from team handles. */
+            handle: string;
+            id: string;
+            /**
+             * Format: int64
+             * @description Members whose membership is not deactivated (invited members included).
+             */
+            memberCount: number;
+            name: string;
+            updatedAt: string;
+        };
+        /** @description The days and local hours a member works, in their own time zone. */
+        WorkingHours: {
+            /** @description ISO weekdays, 1 = Monday to 7 = Sunday: non-empty, no duplicates, returned ascending. */
+            days: number[];
+            /** @description `HH:MM`, 00:01 to 23:59, or `24:00`; later than `start`. */
+            end: string;
+            /** @description `HH:MM`, 00:00 to 23:59. */
+            start: string;
         };
         /** @description One-time WebSocket authentication ticket returned by `POST /v1/ws-ticket`. */
         WsTicketResponse: {
@@ -1331,6 +1564,78 @@ export interface operations {
                 };
             };
             /** @description Self-target */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_member_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Target user id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchMemberProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description The member's updated directory entry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryEntryResponse"];
+                };
+            };
+            /** @description Invalid field, unknown department, or a guest target */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can change profiles */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a member of the caller's organization */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The membership is deactivated */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2892,6 +3197,256 @@ export interface operations {
             };
         };
     };
+    list_departments: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=200, default 50) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of departments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartmentPage"];
+                };
+            };
+            /** @description Invalid limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot view departments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_department: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDepartmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Department created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartmentResponse"];
+                };
+            };
+            /** @description Invalid name, parent, head, or the tree would be deeper than 10 levels */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can manage departments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A sibling has this name, or the organization has 1000 departments */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_department: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Department id */
+                departmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Department deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid department id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can manage departments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Department not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The department still has a child department or a member */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_department: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Department id */
+                departmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchDepartmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated department */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartmentResponse"];
+                };
+            };
+            /** @description Invalid fields, a cycle, or a tree deeper than 10 levels */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can manage departments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Department not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A sibling has this name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_teams: {
         parameters: {
             query?: {
@@ -3387,6 +3942,501 @@ export interface operations {
             };
             /** @description Cannot remove the current team lead */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_user_groups: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=200, default 50) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of user groups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserGroupPage"];
+                };
+            };
+            /** @description Invalid limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot view user groups */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_user_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description User group created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserGroupResponse"];
+                };
+            };
+            /** @description Invalid fields or an ineligible member */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can manage user groups */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Handle is already taken in this organization */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_user_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User group id */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description User group */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserGroupResponse"];
+                };
+            };
+            /** @description Invalid group id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot view user groups */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description User group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_user_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User group id */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description User group deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid group id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can manage user groups */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description User group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_user_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User group id */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchUserGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated user group */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserGroupResponse"];
+                };
+            };
+            /** @description Invalid fields or null on a field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can manage user groups */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description User group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Handle is already taken in this organization */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_user_group_members: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=200, default 50) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description User group id */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of active members */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPage"];
+                };
+            };
+            /** @description Invalid group id, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot view user groups */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description User group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_user_group_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User group id */
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddUserGroupMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Member added; the member's directory entry */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryEntryResponse"];
+                };
+            };
+            /** @description Invalid id, or the user is a guest, deactivated or not in this organization */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can manage user groups */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description User group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The user is already a member */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_user_group_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User group id */
+                groupId: string;
+                /** @description Member user id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Member removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners or admins can manage user groups */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description User group not found, or the user is not a member */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

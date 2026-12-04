@@ -9,11 +9,13 @@ import {
   listDirectory,
   listExternalContacts,
   requestExternalContact,
+  updateMemberProfile,
   type CreateExternalContactRequest,
   type DirectoryEntryResponse,
   type ExternalContact,
   type ExternalContactDirection,
   type ExternalContactStatus,
+  type PatchMemberProfileRequest,
 } from '../clients/contacts';
 import { dirKeys, useDirectoryQueryClient } from './queryKeys';
 
@@ -67,6 +69,32 @@ export function useExternalContacts(
       queryFn: ({ signal }) => listExternalContacts(transport, signal),
       enabled: (options?.enabled ?? true) && canAccess('contacts'),
       select,
+    },
+    queryClient
+  );
+}
+
+/** One entry of the directory the caller already loads; `undefined` while loading or not visible. */
+export function useDirectoryEntry(userId: string | null | undefined): DirectoryEntryResponse | undefined {
+  const { data } = useDirectory({ enabled: Boolean(userId) });
+  return userId ? data?.find((entry) => entry.id === userId) : undefined;
+}
+
+/** Sets a member's profile; refreshes the directory and the department member counts. */
+export function useUpdateMemberProfile() {
+  const transport = useFeatureTransport('admin.users');
+  const queryClient = useDirectoryQueryClient();
+  const epoch = useSessionEpoch();
+
+  return useMutation(
+    {
+      mutationFn: ({ userId, body }: { userId: string; body: PatchMemberProfileRequest }) =>
+        updateMemberProfile(transport, userId, body),
+      onSuccess: () =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: dirKeys.directory(epoch) }),
+          queryClient.invalidateQueries({ queryKey: dirKeys.departments(epoch) }),
+        ]),
     },
     queryClient
   );

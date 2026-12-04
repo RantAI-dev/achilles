@@ -1,13 +1,17 @@
 //! The W1-4 endpoints: `/v1/admin/*`, `/v1/teams*`, `/v1/contacts/directory*` and
-//! `/v1/contacts/external*`.
+//! `/v1/contacts/external*`; W2-7 adds `/v1/departments*`, `/v1/user-groups*` and
+//! `/v1/admin/users/{userId}/profile`.
 //!
 //! HTTP wiring only: every rule lives in `achilles-contacts`, and handlers map `ContactsError`
 //! through `ApiError::from`. Each area keeps its routes and its OpenAPI paths in its own file.
 
 mod admin;
+mod departments;
 mod directory;
 mod external;
+mod profile;
 mod teams;
+mod user_groups;
 
 use std::sync::Arc;
 
@@ -82,6 +86,9 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(directory::router())
         .merge(teams::router())
         .merge(external::router())
+        .merge(departments::router())
+        .merge(profile::router())
+        .merge(user_groups::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -92,6 +99,9 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(directory::DirectoryDoc::openapi());
     doc.merge(teams::TeamsDoc::openapi());
     doc.merge(external::ExternalDoc::openapi());
+    doc.merge(departments::DepartmentsDoc::openapi());
+    doc.merge(profile::ProfileDoc::openapi());
+    doc.merge(user_groups::UserGroupsDoc::openapi());
     doc
 }
 

@@ -10,6 +10,10 @@ export const dirKeys = {
   teamMembers: (epoch: number, teamId: string) => ['dir', epoch, 'teamMembers', teamId] as const,
   directory: (epoch: number) => ['dir', epoch, 'directory'] as const,
   externalContacts: (epoch: number) => ['dir', epoch, 'externalContacts'] as const,
+  departments: (epoch: number) => ['dir', epoch, 'departments'] as const,
+  userGroups: (epoch: number) => ['dir', epoch, 'userGroups'] as const,
+  userGroupMembersAll: (epoch: number) => ['dir', epoch, 'userGroupMembers'] as const,
+  userGroupMembers: (epoch: number, groupId: string) => ['dir', epoch, 'userGroupMembers', groupId] as const,
 };
 
 // Fallback client for DOM tests that mount modules without a QueryClientProvider.

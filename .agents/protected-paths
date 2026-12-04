@@ -73,3 +73,10 @@
 # W1-9 acceptance tests, written by the lead before the build (contract changes are under tests/contract/).
 ^apps/web/src/api/__tests__/chatTransport\.test\.ts$
 ^apps/web/src/modules/chat/__tests__/(messageLog|chatSync)\.test\.ts$
+
+# W2-7 contracts and acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
+^crates/achilles-contacts/tests/time_zones\.rs$
+^crates/achilles-contacts/data/time-zones\.txt$
+^apps/web/src/demo/fixtures/(time-zones|departments|user-groups)\.json$
+^apps/web/src/lib/__tests__/workingHours\.test\.ts$
+^apps/web/src/components/profile/profileCardStore\.ts$
