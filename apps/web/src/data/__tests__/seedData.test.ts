@@ -207,16 +207,6 @@ function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
     }
   }
 
-  for (const n of snap.notifications) {
-    assertRef(n.actorId, userIds, `notification(${n.title}).actorId`);
-    assertRef(n.recipientId, userIds, `notification(${n.title}).recipientId`);
-    if (n.targetEntityId) {
-      const set = moduleTargetIds[n.targetModule];
-      if (!set) throw new Error(`Unsupported notification targetModule ${n.targetModule}`);
-      assertRef(n.targetEntityId, set, `notification(${n.title}).targetEntityId`);
-    }
-  }
-
   for (const e of snap.emails) {
     assertRef(e.ownerId, userIds, `email(${e.subject}).ownerId`);
     assertRef(e.convertedTaskId, taskIds, `email(${e.subject}).convertedTaskId`);
@@ -411,13 +401,6 @@ describe('seedData UUIDs and fixtures', () => {
           if (cit.entityId) assertUuid(cit.entityId, 'copilotMessage.citation.entityId');
         }
       }
-    }
-
-    for (const n of snap.notifications) {
-      assertUuid(n.id, `notification ${n.title}`);
-      assertUuid(n.actorId, 'notification.actorId');
-      if (n.recipientId) assertUuid(n.recipientId, 'notification.recipientId');
-      if (n.targetEntityId) assertUuid(n.targetEntityId, 'notification.targetEntityId');
     }
 
     for (const e of snap.emails) {

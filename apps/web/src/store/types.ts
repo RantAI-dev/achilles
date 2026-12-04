@@ -32,7 +32,6 @@ import type {
   DepartmentNode,
   DriveSection,
   EmailMessage,
-  InboxNotification,
   MailFolder,
   MeetingRecord,
   MeetingRoom,
@@ -450,13 +449,6 @@ export interface AchillesContextValue {
   aiExcludedFolders: AiExcludedFolder[];
   toggleAiExcludedFolder: (folderId: string) => void;
   auditLogs: AuditLogEntry[];
-
-  // Inbox Notifications & DND
-  notifications: InboxNotification[];
-  markNotificationRead: (id: string) => void;
-  markAllNotificationsRead: () => void;
-  dndEnabled: boolean;
-  toggleDnd: () => void;
 
   // Copilot
   copilotSessions: CopilotSession[];

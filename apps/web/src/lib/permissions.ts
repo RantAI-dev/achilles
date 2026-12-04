@@ -7,7 +7,6 @@ import type {
   ChatChannel,
   CopilotSession,
   EmailMessage,
-  InboxNotification,
   MeetingRecord,
   SpaceCreationPolicy,
   TaskProject,
@@ -479,7 +478,7 @@ export function canDecideApproval(
 
 export function canViewNotification(
   user: UserProfile,
-  notification: InboxNotification
+  notification: { recipientId: string | null }
 ): boolean {
   // Fail-closed: notifications without an explicit recipientId are never exposed
   return Boolean(notification.recipientId) && notification.recipientId === user.id;
