@@ -153,4 +153,25 @@ describeContract("chat", (target) => {
     expect((await pending).status).toBe(204);
     expect((await roles(heir, room.id))[heir.userId]).toBe("owner");
   });
+
+  test("R6 (server): a removal waits for the counter row, so a send in flight never targets someone removed before it", async () => {
+    if (target().name !== "server") return;
+    const org = await orgWithRoles(target());
+    const room = await createChannel(target(), org.owner, [org.member.userId]);
+    const { pending } = await withDb((db) =>
+      db.begin(async (tx) => {
+        // A send holds the counter row while it writes its targeted rows.
+        await tx`SELECT 1 FROM chat_channel_counters WHERE conversation_id = ${room.id} FOR UPDATE`;
+        const inFlight = api(target(), "DELETE", `/v1/conversations/${room.id}/members/${org.member.userId}`, {
+          cookie: org.owner.cookie,
+        });
+        await Bun.sleep(500);
+        const still = await rows("SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2", room.id, org.member.userId);
+        expect(still).toHaveLength(1);
+        return { pending: inFlight };
+      }),
+    );
+    expect((await pending).status).toBe(204);
+  });
 });
+
