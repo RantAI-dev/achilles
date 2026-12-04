@@ -7,7 +7,7 @@ import { chatFeatures } from './chatFeatures';
 import { formatFullDateTime, formatMessageTime } from './chatHelpers';
 import { MessageHoverToolbar } from './MessageHoverToolbar';
 import { MessageText } from './MessageText';
-import type { Buzz, ChatMessage } from './pr3aTypes';
+import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { ReactionBar } from './ReactionBar';
 import { ReadIndicator } from './ReadIndicator';
 import { readState } from './state/messageGroups';

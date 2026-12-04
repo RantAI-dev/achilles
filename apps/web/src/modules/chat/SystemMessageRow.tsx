@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ChatMessage } from './pr3aTypes';
+import type { ChatMessage } from './mentionBuzzTypes';
 
 export interface SystemMessageRowProps {
   message: ChatMessage;

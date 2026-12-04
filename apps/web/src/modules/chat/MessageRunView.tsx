@@ -4,7 +4,7 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
 import { buildMemberDisplayProfile } from './chatHelpers';
 import { MessageBubble, type BubblePosition } from './MessageBubble';
-import type { Buzz, ChatMessage } from './pr3aTypes';
+import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import type { MessageRun } from './state/messageGroups';
 import { SystemMessageRow } from './SystemMessageRow';
 

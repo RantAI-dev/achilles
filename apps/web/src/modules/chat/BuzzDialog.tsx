@@ -4,7 +4,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { syntheticUserProfile } from './chatHelpers';
-import type { BuzzTarget, MentionCandidate } from './pr3aTypes';
+import type { BuzzTarget, MentionCandidate } from './mentionBuzzTypes';
 
 export interface BuzzDialogProps {
   open: boolean;

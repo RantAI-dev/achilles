@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Zap } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useMediaQuery } from '../../lib/useMediaQuery';
-import type { PendingBuzz } from './pr3aTypes';
+import type { PendingBuzz } from './mentionBuzzTypes';
 
 export interface BuzzBannerProps {
   pending: readonly PendingBuzz[];

@@ -64,6 +64,7 @@ describeContract("chat", (target) => {
         attachmentCount: 0,
         createdAt: second.createdAt,
         threadRootId: null,
+        kind: "text",
       });
       expect(conv.lastMessage?.senderDisplayName.length).toBeGreaterThan(0);
       expect(conv.lastMessage?.createdAt).toMatch(INSTANT);
