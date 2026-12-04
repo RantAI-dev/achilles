@@ -320,6 +320,26 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     void fetchAndUpsertConversation(conversationId).catch(() => {});
   }
 
+  /** Patches the archive fields in the list, which the open room reads too; an unknown group is fetched. */
+  function handleArchiveChanged(
+    conversationId: string,
+    archivedAt: string | null,
+    archivedBy: string | null
+  ): void {
+    const list = getConversations();
+    if (!list?.some((c) => c.id === conversationId)) {
+      void fetchAndUpsertConversation(conversationId).catch(() => {});
+      return;
+    }
+    setConversations((prev) =>
+      (prev ?? []).map((c) =>
+        c.id === conversationId && (c.archivedAt !== archivedAt || c.archivedBy !== archivedBy)
+          ? { ...c, archivedAt, archivedBy }
+          : c
+      )
+    );
+  }
+
   /** A role or ownership change: refetch the list, which carries every member's role. */
   function handleRolesChanged(conversationId: string): void {
     void track(
@@ -390,6 +410,12 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
         break;
       case 'conversation.member_read':
         handleMemberRead(parsed.conversationId, parsed.userId, parsed.lastReadSeq);
+        break;
+      case 'conversation.archived':
+        handleArchiveChanged(parsed.conversationId, parsed.archivedAt, parsed.archivedBy);
+        break;
+      case 'conversation.unarchived':
+        handleArchiveChanged(parsed.conversationId, null, null);
         break;
     }
   }

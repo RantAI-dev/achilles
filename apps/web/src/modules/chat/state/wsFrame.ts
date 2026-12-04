@@ -18,7 +18,14 @@ export type ChatWsFrame =
   | { kind: 'conversation.member_updated'; conversationId: string; userId: string; isActive: boolean }
   | { kind: 'conversation.member_read'; conversationId: string; userId: string; lastReadSeq: number }
   /** `member_role_changed` and `owner_transferred`: the member list is stale, so it is refetched. */
-  | { kind: 'conversation.roles_changed'; conversationId: string };
+  | { kind: 'conversation.roles_changed'; conversationId: string }
+  | {
+      kind: 'conversation.archived';
+      conversationId: string;
+      archivedAt: string;
+      archivedBy: string | null;
+    }
+  | { kind: 'conversation.unarchived'; conversationId: string; unarchivedBy: string | null };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -135,6 +142,17 @@ export function parseChatWsFrame(frame: unknown): ChatWsFrame | null {
     case 'conversation.owner_transferred': {
       if (!conversationId) return null;
       return { kind: 'conversation.roles_changed', conversationId };
+    }
+    case 'conversation.archived': {
+      const archivedAt = typeof data.archivedAt === 'string' ? data.archivedAt : null;
+      const archivedBy = typeof data.archivedBy === 'string' ? data.archivedBy : null;
+      if (!conversationId || !archivedAt) return null;
+      return { kind: 'conversation.archived', conversationId, archivedAt, archivedBy };
+    }
+    case 'conversation.unarchived': {
+      if (!conversationId) return null;
+      const unarchivedBy = typeof data.unarchivedBy === 'string' ? data.unarchivedBy : null;
+      return { kind: 'conversation.unarchived', conversationId, unarchivedBy };
     }
     case 'conversation.member_read': {
       const userId = typeof data.userId === 'string' ? data.userId : null;

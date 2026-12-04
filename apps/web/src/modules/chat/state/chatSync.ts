@@ -11,6 +11,7 @@ import {
   type SendMentions,
 } from '../../../api/clients/chat';
 import { isApiError } from '../../../api/errors';
+import { refreshIfArchived } from './archivedRefresh';
 import type { Transport } from '../../../api/http';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import type { WsTransport } from '../../../api/ws';
@@ -436,6 +437,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         }
         return msg;
       } catch (err) {
+        refreshIfArchived(err, queryClient, epoch);
         const retryable = isRetryableSendError(err);
         if (!retryable || attempt >= retryDelaysMs.length) {
           updateLog(id, (prev) => failPending(prev, key, retryable));

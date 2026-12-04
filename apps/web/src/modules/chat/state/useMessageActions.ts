@@ -16,6 +16,7 @@ import {
 import { formatMutationError } from '../../../api/errors';
 import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
 import { EMPTY_LOG, type MessageLog } from './messageLog';
+import { refreshIfArchived } from './archivedRefresh';
 import { defaultIdempotencyKey } from './messagePatches';
 import {
   applyThreadCreated,
@@ -55,6 +56,7 @@ export function useMessageActions(conversationId: string): MessageActions {
         const set = await reactApi(transport, conversationId, messageId, emoji);
         patchReactionSetInCaches(queryClient, epoch, conversationId, set);
       } catch (err) {
+        refreshIfArchived(err, queryClient, epoch);
         toast.error(formatMutationError(err));
       }
     },
@@ -68,6 +70,7 @@ export function useMessageActions(conversationId: string): MessageActions {
         const set = await unreactApi(transport, conversationId, messageId, emoji);
         patchReactionSetInCaches(queryClient, epoch, conversationId, set);
       } catch (err) {
+        refreshIfArchived(err, queryClient, epoch);
         toast.error(formatMutationError(err));
       }
     },
@@ -81,6 +84,7 @@ export function useMessageActions(conversationId: string): MessageActions {
         const msg = await pinApi(transport, conversationId, messageId);
         patchMessageInCaches(queryClient, epoch, conversationId, msg);
       } catch (err) {
+        refreshIfArchived(err, queryClient, epoch);
         toast.error(formatMutationError(err));
       }
     },
@@ -94,6 +98,7 @@ export function useMessageActions(conversationId: string): MessageActions {
         const msg = await unpinApi(transport, conversationId, messageId);
         patchMessageInCaches(queryClient, epoch, conversationId, msg);
       } catch (err) {
+        refreshIfArchived(err, queryClient, epoch);
         toast.error(formatMutationError(err));
       }
     },
