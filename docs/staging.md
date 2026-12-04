@@ -171,9 +171,11 @@ Off-site copies come later.
 sudo /opt/achilles-staging/bin/restore.sh /var/backups/achilles-staging/<file>.dump
 ```
 
-`restore.sh` stops the server, drops and recreates the database, restores the dump in one
-transaction, and starts the server only if the restore succeeded. Restoring a pre-deploy dump after
-a rollback puts the schema back to what the older server expects.
+`restore.sh` first checks the dump with `pg_restore --list` inside the postgres container. If it is
+not a readable dump, it aborts and the database and server are untouched. Otherwise it stops the
+server, drops and recreates the database, restores the dump in one transaction, and starts the
+server only if the restore succeeded. Restoring a pre-deploy dump after a rollback puts the schema
+back to what the older server expects.
 
 ## Network
 
