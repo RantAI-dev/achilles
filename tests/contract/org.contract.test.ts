@@ -399,6 +399,7 @@ describeContract("admin", (target) => {
     const me = await json<{ capabilities: string[] }>(await api(target(), "GET", "/v1/auth/me", { cookie: org.member.cookie }), 200);
     // The server serves chat since W1-7; the demo transport since W1-9. Notifications since W2-2.
     // W2-7 added the department tree and user groups, in Contacts and as Admin tabs.
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.departments", "admin.groups", "chat", "contacts", "contacts.departments", "contacts.groups", "notifications"]);
+    // W2-11 added the Admin Chats tab (chat-w2-dissolve-admin.contract.test.ts).
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "chat", "contacts", "contacts.departments", "contacts.groups", "notifications"]);
   });
 });

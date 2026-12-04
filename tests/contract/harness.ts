@@ -34,6 +34,8 @@ export interface ContractFixtures {
   contactRowCount(userId: string): Promise<number>;
   /** W2-10: a conversation's archive state, readable even when nobody is left on its roster. */
   conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }>;
+  /** W2-11: a conversation's dissolve state, readable when nobody can see the conversation any more. */
+  conversationDissolve(conversationId: string): Promise<{ dissolvedAt: string | null; dissolvedBy: string | null }>;
 }
 
 const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
@@ -46,6 +48,7 @@ const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
   "auditActions",
   "contactRowCount",
   "conversationArchive",
+  "conversationDissolve",
 ];
 
 /** Opens a WebSocket to `url` with `headers` (Bun's client accepts headers; browsers set Origin themselves). */
