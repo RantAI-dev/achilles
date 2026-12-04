@@ -16,6 +16,7 @@ import {
   parseRawQuery,
   parseUuid,
   readJsonObject,
+  trimWhitespace,
 } from '../http';
 import {
   computeMembershipStatus,
@@ -211,9 +212,9 @@ function deleteCounterpart(store: DemoStore, caller: CallerContext, otherUserId:
 export function handleListExternalContacts(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const denied = requireNotGuest(auth.caller, ctx.requestId);
-  if (denied) return denied;
 
+  // The server parses the whole query in the handler, before the service's guest check
+  // (org/external.rs:193), so a bad value is 400 even for a guest.
   const query = parseRawQuery(ctx.rawQuery);
   const pageResult = parsePageQuery(query, { strictDecodeKeys: ['limit', 'cursor'] });
   const errors: FieldError[] = pageResult.ok ? [] : [...pageResult.errors];
@@ -245,6 +246,9 @@ export function handleListExternalContacts(ctx: RequestContext): Response {
   if (errors.length > 0 || !pageResult.ok) {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
+
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
 
   const rows = ctx.store.externalContacts
     .filter(
@@ -280,7 +284,7 @@ export async function handleRequestExternalContact(ctx: RequestContext): Promise
   const denied = requireNotGuest(auth.caller, ctx.requestId);
   if (denied) return denied;
 
-  const trimmed = (obj.email as string).trim();
+  const trimmed = trimWhitespace(obj.email as string);
   const normalized = normalizeEmail(trimmed);
   if (
     trimmed.length === 0 ||
@@ -422,9 +426,8 @@ function resolveOwnedContact(
 ): { ok: true; caller: CallerContext; row: ExternalContactRecord } | { ok: false; response: Response } {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth;
-  const denied = requireNotGuest(auth.caller, ctx.requestId);
-  if (denied) return { ok: false, response: denied };
-
+  // The server parses the path id in the handler, before the service's guest check
+  // (org/external.rs:263, 295, 326).
   const id = parseUuid(ctx.params.id ?? '');
   if (!id) {
     return {
@@ -434,6 +437,9 @@ function resolveOwnedContact(
       }),
     };
   }
+
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return { ok: false, response: denied };
 
   const row = ctx.store.externalContacts.find(
     (c) => c.id === id && c.orgId === auth.caller.orgId && c.userId === auth.caller.userId
