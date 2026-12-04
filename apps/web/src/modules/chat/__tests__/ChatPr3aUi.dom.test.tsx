@@ -16,7 +16,7 @@ import { Composer } from '../Composer';
 import { MessageBubble } from '../MessageBubble';
 import { MessageList } from '../MessageList';
 import { MessageText } from '../MessageText';
-import type { Buzz, ChatMessage, ComposerMentions, MentionCandidate, PendingBuzz } from '../pr3aTypes';
+import type { Buzz, ChatMessage, ComposerMentions, MentionCandidate, PendingBuzz } from '../mentionBuzzTypes';
 import { SystemMessageRow } from '../SystemMessageRow';
 
 const ALEX_ID = usersFixture[0].id;

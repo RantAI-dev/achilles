@@ -3,7 +3,7 @@ import type { Conversation, Member } from '../../api/clients/chat';
 import type { UserProfile } from '../../types/achilles';
 import { Composer } from './Composer';
 import { PinnedPanel } from './PinnedPanel';
-import type { Buzz, MentionCandidate } from './pr3aTypes';
+import type { Buzz, MentionCandidate } from './mentionBuzzTypes';
 import { chatNav } from './state/chatNav';
 import { usePins, useThread } from './state/useMessageActions';
 import { ThreadPanel } from './ThreadPanel';
@@ -77,7 +77,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
             threadRootId={rootId}
             mentionCandidates={mentionCandidates}
             canMentionAll={!isGuest}
-            onSend={(body, ids) => thread.send(body, ids)}
+            onSend={(body, ids, mentions) => thread.send(body, ids, mentions)}
           />
         )}
       />

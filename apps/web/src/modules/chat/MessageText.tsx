@@ -1,5 +1,5 @@
 import React from 'react';
-import { mentionRanges } from './mentionHelpers';
+import { mentionRanges } from './state/mentions';
 
 export interface MessageTextProps {
   body: string;

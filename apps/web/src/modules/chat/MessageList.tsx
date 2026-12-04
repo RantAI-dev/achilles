@@ -7,7 +7,7 @@ import { createConversationNameLookup } from './chatHelpers';
 import { DaySeparator } from './DaySeparator';
 import { MessageRunView } from './MessageRunView';
 import { PendingMessageBubble } from './PendingMessageBubble';
-import type { Buzz } from './pr3aTypes';
+import type { Buzz } from './mentionBuzzTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 import type { MessageLog } from './state/messageLog';
 import { mainTimeline } from './state/messagePatches';

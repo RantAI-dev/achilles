@@ -5,7 +5,7 @@ import { Check, CheckCircle2, Clock, Loader2, X, Zap } from 'lucide-react';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { syntheticUserProfile } from './chatHelpers';
-import type { Buzz, BuzzRecipient } from './pr3aTypes';
+import type { Buzz, BuzzRecipient } from './mentionBuzzTypes';
 
 export interface BuzzReceiptsProps {
   open: boolean;

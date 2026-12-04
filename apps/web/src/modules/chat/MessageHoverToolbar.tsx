@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { MessageSquare, Pin, Smile, Zap } from 'lucide-react';
 import { Tooltip } from '../../components/ui/tooltip';
 import { chatFeatures } from './chatFeatures';
-import type { MessageKind } from './pr3aTypes';
+import type { MessageKind } from './mentionBuzzTypes';
 import { ReactionPicker } from './ReactionPicker';
 
 export interface MessageHoverToolbarProps {

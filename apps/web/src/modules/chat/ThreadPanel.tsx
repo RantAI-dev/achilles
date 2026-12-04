@@ -9,7 +9,7 @@ import { buildMemberDisplayProfile, createConversationNameLookup } from './chatH
 import { DaySeparator } from './DaySeparator';
 import { MessageBubble } from './MessageBubble';
 import { MessageRunView } from './MessageRunView';
-import type { Buzz, ChatMessage } from './pr3aTypes';
+import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 
 export interface ThreadPanelProps {
