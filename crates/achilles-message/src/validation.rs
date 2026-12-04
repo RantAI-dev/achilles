@@ -137,12 +137,14 @@ pub(crate) fn parse_thread_root_id(
 
 /// Computes `sha256` over the canonicalized send request: `(body, attachmentIds)`, adding
 /// `threadRootId` when replying and `(mentionUserIds sorted+deduped, hasMentionAll)` only when
-/// mentions are present.
+/// mentions are present. Mentioned groups join the mention list as `group:{id}` strings, so a
+/// send without groups hashes exactly as before.
 pub(crate) fn compute_request_hash(
     stored_body: &str,
     attachment_ids: &[Uuid],
     thread_root_id: Option<Uuid>,
     mention_user_ids: &[Uuid],
+    mention_group_ids: &[Uuid],
     has_mention_all: bool,
 ) -> Result<[u8; 32], MessageError> {
     let attachment_strings: Vec<String> = attachment_ids
@@ -152,6 +154,11 @@ pub(crate) fn compute_request_hash(
     let mut mention_strings: Vec<String> = mention_user_ids
         .iter()
         .map(|id| id.hyphenated().to_string())
+        .chain(
+            mention_group_ids
+                .iter()
+                .map(|id| format!("group:{}", id.hyphenated())),
+        )
         .collect();
     mention_strings.sort_unstable();
     mention_strings.dedup();
@@ -435,11 +442,11 @@ mod tests {
         let a = Uuid::from_u128(1);
         let b = Uuid::from_u128(2);
         let root = Uuid::from_u128(3);
-        let h1 = compute_request_hash("hello", &[a, b], None, &[], false).unwrap();
-        let h2 = compute_request_hash("hello", &[a, b], None, &[], false).unwrap();
-        let h_reordered = compute_request_hash("hello", &[b, a], None, &[], false).unwrap();
-        let h_body = compute_request_hash("world", &[a, b], None, &[], false).unwrap();
-        let h_reply = compute_request_hash("hello", &[a, b], Some(root), &[], false).unwrap();
+        let h1 = compute_request_hash("hello", &[a, b], None, &[], &[], false).unwrap();
+        let h2 = compute_request_hash("hello", &[a, b], None, &[], &[], false).unwrap();
+        let h_reordered = compute_request_hash("hello", &[b, a], None, &[], &[], false).unwrap();
+        let h_body = compute_request_hash("world", &[a, b], None, &[], &[], false).unwrap();
+        let h_reply = compute_request_hash("hello", &[a, b], Some(root), &[], &[], false).unwrap();
         assert_eq!(h1, h2);
         assert_ne!(h1, h_reordered);
         assert_ne!(h1, h_body);
@@ -464,32 +471,45 @@ mod tests {
 
         // Empty mentions match omitted mentions, both top-level and reply.
         assert_eq!(
-            compute_request_hash("hi", &[], None, &[], false).unwrap(),
-            compute_request_hash("hi", &[], None, &[], false).unwrap()
+            compute_request_hash("hi", &[], None, &[], &[], false).unwrap(),
+            compute_request_hash("hi", &[], None, &[], &[], false).unwrap()
         );
         // Mention duplicates and order normalize away in the request hash.
-        let m1 = compute_request_hash("hi", &[], None, &[b, a, b], false).unwrap();
-        let m2 = compute_request_hash("hi", &[], None, &[a, b], false).unwrap();
+        let m1 = compute_request_hash("hi", &[], None, &[b, a, b], &[], false).unwrap();
+        let m2 = compute_request_hash("hi", &[], None, &[a, b], &[], false).unwrap();
         assert_eq!(m1, m2);
 
         // Mentioning someone differs from no mentions and from hasMentionAll.
         assert_ne!(
             m1,
-            compute_request_hash("hi", &[], None, &[], false).unwrap()
+            compute_request_hash("hi", &[], None, &[], &[], false).unwrap()
         );
         assert_ne!(
             m1,
-            compute_request_hash("hi", &[], None, &[a, b], true).unwrap()
+            compute_request_hash("hi", &[], None, &[a, b], &[], true).unwrap()
         );
         // Reply + mentions differs from reply-only and top-level + mentions.
-        let r_m = compute_request_hash("hi", &[], Some(root), &[a], false).unwrap();
+        let r_m = compute_request_hash("hi", &[], Some(root), &[a], &[], false).unwrap();
         assert_ne!(
             r_m,
-            compute_request_hash("hi", &[], Some(root), &[], false).unwrap()
+            compute_request_hash("hi", &[], Some(root), &[], &[], false).unwrap()
         );
         assert_ne!(
             r_m,
-            compute_request_hash("hi", &[], None, &[a], false).unwrap()
+            compute_request_hash("hi", &[], None, &[a], &[], false).unwrap()
+        );
+
+        // A group mention changes the hash, so a retry naming other groups conflicts instead of
+        // replaying. A group id never collides with a user id, which has no `group:` prefix.
+        let g = Uuid::from_u128(40);
+        let with_group = compute_request_hash("hi", &[], None, &[], &[g], false).unwrap();
+        assert_ne!(
+            with_group,
+            compute_request_hash("hi", &[], None, &[], &[], false).unwrap()
+        );
+        assert_ne!(
+            with_group,
+            compute_request_hash("hi", &[], None, &[g], &[], false).unwrap()
         );
 
         // Buzz hash normalizes recipient order and separates isAll from explicit recipients.

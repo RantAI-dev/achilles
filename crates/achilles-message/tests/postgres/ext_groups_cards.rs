@@ -414,6 +414,7 @@ async fn p6_mention_of_external_member_writes_a_row_for_their_org() {
                 thread_root_id: None,
                 mention_user_ids: vec![g.ext.to_string()],
                 has_mention_all: false,
+                mention_groups: Vec::new(),
             },
         )
         .await

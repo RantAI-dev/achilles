@@ -4,6 +4,9 @@ import { mentionRanges } from './state/mentions';
 export interface MessageTextProps {
   body: string;
   mentionUserIds?: readonly string[];
+  /** Groups the message mentioned (W2-12). A group without a known name stays plain text. */
+  mentionGroupIds?: readonly string[];
+  groupNameOf?: (groupId: string) => string | null;
   hasMentionAll?: boolean;
   selfUserId?: string;
   nameOf?: (userId: string) => string | null;
@@ -96,6 +99,8 @@ function renderSegmentWithUrlsAndBold(text: string, keyPrefix: string): React.Re
 export const MessageText: React.FC<MessageTextProps> = ({
   body,
   mentionUserIds = [],
+  mentionGroupIds = [],
+  groupNameOf,
   hasMentionAll = false,
   selfUserId = '',
   nameOf,
@@ -105,9 +110,13 @@ export const MessageText: React.FC<MessageTextProps> = ({
     return { start, end: start + m[0].length };
   });
 
+  const groupRefs = mentionGroupIds.flatMap((groupId) => {
+    const name = groupNameOf?.(groupId) ?? null;
+    return name ? [{ groupId, name }] : [];
+  });
   const ranges =
-    mentionUserIds.length > 0 || hasMentionAll
-      ? mentionRanges(body, mentionUserIds, hasMentionAll, nameOf ?? (() => null)).filter(
+    mentionUserIds.length > 0 || hasMentionAll || groupRefs.length > 0
+      ? mentionRanges(body, mentionUserIds, hasMentionAll, nameOf ?? (() => null), groupRefs).filter(
           (r) => !urlSpans.some((u) => r.start < u.end && r.end > u.start)
         )
       : [];
@@ -120,13 +129,15 @@ export const MessageText: React.FC<MessageTextProps> = ({
     if (range.start > cursor) {
       nodes.push(...renderSegmentWithUrlsAndBold(body.slice(cursor, range.start), `seg${partIdx++}`));
     }
+    const isGroup = range.groupId !== undefined;
     const isSelfOrAll =
-      range.userId === null || (Boolean(selfUserId) && range.userId === selfUserId);
+      !isGroup && (range.userId === null || (Boolean(selfUserId) && range.userId === selfUserId));
     nodes.push(
       <span
         key={`m${partIdx++}`}
-        data-mention={range.userId ?? 'all'}
+        data-mention={isGroup ? `group:${range.groupId}` : (range.userId ?? 'all')}
         data-mention-self={isSelfOrAll ? 'true' : 'false'}
+        data-mention-group={isGroup ? 'true' : undefined}
         className={
           isSelfOrAll
             ? 'inline-block rounded px-1 py-0.5 text-[13px] font-semibold bg-amber-500/20 text-amber-900 ring-1 ring-amber-500/35 dark:bg-amber-500/25 dark:text-amber-200 dark:ring-amber-400/40'

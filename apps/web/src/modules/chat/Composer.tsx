@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { AlertCircle, CheckCircle2, Loader2, Paperclip, Plus, RotateCcw, Send, BarChart3, X } from 'lucide-react';
 import type { BlobResource } from '../../api/clients/blobs';
-import type { Conversation } from '../../api/clients/chat';
+import type { Conversation, Message } from '../../api/clients/chat';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { NewPollDialog } from './NewPollDialog';
@@ -11,6 +11,12 @@ import { hasMentionAllInText } from './mentionHelpers';
 import { MAX_MENTIONS_PER_MESSAGE, pruneMentions } from './state/mentions';
 import { filterMentionItems, MentionPicker, type MentionPickerItem } from './MentionPicker';
 import type { ComposerMentions, MentionCandidate, PickedMention } from './mentionBuzzTypes';
+import {
+  groupMentionHintLines,
+  pruneGroupMentions,
+  type PickedGroupMention,
+} from './mentionGroups';
+import { useMentionGroups } from './state/useMentionGroups';
 import {
   clearDraft,
   type DraftAttachment,
@@ -77,6 +83,9 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const [pickedMentions, setPickedMentions] = useState<PickedMention[]>([]);
   const [pickedAll, setPickedAll] = useState(false);
+  const [pickedGroups, setPickedGroups] = useState<PickedGroupMention[]>([]);
+  // Sender-only hints from the last send: members of a mentioned group who were not notified.
+  const [groupHints, setGroupHints] = useState<string[]>([]);
   const [caretPos, setCaretPos] = useState<number | null>(null);
   const [dismissedAtStart, setDismissedAtStart] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -84,6 +93,8 @@ export const Composer: React.FC<ComposerProps> = ({
   useEffect(() => {
     setPickedMentions([]);
     setPickedAll(false);
+    setPickedGroups([]);
+    setGroupHints([]);
     setCaretPos(null);
     setDismissedAtStart(null);
     setActiveIndex(0);
@@ -94,15 +105,19 @@ export const Composer: React.FC<ComposerProps> = ({
     [draft, caretPos]
   );
 
+  // Groups are fetched only once an `@` is open, and never for guests, who cannot list them.
+  const mentionGroups = useMentionGroups(!isGuest && mentionTrigger !== null);
+
   const mentionItems = useMemo(
     () =>
       mentionTrigger
-        ? filterMentionItems(mentionCandidates, mentionTrigger.query, canMentionAll)
+        ? filterMentionItems(mentionCandidates, mentionTrigger.query, canMentionAll, mentionGroups)
         : [],
-    [mentionCandidates, mentionTrigger, canMentionAll]
+    [mentionCandidates, mentionTrigger, canMentionAll, mentionGroups]
   );
 
-  const hasAnyCandidates = mentionCandidates.length > 0 || canMentionAll;
+  const hasAnyCandidates =
+    mentionCandidates.length > 0 || canMentionAll || mentionGroups.length > 0;
   // The server rejects sends with more than 50 mention ids, and a retry would resend them, so the
   // picker stops being offered once 50 distinct mentions are picked (typing text still works).
   const mentionLimitReached =
@@ -147,6 +162,12 @@ export const Composer: React.FC<ComposerProps> = ({
 
     if (item.kind === 'all') {
       setPickedAll(true);
+    } else if (item.kind === 'group') {
+      setPickedGroups((prev) =>
+        prev.some((g) => g.groupId === item.groupId)
+          ? prev
+          : [...prev, { groupId: item.groupId, name: item.displayName }]
+      );
     } else {
       // Guard against picks racing the re-render that closes the picker at the cap.
       setPickedMentions((prev) => {
@@ -224,19 +245,36 @@ export const Composer: React.FC<ComposerProps> = ({
     const idsToSend = [...readyIds];
     const mentionUserIds = pruneMentions(bodyToSend, pickedMentions);
     const hasMentionAll = Boolean(pickedAll && canMentionAll && hasMentionAllInText(bodyToSend));
-    const hasMentions = mentionUserIds.length > 0 || hasMentionAll;
+    const mentionGroupIds = pruneGroupMentions(bodyToSend, pickedGroups);
+    const sentGroups = pickedGroups.filter((g) => mentionGroupIds.includes(g.groupId));
+    const hasMentions = mentionUserIds.length > 0 || hasMentionAll || mentionGroupIds.length > 0;
 
     clearDraft(draftKey);
     setPickedMentions([]);
     setPickedAll(false);
+    setPickedGroups([]);
+    setGroupHints([]);
     setCaretPos(null);
     setDismissedAtStart(null);
 
-    if (hasMentions) {
-      void onSend(bodyToSend, idsToSend, { mentionUserIds, hasMentionAll });
-    } else {
-      void onSend(bodyToSend, idsToSend);
-    }
+    // Without a group the mentions object keeps its W2-1 shape, which the send callers compare.
+    const mentions: ComposerMentions = {
+      mentionUserIds,
+      hasMentionAll,
+      ...(mentionGroupIds.length > 0 ? { mentionGroupIds } : {}),
+    };
+    const sending = hasMentions ? onSend(bodyToSend, idsToSend, mentions) : onSend(bodyToSend, idsToSend);
+    void Promise.resolve(sending).then((result) => {
+      const notices = (result as Message | null | undefined)?.groupMentionNotices ?? [];
+      if (notices.length > 0) {
+        setGroupHints(
+          groupMentionHintLines(
+            notices,
+            (groupId) => sentGroups.find((g) => g.groupId === groupId)?.name ?? null
+          )
+        );
+      }
+    });
   };
 
   const label = conversationDisplayName(conversation);
@@ -257,6 +295,7 @@ export const Composer: React.FC<ComposerProps> = ({
           open={pickerOpen}
           query={mentionTrigger?.query ?? ''}
           candidates={mentionCandidates}
+          groups={mentionGroups}
           canMentionAll={canMentionAll}
           activeIndex={activeIndex}
           listboxId={listboxId}
@@ -393,6 +432,15 @@ export const Composer: React.FC<ComposerProps> = ({
           isGuest={isGuest}
           onOpenChange={setPollOpen}
         />
+      )}
+      {groupHints.length > 0 && (
+        <div role="status" data-chat-hint="group-mention" className="mt-1.5 space-y-0.5">
+          {groupHints.map((line) => (
+            <p key={line} className="text-xs text-muted-foreground">
+              {line}
+            </p>
+          ))}
+        </div>
       )}
     </form>
   );

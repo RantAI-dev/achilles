@@ -1,17 +1,21 @@
 import React from 'react';
-import { Globe, Users } from 'lucide-react';
+import { Globe, Users, UsersRound } from 'lucide-react';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { syntheticUserProfile } from './chatHelpers';
+import type { MentionGroup } from './mentionGroups';
 import type { MentionCandidate } from './mentionBuzzTypes';
 
 export type MentionPickerItem =
   | { kind: 'all'; id: '__all__'; displayName: 'all' }
-  | { kind: 'user'; id: string; userId: string; displayName: string; isExternal?: boolean };
+  | { kind: 'user'; id: string; userId: string; displayName: string; isExternal?: boolean }
+  | { kind: 'group'; id: string; groupId: string; displayName: string; memberCount: number };
 
 export interface MentionPickerProps {
   open: boolean;
   query: string;
   candidates: readonly MentionCandidate[];
+  /** User groups, listed after the members (W2-12). */
+  groups?: readonly MentionGroup[];
   canMentionAll?: boolean;
   activeIndex: number;
   listboxId?: string;
@@ -19,11 +23,12 @@ export interface MentionPickerProps {
   onSelect: (item: MentionPickerItem) => void;
 }
 
-/** Filters mention candidates (plus `@all` when allowed) for the current `@query`. */
+/** Filters mention candidates (plus `@all` when allowed, then matching groups) for the current `@query`. */
 export function filterMentionItems(
   candidates: readonly MentionCandidate[],
   query: string,
-  canMentionAll = true
+  canMentionAll = true,
+  groups: readonly MentionGroup[] = []
 ): MentionPickerItem[] {
   const q = query.trim().toLowerCase();
   const items: MentionPickerItem[] = [];
@@ -44,6 +49,18 @@ export function filterMentionItems(
     }
   }
 
+  for (const g of groups) {
+    if (q.length === 0 || g.name.toLowerCase().includes(q)) {
+      items.push({
+        kind: 'group',
+        id: `group:${g.groupId}`,
+        groupId: g.groupId,
+        displayName: g.name,
+        memberCount: g.memberCount,
+      });
+    }
+  }
+
   return items;
 }
 
@@ -55,6 +72,7 @@ export const MentionPicker: React.FC<MentionPickerProps> = ({
   open,
   query,
   candidates,
+  groups = [],
   canMentionAll = true,
   activeIndex,
   listboxId = 'chat-mention-picker',
@@ -63,7 +81,7 @@ export const MentionPicker: React.FC<MentionPickerProps> = ({
 }) => {
   if (!open) return null;
 
-  const items = filterMentionItems(candidates, query, canMentionAll);
+  const items = filterMentionItems(candidates, query, canMentionAll, groups);
   const clampedIndex = items.length > 0 ? Math.max(0, Math.min(activeIndex, items.length - 1)) : -1;
 
   return (
@@ -97,7 +115,24 @@ export const MentionPicker: React.FC<MentionPickerProps> = ({
                     : 'text-popover-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent/60'
                 }`}
               >
-                {item.kind === 'all' ? (
+                {item.kind === 'group' ? (
+                  <>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        data-mention-group-icon
+                        className="h-6 w-6 rounded-full bg-primary/12 text-primary flex items-center justify-center shrink-0"
+                      >
+                        <UsersRound className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="text-xs font-medium text-foreground truncate">
+                        {item.displayName}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                      {item.memberCount} {item.memberCount === 1 ? 'member' : 'members'}
+                    </span>
+                  </>
+                ) : item.kind === 'all' ? (
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="h-6 w-6 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
                       <Users className="h-3.5 w-3.5" />

@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::caller::Caller;
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
-use crate::types::event_preview;
+use crate::types::{GroupMentionNotice, ResolvedMentionGroup, event_preview};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,8 +42,48 @@ pub(crate) fn resolve_stored_mentions(
     out
 }
 
+/// Plans the recipients and sender hints for the groups a send mentioned (W2-12).
+///
+/// A recipient is a group member who is active in the conversation, minus the sender. Recipients
+/// keep first-seen order and appear once even when several groups list them. A notice counts the
+/// members who are not in the conversation, so the sender learns they were not notified; groups
+/// with no such member produce no notice.
+pub(crate) fn plan_group_mentions(
+    active_members: &[(Uuid, Uuid)],
+    caller_id: Uuid,
+    groups: &[ResolvedMentionGroup],
+) -> (Vec<Uuid>, Vec<GroupMentionNotice>) {
+    let active_set: HashSet<Uuid> = active_members.iter().map(|(_, uid)| *uid).collect();
+    let mut seen = HashSet::new();
+    let mut recipients = Vec::new();
+    let mut notices = Vec::new();
+    for group in groups {
+        let mut not_in_conversation = 0_i64;
+        for &uid in &group.member_ids {
+            if uid == caller_id {
+                continue;
+            }
+            if active_set.contains(&uid) {
+                if seen.insert(uid) {
+                    recipients.push(uid);
+                }
+            } else {
+                not_in_conversation += 1;
+            }
+        }
+        if not_in_conversation > 0 {
+            notices.push(GroupMentionNotice {
+                group_id: group.group_id,
+                not_in_conversation,
+            });
+        }
+    }
+    (recipients, notices)
+}
+
 /// Emits one targeted `message.mentioned` outbox row per recipient. With `has_mention_all`,
-/// targets every active direct member other than the sender; otherwise targets `stored_mentions`.
+/// targets every active direct member other than the sender; otherwise targets `stored_mentions`
+/// followed by `group_recipients`, each recipient once.
 #[allow(
     clippy::too_many_arguments,
     reason = "internal send_core helper passing already-loaded transaction fields"
@@ -56,10 +96,11 @@ pub(crate) async fn emit_mention_events(
     message_id: Uuid,
     body: &str,
     stored_mentions: &[Uuid],
+    group_recipients: &[Uuid],
     has_mention_all: bool,
     active_members: &[(Uuid, Uuid)],
 ) -> Result<(), MessageError> {
-    if !has_mention_all && stored_mentions.is_empty() {
+    if !has_mention_all && stored_mentions.is_empty() && group_recipients.is_empty() {
         return Ok(());
     }
 
@@ -75,9 +116,13 @@ pub(crate) async fn emit_mention_events(
             .iter()
             .map(|&(org_id, uid)| (uid, org_id))
             .collect();
+        let mut seen = HashSet::with_capacity(stored_mentions.len() + group_recipients.len());
         stored_mentions
             .iter()
-            .filter_map(|uid| org_by_user.get(uid).map(|&org_id| (org_id, *uid)))
+            .chain(group_recipients)
+            .copied()
+            .filter(|uid| seen.insert(*uid))
+            .filter_map(|uid| org_by_user.get(&uid).map(|&org_id| (org_id, uid)))
             .collect()
     };
 
@@ -133,5 +178,71 @@ mod tests {
 
         let resolved = resolve_stored_mentions(&active, sender, &[b, sender, outsider, a, b, a]);
         assert_eq!(resolved, vec![b, a]);
+    }
+
+    #[test]
+    fn plan_group_mentions_intersects_with_conversation_and_counts_outsiders() {
+        let org = Uuid::from_u128(1);
+        let sender = Uuid::from_u128(10);
+        let a = Uuid::from_u128(20);
+        let outsider = Uuid::from_u128(40);
+        let active = vec![(org, sender), (org, a)];
+        let group = ResolvedMentionGroup {
+            group_id: Uuid::from_u128(100),
+            member_ids: vec![a, outsider],
+        };
+
+        let (recipients, notices) =
+            plan_group_mentions(&active, sender, std::slice::from_ref(&group));
+
+        assert_eq!(recipients, vec![a]);
+        assert_eq!(
+            notices,
+            vec![GroupMentionNotice {
+                group_id: group.group_id,
+                not_in_conversation: 1,
+            }]
+        );
+    }
+
+    #[test]
+    fn plan_group_mentions_dedupes_across_groups_and_skips_the_sender() {
+        let org = Uuid::from_u128(1);
+        let sender = Uuid::from_u128(10);
+        let a = Uuid::from_u128(20);
+        let b = Uuid::from_u128(30);
+        let c = Uuid::from_u128(50);
+        let active = vec![(org, sender), (org, a), (org, b), (org, c)];
+        let groups = vec![
+            ResolvedMentionGroup {
+                group_id: Uuid::from_u128(100),
+                member_ids: vec![sender, a, b],
+            },
+            ResolvedMentionGroup {
+                group_id: Uuid::from_u128(101),
+                member_ids: vec![b, c, a],
+            },
+        ];
+
+        let (recipients, notices) = plan_group_mentions(&active, sender, &groups);
+
+        assert_eq!(recipients, vec![a, b, c]);
+        assert!(notices.is_empty(), "no member is outside the conversation");
+    }
+
+    #[test]
+    fn plan_group_mentions_never_notices_the_sender_as_outside() {
+        let org = Uuid::from_u128(1);
+        let sender = Uuid::from_u128(10);
+        let active = vec![(org, sender)];
+        let group = ResolvedMentionGroup {
+            group_id: Uuid::from_u128(100),
+            member_ids: vec![sender],
+        };
+
+        let (recipients, notices) = plan_group_mentions(&active, sender, &[group]);
+
+        assert!(recipients.is_empty());
+        assert!(notices.is_empty());
     }
 }

@@ -915,3 +915,23 @@ audits names the actor.
   property chosen at creation.
 - A contact may join an external group only through a member of the host org, or when the contact's
   org already has a member in the group. A third org cannot join without the host.
+
+## W2-12 additions: @UserGroup mentions
+
+`POST /v1/conversations/{id}/messages` takes `mentionGroupIds`, up to 10 user group ids beside
+`mentionUserIds`. Each id is an `@GroupName` the composer picked. Error `too_many` on `/mentionGroupIds` above
+10, and `invalid` on `/mentionGroupIds/{i}` for a value that is not a UUID.
+
+The server resolves each id through `UserGroupService::resolve_member_ids`. A group the sender cannot see is
+plain text and notifies nobody: a guest sender sees no group, and a deleted group or one in another
+organization is dropped without an error. The message stores the resolved ids in `mentionGroupIds`, so the
+client renders each `@GroupName` as a chip.
+
+A group notifies its members who are active in the conversation. The sender is never notified, and a person
+named again by a direct mention or by `@all` gets one `message.mentioned` row. A group member outside the
+conversation is not added. The send response carries `groupMentionNotices`: one `{ groupId, notInConversation }`
+per group with such members, so the composer can say how many were not notified. The notices are never stored,
+so an idempotent replay returns the message without them.
+
+The idempotency hash covers the resolved group ids, as `group:{id}` entries next to the user ids. A send
+without groups hashes as before. The demo transport follows the same rules.

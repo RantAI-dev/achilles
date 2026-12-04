@@ -466,9 +466,14 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     mentions?: SendMentions
   ): Promise<Message | null> {
     const key = newKey();
+    const groupIds = mentions?.mentionGroupIds ?? [];
     const storedMentions =
-      mentions && (mentions.mentionUserIds.length > 0 || mentions.hasMentionAll)
-        ? { mentionUserIds: [...mentions.mentionUserIds], hasMentionAll: mentions.hasMentionAll }
+      mentions && (mentions.mentionUserIds.length > 0 || mentions.hasMentionAll || groupIds.length > 0)
+        ? {
+            mentionUserIds: [...mentions.mentionUserIds],
+            hasMentionAll: mentions.hasMentionAll,
+            ...(groupIds.length > 0 ? { mentionGroupIds: [...groupIds] } : {}),
+          }
         : undefined;
     updateLog(id, (prev) =>
       addPending(prev, {
