@@ -48,6 +48,28 @@ pub(crate) async fn fetch_roster_entry(
         .next())
 }
 
+/// The roster row of `user_id`, read after locking that user's `org_members` and `users` rows FOR
+/// SHARE. A deactivation updates the `org_members` row, so it either commits first and this read sees
+/// it, or it waits for this transaction and its hand-over then sees the role written here.
+pub(crate) async fn fetch_roster_entry_locked(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<RosterEntry>, MessageError> {
+    sqlx::query(
+        "SELECT 1 FROM conversation_members cm \
+         JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
+         JOIN users u ON u.id = cm.user_id \
+         WHERE cm.conversation_id = $1 AND cm.user_id = $2 \
+         FOR SHARE OF om, u",
+    )
+    .bind(conversation_id)
+    .bind(user_id)
+    .execute(&mut *conn)
+    .await?;
+    fetch_roster_entry(conn, conversation_id, user_id).await
+}
+
 /// Locks every roster row of a conversation in id order. Role writes take this lock first, so two
 /// role writes on one channel run one after the other.
 pub(crate) async fn lock_roster(
@@ -73,7 +95,7 @@ pub(crate) async fn set_role(
     user_id: Uuid,
     role: GroupRole,
 ) -> Result<(), MessageError> {
-    sqlx::query(
+    let updated = sqlx::query(
         "UPDATE conversation_members \
          SET role = $3, updated_at = now() \
          WHERE conversation_id = $1 AND user_id = $2",
@@ -82,7 +104,14 @@ pub(crate) async fn set_role(
     .bind(user_id)
     .bind(role.as_str())
     .execute(&mut *conn)
-    .await?;
+    .await?
+    .rows_affected();
+    // Callers hold the roster lock and have just read this row, so a miss is a broken invariant.
+    if updated != 1 {
+        return Err(MessageError::Internal(format!(
+            "role update matched {updated} roster rows"
+        )));
+    }
     Ok(())
 }
 
