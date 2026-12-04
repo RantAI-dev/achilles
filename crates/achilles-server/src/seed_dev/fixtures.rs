@@ -9,9 +9,13 @@ use achilles_auth::{OrgRole, email};
 use serde::Deserialize;
 use sqlx::types::Uuid;
 
+#[path = "fixtures_chat.rs"]
+mod chat;
 #[path = "fixtures_validate.rs"]
 mod validate;
 
+pub(super) use chat::{ChatMessageSpec, ConversationSpec};
+use chat::{RawChat, validate_chat};
 use validate::{validate_contacts, validate_managers, validate_owner_counts, validate_teams};
 
 const MAX_ORG_NAME_CHARS: usize = 200;
@@ -90,6 +94,8 @@ pub(super) struct ValidatedFixtures {
     pub users: Vec<UserSpec>,
     pub teams: Vec<TeamSpec>,
     pub contacts: Vec<ContactSpec>,
+    pub conversations: Vec<ConversationSpec>,
+    pub messages: Vec<ChatMessageSpec>,
 }
 
 #[derive(Deserialize)]
@@ -163,13 +169,15 @@ struct UserSource {
     pointer_prefix: String,
 }
 
-/// Reads and validates `org.json`, `users.json`, `teams.json` and `external.json` in `dir`.
+/// Reads and validates `org.json`, `users.json`, `teams.json`, `external.json`, and `chat.json`
+/// in `dir`.
 pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
     let raw_org: RawOrg = read_json(dir, "org.json")?;
     let raw_users: Vec<RawUser> = read_json(dir, "users.json")?;
     let raw_teams: Vec<RawTeam> = read_json(dir, "teams.json")?;
     let raw_external: RawExternal = read_json(dir, "external.json")?;
-    validate_raw(raw_org, raw_users, raw_teams, raw_external)
+    let raw_chat: RawChat = read_json(dir, "chat.json")?;
+    validate_raw(raw_org, raw_users, raw_teams, raw_external, raw_chat)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(dir: &Path, file: &str) -> Result<T, FixtureError> {
@@ -184,6 +192,7 @@ fn validate_raw(
     raw_users: Vec<RawUser>,
     raw_teams: Vec<RawTeam>,
     raw_external: RawExternal,
+    raw_chat: RawChat,
 ) -> Result<ValidatedFixtures, FixtureError> {
     let mut seen_ids = HashSet::new();
     let orgs = validate_orgs(&raw_org, &raw_external.organizations, &mut seen_ids)?;
@@ -206,12 +215,15 @@ fn validate_raw(
     let user_map: HashMap<Uuid, &UserSpec> = users.iter().map(|u| (u.id, u)).collect();
     let teams = validate_teams(primary_org_id, &raw_teams, &user_map, &mut seen_ids)?;
     let contacts = validate_contacts(&raw_external.contacts, &user_map, &mut seen_ids)?;
+    let (conversations, messages) = validate_chat(&raw_chat, &user_map, &contacts, &mut seen_ids)?;
 
     Ok(ValidatedFixtures {
         orgs,
         users,
         teams,
         contacts,
+        conversations,
+        messages,
     })
 }
 
