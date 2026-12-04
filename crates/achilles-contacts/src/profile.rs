@@ -443,7 +443,7 @@ fn format_minutes(minutes: i16) -> String {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
-#[allow(clippy::indexing_slicing, reason = "tests")]
+#[allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 mod tests {
     use super::*;
 
