@@ -5,7 +5,8 @@ import { ApiError } from '../../../api/errors';
 import type { Transport, TransportRequest } from '../../../api/http';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import type { WsState, WsTransport } from '../../../api/ws';
-import { createChatSync } from '../state/chatSync';
+import { createChatSync, upsertConversation } from '../state/chatSync';
+import { fetchConversations } from '../state/useChat';
 import type { MessageLog } from '../state/messageLog';
 
 const EPOCH = 1;
@@ -575,6 +576,89 @@ describe('chatSync (scripted transport & fake ws)', () => {
     expect(log?.pending).toEqual([]);
     expect(log?.messages.map((m) => m.seq)).toEqual([501]);
     sync.stop();
+  });
+
+  // A send can create the log before the initial page answers; that log is not loaded, so frames and
+  // catch-up seen meanwhile must still reach it once the page lands.
+  function racingLoad(initial: Message[]) {
+    const qc = new QueryClient();
+    const ws = createFakeWs();
+    const server = [...initial];
+    let releasePage!: () => void;
+    const pageGate = new Promise<void>((r) => (releasePage = r));
+    const { transport } = createScriptedTransport(async (req) => {
+      if (req.path.startsWith('/v1/conversations?')) {
+        return { data: [makeConv('c1', { lastSeq: server.length })], nextCursor: null };
+      }
+      if (req.path === '/v1/conversations/c1/messages?limit=50') {
+        const snapshot = [...server];
+        await pageGate;
+        return { data: snapshot, nextCursor: null };
+      }
+      const after = /afterSeq=(\d+)/.exec(req.path);
+      if (after) return { data: server.filter((m) => m.seq > Number(after[1])), nextCursor: null };
+      if (req.method === 'POST') {
+        const m = makeMsg('c1', server.length + 1, SELF, 'mine');
+        server.push(m);
+        return m;
+      }
+      throw new Error(`unexpected ${req.method} ${req.path}`);
+    });
+    const sync = createChatSync({ transport, ws, queryClient: qc, epoch: EPOCH, selfUserId: SELF, newKey: () => 'k-1', retryDelaysMs: [] });
+    sync.start();
+    return { qc, ws, server, sync, releasePage };
+  }
+
+  it('R4: a message.created after an own send during the initial load is caught up', async () => {
+    const r = racingLoad([makeMsg('c1', 1), makeMsg('c1', 2)]);
+    await r.sync.loadConversations();
+    const load = r.sync.loadLatest('c1');
+    await new Promise((res) => setTimeout(res, 0));
+    await r.sync.send('c1', 'mine');
+    const theirs = makeMsg('c1', 4);
+    r.server.push(theirs);
+    r.ws.emitFrame({ type: 'event', event: { id: 'e4', type: 'message.created', data: { conversationId: 'c1', message: theirs } } });
+    r.releasePage();
+    await load;
+    await r.sync.idle();
+    expect(getLog(r.qc, 'c1')?.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(getLog(r.qc, 'c1')?.loadedSeq).toBe(4);
+    r.sync.stop();
+  });
+
+  it('R5: a ready after an own send during the initial load catches up the tail', async () => {
+    const r = racingLoad([makeMsg('c1', 1), makeMsg('c1', 2)]);
+    await r.sync.loadConversations();
+    const load = r.sync.loadLatest('c1');
+    await new Promise((res) => setTimeout(res, 0));
+    await r.sync.send('c1', 'mine');
+    r.server.push(makeMsg('c1', 4));
+    r.ws.emitFrame({ type: 'ready', userId: SELF, orgId: 'org-1' });
+    await new Promise((res) => setTimeout(res, 5));
+    r.releasePage();
+    await load;
+    await r.sync.idle();
+    expect(getLog(r.qc, 'c1')?.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    r.sync.stop();
+  });
+
+  it('R6: a list refetch keeps a conversation upserted while it was in flight', async () => {
+    const qc = new QueryClient();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { transport } = createScriptedTransport(async () => {
+      await gate;
+      return { data: [makeConv('c1')], nextCursor: null };
+    });
+    qc.setQueryData(chatKeys.conversations(EPOCH), [makeConv('c1')]);
+    const refetch = qc.fetchQuery({
+      queryKey: chatKeys.conversations(EPOCH),
+      queryFn: ({ signal }) => fetchConversations(transport, qc, EPOCH, signal),
+    });
+    qc.setQueryData<Conversation[]>(chatKeys.conversations(EPOCH), (prev) => upsertConversation(prev ?? [], makeConv('c-new')));
+    release();
+    await refetch;
+    expect(getConvs(qc).map((c) => c.id).sort()).toEqual(['c-new', 'c1']);
   });
 
   it('B5 & conversation.read & members_added & loadOlder & debounced markRead', async () => {

@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, type QueryClient } from '@tanstack/react-query';
 import {
   createContext,
   createElement,
@@ -25,15 +25,17 @@ import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
 import { dirKeys, useDirectoryQueryClient } from '../../../api/queries/queryKeys';
 import { useExternalContacts } from '../../../api/queries/useContacts';
 import { noopWs } from '../../../api/ws';
+import type { Transport } from '../../../api/http';
 import { useSession } from '../../../auth/SessionContext';
 import { useUiStore } from '../../../store/uiStore';
 import { useChatNav } from './chatNav';
 import {
   createChatSync,
-  dedupeAndSortConversations,
   upsertConversation,
   type ChatSync,
 } from './chatSync';
+import { mergeServerConversations } from './conversationList';
+import { useDocumentVisible } from './useDocumentVisible';
 import { EMPTY_LOG, type MessageLog } from './messageLog';
 
 export type ChatActions = Omit<ChatSync, 'start' | 'stop'>;
@@ -81,16 +83,9 @@ export function ChatSyncProvider({
   const activeModule = useUiStore((s) => s.activeModule);
   const chatModuleActiveRef = useRef(activeModule === 'chat');
   chatModuleActiveRef.current = activeModule === 'chat';
-  const documentVisibleRef = useRef(
-    typeof document === 'undefined' || document.visibilityState !== 'hidden'
-  );
-  useEffect(() => {
-    const updateVisibility = () => {
-      documentVisibleRef.current = document.visibilityState !== 'hidden';
-    };
-    document.addEventListener('visibilitychange', updateVisibility);
-    return () => document.removeEventListener('visibilitychange', updateVisibility);
-  }, []);
+  const documentVisible = useDocumentVisible();
+  const documentVisibleRef = useRef(documentVisible);
+  documentVisibleRef.current = documentVisible;
 
   // Stabilize transport per runtime because router.forFeature returns a fresh wrapper per call.
   const transport = useMemo(() => runtime.router.forFeature('chat'), [runtime]);
@@ -140,6 +135,20 @@ export function useChatActions(): ChatActions {
   return useContext(ChatSyncContext);
 }
 
+/**
+ * Merges the server list into the cache instead of replacing it: a conversation upserted by an event
+ * or a create while the request was in flight is not in the server snapshot and must not be dropped.
+ */
+export async function fetchConversations(
+  transport: Transport,
+  queryClient: QueryClient,
+  epoch: number,
+  signal?: AbortSignal
+): Promise<Conversation[]> {
+  const fresh = await listConversations(transport, signal);
+  return mergeServerConversations(queryClient.getQueryData<Conversation[]>(chatKeys.conversations(epoch)), fresh);
+}
+
 export function useConversations(options?: { enabled?: boolean }) {
   const transport = useFeatureTransport('chat');
   const { canAccess } = useAccess();
@@ -149,7 +158,7 @@ export function useConversations(options?: { enabled?: boolean }) {
   return useQuery<Conversation[]>(
     {
       queryKey: chatKeys.conversations(epoch),
-      queryFn: async ({ signal }) => dedupeAndSortConversations(await listConversations(transport, signal)),
+      queryFn: ({ signal }) => fetchConversations(transport, queryClient, epoch, signal),
       enabled: (options?.enabled ?? true) && canAccess('chat'),
     },
     queryClient
