@@ -11,7 +11,7 @@ mod teams;
 
 use std::sync::Arc;
 
-use achilles_auth::AuthService;
+use achilles_auth::{AuthService, MembershipHook, NoopMembershipHook};
 use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
 use achilles_core::request_id::RequestId;
@@ -32,6 +32,7 @@ pub struct OrgState {
     pool: PgPool,
     perm: Arc<dyn PermissionService>,
     gateway: Option<Arc<Gateway>>,
+    membership_hook: Arc<dyn MembershipHook>,
 }
 
 impl OrgState {
@@ -42,6 +43,7 @@ impl OrgState {
             pool,
             perm,
             gateway: None,
+            membership_hook: Arc::new(NoopMembershipHook),
         }
     }
 
@@ -49,6 +51,13 @@ impl OrgState {
     #[must_use]
     pub fn with_gateway(mut self, gateway: Arc<Gateway>) -> Self {
         self.gateway = Some(gateway);
+        self
+    }
+
+    /// Attaches a hook notified inside deactivation/reactivation transactions before commit.
+    #[must_use]
+    pub fn with_membership_hook(mut self, hook: Arc<dyn MembershipHook>) -> Self {
+        self.membership_hook = hook;
         self
     }
 
@@ -69,6 +78,10 @@ impl OrgState {
 
     pub(crate) fn gateway(&self) -> Option<&Arc<Gateway>> {
         self.gateway.as_ref().or(self.auth.gateway.as_ref())
+    }
+
+    pub(crate) fn membership_hook(&self) -> &Arc<dyn MembershipHook> {
+        &self.membership_hook
     }
 }
 

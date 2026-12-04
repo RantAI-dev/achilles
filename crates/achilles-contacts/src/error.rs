@@ -1,7 +1,7 @@
 //! The contacts error type and its mapping onto the API's error envelope.
 
 use achilles_audit::AuditError;
-use achilles_auth::AuthError;
+use achilles_auth::{AuthError, MembershipHookError};
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_perm::PermError;
@@ -36,6 +36,9 @@ pub enum ContactsError {
     Perm(#[from] PermError),
     #[error("audit failed: {0}")]
     Audit(#[from] AuditError),
+    /// Downstream membership hook failed; the cause is for the server log only.
+    #[error("membership hook failed: {0}")]
+    MembershipHook(#[from] MembershipHookError),
     /// The cause is for the server log only.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
@@ -68,6 +71,9 @@ impl From<ContactsError> for ApiError {
             ContactsError::Perm(err) => Self::from(err),
             // 5xx responses always show the registry message; the cause is for the server log.
             ContactsError::Audit(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            ContactsError::MembershipHook(cause) => {
+                Self::new(ErrorCode::Internal).with_cause(cause)
+            }
             ContactsError::Database(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
         }
     }
@@ -113,5 +119,12 @@ mod tests {
             "secret_column".to_owned(),
         )));
         assert!(!api.public_message().contains("secret_column"));
+
+        let hook_api = ApiError::from(ContactsError::MembershipHook(MembershipHookError(
+            "secret_hook_detail".to_owned(),
+        )));
+        assert_eq!(hook_api.code(), ErrorCode::Internal);
+        assert_eq!(hook_api.status(), 500);
+        assert!(!hook_api.public_message().contains("secret_hook_detail"));
     }
 }

@@ -7,7 +7,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 
 use super::types::{AddMembersRequest, ConversationResponse, MemberPageResponse, MemberResponse};
 use super::{
@@ -17,16 +17,18 @@ use crate::middleware::ErrorEnvelope;
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list_members, add_members),
+    paths(list_members, add_members, leave_conversation),
     components(schemas(MemberResponse, MemberPageResponse, AddMembersRequest))
 )]
 pub(super) struct MembersDoc;
 
 pub(super) fn router() -> Router<ChatState> {
-    Router::new().route(
-        "/v1/conversations/{id}/members",
-        get(list_members).post(add_members),
-    )
+    Router::new()
+        .route(
+            "/v1/conversations/{id}/members",
+            get(list_members).post(add_members),
+        )
+        .route("/v1/conversations/{id}/leave", post(leave_conversation))
 }
 
 /// Lists every roster member of a conversation (including deactivated members).
@@ -111,6 +113,40 @@ pub(crate) async fn add_members(
 
     match service.add_members(&caller, id, &req.user_ids).await {
         Ok(conv) => (StatusCode::OK, Json(ConversationResponse::from(conv))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Removes the caller from a channel conversation, leaving its history intact.
+#[utoipa::path(
+    post,
+    path = "/v1/conversations/{id}/leave",
+    params(("id" = String, Path, description = "Conversation id")),
+    responses(
+        (status = 204, description = "Left the channel"),
+        (status = 400, description = "Invalid conversation id", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Request origin disallowed", body = ErrorEnvelope),
+        (status = 404, description = "Conversation not found", body = ErrorEnvelope),
+        (status = 409, description = "Cannot leave dm or ext_dm", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn leave_conversation(
+    State(state): State<ChatState>,
+    ChatCaller(caller): ChatCaller,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let id = match parse_path_uuid("id", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+
+    match state
+        .message_service()
+        .leave_conversation(&caller, id)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }

@@ -35,6 +35,15 @@ struct MessageCreatedPayload<'a> {
 struct ConversationReadPayload {
     conversation_id: String,
     last_read_seq: i64,
+    unread_count: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConversationMemberReadPayload {
+    conversation_id: String,
+    user_id: String,
+    last_read_seq: i64,
 }
 
 /// A send validated against committed data (idempotency key, body, and attachments), ready for
@@ -325,6 +334,7 @@ impl MessageService {
 
         let target = last_read_seq.min(last_seq);
         let next_seq = current.max(target);
+        let unread_count = (last_seq - next_seq).max(0);
         let moved = next_seq > current;
 
         if moved {
@@ -340,9 +350,11 @@ impl MessageService {
             .execute(&mut *tx)
             .await?;
 
-            let payload = serde_json::to_value(ConversationReadPayload {
-                conversation_id: conversation_id.hyphenated().to_string(),
+            let conv_id_str = conversation_id.hyphenated().to_string();
+            let read_payload = serde_json::to_value(ConversationReadPayload {
+                conversation_id: conv_id_str.clone(),
                 last_read_seq: next_seq,
+                unread_count,
             })
             .map_err(|err| MessageError::Internal(format!("serialize conversation.read: {err}")))?;
 
@@ -354,7 +366,30 @@ impl MessageService {
                     event_type: "conversation.read",
                     conversation_id,
                     target: Some((caller.org_id, caller.user_id)),
-                    payload,
+                    payload: read_payload,
+                    timestamp_from_send_lock: false,
+                },
+            )
+            .await?;
+
+            let member_read_payload = serde_json::to_value(ConversationMemberReadPayload {
+                conversation_id: conv_id_str,
+                user_id: caller.user_id.hyphenated().to_string(),
+                last_read_seq: next_seq,
+            })
+            .map_err(|err| {
+                MessageError::Internal(format!("serialize conversation.member_read: {err}"))
+            })?;
+
+            insert_outbox_event(
+                &mut tx,
+                NewOutboxEvent {
+                    id: Uuid::now_v7(),
+                    org_id: conv_org_id,
+                    event_type: "conversation.member_read",
+                    conversation_id,
+                    target: None,
+                    payload: member_read_payload,
                     timestamp_from_send_lock: false,
                 },
             )
@@ -369,7 +404,7 @@ impl MessageService {
         Ok(ReadState {
             conversation_id,
             last_read_seq: next_seq,
-            unread_count: (last_seq - next_seq).max(0),
+            unread_count,
         })
     }
 
@@ -679,7 +714,7 @@ async fn send_core(
         .await?;
     }
 
-    sqlx::query(
+    let updated_member = sqlx::query(
         "UPDATE conversation_members \
          SET last_read_seq = GREATEST(last_read_seq, $4), updated_at = clock_timestamp() \
          WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
@@ -690,6 +725,9 @@ async fn send_core(
     .bind(seq)
     .execute(&mut *conn)
     .await?;
+    if updated_member.rows_affected() == 0 {
+        return Err(MessageError::NotFound);
+    }
 
     sqlx::query(
         "UPDATE conversations \

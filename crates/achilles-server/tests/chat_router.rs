@@ -131,6 +131,7 @@ async fn all_chat_routes_require_session_before_503_or_path_validation() {
         ("GET", "/v1/conversations/not-a-uuid".to_owned()),
         ("GET", format!("/v1/conversations/{id}/members")),
         ("POST", format!("/v1/conversations/{id}/members")),
+        ("POST", format!("/v1/conversations/{id}/leave")),
         ("GET", format!("/v1/conversations/{id}/messages")),
         ("POST", format!("/v1/conversations/{id}/messages")),
         ("PUT", format!("/v1/conversations/{id}/read")),
@@ -165,6 +166,7 @@ async fn mutating_chat_routes_sit_behind_origin_guard() {
     for (method, path) in [
         ("POST", "/v1/conversations".to_owned()),
         ("POST", format!("/v1/conversations/{id}/members")),
+        ("POST", format!("/v1/conversations/{id}/leave")),
         ("POST", format!("/v1/conversations/{id}/messages")),
         ("PUT", format!("/v1/conversations/{id}/read")),
     ] {
