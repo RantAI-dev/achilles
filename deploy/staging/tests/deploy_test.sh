@@ -286,18 +286,19 @@ deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
 mail_line "$ts" "invite/new$M" >>"$FAKE_DIR/server-log"
 if [ "$(id -u)" -eq 0 ]; then
   skip "root reads a 000 file anyway, so the read failure cannot be exercised"
+else
+  cp "$T/home/state/mail-links.log" "$T/kept-before"
+  chmod 000 "$T/home/state/mail-links.log"
+  run deploy.sh
+  expect_rc 0; expect_state current-sha "$C"
+  chmod 600 "$T/home/state/mail-links.log" # back to readable, so cmp can compare the kept bytes
+  cmp -s "$T/kept-before" "$T/home/state/mail-links.log" \
+    || fail "the kept file changed when it could not be read: $(saved)"
+  grep -q "warning: could not save mail links" "$T/out" \
+    || fail "no warning for the unreadable kept file: $(tail -3 "$T/out")"
+  [ ! -e "$T/home/state/.mail-links.new" ] || fail "the failed merge left .mail-links.new behind"
+  grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
 fi
-cp "$T/home/state/mail-links.log" "$T/kept-before"
-chmod 000 "$T/home/state/mail-links.log"
-run deploy.sh
-expect_rc 0; expect_state current-sha "$C"
-chmod 600 "$T/home/state/mail-links.log" # back to readable, so cmp can compare the kept bytes
-cmp -s "$T/kept-before" "$T/home/state/mail-links.log" \
-  || fail "the kept file changed when it could not be read: $(saved)"
-grep -q "warning: could not save mail links" "$T/out" \
-  || fail "no warning for the unreadable kept file: $(tail -3 "$T/out")"
-[ ! -e "$T/home/state/.mail-links.new" ] || fail "the failed merge left .mail-links.new behind"
-grep -qF "$M" "$T/out" && fail "the deploy output carries a link"
 teardown
 
 setup "a save keeps the mail line out of every command argv the fake records"
