@@ -70,6 +70,230 @@
         }
       }
     },
+    "/v1/admin/conversations": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the channels of the caller's org in one state, newest first. `state` is required:\n`orphaned`, `archived` or `dissolved`. `limit` defaults to 50 and is capped at 200.",
+        "operationId": "list_admin_conversations",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "orphaned, archived or dissolved",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=200, default 50)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page of the same state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of channels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminConversationPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid state, limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/conversations/{id}/assign-owner": {
+      "post": {
+        "tags": [],
+        "summary": "Makes a member the owner of a channel whose owner cannot run it: no owner, or an owner who is a\nguest, deactivated or inactive. Refused while the channel has an eligible owner.",
+        "operationId": "assign_owner",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignOwnerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Owner assigned, or the user already owns the channel"
+          },
+          "400": {
+            "description": "Invalid conversation id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or admin role required, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Channel or user not found in the caller's org",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Dissolved, the channel has an eligible owner, or the target is not an active internal member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/conversations/{id}/restore": {
+      "post": {
+        "tags": [],
+        "summary": "Restores a dissolved channel. It comes back archived with no members, so it is also orphaned until\nan owner is assigned or someone is added. A channel that is not dissolved is a no-op.",
+        "operationId": "restore_conversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Restored, or not dissolved so nothing changed"
+          },
+          "400": {
+            "description": "Invalid conversation id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or admin role required, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Channel not found in the caller's org",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/users": {
       "get": {
         "tags": [],
@@ -2473,6 +2697,79 @@
           },
           "500": {
             "description": "Internal failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/dissolve": {
+      "post": {
+        "tags": [],
+        "summary": "Dissolves a group chat: every member loses it at once, and nobody can write to it or read it until\nan org admin restores it. The former members get `conversation.left` with reason `dissolved`.",
+        "operationId": "dissolve_conversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dissolved"
+          },
+          "400": {
+            "description": "Invalid conversation id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the channel owner or an org admin of its org may dissolve, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found or already dissolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot dissolve a dm or ext_dm",
             "content": {
               "application/json": {
                 "schema": {
@@ -6265,6 +6562,106 @@
         },
         "additionalProperties": false
       },
+      "AdminChatStateResponse": {
+        "type": "string",
+        "description": "The state filter on the wire.",
+        "enum": [
+          "orphaned",
+          "archived",
+          "dissolved"
+        ]
+      },
+      "AdminConversationPageResponse": {
+        "type": "object",
+        "description": "Page of the admin Chats list.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminConversationResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AdminConversationResponse": {
+        "type": "object",
+        "description": "One channel in the admin list. Metadata only: never a message body, a preview or a description.",
+        "required": [
+          "id",
+          "state",
+          "memberCount",
+          "isOrphaned",
+          "createdBy",
+          "createdAt"
+        ],
+        "properties": {
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "archivedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "dissolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dissolvedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "isOrphaned": {
+            "type": "boolean"
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/AdminChatStateResponse"
+          }
+        }
+      },
       "AdminUserPage": {
         "type": "object",
         "required": [
@@ -6329,6 +6726,20 @@
           "active",
           "deactivated"
         ]
+      },
+      "AssignOwnerRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/admin/conversations/{id}/assign-owner`. Unknown fields are refused.",
+        "required": [
+          "userId"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The active internal member who becomes the owner. The admin may name themselves."
+          }
+        },
+        "additionalProperties": false
       },
       "AttachmentResponse": {
         "type": "object",
