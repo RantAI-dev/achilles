@@ -1,0 +1,167 @@
+//! Domain types for conversations, messages, rosters, pagination, and events.
+
+use serde::{Serialize, Serializer};
+use uuid::Uuid;
+
+/// Kind of conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationKind {
+    Channel,
+    Dm,
+    ExtDm,
+}
+
+impl ConversationKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Channel => "channel",
+            Self::Dm => "dm",
+            Self::ExtDm => "ext_dm",
+        }
+    }
+
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "channel" => Some(Self::Channel),
+            "dm" => Some(Self::Dm),
+            "ext_dm" => Some(Self::ExtDm),
+            _ => None,
+        }
+    }
+}
+
+/// The other member of a `dm` or `ext_dm` conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Peer {
+    #[serde(serialize_with = "uuid_string")]
+    pub user_id: Uuid,
+    pub display_name: String,
+}
+
+/// A conversation as seen by a specific caller or recipient.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conversation {
+    #[serde(serialize_with = "uuid_string")]
+    pub id: Uuid,
+    pub kind: ConversationKind,
+    pub name: Option<String>,
+    pub description: String,
+    pub peer: Option<Peer>,
+    pub has_external_guests: bool,
+    pub member_count: i64,
+    pub last_seq: i64,
+    pub last_read_seq: i64,
+    pub unread_count: i64,
+    pub last_message_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Hydrated attachment metadata on a message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    #[serde(serialize_with = "uuid_string")]
+    pub blob_id: Uuid,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+}
+
+/// A message in a conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    #[serde(serialize_with = "uuid_string")]
+    pub id: Uuid,
+    #[serde(serialize_with = "uuid_string")]
+    pub conversation_id: Uuid,
+    pub seq: i64,
+    #[serde(serialize_with = "uuid_string")]
+    pub sender_id: Uuid,
+    pub body: String,
+    pub attachments: Vec<Attachment>,
+    pub created_at: String,
+}
+
+/// One member of a conversation's roster from a caller's perspective.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub user_id: Uuid,
+    pub display_name: String,
+    pub is_guest: bool,
+    pub is_external: bool,
+    pub is_active: bool,
+}
+
+/// Result of updating a caller's read cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadState {
+    pub conversation_id: Uuid,
+    pub last_read_seq: i64,
+    pub unread_count: i64,
+}
+
+/// Resolved blob reference for an attachment attached to a conversation message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttachmentTarget {
+    pub blob_id: Uuid,
+    pub blob_org_id: Uuid,
+}
+
+/// Input to create a channel.
+#[derive(Clone, Debug)]
+pub struct CreateChannelInput {
+    pub name: String,
+    pub description: String,
+    pub member_ids: Vec<String>,
+}
+
+/// Input to send a message.
+#[derive(Clone, Debug)]
+pub struct SendMessageInput {
+    pub body: String,
+    pub attachment_ids: Vec<String>,
+    pub idempotency_key: Option<String>,
+}
+
+/// Outcome of `create_dm` or `create_ext_dm`: `201 Created` or `200 Existing`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConversationOutcome {
+    Created(Conversation),
+    Existing(Conversation),
+}
+
+/// Keyset page wrapper.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page<T> {
+    pub data: Vec<T>,
+    pub next_cursor: Option<String>,
+}
+
+impl<T> Page<T> {
+    /// Converts every element in the page.
+    pub fn map<U>(self, f: impl FnMut(T) -> U) -> Page<U> {
+        Page {
+            data: self.data.into_iter().map(f).collect(),
+            next_cursor: self.next_cursor,
+        }
+    }
+}
+
+/// Raw query parameters for listing messages.
+#[derive(Clone, Debug, Default)]
+pub struct MessageListParams {
+    pub after_seq: Option<String>,
+    pub before_seq: Option<String>,
+    pub cursor: Option<String>,
+    pub limit: Option<String>,
+}
+
+fn uuid_string<S: Serializer>(id: &Uuid, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(id)
+}
