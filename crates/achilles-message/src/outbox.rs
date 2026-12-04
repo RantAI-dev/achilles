@@ -184,12 +184,9 @@ pub async fn process_one_outbox_row(
         created_at_ms: row.try_get("created_at_ms")?,
     };
 
-    match resolve_and_mark_published(&mut tx, &pending).await {
-        Ok(deliveries) => {
+    match resolve_and_publish(&mut tx, &pending, fanout).await {
+        Ok(()) => {
             tx.commit().await?;
-            for (org_id, user_id, event) in deliveries {
-                fanout.publish_to_user(org_id, user_id, event);
-            }
         }
         Err(err) => {
             // Roll back the row's transaction so its lock releases cleanly, then record the retry
@@ -202,10 +199,14 @@ pub async fn process_one_outbox_row(
     Ok(true)
 }
 
-async fn resolve_and_mark_published(
+/// Resolves the row's recipients, calls `Fanout` for each while the row is still `pending`, then
+/// marks the row `published`. The caller commits afterwards: a failure or a crash between Fanout
+/// and the commit leaves the row `pending`, so the event is re-sent (at least once), never lost.
+async fn resolve_and_publish(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     pending: &PendingOutboxRow,
-) -> Result<Vec<(Uuid, Uuid, RealtimeEvent)>, MessageError> {
+    fanout: &dyn Fanout,
+) -> Result<(), MessageError> {
     let occurred_at = system_time_from_epoch_ms(pending.created_at_ms);
     let recipients = resolve_recipients(tx, pending).await?;
 
@@ -240,6 +241,10 @@ async fn resolve_and_mark_published(
         ));
     }
 
+    for (org_id, user_id, event) in deliveries {
+        fanout.publish_to_user(org_id, user_id, event);
+    }
+
     sqlx::query(
         "UPDATE outbox_events \
          SET status = 'published', published_at = now(), updated_at = now() \
@@ -249,7 +254,7 @@ async fn resolve_and_mark_published(
     .execute(&mut **tx)
     .await?;
 
-    Ok(deliveries)
+    Ok(())
 }
 
 async fn resolve_recipients(
