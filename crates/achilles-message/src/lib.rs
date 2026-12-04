@@ -16,8 +16,8 @@ pub use outbox::{Fanout, RealtimeEvent, process_one_outbox_row, run_dispatcher};
 pub use service::{MessageService, PreparedChannel, PreparedDm, PreparedExtDm, PreparedSend};
 pub use types::{
     Attachment, AttachmentTarget, Conversation, ConversationKind, ConversationOutcome,
-    CreateChannelInput, Member, Message, MessageListParams, Page, Peer, ReadState,
-    SendMessageInput,
+    CreateChannelInput, Member, Message, MessageListParams, MessagePreview, PREVIEW_BODY_CHARS,
+    Page, Peer, ReadState, SendMessageInput, preview_body,
 };
 pub use validation::{
     MAX_ADD_MEMBERS_INPUT, MAX_ATTACHMENTS_PER_MESSAGE, MAX_CHANNEL_MEMBERS_INPUT,

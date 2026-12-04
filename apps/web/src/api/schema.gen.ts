@@ -695,6 +695,7 @@ export interface components {
             hasExternalGuests: boolean;
             id: string;
             kind: components["schemas"]["ConversationKind"];
+            lastMessage: null | components["schemas"]["MessagePreviewResponse"];
             lastMessageAt: string | null;
             /** Format: int64 */
             lastReadSeq: number;
@@ -880,12 +881,29 @@ export interface components {
             isActive: boolean;
             isExternal: boolean;
             isGuest: boolean;
+            /**
+             * Format: int64
+             * @description The member's read cursor; an own message with `seq <= lastReadSeq` was read by them.
+             */
+            lastReadSeq: number;
             userId: string;
         };
         /** @description Page of messages. */
         MessagePageResponse: {
             data: components["schemas"]["MessageResponse"][];
             nextCursor: string | null;
+        };
+        /** @description A conversation's latest message for a list row; `body` is its first 200 characters. */
+        MessagePreviewResponse: {
+            /** Format: int64 */
+            attachmentCount: number;
+            body: string;
+            createdAt: string;
+            id: string;
+            senderDisplayName: string;
+            senderId: string;
+            /** Format: int64 */
+            seq: number;
         };
         /** @description Chat message returned by send and history endpoints. */
         MessageResponse: {

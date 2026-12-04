@@ -1,4 +1,4 @@
-# Chat engine (W1-7)
+# Chat engine (W1-7, W2-1)
 
 Real-time conversations and messages over HTTP (`/v1/conversations*`) and the W1-6 WebSocket
 ([docs/realtime.md](realtime.md)).
@@ -129,6 +129,51 @@ from `Conversation.lastSeq`.
 - Preflight classifies each conversation and message as `Create`, `Skip` (matching id, kind, name, description, creator, members, and message sender/body), or `Conflict`, and refuses when a `dm` or `ext_dm` id is absent while its `dm_key` is already held by another conversation. Any conflict stops the seed before any write.
 - Only for conversations created in the current run, each member's read cursor is written directly via `seed_set_last_read_seq` as `max(0, last_seq - unreadByUser[userId])` (missing key means `0` unread, no `GREATEST`, no outbox event).
 - Outbox rows created by the seed are marked `published` via `seed_mark_outbox_published`, so a fresh seed leaves no pending chat events and a second run makes no writes.
+
+## W2-1 additions (PR1)
+
+### Shapes
+
+- `Conversation.lastMessage`: `{ id, seq, senderId, senderDisplayName, body, attachmentCount, createdAt } | null`.
+  The message at `lastSeq`. `body` is the stored body cut to its first 200 Unicode scalar values
+  (no ellipsis; `""` for an attachment-only message). `null` when the conversation has no messages.
+- `Member.lastReadSeq`: the member's read cursor. Every member of the conversation sees every other
+  member's cursor (read receipts, REQUIREMENTS §4.3); it never leaves the roster.
+- `conversation.read` data: `{ conversationId, lastReadSeq, unreadCount }`.
+
+### Routes
+
+12. `POST /v1/conversations/{id}/leave` -> `204`
+    Malformed `{id}` is `400`; nil, unknown, or not a member is `404`; `dm` and `ext_dm` are `409
+    conflict`. Guests may leave. In one transaction the caller's roster row and both possible
+    `conversation:{id}#member` tuples (`user:` and `guest:`) are deleted and `conversation.member_left`
+    is audited. The conversation and its messages stay; a member re-added later sees the history.
+13. `DELETE /v1/blobs/{id}` -> `204`
+    Cancels the caller's own `pending` upload. Unknown id or another org is `404`; the same org
+    without the `owner` grant is `403 permission_denied`; a `ready` blob is `409 conflict`; an
+    expired pending blob is still `204`. The row and its grants are deleted and `blob.cancelled` is
+    audited in one transaction; the staging object is deleted best-effort after commit.
+
+A send racing a leave either commits before the leave or returns `404`; it never posts after it.
+
+### Events
+
+- `conversation.left`: `{ conversationId, reason: "left" }` -> only the leaver's `(orgId, userId)`.
+- `conversation.members_removed`: `{ conversationId, userIds }` -> every remaining active member.
+- `conversation.member_updated`: `{ conversationId, userId, isActive }` -> every active member of each
+  conversation the user belongs to, on admin deactivate and reactivate (one event per conversation).
+  Account-level `users.status` changes emit nothing.
+- `conversation.member_read`: `{ conversationId, userId, lastReadSeq }` -> every active member, the
+  reader included, whenever a stored read cursor advances. Sending moves the sender's cursor without
+  this event; clients apply `max(lastReadSeq, seq)` for the sender on `message.created`.
+
+### Client rules
+
+- On `conversation.read`: `unreadCount = max(event.unreadCount, local.lastSeq - event.lastReadSeq)`;
+  the event's count can predate a send that committed in between.
+- On `conversation.left`: drop the conversation and its caches; close it if it was open.
+- A list refetch is a three-way merge of the snapshot taken when it started, the cache now and the
+  answer: ids added meanwhile are kept, ids removed meanwhile stay removed, the rest follow the server.
 
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 

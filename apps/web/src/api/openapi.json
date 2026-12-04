@@ -3453,6 +3453,7 @@
           "lastReadSeq",
           "unreadCount",
           "lastMessageAt",
+          "lastMessage",
           "createdAt",
           "updatedAt"
         ],
@@ -3471,6 +3472,17 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ConversationKind"
+          },
+          "lastMessage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MessagePreviewResponse",
+                "description": "The latest message cut for a list row; `null` when the conversation has no messages."
+              }
+            ]
           },
           "lastMessageAt": {
             "type": [
@@ -4126,7 +4138,8 @@
           "displayName",
           "isGuest",
           "isExternal",
-          "isActive"
+          "isActive",
+          "lastReadSeq"
         ],
         "properties": {
           "displayName": {
@@ -4140,6 +4153,11 @@
           },
           "isGuest": {
             "type": "boolean"
+          },
+          "lastReadSeq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The member's read cursor; an own message with `seq <= lastReadSeq` was read by them."
           },
           "userId": {
             "type": "string"
@@ -4165,6 +4183,44 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "MessagePreviewResponse": {
+        "type": "object",
+        "description": "A conversation's latest message for a list row; `body` is its first 200 characters.",
+        "required": [
+          "id",
+          "seq",
+          "senderId",
+          "senderDisplayName",
+          "body",
+          "attachmentCount",
+          "createdAt"
+        ],
+        "properties": {
+          "attachmentCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "body": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "senderDisplayName": {
+            "type": "string"
+          },
+          "senderId": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
