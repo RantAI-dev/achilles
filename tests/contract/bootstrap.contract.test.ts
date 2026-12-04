@@ -145,7 +145,7 @@ describe("bootstrap (server binary)", () => {
       const me = (await accepted.json()) as { organization: { role: string; name: string }; capabilities: string[] };
       expect(me.organization.role).toBe("owner");
       expect(me.organization.name).toBe("Acme Corp");
-      expect([...me.capabilities].sort()).toEqual(["admin", "contacts"]);
+      expect([...me.capabilities].sort()).toEqual(["admin", "chat", "contacts"]);
     } finally {
       server.stop();
     }
