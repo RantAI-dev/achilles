@@ -1,0 +1,166 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Search } from 'lucide-react';
+import type { Conversation, Member } from '../../api/clients/chat';
+import { formatMutationError } from '../../api/errors';
+import { Button } from '../../components/ui/button';
+import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+import { useAchilles } from '../../store/AchillesContext';
+import { conversationDisplayName } from './chatHelpers';
+import { useAddMembers } from './state/useChat';
+
+interface AddMembersDialogProps {
+  open: boolean;
+  conversation: Conversation;
+  members: Member[];
+  isGuest: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export const AddMembersDialog: React.FC<AddMembersDialogProps> = ({
+  open,
+  conversation,
+  members,
+  isGuest,
+  onOpenChange,
+}) => {
+  const { users } = useAchilles();
+  const addMembers = useAddMembers();
+
+  const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setSearch('');
+      setSelectedIds([]);
+      setErrorMsg(null);
+    }
+  }, [open]);
+
+  const memberSet = useMemo(() => new Set(members.map((m) => m.userId)), [members]);
+
+  const candidates = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return users.filter((u) => {
+      if (memberSet.has(u.id)) return false;
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        u.departmentName.toLowerCase().includes(q)
+      );
+    });
+  }, [users, memberSet, search]);
+
+  const toggleMember = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleConfirm = async () => {
+    if (selectedIds.length === 0 || addMembers.isPending) return;
+    setErrorMsg(null);
+    try {
+      await addMembers.mutateAsync({
+        conversationId: conversation.id,
+        userIds: selectedIds,
+      });
+      onOpenChange(false);
+    } catch (err) {
+      setErrorMsg(formatMutationError(err));
+    }
+  };
+
+  const label = conversationDisplayName(conversation);
+
+  return (
+    <Dialog open={open && !isGuest && conversation.kind === 'channel'} onOpenChange={onOpenChange}>
+      <DialogContent
+        title={`Add Members to ${label}`}
+        description="Invite additional colleagues from Contacts into this group."
+        className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col"
+      >
+        <div className="p-5 space-y-3 flex-1 min-h-0 overflow-y-auto">
+          {errorMsg && (
+            <p
+              role="alert"
+              className="rounded-md border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+            >
+              {errorMsg}
+            </p>
+          )}
+
+          <div className="relative">
+            <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search Contacts..."
+              className="w-full h-9 rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+            />
+          </div>
+
+          {candidates.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              Everyone in Contacts is already in {label}.
+            </p>
+          ) : (
+            <div className="max-h-56 overflow-y-auto rounded-md border border-border divide-y divide-border">
+              {candidates.map((u) => {
+                const selected = selectedIds.includes(u.id);
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => toggleMember(u.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                      selected ? 'bg-primary/8' : 'hover:bg-accent/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <UserAvatar user={u} size="sm" showPresence />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{u.name}</p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {u.role || u.email}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 ${
+                        selected
+                          ? 'bg-primary border-primary text-primary-foreground'
+                          : 'border-input'
+                      }`}
+                    >
+                      {selected && <Check className="h-3 w-3" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 bg-muted/40 border-t border-border flex items-center justify-end gap-2 shrink-0">
+          <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={selectedIds.length === 0 || addMembers.isPending}
+            onClick={() => void handleConfirm()}
+            className="tabular-nums"
+          >
+            {addMembers.isPending ? 'Adding…' : `Add Selected (${selectedIds.length})`}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+};
