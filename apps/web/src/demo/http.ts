@@ -1,5 +1,6 @@
 import { ERROR_CODES, type ErrorCode } from '../api/error-codes.gen';
 import type { components } from '../api/schema.gen';
+import { hasDuplicateTopLevelKey } from './jsonKeys';
 
 export type FieldError = components['schemas']['FieldError'];
 
@@ -7,7 +8,6 @@ const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const UUID_HYPHENATED_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_SIMPLE_RE = /^[0-9a-f]{32}$/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F]/;
-const WHITESPACE_RE = /\s/;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
 const BASE64URL_22_RE = /^[A-Za-z0-9_-]{22}$/;
 // Exactly the Unicode White_Space set, which Rust's `str::trim` strips: JS `.trim()` also strips
@@ -15,6 +15,8 @@ const BASE64URL_22_RE = /^[A-Za-z0-9_-]{22}$/;
 const UNICODE_WHITE_SPACE = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
 const LEADING_WHITE_SPACE_RE = new RegExp(`^[${UNICODE_WHITE_SPACE}]+`, 'u');
 const TRAILING_WHITE_SPACE_RE = new RegExp(`[${UNICODE_WHITE_SPACE}]+$`, 'u');
+// Rust's `char::is_whitespace` is the same White_Space set (`achilles_auth::email::is_valid`).
+const WHITESPACE_RE = new RegExp(`[${UNICODE_WHITE_SPACE}]`, 'u');
 
 export const SESSION_COOKIE = 'achilles_session';
 export const SESSION_TTL_SECONDS = 604800;
@@ -130,6 +132,7 @@ export async function readJsonObject(
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return null;
     }
+    if (hasDuplicateTopLevelKey(text)) return null;
     return parsed as Record<string, unknown>;
   } catch {
     return null;

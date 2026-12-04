@@ -83,14 +83,14 @@ function createsManagerCycle(
 export function handleListAdminUsers(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const denied = requireOrgAdmin(auth.caller, ctx.requestId);
-  if (denied) return denied;
-
+  // admin.rs list_users parses the page before the service checks the role.
   const query = parseRawQuery(ctx.rawQuery);
   const parsed = parsePageQuery(query);
   if (!parsed.ok) {
     return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
   }
+  const denied = requireOrgAdmin(auth.caller, ctx.requestId);
+  if (denied) return denied;
 
   const rows: AdminUserResponse[] = [];
   for (const membership of ctx.store.memberships) {
@@ -201,9 +201,7 @@ function resolveAdminTarget(
   | { ok: false; response: Response } {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth;
-  const denied = requireOrgAdmin(auth.caller, ctx.requestId);
-  if (denied) return { ok: false, response: denied };
-
+  // admin.rs parses the path id in the handler, before the service checks the role.
   const targetUserId = parseUuid(ctx.params.userId ?? '');
   if (!targetUserId) {
     return {
@@ -213,6 +211,8 @@ function resolveAdminTarget(
       }),
     };
   }
+  const denied = requireOrgAdmin(auth.caller, ctx.requestId);
+  if (denied) return { ok: false, response: denied };
 
   const targetMembership = ctx.store.findMembership(auth.caller.orgId, targetUserId);
   const targetUser = targetMembership ? ctx.store.users.get(targetUserId) : undefined;
