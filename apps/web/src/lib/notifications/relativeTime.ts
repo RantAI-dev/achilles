@@ -1,7 +1,4 @@
-const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-});
+import { formatDayHeader, toIsoDate } from '../schedule';
 
 /**
  * Format an ISO timestamp relative to `now` ("now", "5m", "3h", "2d" up to 6 days,
@@ -33,7 +30,9 @@ export function formatRelative(iso: string, now: Date): string {
     return `${diffDays}d`;
   }
 
-  const base = SHORT_DATE_FORMATTER.format(date);
+  // Built from parts, not Intl, so every runtime prints the same "1 Dec".
+  const { dayNumber, monthShort } = formatDayHeader(toIsoDate(date));
+  const base = `${dayNumber} ${monthShort}`;
   return date.getFullYear() !== now.getFullYear()
     ? `${base} ${date.getFullYear()}`
     : base;
