@@ -30,6 +30,7 @@ export interface MessagePr2State {
   pinnedBy: string | null;
   pinnedOrder: number | null;
   mentionUserIds: string[];
+  mentionGroupIds: string[];
   hasMentionAll: boolean;
   buzzedAt: string | null;
   rev: number;
@@ -49,6 +50,7 @@ function emptyState(
     pinnedBy: null,
     pinnedOrder: null,
     mentionUserIds,
+    mentionGroupIds: [],
     hasMentionAll,
     buzzedAt: null,
     rev: 0,
@@ -75,16 +77,15 @@ export class ChatMessageExtrasStore {
   initMessage(
     messageId: string,
     threadRootId: string | null,
-    mentions?: { mentionUserIds: string[]; hasMentionAll: boolean }
+    mentions?: { mentionUserIds: string[]; mentionGroupIds?: string[]; hasMentionAll: boolean }
   ): void {
-    this.states.set(
-      messageId,
-      emptyState(
-        threadRootId,
-        mentions ? [...mentions.mentionUserIds] : [],
-        mentions?.hasMentionAll ?? false
-      )
+    const state = emptyState(
+      threadRootId,
+      mentions ? [...mentions.mentionUserIds] : [],
+      mentions?.hasMentionAll ?? false
     );
+    state.mentionGroupIds = [...(mentions?.mentionGroupIds ?? [])];
+    this.states.set(messageId, state);
   }
 
   get(messageId: string): MessagePr2State {
@@ -144,6 +145,7 @@ export class ChatMessageExtrasStore {
       pinnedAt: state.pinnedAt,
       pinnedBy: state.pinnedBy,
       mentionUserIds: [...state.mentionUserIds],
+      mentionGroupIds: [...state.mentionGroupIds],
       hasMentionAll: state.hasMentionAll,
       buzzedAt: state.buzzedAt,
       rev: state.rev,

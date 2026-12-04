@@ -379,6 +379,7 @@ export function toMessageResponse(msg: MessageRecord): Message {
     pinnedAt: null,
     pinnedBy: null,
     mentionUserIds: [],
+    mentionGroupIds: [],
     hasMentionAll: false,
     buzzedAt: null,
     rev: 0,

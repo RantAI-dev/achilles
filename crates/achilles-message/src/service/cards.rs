@@ -89,7 +89,7 @@ impl MessageService {
         let prepared = self.prepare_card(caller, conversation_id, host_org_id, post, true)?;
 
         let mut tx = self.pool.begin().await?;
-        let (message, _) = send_core(
+        let (message, _, _) = send_core(
             &mut tx,
             caller,
             conversation_id,
@@ -131,7 +131,7 @@ impl MessageService {
             pre_errors: Vec::new(),
         };
         let prepared = self.prepare_card(caller, conversation_id, host_org_id, post, false)?;
-        let (message, _) =
+        let (message, _, _) =
             send_core(tx, caller, conversation_id, None, prepared, host_org_id).await?;
         Ok(message)
     }

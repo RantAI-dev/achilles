@@ -46,6 +46,8 @@ interface MessageBubbleProps {
   canPin?: boolean;
   canBuzz?: boolean;
   nameOf?: (userId: string) => string;
+  /** Names of the user groups a message mentions, for the `@GroupName` chips (W2-12). */
+  groupNameOf?: (groupId: string) => string | null;
   isHighlighted?: boolean;
   onOpenThread?: (messageId: string) => void;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
@@ -82,6 +84,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   canPin = true,
   canBuzz = true,
   nameOf,
+  groupNameOf,
   isHighlighted = false,
   onOpenThread,
   onToggleReaction,
@@ -244,6 +247,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           <MessageText
             body={message.body}
             mentionUserIds={message.mentionUserIds}
+            mentionGroupIds={message.mentionGroupIds}
+            groupNameOf={groupNameOf}
             hasMentionAll={message.hasMentionAll}
             selfUserId={selfUserId}
             nameOf={nameOf}

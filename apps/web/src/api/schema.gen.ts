@@ -1440,6 +1440,15 @@ export interface components {
             field: string;
             message: string;
         };
+        /**
+         * @description A sender-only hint on the send response: `notInConversation` members of a mentioned group are
+         *     not in the conversation, so they were not notified. Never stored, so replays and lists omit it.
+         */
+        GroupMentionNoticeResponse: {
+            groupId: string;
+            /** Format: int64 */
+            notInConversation: number;
+        };
         HealthBody: {
             status: string;
         };
@@ -1551,10 +1560,17 @@ export interface components {
             card: null | components["schemas"]["CardView"];
             conversationId: string;
             createdAt: string;
+            /**
+             * @description Set only on the send response, and only when a mentioned group has members outside the
+             *     conversation. Never stored, so a replayed send or a list omits it.
+             */
+            groupMentionNotices?: components["schemas"]["GroupMentionNoticeResponse"][];
             hasMentionAll: boolean;
             id: string;
             kind: components["schemas"]["MessageKind"];
             lastReplyAt: string | null;
+            /** @description User groups the message mentioned that resolved for the sender (W2-12). */
+            mentionGroupIds: string[];
             mentionUserIds: string[];
             pinnedAt: string | null;
             pinnedBy: string | null;
@@ -1695,6 +1711,8 @@ export interface components {
             attachmentIds?: string[] | null;
             body: string;
             hasMentionAll?: boolean | null;
+            /** @description Up to 10 user group ids. A group the sender cannot see, or a deleted one, is plain text. */
+            mentionGroupIds?: string[] | null;
             mentionUserIds?: string[] | null;
             threadRootId?: string | null;
         };

@@ -80,6 +80,11 @@ impl ChatState {
         self
     }
 
+    /// The user-group service the send path uses to resolve `@group` mentions (W2-12).
+    pub(crate) fn user_group_service(&self) -> achilles_contacts::user_groups::UserGroupService {
+        achilles_contacts::user_groups::UserGroupService::new(self.pool.clone())
+    }
+
     pub(crate) fn message_service(&self) -> MessageService {
         MessageService::new(
             self.pool.clone(),

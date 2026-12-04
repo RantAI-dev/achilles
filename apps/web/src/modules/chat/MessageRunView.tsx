@@ -23,6 +23,7 @@ interface MessageRunViewProps {
   allowBuzz?: boolean;
   highlightedMessageId?: string | null;
   nameOf?: (userId: string) => string;
+  groupNameOf?: (groupId: string) => string | null;
   onOpenThread?: (messageId: string) => void;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
@@ -81,6 +82,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
   allowBuzz = true,
   highlightedMessageId,
   nameOf,
+  groupNameOf,
   onOpenThread,
   onToggleReaction,
   onTogglePin,
@@ -133,6 +135,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     canPin={canPin}
                     canBuzz={canBuzz}
                     nameOf={nameOf}
+                    groupNameOf={groupNameOf}
                     isHighlighted={highlightedMessageId === msg.id}
                     onOpenThread={onOpenThread}
                     onToggleReaction={onToggleReaction}
@@ -199,6 +202,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     canPin={canPin}
                     canBuzz={canBuzz}
                     nameOf={nameOf}
+                    groupNameOf={groupNameOf}
                     isHighlighted={highlightedMessageId === msg.id}
                     onOpenThread={onOpenThread}
                     onToggleReaction={onToggleReaction}

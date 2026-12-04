@@ -25,6 +25,8 @@ export type MemberRoleChange = Exclude<MemberRole, 'owner'>;
 export interface SendMentions {
   mentionUserIds: string[];
   hasMentionAll: boolean;
+  /** User groups named by `@GroupName` (W2-12). The server resolves them to members. */
+  mentionGroupIds?: string[];
 }
 
 const enc = encodeURIComponent;
@@ -130,12 +132,16 @@ export function sendMessage(
     attachmentIds?: string[];
     threadRootId?: string;
     mentionUserIds?: string[];
+    mentionGroupIds?: string[];
     hasMentionAll?: boolean;
   } = { body };
   if (attachmentIds.length > 0) payload.attachmentIds = attachmentIds;
   if (threadRootId !== undefined && threadRootId !== null) payload.threadRootId = threadRootId;
   if (mentions) {
     if (mentions.mentionUserIds.length > 0) payload.mentionUserIds = mentions.mentionUserIds;
+    if (mentions.mentionGroupIds && mentions.mentionGroupIds.length > 0) {
+      payload.mentionGroupIds = mentions.mentionGroupIds;
+    }
     if (mentions.hasMentionAll) payload.hasMentionAll = true;
   }
   return t.request<Message>({

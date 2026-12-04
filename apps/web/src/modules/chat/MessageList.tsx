@@ -15,6 +15,7 @@ import type { MessageLog } from './state/messageLog';
 import { forgetSettledPending } from './state/pendingEnter';
 import { mainTimeline } from './state/messagePatches';
 import { useMessageActions } from './state/useMessageActions';
+import { useMentionGroups } from './state/useMentionGroups';
 
 interface MessageListProps {
   conversationId: string;
@@ -93,6 +94,18 @@ export const MessageList: React.FC<MessageListProps> = ({
     () => createConversationNameLookup(members, usersById),
     [members, usersById]
   );
+
+  // Chips need group names, so the list is fetched only when a shown message mentions a group. A
+  // guest cannot list groups, so guests see `@GroupName` as text.
+  const hasGroupMentions = useMemo(
+    () => (log?.messages ?? []).some((m) => (m.mentionGroupIds?.length ?? 0) > 0),
+    [log?.messages]
+  );
+  const mentionGroups = useMentionGroups(!isGuest && hasGroupMentions);
+  const groupNameOf = useMemo(() => {
+    const names = new Map(mentionGroups.map((g) => [g.groupId, g.name] as const));
+    return (groupId: string): string | null => names.get(groupId) ?? null;
+  }, [mentionGroups]);
 
   const timeZone = useMemo(
     () => resolveIanaTimeZone(currentUser.timezone),
@@ -191,6 +204,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                   isGuest={isGuest}
                   highlightedMessageId={highlightedMessageId}
                   nameOf={nameOf}
+                  groupNameOf={groupNameOf}
                   onOpenThread={onOpenThread}
                   onToggleReaction={onToggleReaction}
                   onTogglePin={onTogglePin}

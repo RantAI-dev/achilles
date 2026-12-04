@@ -231,14 +231,16 @@ export function publishMessageMentioned(
   msg: MessageRecord,
   senderUserId: string,
   storedMentionUserIds: readonly string[],
-  hasMentionAll: boolean
+  hasMentionAll: boolean,
+  groupMemberIds: readonly string[] = []
 ): void {
   const recipients = resolveMentionEventRecipients(
     store,
     conv,
     senderUserId,
     storedMentionUserIds,
-    hasMentionAll
+    hasMentionAll,
+    groupMemberIds
   );
   if (recipients.length === 0) return;
   const occurredAt = store.nowIso();

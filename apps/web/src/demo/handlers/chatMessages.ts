@@ -24,8 +24,10 @@ import {
 } from './chatEvents';
 import {
   filterStoredMentionUserIds,
+  groupMentionNoticesFor,
   normalizeMentionsForHash,
   parseSendMentions,
+  resolveVisibleMentionGroups,
   sameMentionsHash,
 } from './chatMentions';
 import {
@@ -54,6 +56,7 @@ const MESSAGE_KEYS = new Set([
   'attachmentIds',
   'threadRootId',
   'mentionUserIds',
+  'mentionGroupIds',
   'hasMentionAll',
 ]);
 const MESSAGE_CURSOR_KEYS = new Set(['v', 'cid', 'dir', 'seq']);
@@ -267,9 +270,12 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
+  const resolvedGroups = resolveVisibleMentionGroups(ctx.store, caller, parsedMentions.rawGroupIds);
+  const mentionGroupIds = resolvedGroups.map((g) => g.groupId);
   const mentionsHash = normalizeMentionsForHash(
     parsedMentions.rawMentionIds,
-    parsedMentions.hasMentionAll
+    parsedMentions.hasMentionAll,
+    mentionGroupIds
   );
   const attachmentIds = attachments.map((a) => a.blobId);
   const existing = ctx.store.chat.getIdempotency(convId, caller.userId, idempotencyKey);
@@ -323,6 +329,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   }
   ctx.store.chat.extras.initMessage(record.id, threadRootId, {
     mentionUserIds: storedMentionUserIds,
+    mentionGroupIds,
     hasMentionAll: parsedMentions.hasMentionAll,
   });
   if (rootMsg) {
@@ -361,10 +368,17 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     record,
     caller.userId,
     storedMentionUserIds,
-    parsedMentions.hasMentionAll
+    parsedMentions.hasMentionAll,
+    resolvedGroups.flatMap((g) => g.memberIds)
   );
 
-  return jsonResponse(wireMsg, 201, ctx.requestId);
+  // The hint is for this response only, as on the server: a replay returns the message alone.
+  const groupNotices = groupMentionNoticesFor(ctx.store, conv, caller.userId, resolvedGroups);
+  return jsonResponse(
+    groupNotices.length > 0 ? { ...wireMsg, groupMentionNotices: groupNotices } : wireMsg,
+    201,
+    ctx.requestId
+  );
 }
 
 export function handleListMessages(ctx: RequestContext): Response {
