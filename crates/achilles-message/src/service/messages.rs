@@ -9,18 +9,22 @@ use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::MessageService;
+use super::threads::{apply_reply, emit_reply_events, lock_and_validate_root};
 use crate::caller::Caller;
 use crate::cursor::{MessageCursor, MessageDirection, encode_cursor, parse_message_page};
 use crate::error::MessageError;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
-use crate::queries::{fetch_message_rows, hydrate_attachments, is_ext_dm_send_allowed};
+use crate::queries::{
+    fetch_message_by_id, fetch_message_rows, hydrate_one_message, hydrate_page_messages,
+    is_ext_dm_send_allowed,
+};
 use crate::types::{
     Attachment, AttachmentTarget, ConversationKind, Message, MessageListParams, Page, ReadState,
     SendMessageInput,
 };
 use crate::validation::{
-    compute_request_hash, field_error, parse_attachment_ids, validate_idempotency_key,
-    validate_message_body,
+    compute_request_hash, field_error, parse_attachment_ids, parse_thread_root_id,
+    validate_idempotency_key, validate_message_body,
 };
 
 #[derive(Serialize)]
@@ -53,6 +57,7 @@ pub struct PreparedSend {
     client_msg_id: String,
     stored_body: String,
     attachments: Vec<Attachment>,
+    thread_root_id: Option<Uuid>,
     request_hash: [u8; 32],
 }
 
@@ -88,6 +93,7 @@ impl MessageService {
             body,
             attachment_ids,
             idempotency_key: Some(message_id.hyphenated().to_string()),
+            thread_root_id: None,
         };
         self.send_inner(caller, conversation_id, Some(message_id), input)
             .await
@@ -114,6 +120,7 @@ impl MessageService {
             body,
             attachment_ids,
             idempotency_key: Some(message_id.hyphenated().to_string()),
+            thread_root_id: None,
         };
         self.prepare_send(caller, input).await
     }
@@ -204,6 +211,7 @@ impl MessageService {
         let parsed_attachments = parse_attachment_ids(&input.attachment_ids, &mut errors);
         let has_attachments = !input.attachment_ids.is_empty();
         let stored_body = validate_message_body(&input.body, has_attachments, &mut errors);
+        let thread_root_id = parse_thread_root_id(input.thread_root_id.as_deref(), &mut errors);
 
         let attachments = self
             .validate_and_load_attachments(caller, &parsed_attachments, &mut errors)
@@ -214,11 +222,12 @@ impl MessageService {
         }
 
         let attachment_ids: Vec<Uuid> = attachments.iter().map(|a| a.blob_id).collect();
-        let request_hash = compute_request_hash(&stored_body, &attachment_ids)?;
+        let request_hash = compute_request_hash(&stored_body, &attachment_ids, thread_root_id)?;
         Ok(PreparedSend {
             client_msg_id,
             stored_body,
             attachments,
+            thread_root_id,
             request_hash,
         })
     }
@@ -256,15 +265,7 @@ impl MessageService {
             rows.reverse();
         }
 
-        let message_ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
-        let mut att_map = hydrate_attachments(&self.pool, &message_ids).await?;
-        let data: Vec<Message> = rows
-            .into_iter()
-            .map(|r| {
-                let atts = att_map.remove(&r.id).unwrap_or_default();
-                r.into_message(atts)
-            })
-            .collect();
+        let data = hydrate_page_messages(&self.pool, rows).await?;
 
         let next_cursor = if has_more {
             let anchor = match page.direction {
@@ -613,10 +614,12 @@ async fn send_core(
         client_msg_id,
         stored_body,
         attachments,
+        thread_root_id,
         request_hash,
     } = prepared;
 
-    // Decision 6: lock the counter row first, then run the idempotency lookup, then increment.
+    // Decision 6 / 10: lock the counter row first, validate/lock the thread root if replying
+    // (before idempotency lookup, decision 6), then run the idempotency lookup.
     let counter_exists = sqlx::query_scalar::<_, i64>(
         "SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE",
     )
@@ -627,9 +630,12 @@ async fn send_core(
         return Err(MessageError::NotFound);
     }
 
+    if let Some(root_id) = thread_root_id {
+        lock_and_validate_root(conn, conversation_id, root_id).await?;
+    }
+
     let existing = sqlx::query(
-        "SELECT id, seq, sender_id, body, request_hash, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
+        "SELECT id, request_hash \
          FROM messages \
          WHERE conversation_id = $1 AND sender_id = $2 AND client_msg_id = $3",
     )
@@ -647,20 +653,11 @@ async fn send_core(
             ));
         }
         let msg_id: Uuid = row.try_get("id")?;
-        let mut hydrated = hydrate_attachments(&mut *conn, &[msg_id]).await?;
-        let attachments = hydrated.remove(&msg_id).unwrap_or_default();
-        return Ok((
-            Message {
-                id: msg_id,
-                conversation_id,
-                seq: row.try_get("seq")?,
-                sender_id: row.try_get("sender_id")?,
-                body: row.try_get("body")?,
-                attachments,
-                created_at: row.try_get("created_at")?,
-            },
-            None,
-        ));
+        let raw = fetch_message_by_id(&mut *conn, conversation_id, msg_id)
+            .await?
+            .ok_or(MessageError::NotFound)?;
+        let message = hydrate_one_message(conn, raw).await?;
+        return Ok((message, None));
     }
 
     let seq = sqlx::query_scalar::<_, i64>(
@@ -681,7 +678,7 @@ async fn send_core(
         "INSERT INTO messages \
          (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, \
           kind, body, payload, thread_root_id, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'text', $8, NULL, NULL, \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'text', $8, NULL, $9, \
                  clock_timestamp(), clock_timestamp()) \
          RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
@@ -693,6 +690,7 @@ async fn send_core(
     .bind(&client_msg_id)
     .bind(request_hash.as_slice())
     .bind(&stored_body)
+    .bind(thread_root_id)
     .fetch_one(&mut *conn)
     .await?;
 
@@ -713,6 +711,11 @@ async fn send_core(
         .execute(&mut *conn)
         .await?;
     }
+
+    let updated_root = match thread_root_id {
+        Some(root_id) => Some(apply_reply(conn, conversation_id, root_id, message_id).await?),
+        None => None,
+    };
 
     let updated_member = sqlx::query(
         "UPDATE conversation_members \
@@ -747,6 +750,13 @@ async fn send_core(
         body: stored_body,
         attachments,
         created_at,
+        thread_root_id,
+        reply_count: 0,
+        last_reply_at: None,
+        reactions: Vec::new(),
+        pinned_at: None,
+        pinned_by: None,
+        rev: 0,
     };
 
     let payload = serde_json::to_value(MessageCreatedPayload {
@@ -768,6 +778,19 @@ async fn send_core(
         },
     )
     .await?;
+
+    if let Some(ref root_msg) = updated_root {
+        emit_reply_events(
+            conn,
+            caller,
+            conversation_id,
+            conv_org_id,
+            root_msg,
+            message.id,
+            &message.body,
+        )
+        .await?;
+    }
 
     Ok((message, Some(outbox_id)))
 }

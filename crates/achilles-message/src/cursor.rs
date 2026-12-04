@@ -70,7 +70,7 @@ pub(crate) struct MessageCursor {
     pub seq: i64,
 }
 
-mod uuid_serde {
+pub(crate) mod uuid_serde {
     use serde::{Deserialize, Deserializer, Serializer};
     use uuid::Uuid;
 
@@ -244,7 +244,11 @@ pub(crate) fn parse_message_page(
     })
 }
 
-fn parse_nonneg_seq(field: &str, raw: Option<&str>, errors: &mut Vec<FieldError>) -> Option<i64> {
+pub(crate) fn parse_nonneg_seq(
+    field: &str,
+    raw: Option<&str>,
+    errors: &mut Vec<FieldError>,
+) -> Option<i64> {
     let raw = raw?;
     match raw.trim().parse::<i64>() {
         Ok(n) if n >= 0 => Some(n),
@@ -265,7 +269,7 @@ pub(crate) fn encode_cursor<T: Serialize>(cursor: &T) -> Result<String, MessageE
     Ok(Base64UrlUnpadded::encode_string(&bytes))
 }
 
-fn decode_cursor<T: for<'de> Deserialize<'de>>(raw: &str) -> Option<T> {
+pub(crate) fn decode_cursor<T: for<'de> Deserialize<'de>>(raw: &str) -> Option<T> {
     let bytes = Base64UrlUnpadded::decode_vec(raw).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
@@ -275,7 +279,7 @@ fn decode_cursor<T: for<'de> Deserialize<'de>>(raw: &str) -> Option<T> {
 /// no year 0 and to_char emits four-digit years only, so the server can never write 0000). A loose
 /// length check once let a forged cursor answer 500 from a `$n::timestamptz` cast instead of 400
 /// `invalid_request` on `cursor`, so every cursor that decodes is a timestamp PostgreSQL accepts.
-fn is_pg_timestamp(s: &str) -> bool {
+pub(crate) fn is_pg_timestamp(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 27
         || b.get(4) != Some(&b'-')

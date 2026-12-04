@@ -10,11 +10,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::types::{
     AttachmentResponse, MarkReadRequest, MarkReadResponse, MessagePageResponse, MessageResponse,
-    SendMessageRequest,
+    ReactionResponse, SendMessageRequest,
 };
 use super::{
     ChatCaller, ChatState, ReadyChatBlobService, deserialize_value, parse_json_value,
@@ -28,6 +29,7 @@ use crate::middleware::ErrorEnvelope;
     paths(send_message, list_messages, mark_read, download_attachment),
     components(schemas(
         AttachmentResponse,
+        ReactionResponse,
         MessageResponse,
         MessagePageResponse,
         SendMessageRequest,
@@ -36,6 +38,14 @@ use crate::middleware::ErrorEnvelope;
     ))
 )]
 pub(super) struct MessagesDoc;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawSendMessageRequest {
+    body: String,
+    attachment_ids: Option<Vec<String>>,
+    thread_root_id: Option<Value>,
+}
 
 pub(super) fn router() -> Router<ChatState> {
     Router::new()
@@ -90,9 +100,16 @@ pub(crate) async fn send_message(
         Ok(v) => v,
         Err(err) => return err.into_response(),
     };
-    let req: SendMessageRequest = match deserialize_value(value) {
+    let req: RawSendMessageRequest = match deserialize_value(value) {
         Ok(r) => r,
         Err(err) => return err.into_response(),
+    };
+
+    let thread_root_id = match req.thread_root_id {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s),
+        // Non-string values (e.g. numbers) report `/threadRootId` via UUID validation.
+        Some(_) => Some(String::new()),
     };
 
     let idempotency_key = headers
@@ -104,6 +121,7 @@ pub(crate) async fn send_message(
         body: req.body,
         attachment_ids: req.attachment_ids.unwrap_or_default(),
         idempotency_key,
+        thread_root_id,
     };
 
     match service.send_message(&caller, id, input).await {

@@ -112,18 +112,45 @@ pub(crate) fn validate_idempotency_key(key: Option<&str>, errors: &mut Vec<Field
     }
 }
 
-/// Computes `sha256(serde_json::to_vec(&(stored_body, attachment_ids_as_lowercase_hyphenated)))`.
+/// Parses an optional `threadRootId` UUID (non-nil), recording a `/threadRootId` error when invalid.
+pub(crate) fn parse_thread_root_id(
+    raw: Option<&str>,
+    errors: &mut Vec<FieldError>,
+) -> Option<Uuid> {
+    let raw = raw?;
+    match Uuid::parse_str(raw) {
+        Ok(id) if !id.is_nil() => Some(id),
+        _ => {
+            errors.push(field_error(
+                "/threadRootId",
+                "invalid",
+                "Use a valid threadRootId.",
+            ));
+            None
+        }
+    }
+}
+
+/// Computes `sha256(serde_json::to_vec(&(stored_body, attachment_ids)))` for plain messages, or
+/// appends the lowercase hyphenated `threadRootId` when replying in a thread (decision 13b).
 pub(crate) fn compute_request_hash(
     stored_body: &str,
     attachment_ids: &[Uuid],
+    thread_root_id: Option<Uuid>,
 ) -> Result<[u8; 32], MessageError> {
     let attachment_strings: Vec<String> = attachment_ids
         .iter()
         .map(|id| id.hyphenated().to_string())
         .collect();
-    let encoded = serde_json::to_vec(&(stored_body, attachment_strings)).map_err(|err| {
-        MessageError::Internal(format!("request hash serialization failed: {err}"))
-    })?;
+    let encoded = match thread_root_id {
+        Some(root_id) => serde_json::to_vec(&(
+            stored_body,
+            attachment_strings,
+            root_id.hyphenated().to_string(),
+        )),
+        None => serde_json::to_vec(&(stored_body, attachment_strings)),
+    }
+    .map_err(|err| MessageError::Internal(format!("request hash serialization failed: {err}")))?;
     let digest: [u8; 32] = Sha256::digest(&encoded).into();
     Ok(digest)
 }
@@ -247,16 +274,19 @@ mod tests {
     }
 
     #[test]
-    fn request_hash_is_deterministic_and_sensitive_to_order_and_body() {
+    fn request_hash_is_deterministic_and_sensitive_to_order_body_and_root() {
         let a = Uuid::from_u128(1);
         let b = Uuid::from_u128(2);
-        let h1 = compute_request_hash("hello", &[a, b]).unwrap();
-        let h2 = compute_request_hash("hello", &[a, b]).unwrap();
-        let h_reordered = compute_request_hash("hello", &[b, a]).unwrap();
-        let h_body = compute_request_hash("world", &[a, b]).unwrap();
+        let root = Uuid::from_u128(3);
+        let h1 = compute_request_hash("hello", &[a, b], None).unwrap();
+        let h2 = compute_request_hash("hello", &[a, b], None).unwrap();
+        let h_reordered = compute_request_hash("hello", &[b, a], None).unwrap();
+        let h_body = compute_request_hash("world", &[a, b], None).unwrap();
+        let h_reply = compute_request_hash("hello", &[a, b], Some(root)).unwrap();
         assert_eq!(h1, h2);
         assert_ne!(h1, h_reordered);
         assert_ne!(h1, h_body);
+        assert_ne!(h1, h_reply);
     }
 
     #[test]
