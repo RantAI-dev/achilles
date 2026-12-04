@@ -12,7 +12,7 @@ import type { ContactsTab } from '../../../store/types';
 import { TooltipProvider } from '../../ui/tooltip';
 import { ContextSidebar } from '../ContextSidebar';
 
-const ALL_FEATURES = ['contacts', 'contacts.departments', 'chat', 'agents'];
+const ALL_FEATURES = ['contacts', 'contacts.departments', 'contacts.groups', 'chat', 'agents'];
 
 function makeDataSource(role: 'owner' | 'guest'): WorkspaceDataSource {
   return {
