@@ -1,6 +1,5 @@
-import { QueryClient, QueryClientContext } from '@tanstack/react-query';
-import { useContext } from 'react';
-import { registerStoreReset } from '../../store/resetRegistry';
+import type { QueryClient } from '@tanstack/react-query';
+import { createFallbackQueryClient, useFeatureQueryClient } from './queryClients';
 
 /** Chat query keys; the session epoch isolates one persona's cache from the next. */
 export const chatKeys = {
@@ -13,19 +12,8 @@ export const chatKeys = {
   messages: (epoch: number, id: string) => ['chat', epoch, 'messages', id] as const,
 };
 
-// Fallback client for views mounted without a QueryClientProvider (DOM tests of the shell).
-export const chatQueryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: false,
-    },
-  },
-});
-
-registerStoreReset(() => {
-  chatQueryClient.removeQueries({ predicate: (q) => q.queryKey[0] === 'chat' });
-});
+export const chatQueryClient = createFallbackQueryClient('chat');
 
 export function useChatQueryClient(): QueryClient {
-  return useContext(QueryClientContext) ?? chatQueryClient;
+  return useFeatureQueryClient(chatQueryClient);
 }
