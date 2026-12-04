@@ -108,6 +108,35 @@ describe('OS alert leader', () => {
     for (const leader of leaders) leader.stop();
   });
 
+  it('three hidden tabs give one OS notification and no toast in the other two', async () => {
+    const locks = new FakeLockManager();
+    const hidden = () => ({ visible: false, focused: false });
+    const ids = ['tab-a', 'tab-b', 'tab-c'];
+    const leaders = ids.map((tabId) => createOsAlertLeader({ tabId, getLocal: hidden, locks }));
+    for (const leader of leaders) leader.claim('user-1');
+    await flush();
+
+    const toasts = ids.map(() => toastSpy());
+    leaders.forEach((leader, i) => {
+      notifyIncoming(makeNotification(), ACTOR, mock(() => {}), {
+        NotificationCtor: FakeNotification as unknown as typeof Notification,
+        notify: toasts[i],
+        isVisible: () => false,
+        hasFocus: () => false,
+        leader,
+      });
+    });
+
+    expect(FakeNotification.instances).toHaveLength(1);
+    const toastCount = toasts.reduce(
+      (sum, t) => sum + (t.custom as unknown as ReturnType<typeof mock>).mock.calls.length,
+      0
+    );
+    expect(toastCount).toBe(0);
+
+    for (const leader of leaders) leader.stop();
+  });
+
   it('hands the alert to another background tab when the user focuses the one holding the lock', async () => {
     const locks = new FakeLockManager();
     const local = { a: { visible: false, focused: false }, b: { visible: false, focused: false } };

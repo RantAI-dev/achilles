@@ -8,6 +8,7 @@ import { useNotificationQueryClient } from '../../api/queries/notificationKeys';
 import { createNotificationSync } from '../../api/queries/notificationSync';
 import { noopWs } from '../../api/ws';
 import type { ActorView } from '../notifications/types';
+import { useAchilles } from '../../store/AchillesContext';
 
 /**
  * Mounts one `NotificationSync` per runtime and session epoch while `canAccess('notifications')`
@@ -32,6 +33,8 @@ export function NotificationSyncBridge({
   const queryClient = useNotificationQueryClient();
   const chatQueryClient = useChatQueryClient();
   const ws = runtime.ws ?? noopWs;
+  const { currentUser } = useAchilles();
+  const userId = currentUser.id;
 
   // Read from the chat cache without fetching: when Chat has not been visited the label is
   // skipped and the toast shows the sender's name alone, like a DM toast.
@@ -65,8 +68,9 @@ export function NotificationSyncBridge({
       resolveActor: (id) => resolveActorRef.current(id),
       onOpenNotification: (n) => onOpenRef.current(n),
       resolveConversationLabel,
+      userId,
     });
-  }, [notifyAllowed, ws, queryClient, epoch, resolveConversationLabel]);
+  }, [notifyAllowed, ws, queryClient, epoch, resolveConversationLabel, userId]);
 
   useEffect(() => {
     if (!sync) return;

@@ -29,8 +29,9 @@ export interface IncomingNotifyOptions {
  * A hidden tab with a visible, focused sibling shows nothing: the sibling already shows the
  * alert. Otherwise the OS notification needs all of: this tab is not the one the user is looking
  * at (hidden or unfocused), the browser permission is granted, the recipient opted in, and this
- * tab is the elected leader. Anything else shows the in-app toast. If the browser refuses to
- * construct the OS notification, the toast is shown instead. The stacked message count is the
+ * tab is the elected leader. A background tab that is not the leader shows nothing, because the
+ * leader alerts. Anything else shows the in-app toast. If the browser refuses to construct the OS
+ * notification, the toast is shown instead. The stacked message count is the
  * server's `count`, so this module keeps no state between alerts.
  */
 export function notifyIncoming(
@@ -56,18 +57,25 @@ export function notifyIncoming(
     return null;
   }
 
-  const leads = opts.leader?.isLeader(n.recipientId) ?? true;
-  if (!userIsHere && leads) {
-    const Ctor =
-      opts.NotificationCtor !== undefined
-        ? opts.NotificationCtor
-        : typeof Notification === 'undefined'
-          ? null
-          : Notification;
-    if (Ctor && Ctor.permission === 'granted' && isDesktopNotifyEnabled(n.recipientId)) {
-      const shown = showDesktopNotification(n, actor, onOpen, { NotificationCtor: Ctor });
-      if (shown) return shown;
+  const Ctor =
+    opts.NotificationCtor !== undefined
+      ? opts.NotificationCtor
+      : typeof Notification === 'undefined'
+        ? null
+        : Notification;
+  const osPathOpen =
+    !userIsHere &&
+    Ctor !== null &&
+    Ctor.permission === 'granted' &&
+    isDesktopNotifyEnabled(n.recipientId);
+
+  if (osPathOpen) {
+    if (!(opts.leader?.isLeader(n.recipientId) ?? true)) {
+      // Another background tab alerts for this user; a toast here would only appear on return.
+      return null;
     }
+    const shown = showDesktopNotification(n, actor, onOpen, { NotificationCtor: Ctor });
+    if (shown) return shown;
   }
 
   showNotificationToast(n, actor, onOpen, {
