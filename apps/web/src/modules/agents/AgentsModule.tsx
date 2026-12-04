@@ -9,7 +9,6 @@ import {
   LayoutGrid,
   List,
   Lock,
-  MessageSquare,
   Pause,
   Play,
   Plus,
@@ -17,7 +16,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { CHAT_FEATURES } from '../chat/chatFeatures';
 import { useAchilles } from '../../store/AchillesContext';
 import type {
   AgentAccentTone,
@@ -746,14 +744,6 @@ export const AgentsModule: React.FC = () => {
               size="sm"
               ariaLabel="Agent sections"
             />
-            {CHAT_FEATURES.agentDms && activeAgent.status === 'published' && (
-              <Tooltip content="Open direct message in Chat" side="bottom">
-                <Button variant="outline" size="sm" onClick={() => {}} className="h-8 text-xs">
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  <span>DM</span>
-                </Button>
-              </Tooltip>
-            )}
             {canManage && (
               <Tooltip
                 content={
@@ -1676,13 +1666,6 @@ export const AgentsModule: React.FC = () => {
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="inline-flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150">
-                            {CHAT_FEATURES.agentDms && agent.status === 'published' && (
-                              <Tooltip content="Message in Chat">
-                                <button type="button" aria-label={`Message ${agent.name} in Chat`} onClick={() => {}} className={hoverActionBtnClass}>
-                                  <MessageSquare className="h-3.5 w-3.5" />
-                                </button>
-                              </Tooltip>
-                            )}
                             {canManage && (
                               <Tooltip content="Configure">
                                 <button
@@ -1755,13 +1738,6 @@ export const AgentsModule: React.FC = () => {
                           onClick={(e) => e.stopPropagation()}
                           className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-150"
                         >
-                          {CHAT_FEATURES.agentDms && agent.status === 'published' && (
-                            <Tooltip content="Message in Chat" side="top">
-                              <button type="button" aria-label={`Message ${agent.name} in Chat`} onClick={() => {}} className={hoverActionBtnClass}>
-                                <MessageSquare className="h-3.5 w-3.5" />
-                              </button>
-                            </Tooltip>
-                          )}
                           {canManage && (
                             <Tooltip content="Configure" side="top">
                               <button

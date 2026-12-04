@@ -4,7 +4,6 @@ import type { BlobResource } from '../../api/clients/blobs';
 import type { Conversation } from '../../api/clients/chat';
 import { formatMutationError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
-import { CHAT_FEATURES } from './chatFeatures';
 import { conversationDisplayName, formatFileSize } from './chatHelpers';
 import { useUploadAttachment } from './state/useChat';
 
@@ -138,9 +137,6 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
   return (
     <form onSubmit={handleSubmit} className="p-4 border-t border-border bg-card">
       <div className="relative rounded-lg border border-input bg-background p-2.5 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
-        {CHAT_FEATURES.agentsInChat && null}
-        {CHAT_FEATURES.linkPreviews && null}
-
         {attachments.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-2">
             {attachments.map((att) => (
@@ -221,7 +217,6 @@ export const Composer: React.FC<ComposerProps> = ({ conversation, onSend }) => {
               <Paperclip className="h-3.5 w-3.5" />
               <span>Attach files</span>
             </button>
-            {CHAT_FEATURES.buzzUrgent && null}
             <span className="text-xs text-muted-foreground hidden md:inline">
               Press Enter to send
             </span>

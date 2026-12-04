@@ -6,7 +6,6 @@ import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
-import { CHAT_FEATURES } from './chatFeatures';
 import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
 
 interface ConversationHeaderProps {
@@ -63,9 +62,6 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        {CHAT_FEATURES.pinnedAssets && null}
-        {CHAT_FEATURES.summarizeThread && null}
-        {CHAT_FEATURES.agentsInChat && null}
         {conversation.kind === 'channel' && !isGuest ? (
           <Tooltip content="Add members to this group">
             <Button
