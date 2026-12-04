@@ -15,6 +15,7 @@ use achilles_message::{
 };
 use achilles_perm::PgPermissionService;
 use pg::TestDb;
+use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -32,6 +33,32 @@ impl RecordingFanout {
 impl Fanout for RecordingFanout {
     fn publish_to_user(&self, org_id: Uuid, user_id: Uuid, event: RealtimeEvent) {
         self.events.lock().unwrap().push((org_id, user_id, event));
+    }
+}
+
+/// Records the row status a second connection sees at the moment Fanout is called. Decision 7:
+/// Fanout runs while the row is still `pending`, before the commit, so a commit failure or a crash
+/// re-sends the event (at least once) instead of losing it.
+struct ObservingFanout {
+    pool: PgPool,
+    observed: Arc<Mutex<Vec<String>>>,
+}
+
+impl Fanout for ObservingFanout {
+    fn publish_to_user(&self, _org_id: Uuid, _user_id: Uuid, event: RealtimeEvent) {
+        let pool = self.pool.clone();
+        let observed = self.observed.clone();
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async move {
+                let status: String =
+                    sqlx::query_scalar("SELECT status FROM outbox_events WHERE id = $1")
+                        .bind(event.id)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                observed.lock().unwrap().push(status);
+            });
+        });
     }
 }
 
@@ -457,6 +484,49 @@ async fn dispatcher_retries_failing_row_with_backoff_without_blocking_other_rows
             .await
             .unwrap();
     assert_eq!(failed_status, "failed");
+
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fanout_is_called_while_the_outbox_row_is_still_pending() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u1 = f.create_user(org_id, "member", "Alice").await;
+    let c1 = caller(org_id, u1, OrgRole::Member);
+
+    let channel = f
+        .service
+        .create_channel(
+            &c1,
+            CreateChannelInput {
+                name: "publish-order".to_owned(),
+                description: String::new(),
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let fanout = ObservingFanout {
+        pool: f.db.pool.clone(),
+        observed: observed.clone(),
+    };
+
+    // `create_channel` left one pending `conversation.created` row.
+    assert!(process_one_outbox_row(&f.db.pool, &fanout).await.unwrap());
+
+    let seen = observed.lock().unwrap().clone();
+    assert_eq!(seen, vec!["pending"], "Fanout must run before the commit");
+
+    let statuses: Vec<String> =
+        sqlx::query_scalar("SELECT status FROM outbox_events WHERE aggregate_id = $1")
+            .bind(channel.id)
+            .fetch_all(&f.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(statuses, vec!["published"]);
 
     f.finish().await;
 }
