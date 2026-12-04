@@ -12,6 +12,35 @@ pub enum ConversationKind {
     ExtDm,
 }
 
+/// Kind of message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    Text,
+    System,
+    Card,
+}
+
+impl MessageKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::System => "system",
+            Self::Card => "card",
+        }
+    }
+
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "text" => Some(Self::Text),
+            "system" => Some(Self::System),
+            "card" => Some(Self::Card),
+            _ => None,
+        }
+    }
+}
+
 impl ConversationKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -78,6 +107,7 @@ pub struct MessagePreview {
     pub created_at: String,
     #[serde(serialize_with = "opt_uuid_string")]
     pub thread_root_id: Option<Uuid>,
+    pub kind: MessageKind,
 }
 
 /// Length of [`MessagePreview::body`] in Unicode scalar values, not bytes or graphemes.
@@ -143,6 +173,7 @@ pub struct Message {
     pub seq: i64,
     #[serde(serialize_with = "uuid_string")]
     pub sender_id: Uuid,
+    pub kind: MessageKind,
     pub body: String,
     pub attachments: Vec<Attachment>,
     pub created_at: String,
@@ -154,7 +185,49 @@ pub struct Message {
     pub pinned_at: Option<String>,
     #[serde(serialize_with = "opt_uuid_string")]
     pub pinned_by: Option<Uuid>,
+    #[serde(serialize_with = "uuid_vec_strings")]
+    pub mention_user_ids: Vec<Uuid>,
+    pub has_mention_all: bool,
+    pub buzzed_at: Option<String>,
     pub rev: i64,
+}
+
+/// One recipient's receipt state on a [`Buzz`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuzzRecipient {
+    pub user_id: Uuid,
+    pub is_read: bool,
+    pub acknowledged_at: Option<String>,
+}
+
+/// An Urgent/Buzz record with its recipient receipts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Buzz {
+    pub id: Uuid,
+    pub conversation_id: Uuid,
+    pub message_id: Uuid,
+    pub sender_id: Uuid,
+    pub is_all: bool,
+    pub created_at: String,
+    pub recipients: Vec<BuzzRecipient>,
+}
+
+/// An unacknowledged buzz entry returned by `GET /v1/buzzes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingBuzz {
+    pub buzz_id: Uuid,
+    pub conversation_id: Uuid,
+    pub message_id: Uuid,
+    pub sender_id: Uuid,
+    pub preview: Option<String>,
+    pub created_at: String,
+}
+
+/// Acknowledgement result returned by `PUT .../buzzes/ack`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuzzAck {
+    pub message_id: Uuid,
+    pub acknowledged_at: String,
 }
 
 /// One member of a conversation's roster from a caller's perspective.
@@ -192,12 +265,14 @@ pub struct CreateChannelInput {
 }
 
 /// Input to send a message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SendMessageInput {
     pub body: String,
     pub attachment_ids: Vec<String>,
     pub idempotency_key: Option<String>,
     pub thread_root_id: Option<String>,
+    pub mention_user_ids: Vec<String>,
+    pub has_mention_all: bool,
 }
 
 /// Outcome of `create_dm` or `create_ext_dm`: `201 Created` or `200 Existing`.

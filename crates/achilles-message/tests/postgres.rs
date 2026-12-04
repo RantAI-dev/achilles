@@ -221,6 +221,7 @@ async fn concurrent_sends_preserve_contiguous_seq_and_outbox_id_order() {
                     attachment_ids: Vec::new(),
                     idempotency_key: Some(format!("k-{i}")),
                     thread_root_id: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -283,6 +284,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("same-key".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -300,6 +302,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("same-key".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -317,6 +320,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("same-key".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -334,6 +338,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("bad-msg".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -362,6 +367,7 @@ async fn idempotent_replay_conflict_and_rollback_consume_no_seq() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("same-key".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -668,6 +674,7 @@ async fn ext_dm_between_same_two_users_in_different_org_pair_is_separate_and_ten
                     attachment_ids: Vec::new(),
                     idempotency_key: Some("x".to_owned()),
                     thread_root_id: None,
+                    ..Default::default()
                 },
             )
             .await,
@@ -697,6 +704,7 @@ async fn ext_dm_between_same_two_users_in_different_org_pair_is_separate_and_ten
                     attachment_ids: Vec::new(),
                     idempotency_key: Some("stale".to_owned()),
                     thread_root_id: None,
+                    ..Default::default()
                 },
             )
             .await,
@@ -825,6 +833,7 @@ async fn seed_helpers_write_fixed_ids_and_direct_read_cursor_without_outbox() {
                 attachment_ids: Vec::new(),
                 idempotency_key: Some(msg1_id.to_string()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -1066,6 +1075,7 @@ async fn leave_channel_removes_roster_and_tuples_audits_and_fans_out_left_and_re
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("m1".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -1243,6 +1253,7 @@ async fn send_fails_with_not_found_and_rolls_back_when_member_row_is_deleted_mid
                 attachment_ids: Vec::new(),
                 idempotency_key: Some("race-1".to_owned()),
                 thread_root_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -1303,6 +1314,7 @@ async fn mark_read_emits_unread_count_and_member_read_only_when_advancing() {
                     attachment_ids: Vec::new(),
                     idempotency_key: Some(format!("ext-{i}")),
                     thread_root_id: None,
+                    ..Default::default()
                 },
             )
             .await

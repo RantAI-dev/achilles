@@ -47,7 +47,7 @@ impl MessageService {
         }
 
         let msg_row = sqlx::query(
-            "SELECT thread_root_id, pinned_at IS NOT NULL AS is_pinned \
+            "SELECT kind, thread_root_id, pinned_at IS NOT NULL AS is_pinned \
              FROM messages \
              WHERE conversation_id = $1 AND id = $2 \
              FOR UPDATE",
@@ -58,6 +58,7 @@ impl MessageService {
         .await?
         .ok_or(MessageError::NotFound)?;
 
+        let kind: String = msg_row.try_get("kind")?;
         let thread_root_id: Option<Uuid> = msg_row.try_get("thread_root_id")?;
         let is_pinned: bool = msg_row.try_get("is_pinned")?;
 
@@ -77,6 +78,9 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
+        if kind == "system" {
+            return Err(MessageError::Conflict("System messages cannot be pinned."));
+        }
         if thread_root_id.is_some() {
             return Err(MessageError::Conflict("Replies cannot be pinned."));
         }
@@ -161,8 +165,8 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
-        let is_pinned = sqlx::query_scalar::<_, bool>(
-            "SELECT pinned_at IS NOT NULL \
+        let msg_row = sqlx::query(
+            "SELECT kind, pinned_at IS NOT NULL AS is_pinned \
              FROM messages \
              WHERE conversation_id = $1 AND id = $2 \
              FOR UPDATE",
@@ -172,6 +176,9 @@ impl MessageService {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(MessageError::NotFound)?;
+
+        let kind: String = msg_row.try_get("kind")?;
+        let is_pinned: bool = msg_row.try_get("is_pinned")?;
 
         let member_still_present = sqlx::query_scalar::<_, i32>(
             "SELECT 1 \
@@ -187,6 +194,10 @@ impl MessageService {
         .is_some();
         if !member_still_present {
             return Err(MessageError::NotFound);
+        }
+
+        if kind == "system" {
+            return Err(MessageError::Conflict("System messages cannot be pinned."));
         }
 
         if !is_pinned {

@@ -1,11 +1,14 @@
 //! Chat domain service split across conversation/roster operations and messaging/read state.
 
+mod buzz;
 mod conversations;
 mod dm;
 mod leave;
+mod mentions;
 mod messages;
 mod pins;
 mod reactions;
+mod read;
 mod threads;
 
 use std::collections::{HashMap, HashSet};
