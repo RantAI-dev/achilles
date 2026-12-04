@@ -1,7 +1,17 @@
-import React from 'react';
-import { Globe, ShieldCheck, UserPlus, Users } from 'lucide-react';
+import React, { useState } from 'react';
+import { Menu } from '@base-ui/react/menu';
+import {
+  ArrowLeft,
+  Globe,
+  LogOut,
+  MoreHorizontal,
+  ShieldCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import type { Conversation } from '../../api/clients/chat';
-import { Button } from '../../components/ui/button';
+import { Button, buttonVariants } from '../../components/ui/button';
+import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -13,7 +23,9 @@ interface ConversationHeaderProps {
   memberCount: number;
   isGuest: boolean;
   usersById: Map<string, UserProfile>;
+  onBack: () => void;
   onOpenAddMembers: () => void;
+  onLeave?: () => void;
 }
 
 export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
@@ -21,21 +33,38 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   memberCount,
   isGuest,
   usersById,
+  onBack,
   onOpenAddMembers,
+  onLeave,
 }) => {
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+
   const title = conversationDisplayName(conversation);
   const peerProfile =
     conversation.kind === 'channel' ? null : buildPeerUserProfile(conversation, usersById);
+  const showLeaveMenu = Boolean(onLeave) && conversation.kind === 'channel';
 
   return (
-    <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
-      <div className="flex items-center gap-2.5 min-w-0">
+    <header className="h-14 px-3 md:px-6 border-b border-border bg-card flex items-center justify-between gap-2 md:gap-3 shrink-0">
+      <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
+        <Tooltip content="Back to conversations">
+          <Button
+            variant="ghost"
+            size="iconSm"
+            aria-label="Back to conversations"
+            onClick={onBack}
+            className="shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+        </Tooltip>
+
         {conversation.kind === 'channel' ? (
           <GroupAvatar name={title} id={conversation.id} size="sm" />
         ) : (
           peerProfile && <UserAvatar user={peerProfile} size="sm" showPresence />
         )}
-        <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
+        <h1 className="text-base md:text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
           {title}
         </h1>
         {conversation.kind === 'ext_dm' ? (
@@ -61,7 +90,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
         )}
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
         {conversation.kind === 'channel' && !isGuest ? (
           <Tooltip content="Add members to this group">
             <Button
@@ -80,7 +109,65 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
             {memberCount}
           </span>
         )}
+
+        {showLeaveMenu && (
+          <Menu.Root>
+            <Tooltip content="Conversation options">
+              <Menu.Trigger
+                aria-label="Conversation options"
+                className={buttonVariants({ variant: 'ghost', size: 'iconSm' })}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </Menu.Trigger>
+            </Tooltip>
+            <Menu.Portal>
+              <Menu.Positioner sideOffset={6} align="end" className="z-50">
+                <Menu.Popup className="w-44 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                  <Menu.Item
+                    onClick={() => setLeaveConfirmOpen(true)}
+                    className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-rose-600 dark:text-rose-400 cursor-pointer outline-none data-[highlighted]:bg-rose-500/10"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Leave group</span>
+                  </Menu.Item>
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
+        )}
       </div>
+
+      {showLeaveMenu && (
+        <Dialog open={leaveConfirmOpen} onOpenChange={setLeaveConfirmOpen}>
+          <DialogContent
+            title="Leave group?"
+            description={`You will stop receiving messages in ${title}. A member can add you back later.`}
+            className="max-w-sm p-0 overflow-hidden"
+          >
+            <div className="px-5 py-3.5 bg-muted/40 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setLeaveConfirmOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => {
+                  setLeaveConfirmOpen(false);
+                  onLeave?.();
+                }}
+              >
+                Leave group
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </header>
   );
 };

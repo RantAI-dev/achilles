@@ -12,10 +12,13 @@ import type { UserProfile } from '../../types/achilles';
 import {
   buildPeerUserProfile,
   conversationDisplayName,
-  formatMessageTime,
+  formatConversationListTime,
+  formatConversationPreview,
+  formatUnreadBadge,
   type ChatFilter,
 } from './chatHelpers';
 import { chatNav, useChatNav } from './state/chatNav';
+import { resolveIanaTimeZone } from './state/messageGroups';
 import { useConversations } from './state/useChat';
 
 export const ChatSidebarSection: React.FC = () => {
@@ -32,7 +35,10 @@ export const ChatSidebarSection: React.FC = () => {
     return map;
   }, [users]);
 
-  const effectiveActiveId = activeConversationId ?? conversations[0]?.id ?? null;
+  const timeZone = useMemo(
+    () => resolveIanaTimeZone(currentUser.timezone),
+    [currentUser.timezone]
+  );
 
   const filteredConversations = useMemo(() => {
     const q = chatSearch.trim().toLowerCase();
@@ -117,14 +123,15 @@ export const ChatSidebarSection: React.FC = () => {
           </div>
         ) : (
           filteredConversations.map((c) => {
-            const active = effectiveActiveId === c.id;
+            const active = activeConversationId === c.id;
             const title = conversationDisplayName(c);
             const peerProfile =
               c.kind === 'channel' ? null : buildPeerUserProfile(c, usersById);
-            const subtitle =
-              c.kind === 'ext_dm'
-                ? 'External Contact'
-                : c.description || (c.kind === 'dm' ? 'Direct message' : '');
+            const preview = formatConversationPreview(c, currentUser.id);
+            const timeLabel = formatConversationListTime(
+              c.lastMessage?.createdAt ?? c.lastMessageAt,
+              timeZone
+            );
 
             return (
               <button
@@ -134,7 +141,7 @@ export const ChatSidebarSection: React.FC = () => {
                 className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                   active
                     ? 'bg-primary/10 text-foreground'
-                    : 'hover:bg-sidebar-accent text-foreground'
+                    : '[@media(hover:hover)_and_(pointer:fine)]:hover:bg-sidebar-accent text-foreground'
                 }`}
               >
                 {peerProfile ? (
@@ -160,16 +167,18 @@ export const ChatSidebarSection: React.FC = () => {
                         />
                       )}
                     </span>
-                    <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                      {formatMessageTime(c.lastMessageAt)}
-                    </span>
+                    {timeLabel && (
+                      <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
+                        {timeLabel}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between gap-1.5 mt-0.5">
-                    <p className="text-xs text-muted-foreground truncate">{subtitle}</p>
+                    <p className="text-xs text-muted-foreground truncate">{preview}</p>
                     {c.unreadCount > 0 && (
                       <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums inline-flex items-center justify-center">
-                        {c.unreadCount}
+                        {formatUnreadBadge(c.unreadCount)}
                       </span>
                     )}
                   </div>

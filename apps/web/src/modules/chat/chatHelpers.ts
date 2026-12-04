@@ -1,5 +1,6 @@
 import type { Conversation, Member } from '../../api/clients/chat';
 import type { UserProfile } from '../../types/achilles';
+import { createDayKeyFormatter, formatDayKey, resolveIanaTimeZone } from './state/messageGroups';
 
 export type ChatFilter = 'all' | 'unread' | 'groups' | 'dms';
 
@@ -8,11 +9,112 @@ export function conversationDisplayName(c: Conversation): string {
   return c.peer?.displayName ?? c.name ?? 'Direct Message';
 }
 
-export function formatMessageTime(iso: string | null | undefined): string {
+function parseDayKeyUtcMs(dayKey: string): number {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return Number.NaN;
+  return Date.UTC(y, m - 1, d);
+}
+
+export function formatMessageTime(iso: string | null | undefined, timeZone?: string): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const tz = resolveIanaTimeZone(timeZone);
+  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz });
+}
+
+export function formatFullDateTime(iso: string, timeZone?: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const tz = resolveIanaTimeZone(timeZone);
+  return new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: tz,
+  }).format(d);
+}
+
+export function formatDaySeparatorLabel(
+  dayKey: string,
+  timeZone?: string,
+  now: Date = new Date()
+): string {
+  const tz = resolveIanaTimeZone(timeZone);
+  const todayKey = formatDayKey(now, createDayKeyFormatter(tz));
+  const dayMs = parseDayKeyUtcMs(dayKey);
+  const todayMs = parseDayKeyUtcMs(todayKey);
+  if (Number.isNaN(dayMs) || Number.isNaN(todayMs)) return dayKey;
+
+  const diffDays = Math.round((todayMs - dayMs) / 86_400_000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays >= 2 && diffDays < 7) {
+    return new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' }).format(
+      new Date(dayMs)
+    );
+  }
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(dayMs));
+}
+
+export function formatConversationListTime(
+  iso: string | null | undefined,
+  timeZone?: string,
+  now: Date = new Date()
+): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+
+  const tz = resolveIanaTimeZone(timeZone);
+  const fmt = createDayKeyFormatter(tz);
+  const msgKey = formatDayKey(d, fmt);
+  const todayKey = formatDayKey(now, fmt);
+  const diffDays = Math.round((parseDayKeyUtcMs(todayKey) - parseDayKeyUtcMs(msgKey)) / 86_400_000);
+
+  if (diffDays === 0) {
+    return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz });
+  }
+  if (diffDays >= 1 && diffDays < 7) {
+    return new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: tz }).format(d);
+  }
+  const sameYear = msgKey.slice(0, 4) === todayKey.slice(0, 4);
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: '2-digit' }),
+    timeZone: tz,
+  }).format(d);
+}
+
+export function formatConversationPreview(c: Conversation, selfUserId: string): string {
+  const preview = c.lastMessage;
+  if (preview) {
+    const normalizedBody = preview.body.replace(/\s+/g, ' ').trim();
+    const content =
+      normalizedBody.length > 0
+        ? normalizedBody
+        : preview.attachmentCount > 0
+          ? `${preview.attachmentCount} attachment(s)`
+          : '';
+    if (content) {
+      if (preview.senderId === selfUserId) return `You: ${content}`;
+      if (c.kind === 'channel' && preview.senderDisplayName) {
+        return `${preview.senderDisplayName}: ${content}`;
+      }
+      return content;
+    }
+  }
+  if (c.kind === 'ext_dm') return 'External Contact';
+  return c.description || (c.kind === 'dm' ? 'Direct message' : 'No messages yet');
+}
+
+export function formatUnreadBadge(count: number): string {
+  return count > 99 ? '99+' : String(count);
 }
 
 export function formatFileSize(bytes: number): string {
