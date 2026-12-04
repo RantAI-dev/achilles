@@ -4,194 +4,30 @@
 // fixtures themselves, so the test follows them. Written by the lead before the build; do not edit
 // to make them pass.
 import { afterAll, describe, expect, test } from "bun:test";
-import { SQL } from "bun";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 
 import { WEB_ORIGIN } from "./fixtures.ts";
+import {
+  ALL_ORGS,
+  ALL_USERS,
+  EXTERNAL,
+  FIXTURES,
+  ORG,
+  SLOW,
+  TEAMS,
+  USERS,
+  dropCreatedDatabases,
+  expectQuietSuccess,
+  fixture,
+  freshDatabase,
+  login,
+  query,
+  run,
+  seed,
+  snapshot,
+  startServer,
+} from "./seed-fixtures.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
-const BIN = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? "target", "debug", "achilles-server");
-const FIXTURES = resolve(ROOT, "apps/web/src/demo/fixtures");
-const DEV_PASSWORD = "achilles-dev-password";
-const SLOW = 120_000;
-
-interface OrgFixture {
-  id: string;
-  name: string;
-}
-interface UserFixture {
-  id: string;
-  name: string;
-  email: string;
-  orgRole: string;
-  managerId?: string;
-  orgId?: string;
-}
-interface TeamFixture {
-  id: string;
-  name: string;
-  handle: string;
-  description: string;
-  leadId: string;
-  memberIds: string[];
-}
-interface ContactFixture {
-  requesterUserId: string;
-  recipientUserId: string;
-  requesterRowId: string;
-  recipientRowId: string;
-  status: string;
-}
-interface ExternalFixture {
-  organizations: OrgFixture[];
-  users: UserFixture[];
-  contacts: ContactFixture[];
-}
-
-function fixture<T>(name: string): T {
-  return JSON.parse(readFileSync(resolve(FIXTURES, name), "utf8")) as T;
-}
-
-const ORG = fixture<OrgFixture>("org.json");
-const USERS = fixture<UserFixture[]>("users.json").map((u) => ({ ...u, orgId: ORG.id }));
-const TEAMS = fixture<TeamFixture[]>("teams.json");
-const EXTERNAL = fixture<ExternalFixture>("external.json");
-const ALL_ORGS = [ORG, ...EXTERNAL.organizations];
-const ALL_USERS = [...USERS, ...EXTERNAL.users];
-
-function adminUrl(): string {
-  const url = process.env.TEST_DATABASE_URL;
-  if (!url) throw new Error("TEST_DATABASE_URL is unset. Run the suite with scripts/check.sh --part contract.");
-  return url;
-}
-
-const created: string[] = [];
-
-/** A new empty database with every migration applied; returns its URL. */
-async function freshDatabase(): Promise<string> {
-  const name = `achilles_seed_${Bun.randomUUIDv7().replaceAll("-", "")}`;
-  const admin = new SQL(adminUrl());
-  try {
-    await admin.unsafe(`CREATE DATABASE "${name}"`);
-  } finally {
-    await admin.close();
-  }
-  created.push(name);
-  const url = new URL(adminUrl());
-  url.pathname = `/${name}`;
-  const migrated = run(["migrate"], url.toString());
-  expect(migrated.exitCode, migrated.stderr).toBe(0);
-  return url.toString();
-}
-
-afterAll(async () => {
-  const admin = new SQL(adminUrl());
-  try {
-    for (const name of created) await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-  } finally {
-    await admin.close();
-  }
-}, SLOW);
-
-interface Run {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-}
-
-function run(args: string[], databaseUrl: string, extra: Record<string, string> = {}): Run {
-  const env = {
-    PATH: process.env.PATH ?? "",
-    HOME: process.env.HOME ?? "/tmp",
-    DATABASE_URL: databaseUrl,
-    ACHILLES_WEB_ORIGIN: WEB_ORIGIN,
-    ...extra,
-  };
-  const out = Bun.spawnSync([BIN, ...args], { env, stdout: "pipe", stderr: "pipe" });
-  return { exitCode: out.exitCode ?? -1, stdout: out.stdout.toString(), stderr: out.stderr.toString() };
-}
-
-function seed(databaseUrl: string, env = "development"): Run {
-  return run(["seed-dev", FIXTURES], databaseUrl, { ACHILLES_ENV: env });
-}
-
-async function query<T>(databaseUrl: string, text: string, ...params: unknown[]): Promise<T[]> {
-  const db = new SQL(databaseUrl);
-  try {
-    return (await db.unsafe(text, params)) as T[];
-  } finally {
-    await db.close();
-  }
-}
-
-/** Every application table's full content, as one md5 per table. */
-async function snapshot(databaseUrl: string): Promise<Record<string, string>> {
-  const tables = await query<{ name: string }>(
-    databaseUrl,
-    "SELECT table_name AS name FROM information_schema.tables \
-     WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name NOT LIKE '\\_sqlx%' ORDER BY 1",
-  );
-  expect(tables.length).toBeGreaterThan(5);
-  const out: Record<string, string> = {};
-  for (const { name } of tables) {
-    const [row] = await query<{ digest: string }>(
-      databaseUrl,
-      `SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS digest FROM "${name}" t`,
-    );
-    out[name] = row.digest;
-  }
-  return out;
-}
-
-/** Starts a server on a free port against `databaseUrl`; returns its base URL and a stop function. */
-async function startServer(databaseUrl: string): Promise<{ base: string; stop: () => void }> {
-  const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-  const port = probe.port;
-  probe.stop(true);
-  const proc = Bun.spawn([BIN], {
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: process.env.HOME ?? "/tmp",
-      DATABASE_URL: databaseUrl,
-      ACHILLES_WEB_ORIGIN: WEB_ORIGIN,
-      ACHILLES_HOST: "127.0.0.1",
-      PORT: String(port),
-    },
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 150; i++) {
-    try {
-      if ((await fetch(`${base}/health`)).ok) return { base, stop: () => proc.kill() };
-    } catch {
-      // not up yet
-    }
-    await Bun.sleep(100);
-  }
-  proc.kill();
-  throw new Error("the seed-dev test server did not answer /health within 15 s");
-}
-
-async function login(base: string, email: string): Promise<{ status: number; cookie: string; body: unknown }> {
-  const res = await fetch(`${base}/v1/auth/login`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: WEB_ORIGIN },
-    body: JSON.stringify({ email, password: DEV_PASSWORD }),
-  });
-  const setCookie = res.headers.get("set-cookie") ?? "";
-  const cookie = setCookie.split(";")[0] ?? "";
-  return { status: res.status, cookie, body: await res.json() };
-}
-
-function expectQuietSuccess(out: Run) {
-  expect(out.exitCode, out.stderr).toBe(0);
-  expect(out.stdout).toBe("");
-  expect(out.stderr).not.toContain(DEV_PASSWORD);
-  expect(out.stderr).not.toContain("/invite/");
-  for (const user of ALL_USERS) expect(out.stderr.toLowerCase()).not.toContain(user.email.toLowerCase());
-}
+afterAll(dropCreatedDatabases, SLOW);
 
 describe("seed-dev (server binary)", () => {
   test("1: outside development it refuses against a live database and writes nothing", async () => {
