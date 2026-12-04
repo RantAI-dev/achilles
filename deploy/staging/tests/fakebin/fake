@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Stands in for docker, git and curl in deploy_test.sh (dispatch on the name it is called by).
-# Every call appends one event line to $FAKE_DIR/log. A step fails when its name is a word in
-# $FAKE_DIR/fail (for example "migrate" or "pull").
+# Stands in for docker, git, curl, id and iptables in deploy_test.sh (dispatch on the name it is
+# called by). Every call appends one event line to $FAKE_DIR/log. A step fails when its name is a
+# word in $FAKE_DIR/fail (for example "migrate" or "pull").
 set -uo pipefail
 : "${FAKE_DIR:?}"
 log() { printf '%s\n' "$*" >>"$FAKE_DIR/log"; }
@@ -94,9 +94,46 @@ fake_curl() {
   esac
 }
 
+# A tiny stateful iptables for the firewall tests: $FAKE_DIR/iptables holds -N/-A lines, and -S
+# prints a chain's lines back like iptables -S does. Mutating commands also append one event line
+# to $FAKE_DIR/log.
+fake_iptables() {
+  local state="$FAKE_DIR/iptables"
+  [ "${1:-}" = -w ] && shift
+  case "${1:-}" in
+    -S)
+      local chain="${2:-}"
+      if [ -z "$chain" ]; then cat "$state"; exit 0; fi
+      grep -q -- "-N $chain\$" "$state" || { echo "iptables: No chain/target/match by that name." >&2; exit 1; }
+      grep -E -- "^-([NA]) $chain( |\$)" "$state"; exit 0 ;;
+    -nL)
+      grep -q -- "-N ${2:-}\$" "$state" || { echo "iptables: No chain/target/match by that name." >&2; exit 1; }
+      exit 0 ;;
+    -N) log "iptables -N $2"; printf -- '-N %s\n' "$2" >>"$state"; exit 0 ;;
+    -F) log "iptables -F $2"; sed -E -i -- "/^-A $2( |\$)/d" "$state"; exit 0 ;;
+    -X) log "iptables -X $2"; sed -E -i -- "/^-N $2\$/d" "$state"; exit 0 ;;
+    -A) log "iptables $*"; shift; printf -- '-A %s\n' "$*" >>"$state"; exit 0 ;;
+    -I)
+      log "iptables $*"
+      local chain="$2" pos="$3" line; shift 3
+      line="$(grep -nE -- "^-A $chain( |\$)" "$state" | sed -n "$pos p" | cut -d: -f1)"
+      if [ -n "$line" ]; then sed -E -i -- "${line}i -A $chain $*" "$state"; else printf -- '-A %s %s\n' "$chain" "$*" >>"$state"; fi
+      exit 0 ;;
+    -D)
+      log "iptables $*"
+      local chain="$2" idx="$3" line
+      line="$(grep -nE -- "^-A $chain( |\$)" "$state" | sed -n "$idx p" | cut -d: -f1)"
+      [ -n "$line" ] && sed -E -i -- "${line}d" "$state"
+      exit 0 ;;
+    *) echo "fake: iptables $* not supported" >&2; exit 2 ;;
+  esac
+}
+
 case "$(basename "$0")" in
   docker) fake_docker "$@" ;;
   git) fake_git "$@" ;;
   curl) fake_curl "$@" ;;
+  id) [ "${1:-}" = -u ] && { echo 0; exit 0; }; echo "uid=0(root)"; exit 0 ;;
+  iptables) fake_iptables "$@" ;;
   *) echo "fake: unknown name $0" >&2; exit 2 ;;
 esac
