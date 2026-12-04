@@ -129,10 +129,9 @@ sudo /opt/achilles-staging/bin/deploy.sh --retry     # allow a commit in failed-
 ```
 
 Invite and reset links are written to the server log in Wave 1; `invite-links.sh` lists the unused
-ones with their emails (see Invite links). Only root and members of the
-`docker` group can read container logs, so keep the owner as the only member of `docker` and of
-`sudo`. The deploy and backup scripts never print container logs to the journal. To read the
-server log:
+ones with their emails (see Invite links). Only root and members of the `docker` group can read
+container logs, so keep the owner as the only member of `docker` and of `sudo`. The deploy and
+backup scripts never print container logs to the journal. To read the server log:
 
 ```bash
 sudo docker logs --tail 100 achilles-staging-server-1
