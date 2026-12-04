@@ -104,8 +104,8 @@ teardown
 
 setup "pre-restore databases from earlier runs are dropped and this run's is kept"
 # Stored names are lowercase: PostgreSQL folds the rename's unquoted target. The catalog seeds
-# pg_database, and the fake adds this run's renamed database to it during the run.
-printf 'achilles_prev_20200101t000000z\nachilles_prev_20190101t000000z\n' >"$FAKE_DIR/databases"
+# pg_database with the live database too, and the fake adds this run's renamed database to it during the run.
+printf 'achilles\nachilles_prev_20200101t000000z\nachilles_prev_20190101t000000z\n' >"$FAKE_DIR/databases"
 run_restore "$T/dump"; expect_pass
 has "drop-database achilles_prev_20200101t000000z"
 has "drop-database achilles_prev_20190101t000000z"
