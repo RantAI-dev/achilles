@@ -2,6 +2,7 @@
 //! The body is empty; the route answers `204` with no body.
 
 use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -109,11 +110,53 @@ pub(crate) async fn unarchive_conversation(
     }
 }
 
-/// An empty body is fine. Otherwise the body must be a JSON object with no keys.
+/// An empty body is fine. Otherwise the body must be a JSON object with no keys. serde would
+/// read `[]` as an empty struct, so the object check comes first.
 fn parse_no_fields(headers: &HeaderMap, bytes: &Bytes) -> Result<(), ApiError> {
     if bytes.is_empty() {
         return Ok(());
     }
     let value = parse_json_value(headers, bytes)?;
+    if !value.is_object() {
+        return Err(ApiError::new(ErrorCode::InvalidRequest)
+            .with_message("The request body must be a JSON object."));
+    }
     deserialize_value::<NoFields>(value).map(|_| ())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+    use axum::http::header::CONTENT_TYPE;
+
+    fn json_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers
+    }
+
+    #[test]
+    fn empty_body_and_empty_object_are_accepted() {
+        assert!(parse_no_fields(&json_headers(), &Bytes::new()).is_ok());
+        assert!(parse_no_fields(&json_headers(), &Bytes::from_static(b"{}")).is_ok());
+    }
+
+    #[test]
+    fn a_body_that_is_not_an_object_is_invalid_request() {
+        for body in ["[]", "[1]", "\"archive\"", "7", "null", "true"] {
+            let err =
+                parse_no_fields(&json_headers(), &Bytes::from(body.to_owned())).expect_err(body);
+            assert_eq!(err.code(), ErrorCode::InvalidRequest, "for {body}");
+            assert_eq!(err.status(), 400, "for {body}");
+        }
+    }
+
+    #[test]
+    fn an_object_with_a_key_is_invalid_request() {
+        let err = parse_no_fields(&json_headers(), &Bytes::from_static(b"{\"reason\":\"x\"}"))
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::InvalidRequest);
+    }
 }
