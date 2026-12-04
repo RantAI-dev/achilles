@@ -326,7 +326,7 @@ times.
 22. `GET /v1/conversations/{id}/messages/{messageId}/buzzes` ->
     `200 { data: Buzz[], nextCursor: null }`, ascending by `id`.
     - The message's sender reads every buzz on the message. A recipient reads only the buzzes that
-      name them, each with its full recipient list. Any other member gets `404` on the message.
+      name them, each with every recipient row the next rule lets it list. Any other member gets `404` on the message.
     - A buzz lists only recipient rows newer than the recipient's current roster row.
 23. `PUT /v1/conversations/{id}/messages/{messageId}/buzzes/ack` -> `200 BuzzAck`.
     - The server checks in this order:
