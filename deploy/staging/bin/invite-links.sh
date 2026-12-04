@@ -17,7 +17,9 @@ esac
 
 server_log="$(stg_compose logs server)"
 # The kind and the link are untrusted log content: each pair is validated below before it can
-# reach SQL, and only the hash and the psql variables are ever passed to the database.
+# reach SQL. The link never becomes a psql argument: a command line sits on the process argv,
+# readable by any local user from /proc/<pid>/cmdline, so only the kind and the hash (which cannot
+# be reversed to the token) go to the database and the shell attaches the link to the row itself.
 pairs="$(printf '%s\n' "$server_log" |
   sed -n '/"msg":"mail delivered to log"/{s/.*"mail_kind":"\([a-z_]*\)".*"link":"\([^"]*\)".*/\1 \2/p;}')"
 
@@ -45,9 +47,9 @@ while IFS= read -r pair; do
   # stays generic.
   row="$(
     stg_compose exec -T postgres psql -U achilles -d achilles -Atq -v ON_ERROR_STOP=1 \
-      -v "kind=$kind" -v "hash=${hash%% *}" -v "link=$link" 2>/dev/null <<'SQL'
+      -v "kind=$kind" -v "hash=${hash%% *}" 2>/dev/null <<'SQL'
 SELECT to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-       || ' ' || t.kind || ' ' || e.email || ' ' || :'link'
+       || ' ' || t.kind || ' ' || e.email
 FROM auth_tokens t
 CROSS JOIN LATERAL (
   SELECT ue.email FROM user_emails ue WHERE ue.user_id = t.user_id
@@ -57,7 +59,7 @@ WHERE t.kind = :'kind' AND encode(t.token_hash, 'hex') = :'hash'
   AND t.consumed_at IS NULL AND t.expires_at > now();
 SQL
   )" || stg_die "could not query auth_tokens"
-  if [ -n "$row" ]; then rows+="$row"$'\n'; fi
+  if [ -n "$row" ]; then rows+="$row $link"$'\n'; fi
 done <<<"$pairs"
 
 if [ -z "$rows" ]; then

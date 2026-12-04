@@ -6,6 +6,9 @@ set -uo pipefail
 : "${FAKE_DIR:?}"
 log() { printf '%s\n' "$*" >>"$FAKE_DIR/log"; }
 fails() { [ -f "$FAKE_DIR/fail" ] && grep -qw "$1" "$FAKE_DIR/fail"; }
+# Raw argv, one line per psql call, so tests can hold the line that a secret never rides a command
+# line.
+record_psql_args() { printf '%s\n' "$*" >>"$FAKE_DIR/psql-argv"; }
 
 # The tag in the release.env passed with --env-file, so a test can see which release a step used.
 release_tag() {
@@ -97,6 +100,7 @@ fake_docker() {
         # when "livecount" is in the fail file; every other query prints $FAKE_DIR/live-psql
         # (default 1).
         log "db $tag"
+        record_psql_args "$@"
         if [[ "$args" == *"FROM pg_database"* ]]; then
           pg_list "$args"; exit 0
         elif [[ "$args" == *"DROP DATABASE"* ]]; then
@@ -109,8 +113,9 @@ fake_docker() {
           # invite-links.sh: the query is on stdin, so the -v values pick the row this fake answers
           # from $FAKE_DIR/tokens, one `hash|kind|created_at|email|state` line per token (state is
           # ok, consumed or expired). The state only rules a row out when the query carries the
-          # WHERE markers for it, the way a real server applies its filters.
-          local a k="" h="" l="" row created email state filtered=1 query
+          # WHERE markers for it, the way a real server applies its filters. The row carries no
+          # link: the script attaches the one from the log itself.
+          local a k="" h="" row created email state filtered=1 query
           query="$(cat)"
           [[ "$query" == *"consumed_at IS NULL"* ]] || filtered=0
           [[ "$query" == *"expires_at > now()"* ]] || filtered=0
@@ -118,7 +123,6 @@ fake_docker() {
             case "$a" in
               kind=*) k="${a#kind=}" ;;
               hash=*) h="${a#hash=}" ;;
-              link=*) l="${a#link=}" ;;
             esac
           done
           row="$(grep -m1 "^$h|$k|" "$FAKE_DIR/tokens" 2>/dev/null || :)"
@@ -127,7 +131,7 @@ fake_docker() {
             email="$(cut -d'|' -f4 <<<"$row")"
             state="$(cut -d'|' -f5 <<<"$row")"
             if [ "$filtered" = 0 ] || [ "$state" = ok ]; then
-              printf '%s %s %s %s\n' "$created" "$k" "$email" "$l"
+              printf '%s %s %s\n' "$created" "$k" "$email"
             fi
           fi
           exit 0
@@ -166,6 +170,7 @@ fake_docker() {
       local args=" $* "
       log "exec"
       if [[ "$args" == *" psql "* ]]; then
+        record_psql_args "$@"
         if [[ "$args" == *"count(*) FROM public."* ]] && [ -f "$FAKE_DIR/test-count" ]; then
           cat "$FAKE_DIR/test-count"; exit 0
         fi
