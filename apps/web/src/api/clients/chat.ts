@@ -2,26 +2,14 @@ import type { Transport } from '../http';
 import type { components } from '../schema.gen';
 import { fetchAllPages } from './pages';
 
-export type Conversation = Omit<components['schemas']['ConversationResponse'], 'lastMessage'> & {
-  lastMessage: MessagePreview | null;
-};
+export type Conversation = components['schemas']['ConversationResponse'];
 export type ConversationKind = components['schemas']['ConversationKind'];
-// W2-1 PR2 fields (docs/chat.md) until scripts/gen-api.sh picks up the server's types.
-type MessagePr2Fields = {
-  threadRootId: string | null;
-  replyCount: number;
-  lastReplyAt: string | null;
-  reactions: { emoji: string; count: number; userIds: string[] }[];
-  pinnedAt: string | null;
-  pinnedBy: string | null;
-  rev: number;
-};
-export type Message = components['schemas']['MessageResponse'] & MessagePr2Fields;
-export type MessagePreview = components['schemas']['MessagePreviewResponse'] & { threadRootId: string | null };
+export type Message = components['schemas']['MessageResponse'];
+export type MessagePreview = components['schemas']['MessagePreviewResponse'];
 export type Attachment = components['schemas']['AttachmentResponse'];
 export type Member = components['schemas']['MemberResponse'];
 export type ReadState = components['schemas']['MarkReadResponse'];
-export type MessagePage = { data: Message[]; nextCursor: string | null };
+export type MessagePage = components['schemas']['MessagePageResponse'];
 export type CreateConversationRequest = components['schemas']['CreateConversationRequest'];
 export type AttachmentDownload = components['schemas']['DownloadBlobResponse'];
 
