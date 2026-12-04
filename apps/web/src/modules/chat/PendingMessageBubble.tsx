@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { useRoomArchived } from './ArchivedRoom';
 import type { PendingMessage } from './state/messageLog';
 
 interface PendingMessageBubbleProps {
@@ -10,6 +11,8 @@ interface PendingMessageBubbleProps {
 
 export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({ pending, onRetry }) => {
   const isFailed = pending.status === 'failed';
+  // An archived room refuses the send again, so a failed message there has nothing to retry.
+  const archived = useRoomArchived();
   const body =
     pending.body ||
     (pending.attachmentIds.length > 0
@@ -35,7 +38,7 @@ export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({ pend
               <AlertCircle className="h-3.5 w-3.5" />
               Failed to send
             </span>
-            {pending.retryable && (
+            {pending.retryable && !archived && (
               <Button
                 type="button"
                 variant="outline"

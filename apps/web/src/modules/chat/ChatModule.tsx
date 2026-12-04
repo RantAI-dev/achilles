@@ -140,13 +140,15 @@ export const ChatModule: React.FC = () => {
       orgRole: currentUser.orgRole,
     });
 
-  const handleArchive = async () => {
-    if (!activeId) return;
+  const handleArchive = async (): Promise<boolean> => {
+    if (!activeId) return false;
     try {
       await archive.mutateAsync(activeId);
       toast.success('Group archived');
+      return true;
     } catch (err) {
       toast.error(formatMutationError(err));
+      return false;
     }
   };
 
@@ -294,7 +296,7 @@ export const ChatModule: React.FC = () => {
             pinsOpen={pinsOpen}
             onTogglePins={handleTogglePins}
             canArchive={canArchive}
-            onArchive={() => void handleArchive()}
+            onArchive={handleArchive}
             onUnarchive={() => void handleUnarchive()}
           />
 

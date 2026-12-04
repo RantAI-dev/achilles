@@ -338,6 +338,9 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
           : c
       )
     );
+    // A list fetch that started before this event may answer with the old archive state. Invalidating
+    // cancels that fetch and runs a fresh one, so the stale answer never overwrites the patch.
+    void queryClient.invalidateQueries({ queryKey: chatKeys.conversations(epoch) });
   }
 
   /** A role or ownership change: refetch the list, which carries every member's role. */
