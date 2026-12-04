@@ -184,6 +184,26 @@ impl Fixture {
             .unwrap()
     }
 
+    // Polls until `expected` rows have been scanned or a deadline passes. The consumer scans
+    // below a cluster-wide `pg_snapshot_xmin`, so a still-active transaction in any database (for
+    // example a parallel test's migrations) can hold the scan back; the production loop re-polls
+    // every 500 ms, and the tests mirror that instead of taking one instant snapshot.
+    async fn poll_until(&self, expected: usize) -> usize {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut total = 0;
+        while total < expected {
+            total += self.poll().await;
+            if total < expected {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "poll_until: waited for {expected} scanned rows, got {total}"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        total
+    }
+
     async fn insert_outbox(
         &self,
         conn: &mut PgConnection,
@@ -273,7 +293,7 @@ async fn lower_xid_transaction_committing_later_is_still_ingested() {
     tx_a.commit().await.unwrap();
 
     // Once tx_a commits, both A and B are ingested in (tx_id, id) order.
-    assert_eq!(f.poll().await, 2);
+    assert_eq!(f.poll_until(2).await, 2);
     let published = f.publisher.take();
     assert_eq!(published.len(), 2);
 
@@ -333,7 +353,7 @@ async fn row_below_cursor_is_never_ingested() {
     .await
     .unwrap();
 
-    assert_eq!(f.poll().await, 1);
+    assert_eq!(f.poll_until(1).await, 1);
 
     let caller = Caller {
         org_id: f.org_id,
@@ -371,7 +391,18 @@ async fn two_concurrent_consumers_ingest_each_event_once() {
         poll_once(&f.db.pool, &f.registry, &f.publisher),
         poll_once(&f.db.pool, &f.registry, &f.publisher),
     );
-    let total_scanned = r1.unwrap() + r2.unwrap();
+    let mut total_scanned = r1.unwrap() + r2.unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while total_scanned < 20 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "two_concurrent: waited for 20 scanned rows, got {total_scanned}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        total_scanned += poll_once(&f.db.pool, &f.registry, &f.publisher)
+            .await
+            .unwrap();
+    }
     assert_eq!(total_scanned, 20);
     assert_eq!(f.publisher.take().len(), 20);
 
@@ -409,7 +440,7 @@ async fn failing_source_records_failure_without_blocking_next_event_and_succeeds
     .await;
     tx.commit().await.unwrap();
 
-    assert_eq!(f.poll().await, 2);
+    assert_eq!(f.poll_until(2).await, 2);
 
     // Only `good_id` was stored and published.
     let published = f.publisher.take();
@@ -489,7 +520,7 @@ async fn group_bump_with_lower_seq_preserves_preview_and_partial_mark_read_stays
     )
     .await;
     tx.commit().await.unwrap();
-    assert_eq!(f.poll().await, 1);
+    assert_eq!(f.poll_until(1).await, 1);
     assert_eq!(f.publisher.take().len(), 1);
 
     // Out-of-order bump with lower seq 3 does not replace preview, actorId, or stored group_seq.
@@ -502,7 +533,7 @@ async fn group_bump_with_lower_seq_preserves_preview_and_partial_mark_read_stays
     )
     .await;
     tx.commit().await.unwrap();
-    assert_eq!(f.poll().await, 1);
+    assert_eq!(f.poll_until(1).await, 1);
     let bumped = f.publisher.take();
     assert_eq!(bumped.len(), 1);
     assert_eq!(bumped[0].2.event_type, "notification.updated");
@@ -523,7 +554,7 @@ async fn group_bump_with_lower_seq_preserves_preview_and_partial_mark_read_stays
     )
     .await;
     tx.commit().await.unwrap();
-    assert_eq!(f.poll().await, 1);
+    assert_eq!(f.poll_until(1).await, 1);
     assert!(f.publisher.take().is_empty());
 
     let caller = Caller {
@@ -551,7 +582,7 @@ async fn group_bump_with_lower_seq_preserves_preview_and_partial_mark_read_stays
     )
     .await;
     tx.commit().await.unwrap();
-    assert_eq!(f.poll().await, 1);
+    assert_eq!(f.poll_until(1).await, 1);
     let read_events = f.publisher.take();
     assert_eq!(read_events.len(), 1);
     assert_eq!(read_events[0].2.event_type, "notification.read");
