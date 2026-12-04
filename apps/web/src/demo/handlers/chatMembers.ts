@@ -16,6 +16,7 @@ import {
 } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
 import { publishConversationEvent, publishLeaveEvents } from './chatEvents';
+import { archivedRefusal, archiveWhenRosterEmpty } from './chatArchive';
 import { recordOwnerTransfer } from './chatRoles';
 import {
   checkBodyLimit,
@@ -193,6 +194,7 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
   if (domainErrors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors: domainErrors });
   }
+  if (conv.archivedAt !== null) return archivedRefusal(ctx);
 
   resolvedIds.sort();
   const addedIds: string[] = [];
@@ -304,6 +306,7 @@ export async function handleLeaveConversation(ctx: RequestContext): Promise<Resp
   conv.updatedAt = ctx.store.nowIso();
   ctx.store.audit(caller.orgId, 'conversation.member_left', 'conversation', conv.id);
   publishLeaveEvents(ctx.store, conv, caller.orgId, caller.userId);
+  archiveWhenRosterEmpty(ctx.store, conv);
   if (successor) {
     recordOwnerTransfer(ctx.store, conv, caller.orgId, caller.userId, successor.userId, 'left');
   }
