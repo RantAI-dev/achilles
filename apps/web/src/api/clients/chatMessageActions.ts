@@ -1,17 +1,9 @@
 import type { Transport } from '../http';
+import type { components } from '../schema.gen';
 import type { Message, MessagePage } from './chat';
 
-export interface Reaction {
-  emoji: string;
-  count: number;
-  userIds: string[];
-}
-
-export interface ReactionSet {
-  messageId: string;
-  reactions: Reaction[];
-  rev: number;
-}
+export type Reaction = components['schemas']['ReactionResponse'];
+export type ReactionSet = components['schemas']['ReactionSetResponse'];
 
 export type RepliesPage = MessagePage;
 export type PinsPage = MessagePage;
