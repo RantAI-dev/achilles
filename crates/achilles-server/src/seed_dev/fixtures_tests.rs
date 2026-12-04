@@ -21,6 +21,10 @@ fn base_users() -> Vec<RawUser> {
             email: "owner@acme.test".to_owned(),
             org_role: "owner".to_owned(),
             manager_id: None,
+            role: None,
+            department_id: None,
+            time_zone: None,
+            work_hours: None,
         },
         RawUser {
             id: "22222222-2222-4222-8222-222222222222".to_owned(),
@@ -28,6 +32,10 @@ fn base_users() -> Vec<RawUser> {
             email: "member@acme.test".to_owned(),
             org_role: "member".to_owned(),
             manager_id: Some("22222222-2222-4222-8222-222222222221".to_owned()),
+            role: None,
+            department_id: None,
+            time_zone: None,
+            work_hours: None,
         },
         RawUser {
             id: "22222222-2222-4222-8222-222222222223".to_owned(),
@@ -35,6 +43,10 @@ fn base_users() -> Vec<RawUser> {
             email: "guest@acme.test".to_owned(),
             org_role: "guest".to_owned(),
             manager_id: None,
+            role: None,
+            department_id: None,
+            time_zone: None,
+            work_hours: None,
         },
     ]
 }
@@ -133,6 +145,8 @@ fn loads_real_web_fixtures() {
     assert_eq!(loaded.users.len(), 9);
     assert_eq!(loaded.teams.len(), 4);
     assert_eq!(loaded.contacts.len(), 1);
+    assert_eq!(loaded.departments.len(), 8);
+    assert_eq!(loaded.groups.len(), 3);
     assert_eq!(loaded.conversations.len(), 16);
     assert_eq!(loaded.messages.len(), 30);
 }
@@ -678,5 +692,199 @@ fn rejects_a_guest_as_the_creator_of_a_dm() {
         ),
         "chat.json",
         "/conversations/2/createdBy",
+    );
+}
+
+fn base_departments() -> Vec<RawDepartment> {
+    vec![
+        RawDepartment {
+            id: "99999999-9999-4999-8999-999999999991".to_owned(),
+            name: "HQ".to_owned(),
+            parent_id: None,
+            head_id: Some(base_users()[0].id.clone()),
+        },
+        RawDepartment {
+            id: "99999999-9999-4999-8999-999999999992".to_owned(),
+            name: "Eng".to_owned(),
+            parent_id: Some("99999999-9999-4999-8999-999999999991".to_owned()),
+            head_id: None,
+        },
+    ]
+}
+
+fn base_groups() -> Vec<RawGroup> {
+    vec![RawGroup {
+        id: "99999999-9999-4999-8999-999999999993".to_owned(),
+        handle: "crew".to_owned(),
+        name: "Crew".to_owned(),
+        description: String::new(),
+        member_ids: vec![base_users()[1].id.clone()],
+    }]
+}
+
+fn validate_with_directory(
+    users: Vec<RawUser>,
+    departments: Vec<RawDepartment>,
+    groups: Vec<RawGroup>,
+) -> Result<ValidatedFixtures, FixtureError> {
+    validate_all(
+        base_org(),
+        users,
+        base_teams(),
+        base_external(),
+        base_chat(),
+        departments,
+        groups,
+    )
+}
+
+#[test]
+fn baseline_directory_fixtures_validate() {
+    let loaded = validate_with_directory(base_users(), base_departments(), base_groups())
+        .expect("directory fixtures should validate");
+    assert_eq!(loaded.departments.len(), 2);
+    assert_eq!(loaded.groups.len(), 1);
+}
+
+#[test]
+fn member_profile_fields_are_parsed() {
+    let mut users = base_users();
+    let member_id = Uuid::parse_str(&users[1].id).unwrap();
+    users[1].role = Some("  Engineer  ".to_owned());
+    users[1].department_id = Some("99999999-9999-4999-8999-999999999992".to_owned());
+    users[1].time_zone = Some("UTC".to_owned());
+    users[1].work_hours = Some(RawWorkingHours {
+        days: vec![5, 1],
+        start: "09:00".to_owned(),
+        end: "24:00".to_owned(),
+    });
+    let loaded = validate_with_directory(users, base_departments(), base_groups()).unwrap();
+    let member = loaded
+        .users
+        .iter()
+        .find(|u| u.id == member_id)
+        .expect("member fixture");
+    let profile = member.profile.as_ref().expect("member has a profile");
+    assert_eq!(profile.job_title, "Engineer");
+    assert_eq!(
+        profile.department_id,
+        Some(Uuid::parse_str("99999999-9999-4999-8999-999999999992").unwrap())
+    );
+    assert_eq!(profile.time_zone.as_deref(), Some("UTC"));
+    let wh = profile.work_hours.as_ref().expect("work hours");
+    assert_eq!(wh.days, vec![5, 1]);
+    assert_eq!(wh.start, "09:00");
+    assert_eq!(wh.end, "24:00");
+    let partner = loaded
+        .users
+        .iter()
+        .find(|u| u.email_normalized == "sam@partner.test")
+        .expect("external fixture");
+    assert!(partner.profile.is_none(), "external users have no profile");
+}
+
+#[test]
+fn guest_profile_keys_are_ignored() {
+    let mut users = base_users();
+    users[2].role = Some("External".to_owned());
+    users[2].department_id = Some("00000000-0000-0000-0000-000000000001".to_owned());
+    users[2].time_zone = Some("Mars/Olympus".to_owned());
+    users[2].work_hours = Some(RawWorkingHours {
+        days: vec![9],
+        start: "bad".to_owned(),
+        end: "worse".to_owned(),
+    });
+    let loaded = validate_with_directory(users, base_departments(), base_groups())
+        .expect("guest profile keys must be ignored");
+    let guest = &loaded.users[2];
+    assert!(guest.profile.is_none(), "guests never get a profile");
+}
+
+#[test]
+fn member_profile_unknown_department_is_rejected() {
+    let mut users = base_users();
+    users[1].department_id = Some("00000000-0000-0000-0000-0000000000ff".to_owned());
+    assert_err_contains(
+        validate_with_directory(users, base_departments(), base_groups()),
+        "users.json",
+        "/1/departmentId",
+    );
+}
+
+#[test]
+fn member_profile_validates_time_zone_and_work_hours() {
+    let mut users = base_users();
+    users[1].time_zone = Some("Mars/Olympus".to_owned());
+    assert_err_contains(
+        validate_with_directory(users, base_departments(), base_groups()),
+        "users.json",
+        "/1/timeZone",
+    );
+
+    let mut users = base_users();
+    users[1].work_hours = Some(RawWorkingHours {
+        days: vec![1, 1],
+        start: "09:00".to_owned(),
+        end: "17:00".to_owned(),
+    });
+    assert_err_contains(
+        validate_with_directory(users, base_departments(), base_groups()),
+        "users.json",
+        "/1/workHours",
+    );
+}
+
+#[test]
+fn department_parent_must_come_before_the_child() {
+    let mut departments = base_departments();
+    departments.reverse();
+    assert_err_contains(
+        validate_with_directory(base_users(), departments, base_groups()),
+        "departments.json",
+        "/0/parentId",
+    );
+}
+
+#[test]
+fn department_sibling_names_must_be_unique() {
+    let mut departments = base_departments();
+    departments.push(RawDepartment {
+        id: "99999999-9999-4999-8999-999999999994".to_owned(),
+        name: "HQ".to_owned(),
+        parent_id: None,
+        head_id: None,
+    });
+    assert_err_contains(
+        validate_with_directory(base_users(), departments, base_groups()),
+        "departments.json",
+        "/2/name",
+    );
+}
+
+#[test]
+fn department_head_cannot_be_a_guest() {
+    let mut departments = base_departments();
+    departments[0].head_id = Some(base_users()[2].id.clone());
+    assert_err_contains(
+        validate_with_directory(base_users(), departments, base_groups()),
+        "departments.json",
+        "/0/headId",
+    );
+}
+
+#[test]
+fn group_handles_must_be_unique_per_org() {
+    let mut groups = base_groups();
+    groups.push(RawGroup {
+        id: "99999999-9999-4999-8999-999999999995".to_owned(),
+        handle: "crew".to_owned(),
+        name: "Crew Two".to_owned(),
+        description: String::new(),
+        member_ids: Vec::new(),
+    });
+    assert_err_contains(
+        validate_with_directory(base_users(), base_departments(), groups),
+        "user-groups.json",
+        "/1/handle",
     );
 }
