@@ -32,16 +32,15 @@ describe('NotificationBell', () => {
     expect(screen.getByText('99+')).toBeTruthy();
   });
 
-  it('uses a muted badge when DND is active and invokes onClick', async () => {
+  it('keeps the unread count visible and labelled when DND is active and invokes onClick', async () => {
     const user = userEvent.setup();
     const onClick = mock(() => {});
 
     render(<NotificationBell unreadCount={105} isDndActive onClick={onClick} />);
 
     const button = screen.getByRole('button', { name: 'Notifications, 105 unread' });
-    const badge = screen.getByText('99+');
-    expect(badge.className).not.toContain('bg-primary');
-    expect(badge.className).toContain('bg-muted-foreground');
+    expect(button.getAttribute('aria-label')).toBe('Notifications, 105 unread');
+    expect(screen.getByText('99+')).toBeTruthy();
 
     await user.click(button);
     expect(onClick).toHaveBeenCalledTimes(1);

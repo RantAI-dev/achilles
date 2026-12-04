@@ -1,15 +1,8 @@
-import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test';
-import * as realSonner from 'sonner';
+import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { NotificationView } from '../../../components/notifications/types';
+import { showNotificationToast } from '../notificationToast';
 
 const toastMock = mock(() => 'toast-id');
-
-mock.module('sonner', () => ({
-  ...realSonner,
-  toast: Object.assign(toastMock, realSonner.toast),
-}));
-
-const { showNotificationToast } = await import('../notificationToast');
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
   return {
@@ -36,34 +29,33 @@ describe('showNotificationToast', () => {
     toastMock.mockClear();
   });
 
-  afterAll(() => {
-    mock.module('sonner', () => realSonner);
-  });
-
-  it('does not call sonner for a silent notification', () => {
+  it('does not call the toast for a silent notification', () => {
     showNotificationToast(
       makeNotification({ isSilent: true }),
       { name: 'Alice', avatarUrl: null },
-      () => {}
+      () => {},
+      toastMock
     );
     expect(toastMock).not.toHaveBeenCalled();
   });
 
-  it('does not call sonner for a restricted notification', () => {
+  it('does not call the toast for a restricted notification', () => {
     showNotificationToast(
       makeNotification({ isRestricted: true }),
       { name: 'Alice', avatarUrl: null },
-      () => {}
+      () => {},
+      toastMock
     );
     expect(toastMock).not.toHaveBeenCalled();
   });
 
-  it('calls sonner toast keyed by notification id with Open action', () => {
+  it('calls the toast keyed by notification id with Open action', () => {
     const onOpen = mock(() => {});
     showNotificationToast(
       makeNotification({ id: 'notif-99', preview: 'Ready to ship' }),
       { name: 'Bob', avatarUrl: null },
-      onOpen
+      onOpen,
+      toastMock
     );
 
     expect(toastMock).toHaveBeenCalledTimes(1);

@@ -4,19 +4,21 @@ import { describeNotification } from './describe';
 
 /**
  * Show a sonner toast for a non-silent, non-restricted notification, keyed by
- * notification id so updates replace rather than stack.
+ * notification id so updates replace rather than stack. `notify` defaults to
+ * sonner's `toast`; tests inject their own so no module mock is needed.
  */
 export function showNotificationToast(
   n: NotificationView,
   actor: ActorView | null,
-  onOpen: () => void
+  onOpen: () => void,
+  notify: typeof toast = toast
 ): void {
   if (n.isSilent || n.isRestricted) {
     return;
   }
 
   const { title, body } = describeNotification(n, actor);
-  toast(title, {
+  notify(title, {
     id: n.id,
     description: body ?? undefined,
     action: {

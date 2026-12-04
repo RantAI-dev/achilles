@@ -68,4 +68,25 @@ describe('groupByDay', () => {
   it('returns an empty array for empty input', () => {
     expect(groupByDay([], new Date(2026, 11, 4, 12, 0, 0))).toEqual([]);
   });
+
+  it('puts rows with invalid occurredAt and createdAt in one trailing "Unknown date" group', () => {
+    const now = new Date(2026, 11, 4, 15, 0, 0);
+    const valid = makeNotification('n-valid', new Date(2026, 11, 3, 10, 0, 0));
+    const badA = makeNotification('n-bad-a', new Date(2026, 11, 3, 10, 0, 0), {
+      occurredAt: 'not-a-date',
+      createdAt: 'not-a-date',
+    });
+    const badB = makeNotification('n-bad-b', new Date(2026, 11, 3, 10, 0, 0), {
+      occurredAt: 'not-a-date',
+      createdAt: 'not-a-date',
+    });
+
+    const groups = groupByDay([badA, valid, badB], now);
+
+    expect(groups.map((g) => ({ key: g.key, label: g.label }))).toEqual([
+      { key: '2026-12-03', label: 'Yesterday' },
+      { key: 'unknown', label: 'Unknown date' },
+    ]);
+    expect(groups[1].items.map((n) => n.id)).toEqual(['n-bad-b', 'n-bad-a']);
+  });
 });

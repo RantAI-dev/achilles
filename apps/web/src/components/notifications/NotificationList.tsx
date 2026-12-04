@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { groupByDay } from '../../lib/notifications/groupByDay';
 import { NotificationItem } from './NotificationItem';
 import type { ActorView, NotificationView } from './types';
@@ -8,6 +8,7 @@ export interface NotificationListProps {
   now?: Date;
   resolveActor: (id: string) => ActorView | null;
   onOpen: (n: NotificationView) => void;
+  onMarkRead?: (n: NotificationView) => void;
   hasMore: boolean;
   isLoadingMore: boolean;
   onLoadMore: () => void;
@@ -18,12 +19,13 @@ export const NotificationList: React.FC<NotificationListProps> = ({
   now,
   resolveActor,
   onOpen,
+  onMarkRead,
   hasMore,
   isLoadingMore,
   onLoadMore,
 }) => {
-  const currentNow = useMemo(() => now ?? new Date(), [now]);
-  const groups = useMemo(() => groupByDay(items, currentNow), [items, currentNow]);
+  const currentNow = now ?? new Date();
+  const groups = groupByDay(items, currentNow);
 
   return (
     <div className="flex flex-col">
@@ -42,6 +44,7 @@ export const NotificationList: React.FC<NotificationListProps> = ({
                   notification={item}
                   actor={actor}
                   onOpen={onOpen}
+                  onMarkRead={onMarkRead}
                   now={currentNow}
                 />
               );
