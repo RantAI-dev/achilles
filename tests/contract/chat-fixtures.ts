@@ -39,6 +39,8 @@ export interface MessagePreview {
   body: string;
   attachmentCount: number;
   createdAt: string;
+  /** W2-1 PR2: set when the latest message is a thread reply. */
+  threadRootId: string | null;
 }
 
 export const CONVERSATION_KEYS = [
@@ -65,6 +67,13 @@ export interface Attachment {
   sizeBytes: number;
 }
 
+/** W2-1 PR2: one emoji on a message; `userIds` holds at most the first 50 reactors. */
+export interface Reaction {
+  emoji: string;
+  count: number;
+  userIds: string[];
+}
+
 export interface Message {
   id: string;
   conversationId: string;
@@ -73,9 +82,31 @@ export interface Message {
   body: string;
   attachments: Attachment[];
   createdAt: string;
+  threadRootId: string | null;
+  replyCount: number;
+  lastReplyAt: string | null;
+  reactions: Reaction[];
+  pinnedAt: string | null;
+  pinnedBy: string | null;
+  rev: number;
 }
 
-export const MESSAGE_KEYS = ["attachments", "body", "conversationId", "createdAt", "id", "senderId", "seq"];
+export const MESSAGE_KEYS = [
+  "attachments",
+  "body",
+  "conversationId",
+  "createdAt",
+  "id",
+  "lastReplyAt",
+  "pinnedAt",
+  "pinnedBy",
+  "reactions",
+  "replyCount",
+  "rev",
+  "senderId",
+  "seq",
+  "threadRootId",
+];
 
 export interface Member {
   userId: string;

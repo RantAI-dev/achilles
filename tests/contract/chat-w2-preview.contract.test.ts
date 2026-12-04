@@ -63,6 +63,7 @@ describeContract("chat", (target) => {
         body: "second line\nwith a break",
         attachmentCount: 0,
         createdAt: second.createdAt,
+        threadRootId: null,
       });
       expect(conv.lastMessage?.senderDisplayName.length).toBeGreaterThan(0);
       expect(conv.lastMessage?.createdAt).toMatch(INSTANT);
