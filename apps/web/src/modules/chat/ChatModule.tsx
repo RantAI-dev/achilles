@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
 import { AddMembersDialog } from './AddMembersDialog';
 import { Composer } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
+import { EmptyRoomPane } from './EmptyRoomPane';
 import { MessageList } from './MessageList';
 import { NewChannelDialog } from './NewChannelDialog';
 import { StartDmDialog } from './StartDmDialog';
@@ -17,9 +19,24 @@ import {
   useMessageLog,
 } from './state/useChat';
 
+function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
+  if (typeof document !== 'undefined') {
+    const openOverlay = document.querySelector(
+      '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+    );
+    if (openOverlay) return true;
+  }
+  if (target instanceof HTMLElement) {
+    if (target.closest('[aria-expanded="true"]')) return true;
+  }
+  return false;
+}
+
 export const ChatModule: React.FC = () => {
-  const { currentUser, users } = useAchilles();
+  const { currentUser, users, setActiveModule, setAppMode } = useAchilles();
+  const { canAccess } = useAccess();
   const isGuest = currentUser.orgRole === 'guest';
+  const canAccessContacts = canAccess('contacts');
 
   const { activeConversationId, dialog } = useChatNav();
   const conversationsQuery = useConversations();
@@ -27,20 +44,11 @@ export const ChatModule: React.FC = () => {
   const chatActions = useChatActions();
 
   const activeConversation = useMemo(
-    () =>
-      conversations.find((c) => c.id === activeConversationId) ??
-      conversations[0] ??
-      null,
+    () => conversations.find((c) => c.id === activeConversationId) ?? null,
     [conversations, activeConversationId]
   );
 
   const activeId = activeConversation?.id ?? null;
-
-  useEffect(() => {
-    if (!activeConversationId && conversations.length > 0) {
-      chatNav.setActiveConversationId(conversations[0].id);
-    }
-  }, [activeConversationId, conversations]);
 
   const messageLogQuery = useMessageLog(activeId);
   const membersQuery = useMembers(activeId);
@@ -86,6 +94,27 @@ export const ChatModule: React.FC = () => {
     void chatActions.retry(activeId, key);
   };
 
+  const handleCloseRoom = () => {
+    chatNav.setActiveConversationId(null);
+  };
+
+  const handleSendDocument = (conversationId: string, files: File[]) => {
+    // Integration point: S2's composerDrafts.stageFiles(conversationId, files) wires here at merge.
+    void files;
+    chatNav.setActiveConversationId(conversationId);
+  };
+
+  const handleAddContact = () => {
+    setAppMode('prototype');
+    setActiveModule('contacts');
+  };
+
+  const handlePaneKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !activeConversation) return;
+    if (dialog !== null || isOverlayOrComposerMenuOpen(event.target)) return;
+    handleCloseRoom();
+  };
+
   const handleDialogOpenChange = (kind: 'group' | 'dm' | 'members', open: boolean) => {
     if (open) {
       if (kind === 'group') chatNav.openGroupDialog([]);
@@ -97,7 +126,11 @@ export const ChatModule: React.FC = () => {
   };
 
   return (
-    <div className="h-full flex flex-col bg-background">
+    <div
+      tabIndex={-1}
+      onKeyDown={handlePaneKeyDown}
+      className="h-full flex flex-col bg-background outline-none"
+    >
       {!activeConversation ? (
         conversationsQuery.isLoading ? (
           <div className="h-full flex items-center justify-center p-8 text-muted-foreground">
@@ -107,14 +140,15 @@ export const ChatModule: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="h-full flex items-center justify-center bg-background p-8">
-            <div className="max-w-sm text-center space-y-2">
-              <p className="text-base font-semibold text-foreground">No channels available</p>
-              <p className="text-sm text-muted-foreground">
-                You do not currently have access to any chat channels or direct messages.
-              </p>
-            </div>
-          </div>
+          <EmptyRoomPane
+            conversations={conversations}
+            usersById={usersById}
+            isGuest={isGuest}
+            canAccessContacts={canAccessContacts}
+            onNewChat={() => chatNav.openDmDialog()}
+            onSendDocument={handleSendDocument}
+            onAddContact={handleAddContact}
+          />
         )
       ) : (
         <>
@@ -123,11 +157,13 @@ export const ChatModule: React.FC = () => {
             memberCount={members.length > 0 ? members.length : activeConversation.memberCount}
             isGuest={isGuest}
             usersById={usersById}
+            onBack={handleCloseRoom}
             onOpenAddMembers={() => chatNav.openMembersDialog()}
           />
 
           <MessageList
             conversationId={activeConversation.id}
+            conversationKind={activeConversation.kind}
             log={messageLogQuery.data}
             isLoading={messageLogQuery.isLoading}
             isError={messageLogQuery.isError}

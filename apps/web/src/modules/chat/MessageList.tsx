@@ -1,13 +1,17 @@
 import React, { useMemo } from 'react';
 import { Loader2 } from 'lucide-react';
-import type { Member } from '../../api/clients/chat';
+import type { ConversationKind, Member } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import type { UserProfile } from '../../types/achilles';
-import { MessageItem, PendingMessageItem } from './MessageItem';
+import { DaySeparator } from './DaySeparator';
+import { MessageRunView } from './MessageRunView';
+import { PendingMessageBubble } from './PendingMessageBubble';
+import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 import type { MessageLog } from './state/messageLog';
 
 interface MessageListProps {
   conversationId: string;
+  conversationKind: ConversationKind;
   log: MessageLog | undefined;
   isLoading: boolean;
   isError: boolean;
@@ -21,6 +25,7 @@ interface MessageListProps {
 
 export const MessageList: React.FC<MessageListProps> = ({
   conversationId,
+  conversationKind,
   log,
   isLoading,
   isError,
@@ -38,6 +43,19 @@ export const MessageList: React.FC<MessageListProps> = ({
     }
     return map;
   }, [members]);
+
+  const timeZone = useMemo(
+    () => resolveIanaTimeZone(currentUser.timezone),
+    [currentUser.timezone]
+  );
+
+  const messages = log?.messages ?? [];
+  const pending = log?.pending ?? [];
+
+  const daySections = useMemo(
+    () => groupMessages(messages, currentUser.id, timeZone),
+    [messages, currentUser.id, timeZone]
+  );
 
   if (isLoading && !log) {
     return (
@@ -60,13 +78,10 @@ export const MessageList: React.FC<MessageListProps> = ({
     );
   }
 
-  const messages = log?.messages ?? [];
-  const pending = log?.pending ?? [];
-
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3.5">
+    <div className="flex-1 overflow-y-auto px-3 md:px-6 py-4">
       {log?.hasOlder && (
-        <div className="flex justify-center pb-1">
+        <div className="flex justify-center pb-3">
           <Button
             type="button"
             variant="outline"
@@ -91,25 +106,28 @@ export const MessageList: React.FC<MessageListProps> = ({
           No messages yet. Say hello to start the conversation.
         </div>
       ) : (
-        <>
-          {messages.map((msg) => (
-            <MessageItem
-              key={msg.id}
-              conversationId={conversationId}
-              message={msg}
-              member={membersById.get(msg.senderId)}
-              usersById={usersById}
-            />
+        <div className="space-y-3">
+          {daySections.map((section) => (
+            <div key={section.dayKey} className="space-y-3">
+              <DaySeparator dayKey={section.dayKey} timeZone={timeZone} />
+              {section.runs.map((run) => (
+                <MessageRunView
+                  key={`${run.senderId}-${run.messages[0]?.id ?? ''}`}
+                  conversationId={conversationId}
+                  conversationKind={conversationKind}
+                  run={run}
+                  members={members}
+                  membersById={membersById}
+                  usersById={usersById}
+                  timeZone={timeZone}
+                />
+              ))}
+            </div>
           ))}
           {pending.map((p) => (
-            <PendingMessageItem
-              key={p.key}
-              pending={p}
-              currentUser={currentUser}
-              onRetry={onRetry}
-            />
+            <PendingMessageBubble key={p.key} pending={p} onRetry={onRetry} />
           ))}
-        </>
+        </div>
       )}
     </div>
   );
