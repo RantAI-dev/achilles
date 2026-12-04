@@ -244,6 +244,7 @@ export const ChatModule: React.FC = () => {
             usersById={usersById}
             onBack={handleCloseRoom}
             members={members}
+            membersLoaded={membersQuery.isSuccess}
             currentUserId={currentUser.id}
             onLeave={(transferTo) => chatActions.leave(activeConversation.id, transferTo)}
             onOpenGroupInfo={handleToggleGroupInfo}
