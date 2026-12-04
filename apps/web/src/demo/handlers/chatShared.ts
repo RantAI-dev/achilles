@@ -99,6 +99,15 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Element-wise equality of two string arrays (order matters), for idempotency comparisons. */
+export function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function encodeJsonCursor(payload: unknown): string {
   const bytes = utf8Encoder.encode(JSON.stringify(payload));
   let binary = '';

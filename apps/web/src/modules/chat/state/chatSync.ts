@@ -27,7 +27,7 @@ import {
   type MessageLog,
 } from './messageLog';
 import { defaultIdempotencyKey, isRetryableSendError, mainTimeline } from './messagePatches';
-import { reloadPendingBuzzes } from './pendingBuzzes';
+import { createPendingBuzzReloadScope } from './pendingBuzzes';
 import { catchUpLoadedConversations, executeResyncPlan, runAfterSeqCatchUp } from './resyncPlan';
 import {
   applyThreadCreated,
@@ -113,6 +113,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
   const markReadTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const sleepTimers = new Set<{ timer: ReturnType<typeof setTimeout>; resolve: (ok: boolean) => void }>();
   let refreshLock: { promise: Promise<void>; dirty: boolean } | null = null;
+  // Coordinates route-24 reloads with the live buzz events so a reload cannot overwrite them.
+  const pendingBuzzReload = createPendingBuzzReloadScope();
 
   function track<T>(p: Promise<T>): Promise<T> {
     inFlightCount += 1;
@@ -252,7 +254,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
             state.dirty = false;
             const [convs] = await Promise.all([
               loadConversations(),
-              reloadPendingBuzzes(transport, queryClient, epoch, () => stopped),
+              pendingBuzzReload.run(transport, queryClient, epoch, () => stopped),
             ]);
             if (stopped) return;
 
@@ -377,6 +379,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     isStopped: () => stopped,
     isConversationActive,
     track,
+    pendingBuzzDelta: pendingBuzzReload.current,
     fetchAndUpsertConversation,
     ensureCatchUp,
     ensureThreadCatchUp: (conversationId, rootId) =>

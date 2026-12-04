@@ -71,23 +71,26 @@ export function usePendingBuzzes(): {
 }
 
 export function useBuzzActions(conversationId: string): {
-  buzz: (messageId: string, target: BuzzTargetBody) => Promise<void>;
+  /** Resolves `true` when the buzz was sent, `false` when it failed (already toasted). */
+  buzz: (messageId: string, target: BuzzTargetBody) => Promise<boolean>;
 } {
   const transport = useFeatureTransport('chat');
   const epoch = useSessionEpoch();
   const queryClient = useChatQueryClient();
 
   const buzz = useCallback(
-    async (messageId: string, target: BuzzTargetBody): Promise<void> => {
-      if (!conversationId || !messageId) return;
+    async (messageId: string, target: BuzzTargetBody): Promise<boolean> => {
+      if (!conversationId || !messageId) return false;
       try {
         await buzzMessage(transport, conversationId, messageId, target, defaultIdempotencyKey());
         void queryClient.invalidateQueries({
           queryKey: buzzReceiptsQueryKey(epoch, conversationId, messageId),
           refetchType: 'active',
         });
+        return true;
       } catch (err) {
         toast.error(formatMutationError(err));
+        return false;
       }
     },
     [transport, queryClient, epoch, conversationId]

@@ -14,6 +14,10 @@ import {
   type MessageBuzzedEvent,
   patchBuzzReceiptsAcknowledged,
   pendingBuzzesQueryKey,
+  type PendingBuzzReloadDelta,
+  recordLiveBuzzAcknowledged,
+  recordLiveBuzzed,
+  recordLiveConversationLeft,
 } from './pendingBuzzes';
 import {
   applyThreadCreated,
@@ -33,6 +37,8 @@ export interface ChatEventsDeps {
   selfUserId: string;
   isStopped: () => boolean;
   isConversationActive?: (id: string) => boolean;
+  /** Live deltas of the pending-buzz reload in flight, or `null` when none is running. */
+  pendingBuzzDelta?: () => PendingBuzzReloadDelta | null;
   track: <T>(p: Promise<T>) => Promise<T>;
   fetchAndUpsertConversation: (id: string) => Promise<Conversation | null>;
   ensureCatchUp: (id: string) => Promise<void>;
@@ -57,6 +63,7 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     selfUserId,
     isStopped,
     isConversationActive,
+    pendingBuzzDelta,
     track,
     fetchAndUpsertConversation,
     ensureCatchUp,
@@ -262,6 +269,8 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
   }
 
   function evictConversation(conversationId: string): void {
+    const delta = pendingBuzzDelta?.() ?? null;
+    if (delta) recordLiveConversationLeft(delta, conversationId);
     clearMarkReadTimer(conversationId);
     queryClient.setQueryData<Conversation[]>(chatKeys.conversations(epoch), (prev) =>
       prev ? prev.filter((c) => c.id !== conversationId) : prev
@@ -281,6 +290,8 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
   }
 
   function handleMessageBuzzed(event: MessageBuzzedEvent): void {
+    const delta = pendingBuzzDelta?.() ?? null;
+    if (delta) recordLiveBuzzed(delta, event, selfUserId);
     queryClient.setQueryData<PendingBuzz[]>(pendingBuzzesQueryKey(epoch), (prev) => {
       const base = prev ?? [];
       const next = applyBuzzed(base, event, selfUserId);
@@ -289,6 +300,8 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
   }
 
   function handleMessageBuzzAcknowledged(event: MessageBuzzAcknowledgedEvent): void {
+    const delta = pendingBuzzDelta?.() ?? null;
+    if (delta) recordLiveBuzzAcknowledged(delta, event, selfUserId);
     queryClient.setQueryData<PendingBuzz[]>(pendingBuzzesQueryKey(epoch), (prev) =>
       prev ? applyBuzzAcknowledged(prev, event, selfUserId) : prev
     );

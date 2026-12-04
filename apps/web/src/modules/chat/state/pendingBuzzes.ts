@@ -78,6 +78,83 @@ export function dropConversation(list: PendingBuzz[], conversationId: string): P
   return list.filter((item) => item.conversationId !== conversationId);
 }
 
+/**
+ * Live pending-buzz deltas that arrive while a route-24 reload is in flight. The reload applies
+ * them on top of the fetched list so a `message.buzzed` that raced the GET is not lost and an ack
+ * that raced it is not undone.
+ */
+export interface PendingBuzzReloadDelta {
+  /** Entries from viewer `message.buzzed` events, in arrival order, by buzz id. */
+  added: PendingBuzz[];
+  /** Buzz ids removed by viewer `message.buzz_acknowledged` events. */
+  removedBuzzIds: Set<string>;
+  /** Conversation ids dropped by `conversation.left`; their fetched rows are dropped too. */
+  leftConversationIds: Set<string>;
+}
+
+export function createPendingBuzzReloadDelta(): PendingBuzzReloadDelta {
+  return { added: [], removedBuzzIds: new Set(), leftConversationIds: new Set() };
+}
+
+/** Records a viewer `message.buzzed` event that arrived while a reload was in flight. */
+export function recordLiveBuzzed(
+  delta: PendingBuzzReloadDelta,
+  event: MessageBuzzedEvent,
+  viewerId: string
+): void {
+  if (event.recipientId !== viewerId) return;
+  delta.removedBuzzIds.delete(event.buzzId);
+  if (delta.leftConversationIds.has(event.conversationId)) return;
+  if (delta.added.some((item) => item.buzzId === event.buzzId)) return;
+  delta.added.push({
+    buzzId: event.buzzId,
+    conversationId: event.conversationId,
+    messageId: event.messageId,
+    senderId: event.senderId,
+    preview: event.preview,
+    createdAt: event.createdAt,
+  });
+}
+
+/** Records a viewer `message.buzz_acknowledged` event that arrived while a reload was in flight. */
+export function recordLiveBuzzAcknowledged(
+  delta: PendingBuzzReloadDelta,
+  event: MessageBuzzAcknowledgedEvent,
+  viewerId: string
+): void {
+  if (event.userId !== viewerId) return;
+  delta.added = delta.added.filter((item) => item.buzzId !== event.buzzId);
+  delta.removedBuzzIds.add(event.buzzId);
+}
+
+/** Records a `conversation.left` (only ever delivered to the leaver) mid-reload. */
+export function recordLiveConversationLeft(
+  delta: PendingBuzzReloadDelta,
+  conversationId: string
+): void {
+  delta.added = delta.added.filter((item) => item.conversationId !== conversationId);
+  delta.leftConversationIds.add(conversationId);
+}
+
+/**
+ * Pure merge of live mid-reload deltas onto the fetched route-24 list: acknowledged and left
+ * conversation rows are dropped first, then recorded additions not already in the list are
+ * prepended newest first (the same order live events produced in the cache).
+ */
+export function mergeReloadWithDeltas(
+  fetched: PendingBuzz[],
+  delta: PendingBuzzReloadDelta
+): PendingBuzz[] {
+  const kept = fetched.filter(
+    (item) =>
+      !delta.removedBuzzIds.has(item.buzzId) && !delta.leftConversationIds.has(item.conversationId)
+  );
+  const keptIds = new Set(kept.map((item) => item.buzzId));
+  const additions = delta.added.filter((item) => !keptIds.has(item.buzzId));
+  if (additions.length === 0 && kept.length === fetched.length) return fetched;
+  return [...additions.slice().reverse(), ...kept];
+}
+
 /** Patches cached receipt lists for `(conversationId, messageId)` on `message.buzz_acknowledged`. */
 export function patchBuzzReceiptsAcknowledged(
   queryClient: QueryClient,
@@ -135,13 +212,51 @@ export async function reloadPendingBuzzes(
   transport: Transport,
   queryClient: QueryClient,
   epoch: number,
-  isStopped: () => boolean
+  isStopped: () => boolean,
+  delta?: PendingBuzzReloadDelta
 ): Promise<void> {
   try {
     const list = await fetchPendingBuzzesUpTo(transport, MAX_SESSION_PENDING_BUZZES);
     if (isStopped()) return;
-    queryClient.setQueryData<PendingBuzz[]>(pendingBuzzesQueryKey(epoch), list);
+    queryClient.setQueryData<PendingBuzz[]>(
+      pendingBuzzesQueryKey(epoch),
+      delta ? mergeReloadWithDeltas(list, delta) : list
+    );
   } catch {
-    // Transient reconnect failures should not interrupt other resync work.
+    // Mark the cache stale so the next mount refetches instead of keeping only the live events.
+    void queryClient.invalidateQueries({ queryKey: pendingBuzzesQueryKey(epoch) });
   }
+}
+
+export interface PendingBuzzReloadScope {
+  /** The delta of the reload currently in flight, or `null`; the frame handler records into it. */
+  current: () => PendingBuzzReloadDelta | null;
+  /** Runs one reload; live events that race it are merged on top of the fetched list. */
+  run: (
+    transport: Transport,
+    queryClient: QueryClient,
+    epoch: number,
+    isStopped: () => boolean
+  ) => Promise<void>;
+}
+
+/**
+ * Coordinates reloads with the live WS events: while a reload runs, `message.buzzed`,
+ * `message.buzz_acknowledged` and `conversation.left` handlers record into its delta so the
+ * fetched route-24 list can be reconciled instead of overwriting those events.
+ */
+export function createPendingBuzzReloadScope(): PendingBuzzReloadScope {
+  let active: PendingBuzzReloadDelta | null = null;
+  return {
+    current: () => active,
+    async run(transport, queryClient, epoch, isStopped) {
+      const delta = createPendingBuzzReloadDelta();
+      active = delta;
+      try {
+        await reloadPendingBuzzes(transport, queryClient, epoch, isStopped, delta);
+      } finally {
+        if (active === delta) active = null;
+      }
+    },
+  };
 }

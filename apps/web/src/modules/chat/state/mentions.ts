@@ -3,6 +3,31 @@ export interface PickedMention {
   displayName: string;
 }
 
+/** Matches the server's per-message mention cap (route 8 returns `too_many` above this). */
+export const MAX_MENTIONS_PER_MESSAGE = 50;
+
+const WORD_CHAR = /[A-Za-z0-9_]/;
+
+/**
+ * True when `end` is the end of `text` or the character at `end` is not a letter, digit or
+ * underscore, so `@Ann` does not match inside `@Annabelle`.
+ */
+function isMentionEndBoundary(text: string, end: number): boolean {
+  return end === text.length || !WORD_CHAR.test(text[end] ?? '');
+}
+
+/** `text.includes(token)` but only where the token ends on a mention boundary. */
+function includesMentionToken(text: string, token: string): boolean {
+  let pos = 0;
+  while (pos <= text.length - token.length) {
+    const idx = text.indexOf(token, pos);
+    if (idx === -1) return false;
+    if (isMentionEndBoundary(text, idx + token.length)) return true;
+    pos = idx + 1;
+  }
+  return false;
+}
+
 export interface MentionRange {
   start: number;
   end: number;
@@ -18,17 +43,19 @@ export function pruneMentions(text: string, picked: readonly PickedMention[]): s
   const out: string[] = [];
   for (const item of picked) {
     if (seen.has(item.userId) || item.displayName.length === 0) continue;
-    if (text.includes(`@${item.displayName}`)) {
+    if (includesMentionToken(text, `@${item.displayName}`)) {
       seen.add(item.userId);
       out.push(item.userId);
     }
   }
-  return out;
+  // Guard for the server's 50-mention limit: a send above it would fail on every retry.
+  return out.slice(0, MAX_MENTIONS_PER_MESSAGE);
 }
 
 /**
  * Finds sorted, non-overlapping `@Display Name` and `@all` ranges in `body`, matching longest names
- * first and ignoring names not listed in `mentionUserIds`.
+ * first, requiring the token to end on a word boundary, and ignoring names not listed in
+ * `mentionUserIds`.
  */
 export function mentionRanges(
   body: string,
@@ -69,7 +96,7 @@ export function mentionRanges(
     }
     let matched: { token: string; userId: string | null } | null = null;
     for (const cand of candidates) {
-      if (body.startsWith(cand.token, i)) {
+      if (body.startsWith(cand.token, i) && isMentionEndBoundary(body, i + cand.token.length)) {
         matched = cand;
         break;
       }
