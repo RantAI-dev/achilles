@@ -1,0 +1,26 @@
+//! Chat domain service: conversations, rosters, contiguous message sequences, attachments,
+//! and the transactional outbox dispatcher (W1-7).
+
+mod caller;
+mod cursor;
+mod error;
+mod outbox;
+mod queries;
+mod service;
+mod types;
+mod validation;
+
+pub use caller::Caller;
+pub use error::MessageError;
+pub use outbox::{Fanout, RealtimeEvent, process_one_outbox_row, run_dispatcher};
+pub use service::MessageService;
+pub use types::{
+    Attachment, AttachmentTarget, Conversation, ConversationKind, ConversationOutcome,
+    CreateChannelInput, Member, Message, MessageListParams, Page, Peer, ReadState,
+    SendMessageInput,
+};
+pub use validation::{
+    MAX_ADD_MEMBERS_INPUT, MAX_ATTACHMENTS_PER_MESSAGE, MAX_CHANNEL_MEMBERS_INPUT,
+    MAX_CHANNEL_NAME_LEN, MAX_DESCRIPTION_LEN, MAX_IDEMPOTENCY_KEY_LEN, MAX_MESSAGE_BODY_LEN,
+    ext_dm_key, org_dm_key,
+};

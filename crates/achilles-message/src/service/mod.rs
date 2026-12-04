@@ -1,0 +1,236 @@
+//! Chat domain service split across conversation/roster operations and messaging/read state.
+
+mod conversations;
+mod dm;
+mod messages;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use achilles_auth::OrgRole;
+use achilles_core::error::FieldError;
+use achilles_perm::{ObjectRef, ObjectType, PermissionService, Relation};
+use sqlx::PgPool;
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+use crate::caller::Caller;
+use crate::error::MessageError;
+use crate::queries::{active_org_members_map, is_ext_dm_send_allowed};
+use crate::types::ConversationKind;
+use crate::validation::field_error;
+
+/// Core chat domain service.
+#[derive(Clone)]
+pub struct MessageService {
+    pub(super) pool: PgPool,
+    pub(super) perm: Arc<dyn PermissionService>,
+    pub(super) notify: Arc<Notify>,
+}
+
+impl std::fmt::Debug for MessageService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MessageService").finish_non_exhaustive()
+    }
+}
+
+impl MessageService {
+    /// Creates a new [`MessageService`] sharing `pool`, `perm`, and `notify` with the outbox
+    /// dispatcher.
+    #[must_use]
+    pub fn new(pool: PgPool, perm: Arc<dyn PermissionService>, notify: Arc<Notify>) -> Self {
+        Self { pool, perm, notify }
+    }
+
+    /// Verifies caller access, non-guest role, and channel kind before body validation on
+    /// `POST /v1/conversations/{id}/members`.
+    pub async fn check_add_members_access(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+    ) -> Result<(), MessageError> {
+        if conversation_id.is_nil() {
+            return Err(MessageError::NotFound);
+        }
+        if caller.is_guest() {
+            return Err(MessageError::PermissionDenied);
+        }
+        self.require_member(caller, conversation_id).await?;
+        let (kind, _) = self.load_conversation_meta(caller, conversation_id).await?;
+        if kind != ConversationKind::Channel {
+            return Err(MessageError::Conflict(
+                "Members can only be added to channels.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Verifies caller access and ext_dm contact status before body validation on
+    /// `POST /v1/conversations/{id}/messages`.
+    pub async fn check_send_access(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+    ) -> Result<(), MessageError> {
+        self.require_member(caller, conversation_id).await?;
+        let (kind, _) = self.load_conversation_meta(caller, conversation_id).await?;
+        if kind == ConversationKind::ExtDm {
+            let mut conn = self.pool.acquire().await?;
+            if !is_ext_dm_send_allowed(&mut conn, conversation_id, caller.org_id, caller.user_id)
+                .await?
+            {
+                return Err(MessageError::PermissionDenied);
+            }
+        }
+        Ok(())
+    }
+
+    /// Verifies caller membership before body validation on `PUT /v1/conversations/{id}/read`.
+    pub async fn check_read_access(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+    ) -> Result<(), MessageError> {
+        self.require_member(caller, conversation_id).await?;
+        self.ensure_member_row(&self.pool, conversation_id, caller)
+            .await
+    }
+
+    pub(super) async fn require_member(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+    ) -> Result<(), MessageError> {
+        if conversation_id.is_nil() {
+            return Err(MessageError::NotFound);
+        }
+        let conv_ref = conversation_object_ref(conversation_id)?;
+        let member_rel = member_relation()?;
+        let allowed = self
+            .perm
+            .check(caller.org()?, &caller.subject()?, &member_rel, &conv_ref)
+            .await?;
+        if allowed {
+            Ok(())
+        } else {
+            Err(MessageError::NotFound)
+        }
+    }
+
+    pub(super) async fn ensure_member_row<'e, E>(
+        &self,
+        executor: E,
+        conversation_id: Uuid,
+        caller: &Caller,
+    ) -> Result<(), MessageError>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
+        let exists = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS ( \
+                 SELECT 1 FROM conversation_members \
+                 WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3 \
+             )",
+        )
+        .bind(conversation_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .fetch_one(executor)
+        .await?;
+        if exists {
+            Ok(())
+        } else {
+            Err(MessageError::NotFound)
+        }
+    }
+
+    pub(super) async fn load_conversation_meta(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+    ) -> Result<(ConversationKind, Option<Uuid>), MessageError> {
+        let row = sqlx::query_as::<_, (String, Option<Uuid>)>(
+            "SELECT c.kind, c.org_id \
+             FROM conversations c \
+             JOIN conversation_members cm ON cm.conversation_id = c.id \
+             WHERE c.id = $1 AND cm.org_id = $2 AND cm.user_id = $3",
+        )
+        .bind(conversation_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(MessageError::NotFound)?;
+
+        let kind = ConversationKind::parse(&row.0)
+            .ok_or_else(|| MessageError::Internal(format!("unknown kind: {}", row.0)))?;
+        Ok((kind, row.1))
+    }
+
+    /// Parses `raw_ids`, verifies each belongs to an active member of `caller.org_id`, and returns
+    /// `(uid, role)` pairs (deduplicated) or appends per-index errors to `errors`.
+    pub(super) async fn resolve_active_org_member_ids(
+        &self,
+        caller: &Caller,
+        raw_ids: &[String],
+        field_prefix: &str,
+        ignore_caller: bool,
+        errors: &mut Vec<FieldError>,
+    ) -> Result<Vec<(Uuid, OrgRole)>, MessageError> {
+        let mut parsed = Vec::with_capacity(raw_ids.len());
+        let mut candidate_uuids = Vec::new();
+        for (idx, raw) in raw_ids.iter().enumerate() {
+            match Uuid::parse_str(raw) {
+                Ok(id) if !id.is_nil() => {
+                    parsed.push((idx, Some(id)));
+                    if !(ignore_caller && id == caller.user_id) {
+                        candidate_uuids.push(id);
+                    }
+                }
+                _ => parsed.push((idx, None)),
+            }
+        }
+
+        let active_map: HashMap<Uuid, OrgRole> =
+            active_org_members_map(&self.pool, caller.org_id, &candidate_uuids).await?;
+        let mut seen = HashSet::with_capacity(candidate_uuids.len());
+        let mut out = Vec::with_capacity(candidate_uuids.len());
+
+        for (idx, maybe_id) in parsed {
+            match maybe_id {
+                Some(id) if ignore_caller && id == caller.user_id => {}
+                Some(id) => match active_map.get(&id) {
+                    Some(&role) => {
+                        if seen.insert(id) {
+                            out.push((id, role));
+                        }
+                    }
+                    None => errors.push(field_error(
+                        &format!("{field_prefix}/{idx}"),
+                        "invalid",
+                        "User must be an active member of this organization.",
+                    )),
+                },
+                None => errors.push(field_error(
+                    &format!("{field_prefix}/{idx}"),
+                    "invalid",
+                    "User must be a valid userId.",
+                )),
+            }
+        }
+
+        Ok(out)
+    }
+}
+
+pub(super) fn conversation_object_type() -> Result<ObjectType, MessageError> {
+    ObjectType::new("conversation").map_err(MessageError::from)
+}
+
+pub(super) fn member_relation() -> Result<Relation, MessageError> {
+    Relation::new("member").map_err(MessageError::from)
+}
+
+pub(super) fn conversation_object_ref(id: Uuid) -> Result<ObjectRef, MessageError> {
+    Ok(ObjectRef::new(conversation_object_type()?, id)?)
+}
