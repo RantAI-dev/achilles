@@ -30,6 +30,8 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export type MessageKind = "text" | "system" | "card";
+
 /** W2-1: the latest message cut for a list row; `body` is its first 200 characters. */
 export interface MessagePreview {
   id: string;
@@ -41,6 +43,8 @@ export interface MessagePreview {
   createdAt: string;
   /** W2-1 PR2: set when the latest message is a thread reply. */
   threadRootId: string | null;
+  /** W2-1 PR3a: message kind (`"text"`, `"system"`, or `"card"`). */
+  kind: MessageKind;
 }
 
 export const CONVERSATION_KEYS = [
@@ -79,6 +83,7 @@ export interface Message {
   conversationId: string;
   seq: number;
   senderId: string;
+  kind: MessageKind;
   body: string;
   attachments: Attachment[];
   createdAt: string;
@@ -88,16 +93,23 @@ export interface Message {
   reactions: Reaction[];
   pinnedAt: string | null;
   pinnedBy: string | null;
+  mentionUserIds: string[];
+  hasMentionAll: boolean;
+  buzzedAt: string | null;
   rev: number;
 }
 
 export const MESSAGE_KEYS = [
   "attachments",
   "body",
+  "buzzedAt",
   "conversationId",
   "createdAt",
+  "hasMentionAll",
   "id",
+  "kind",
   "lastReplyAt",
+  "mentionUserIds",
   "pinnedAt",
   "pinnedBy",
   "reactions",
@@ -107,6 +119,40 @@ export const MESSAGE_KEYS = [
   "seq",
   "threadRootId",
 ];
+
+/** W2-1 PR3a: one recipient row of a Buzz. */
+export interface BuzzRecipient {
+  userId: string;
+  isRead: boolean;
+  acknowledgedAt: string | null;
+}
+
+/** W2-1 PR3a: one Urgent/Buzz record with its recipient receipts. */
+export interface Buzz {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  senderId: string;
+  isAll: boolean;
+  createdAt: string;
+  recipients: BuzzRecipient[];
+}
+
+/** W2-1 PR3a: an unacknowledged buzz for the caller (GET /v1/buzzes). */
+export interface PendingBuzz {
+  buzzId: string;
+  conversationId: string;
+  messageId: string;
+  senderId: string;
+  preview: string | null;
+  createdAt: string;
+}
+
+/** W2-1 PR3a: acknowledgement response (PUT .../buzzes/ack). */
+export interface BuzzAck {
+  messageId: string;
+  acknowledgedAt: string;
+}
 
 export interface Member {
   userId: string;
