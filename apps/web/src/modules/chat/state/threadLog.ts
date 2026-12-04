@@ -134,7 +134,7 @@ export function patchMessageInCaches(
     if (!prev || !prev.loaded) return prev;
     const idx = prev.pins.findIndex((m) => m.id === message.id);
     if (message.pinnedAt === null) {
-      if (idx === -1) return prev;
+      if (idx === -1 || message.rev <= prev.pins[idx].rev) return prev;
       return { ...prev, pins: prev.pins.filter((m) => m.id !== message.id) };
     }
     if (idx !== -1) {
@@ -149,7 +149,8 @@ export function patchMessageInCaches(
 
 function patchMessageReaction(msg: Message, set: ReactionSet): Message {
   if (msg.id !== set.messageId || set.rev <= msg.rev) return msg;
-  return { ...msg, reactions: set.reactions, rev: set.rev };
+  // A gap means another change (a pin, a reply) has not arrived; keeping rev lets its event apply.
+  return { ...msg, reactions: set.reactions, rev: set.rev === msg.rev + 1 ? set.rev : msg.rev };
 }
 
 export function patchReactionSetInCaches(

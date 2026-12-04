@@ -13,7 +13,14 @@ import { resetAllStores } from '../../../store/resetRegistry';
 import { chatNav, useChatNav } from '../state/chatNav';
 import { createChatSync } from '../state/chatSync';
 import { EMPTY_LOG, mergeLatest, type MessageLog } from '../state/messageLog';
-import { pinsQueryKey, threadQueryKey, type PinsLog, type ThreadLog } from '../state/threadLog';
+import {
+  patchMessageInCaches,
+  patchReactionSetInCaches,
+  pinsQueryKey,
+  threadQueryKey,
+  type PinsLog,
+  type ThreadLog,
+} from '../state/threadLog';
 import { ChatSyncProvider } from '../state/useChat';
 import {
   useJumpToMessage,
@@ -165,7 +172,7 @@ describe('chatNav thread & pins state', () => {
 });
 
 describe('chatSync W2-1 PR2 resync, events, and reply backfill', () => {
-  it('applies message.updated by rev, marks unloaded updates dirty, and executes planResync on ready', async () => {
+  it('applies message.updated by rev, keeps the log loaded for older ids, and executes planResync on ready', async () => {
     const qc = new QueryClient();
     const ws = fakeWs();
     let revOnServer = 1;
@@ -236,16 +243,26 @@ describe('chatSync W2-1 PR2 resync, events, and reply backfill', () => {
     });
     expect(qc.getQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c1'))?.messages[0].rev).toBe(2);
 
-    // message.updated for an unloaded id marks c2 dirty (loaded=false).
+    // message.updated for an id older than the loaded window leaves c2 loaded, so later
+    // message.created events still land (the page that loads the old id carries its state).
     ws.emitFrame({
       type: 'event',
       event: {
         id: 'e2',
         type: 'message.updated',
-        data: { conversationId: 'c2', message: makeMsg(99, { conversationId: 'c2', rev: 1 }) },
+        data: { conversationId: 'c2', message: makeMsg(0, { id: 'm-old', conversationId: 'c2', rev: 1 }) },
       },
     });
-    expect(qc.getQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c2'))?.loaded).toBe(false);
+    expect(qc.getQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c2'))?.loaded).toBe(true);
+    ws.emitFrame({
+      type: 'event',
+      event: {
+        id: 'e3',
+        type: 'message.created',
+        data: { conversationId: 'c2', message: makeMsg(2, { conversationId: 'c2' }) },
+      },
+    });
+    expect(qc.getQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c2'))?.messages.map((m) => m.seq)).toEqual([1, 2]);
 
     // Reload c2, then reconnect via ready: c1 refetches via mergeRefresh (keeping rev 2 > server rev 1), c2 unloads.
     await sync.loadLatest('c2');
@@ -299,19 +316,19 @@ describe('useMessageActions, useThread, usePins, useJumpToMessage hooks', () => 
     const { runtime, requests } = makeRuntime((req) => {
       if (req.path.startsWith('/v1/conversations?')) return { data: [makeConv('c1', 3)], nextCursor: null };
       if (req.method === 'PUT' && req.path === `/v1/conversations/c1/messages/${root.id}/reactions/${encodeURIComponent('👍')}`) {
-        return { messageId: root.id, reactions: [{ emoji: '👍', count: 1, userIds: ['u-1'] }], rev: 2 };
+        return { messageId: root.id, reactions: [{ emoji: '👍', count: 1, userIds: ['u-1'] }], rev: 1 };
       }
       if (req.method === 'DELETE' && req.path === `/v1/conversations/c1/messages/${root.id}/reactions/${encodeURIComponent('👍')}`) {
-        return { messageId: root.id, reactions: [], rev: 3 };
+        return { messageId: root.id, reactions: [], rev: 2 };
       }
       if (req.method === 'PUT' && req.path === `/v1/conversations/c1/messages/${root.id}/pin`) {
         if (failPin) {
           throw new ApiError({ status: 403, code: 'permission_denied', message: 'Guests cannot pin.' });
         }
-        return makeMsg(1, { rev: 4, pinnedAt: '2026-12-04T11:00:00.000Z', pinnedBy: 'u-1' });
+        return makeMsg(1, { rev: 3, pinnedAt: '2026-12-04T11:00:00.000Z', pinnedBy: 'u-1' });
       }
       if (req.method === 'DELETE' && req.path === `/v1/conversations/c1/messages/${root.id}/pin`) {
-        return makeMsg(1, { rev: 5, pinnedAt: null, pinnedBy: null });
+        return makeMsg(1, { rev: 4, pinnedAt: null, pinnedBy: null });
       }
       if (req.method === 'GET' && req.path.startsWith(`/v1/conversations/c1/messages/${root.id}/replies`)) {
         if (req.path.includes('cursor=t-cur')) {
@@ -377,7 +394,7 @@ describe('useMessageActions, useThread, usePins, useJumpToMessage hooks', () => 
       await actions.react(root.id, '👍');
     });
     await waitFor(() => {
-      expect(screen.getByTestId('root-rev').textContent).toBe('2');
+      expect(screen.getByTestId('root-rev').textContent).toBe('1');
     });
 
     await act(async () => {
@@ -385,7 +402,7 @@ describe('useMessageActions, useThread, usePins, useJumpToMessage hooks', () => 
       await actions.pin(root.id);
     });
     await waitFor(() => {
-      expect(screen.getByTestId('root-rev').textContent).toBe('4');
+      expect(screen.getByTestId('root-rev').textContent).toBe('3');
     });
 
     failPin = true;
@@ -398,7 +415,7 @@ describe('useMessageActions, useThread, usePins, useJumpToMessage hooks', () => 
       await actions.unpin(root.id);
     });
     await waitFor(() => {
-      expect(screen.getByTestId('root-rev').textContent).toBe('5');
+      expect(screen.getByTestId('root-rev').textContent).toBe('4');
       expect(screen.getByTestId('pins').textContent).toBe('');
     });
 
@@ -420,9 +437,40 @@ describe('useMessageActions, useThread, usePins, useJumpToMessage hooks', () => 
     });
 
     const cachedJump = await jump(root.id);
-    expect(cachedJump?.rev).toBe(5);
+    expect(cachedJump?.rev).toBe(4);
     const fetchedJump = await jump(oldMsg.id);
     expect(fetchedJump?.body).toBe('old pinned');
     expect(requests.some((r) => r.path === `/v1/conversations/c1/messages/${oldMsg.id}`)).toBe(true);
+  });
+});
+
+describe('cache patches keep revisions they have not seen', () => {
+  it('a reaction response past a missed revision leaves rev so the missed event still applies', () => {
+    const qc = new QueryClient();
+    const log: MessageLog = mergeLatest(EMPTY_LOG, [makeMsg(1, { rev: 3 })], null);
+    qc.setQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c1'), log);
+    const reactions = [{ emoji: '👍', count: 1, userIds: ['u-1'] }];
+
+    // rev 4 (a pin by someone else) has not arrived yet; the reaction response is rev 5.
+    patchReactionSetInCaches(qc, EPOCH, 'c1', { messageId: 'm-1', reactions, rev: 5 });
+    const afterReact = qc.getQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c1'))?.messages[0];
+    expect(afterReact).toMatchObject({ rev: 3, reactions });
+
+    patchMessageInCaches(qc, EPOCH, 'c1', makeMsg(1, { rev: 4, pinnedAt: '2026-12-04T11:00:00.000Z', pinnedBy: 'u-2' }));
+    expect(qc.getQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c1'))?.messages[0]).toMatchObject({ rev: 4, pinnedBy: 'u-2' });
+
+    // With no gap the response takes the rev.
+    patchReactionSetInCaches(qc, EPOCH, 'c1', { messageId: 'm-1', reactions, rev: 5 });
+    expect(qc.getQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c1'))?.messages[0]).toMatchObject({ rev: 5, pinnedBy: 'u-2', reactions });
+  });
+
+  it('a late unpin does not remove a message pinned again at a newer rev', () => {
+    const qc = new QueryClient();
+    const repinned = makeMsg(1, { rev: 6, pinnedAt: '2026-12-04T11:00:00.000Z', pinnedBy: 'u-2' });
+    qc.setQueryData<PinsLog>(pinsQueryKey(EPOCH, 'c1'), { pins: [repinned], nextCursor: null, loaded: true });
+    patchMessageInCaches(qc, EPOCH, 'c1', makeMsg(1, { rev: 5 }));
+    expect(qc.getQueryData<PinsLog>(pinsQueryKey(EPOCH, 'c1'))?.pins.map((m) => m.rev)).toEqual([6]);
+    patchMessageInCaches(qc, EPOCH, 'c1', makeMsg(1, { rev: 7 }));
+    expect(qc.getQueryData<PinsLog>(pinsQueryKey(EPOCH, 'c1'))?.pins).toEqual([]);
   });
 });

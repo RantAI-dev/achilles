@@ -7,8 +7,6 @@ import {
   jsonResponse,
   parseRawQuery,
   parseUuid,
-  type RawQueryMap,
-  trimWhitespace,
 } from '../http';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { publishMessageUpdated } from './chatEvents';
@@ -17,12 +15,11 @@ import {
   encodeJsonCursor,
   isExtDmSendAllowed,
   NIL_UUID,
+  parseChatLimit,
   requireConversationMember,
 } from './chatShared';
 
-const DEFAULT_PIN_LIMIT = 50;
 const MAX_PIN_LIMIT = 100;
-const WHOLE_INT_RE = /^[+-]?\d+$/;
 const PIN_CURSOR_KEYS = new Set(['v', 'cid', 'at', 'order', 'id']);
 
 interface PinCursor {
@@ -31,25 +28,6 @@ interface PinCursor {
   at: string;
   order: number;
   id: string;
-}
-
-function parsePinLimit(query: RawQueryMap, errors: FieldError[]): number {
-  if (query.invalidKeys.has('limit')) {
-    errors.push(fieldError('limit', 'invalid', 'Use a whole number between 1 and 100.'));
-    return DEFAULT_PIN_LIMIT;
-  }
-  if (!query.values.has('limit')) return DEFAULT_PIN_LIMIT;
-  const raw = trimWhitespace(query.values.get('limit') ?? '');
-  if (!WHOLE_INT_RE.test(raw) || raw.startsWith('-')) {
-    errors.push(fieldError('limit', 'invalid', 'Use a whole number between 1 and 100.'));
-    return DEFAULT_PIN_LIMIT;
-  }
-  const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_PIN_LIMIT) {
-    errors.push(fieldError('limit', 'out_of_range', 'Use a whole number between 1 and 100.'));
-    return DEFAULT_PIN_LIMIT;
-  }
-  return parsed;
 }
 
 function parsePinCursor(raw: string, conversationId: string): PinCursor | null {
@@ -171,7 +149,7 @@ export function handleListPins(ctx: RequestContext): Response {
 
   const query = parseRawQuery(ctx.rawQuery);
   const errors: FieldError[] = [];
-  const limit = parsePinLimit(query, errors);
+  const limit = parseChatLimit(query, MAX_PIN_LIMIT, errors);
 
   let cursor: PinCursor | null = null;
   if (query.invalidKeys.has('cursor')) {

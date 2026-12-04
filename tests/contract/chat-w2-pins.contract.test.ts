@@ -61,7 +61,8 @@ describeContract("chat", (target) => {
     const at = pages.flat().map((m) => m.pinnedAt as string);
     expect([...at].sort().reverse()).toEqual(at);
     expect(await fields(await pinsPage(target(), org.admin, room.id, "limit=0"))).toContain("limit");
-    expect(await fields(await pinsPage(target(), org.admin, room.id, "limit=101"))).toContain("limit");
+    // A limit above the maximum is lowered to it (docs/conventions.md, Lists).
+    expect((await json<Page<Message>>(await pinsPage(target(), org.admin, room.id, "limit=101"), 200)).data).toHaveLength(6);
     expect(await fields(await pinsPage(target(), org.admin, room.id, "cursor=garbage"))).toContain("cursor");
   });
 
