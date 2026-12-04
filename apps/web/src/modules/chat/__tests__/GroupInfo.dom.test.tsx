@@ -321,6 +321,35 @@ describe('Owner leave with a handover', () => {
     );
   }
 
+  it('keeps Leave group disabled until the roster has loaded', async () => {
+    const user = userEvent.setup();
+    const calls: Array<string | undefined> = [];
+    render(
+      <TooltipProvider>
+        <ConversationHeader
+          conversation={makeConv()}
+          memberCount={0}
+          usersById={USERS_BY_ID}
+          onBack={() => {}}
+          onOpenGroupInfo={() => {}}
+          members={[]}
+          membersLoaded={false}
+          currentUserId={OWNER.userId}
+          onLeave={(transferTo) => {
+            calls.push(transferTo);
+          }}
+        />
+      </TooltipProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Conversation options' }));
+    const item = (await screen.findByText('Leave group')).closest('[role="menuitem"]');
+    expect(item?.getAttribute('aria-disabled')).toBe('true');
+    await user.click(await screen.findByText('Leave group'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
   it('lists only eligible successors, waits for a pick, and keeps the dialog open when the handover is refused', async () => {
     const user = userEvent.setup();
     const calls: Array<string | undefined> = [];
