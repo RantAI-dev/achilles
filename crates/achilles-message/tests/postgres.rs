@@ -7,11 +7,11 @@ mod pg;
 
 use std::sync::{Arc, Mutex};
 
-use achilles_auth::OrgRole;
+use achilles_auth::{MembershipHook, OrgRole};
 use achilles_core::request_id::RequestId;
 use achilles_message::{
-    Caller, ConversationOutcome, CreateChannelInput, Fanout, MessageError, MessageListParams,
-    MessageService, RealtimeEvent, SendMessageInput, process_one_outbox_row,
+    Caller, ChatMembershipHook, ConversationOutcome, CreateChannelInput, Fanout, MessageError,
+    MessageListParams, MessageService, RealtimeEvent, SendMessageInput, process_one_outbox_row,
 };
 use achilles_perm::PgPermissionService;
 use pg::TestDb;
@@ -1010,6 +1010,454 @@ async fn seed_transaction_rolls_back_every_chat_row() {
         after,
         (0, 0, 0, 0, 0, 0),
         "a rolled-back seed run leaves no conversation, member, tuple, message, counter, or outbox row"
+    );
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn leave_channel_removes_roster_and_tuples_audits_and_fans_out_left_and_removed() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let owner = f.create_user(org_id, "owner", "Alex").await;
+    let member = f.create_user(org_id, "member", "Sam").await;
+    let guest = f.create_user(org_id, "guest", "Taylor").await;
+    let c_owner = caller(org_id, owner, OrgRole::Owner);
+    let c_member = caller(org_id, member, OrgRole::Member);
+    let c_guest = caller(org_id, guest, OrgRole::Guest);
+
+    let channel = f
+        .service
+        .create_channel(
+            &c_owner,
+            CreateChannelInput {
+                name: "general".to_owned(),
+                description: String::new(),
+                member_ids: vec![member.to_string(), guest.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+
+    f.service
+        .send_message(
+            &c_owner,
+            channel.id,
+            SendMessageInput {
+                body: "before leave".to_owned(),
+                attachment_ids: Vec::new(),
+                idempotency_key: Some("m1".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+
+    let fanout = RecordingFanout::default();
+    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    fanout.take();
+
+    // Non-member receives NotFound on a DM before kind check; member receives Conflict.
+    let dm = match f.service.create_dm(&c_owner, member).await.unwrap() {
+        ConversationOutcome::Created(c) | ConversationOutcome::Existing(c) => c,
+    };
+    assert!(matches!(
+        f.service.leave_conversation(&c_guest, dm.id).await,
+        Err(MessageError::NotFound)
+    ));
+    assert!(matches!(
+        f.service.leave_conversation(&c_member, dm.id).await,
+        Err(MessageError::Conflict(_))
+    ));
+
+    // Guest leaves the channel.
+    f.service
+        .leave_conversation(&c_guest, channel.id)
+        .await
+        .unwrap();
+
+    let roster_left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM conversation_members WHERE conversation_id = $1 AND user_id = $2",
+    )
+    .bind(channel.id)
+    .bind(guest)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(roster_left, 0);
+
+    let tuples_left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM permission_tuples WHERE object_type = 'conversation' AND object_id = $1 AND subject_id = $2",
+    )
+    .bind(channel.id)
+    .bind(guest)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(tuples_left, 0);
+
+    let audits: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_logs \
+         WHERE org_id = $1 AND actor_id = $2 AND object_id = $3 \
+           AND action IN ('conversation.member_left', 'permission.revoked') \
+         ORDER BY action ASC",
+    )
+    .bind(org_id)
+    .bind(guest)
+    .bind(channel.id)
+    .fetch_all(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audits,
+        vec![
+            "conversation.member_left".to_owned(),
+            "permission.revoked".to_owned()
+        ]
+    );
+
+    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    let events = fanout.take();
+
+    let left_targets: Vec<(Uuid, Uuid, serde_json::Value)> = events
+        .iter()
+        .filter(|(_, _, ev)| ev.event_type == "conversation.left")
+        .map(|(o, u, ev)| (*o, *u, ev.data.clone()))
+        .collect();
+    assert_eq!(
+        left_targets,
+        vec![(
+            org_id,
+            guest,
+            serde_json::json!({ "conversationId": channel.id.to_string(), "reason": "left" })
+        )]
+    );
+
+    let mut removed_targets: Vec<Uuid> = events
+        .iter()
+        .filter(|(_, _, ev)| ev.event_type == "conversation.members_removed")
+        .map(|(_, u, _)| *u)
+        .collect();
+    removed_targets.sort();
+    let mut expected_remaining = vec![owner, member];
+    expected_remaining.sort();
+    assert_eq!(removed_targets, expected_remaining);
+
+    // Re-adding the guest restores access to prior messages.
+    f.service
+        .add_members(&c_owner, channel.id, &[guest.to_string()])
+        .await
+        .unwrap();
+    let history = f
+        .service
+        .list_messages(&c_guest, channel.id, &MessageListParams::default())
+        .await
+        .unwrap();
+    assert_eq!(history.data.len(), 1);
+    assert_eq!(history.data[0].body, "before leave");
+
+    // Even when every member leaves, the conversation and messages remain in the database.
+    for leaver in [&c_guest, &c_member, &c_owner] {
+        f.service
+            .leave_conversation(leaver, channel.id)
+            .await
+            .unwrap();
+    }
+    let still_exists: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM conversations WHERE id = $1), \
+                (SELECT count(*) FROM messages WHERE conversation_id = $1)",
+    )
+    .bind(channel.id)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(still_exists, (1, 1));
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn send_fails_with_not_found_and_rolls_back_when_member_row_is_deleted_mid_flight() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u1 = f.create_user(org_id, "owner", "Alex").await;
+    let u2 = f.create_user(org_id, "member", "Sam").await;
+    let c1 = caller(org_id, u1, OrgRole::Owner);
+    let c2 = caller(org_id, u2, OrgRole::Member);
+
+    let channel = f
+        .service
+        .create_channel(
+            &c1,
+            CreateChannelInput {
+                name: "race".to_owned(),
+                description: String::new(),
+                member_ids: vec![u2.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+
+    // Hold FOR UPDATE on u2's member row so send blocks on its cursor update, then delete it.
+    let mut lock_tx = f.db.pool.begin().await.unwrap();
+    sqlx::query(
+        "SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2 FOR UPDATE",
+    )
+    .bind(channel.id)
+    .bind(u2)
+    .fetch_one(&mut *lock_tx)
+    .await
+    .unwrap();
+
+    let svc = f.service.clone();
+    let cid = channel.id;
+    let send_handle = tokio::spawn(async move {
+        svc.send_message(
+            &c2,
+            cid,
+            SendMessageInput {
+                body: "racing message".to_owned(),
+                attachment_ids: Vec::new(),
+                idempotency_key: Some("race-1".to_owned()),
+            },
+        )
+        .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    sqlx::query("DELETE FROM conversation_members WHERE conversation_id = $1 AND user_id = $2")
+        .bind(channel.id)
+        .bind(u2)
+        .execute(&mut *lock_tx)
+        .await
+        .unwrap();
+    lock_tx.commit().await.unwrap();
+
+    let err = send_handle.await.unwrap().unwrap_err();
+    assert!(matches!(err, MessageError::NotFound), "{err:?}");
+
+    let (msg_count, last_seq): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM messages WHERE conversation_id = $1), \
+                (SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1)",
+    )
+    .bind(channel.id)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!((msg_count, last_seq), (0, 0));
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn mark_read_emits_unread_count_and_member_read_only_when_advancing() {
+    let f = Fixture::new().await;
+    let org_a = f.create_org("OrgA").await;
+    let org_b = f.create_org("OrgB").await;
+    let ua = f.create_user(org_a, "member", "Alice").await;
+    let ub = f.create_user(org_b, "member", "Bob").await;
+    f.accept_external_contact(org_a, ua, "a@a.test", org_b, ub, "b@b.test")
+        .await;
+    let ca = caller(org_a, ua, OrgRole::Member);
+    let cb = caller(org_b, ub, OrgRole::Member);
+
+    let dm = match f.service.create_ext_dm(&ca, ub).await.unwrap() {
+        ConversationOutcome::Created(c) | ConversationOutcome::Existing(c) => c,
+    };
+    for i in 1..=3 {
+        f.service
+            .send_message(
+                &ca,
+                dm.id,
+                SendMessageInput {
+                    body: format!("msg {i}"),
+                    attachment_ids: Vec::new(),
+                    idempotency_key: Some(format!("ext-{i}")),
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    let fanout = RecordingFanout::default();
+    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    fanout.take();
+
+    let state = f.service.mark_read(&cb, dm.id, 2).await.unwrap();
+    assert_eq!(state.last_read_seq, 2);
+    assert_eq!(state.unread_count, 1);
+
+    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    let events = fanout.take();
+
+    let read_events: Vec<(Uuid, Uuid, serde_json::Value)> = events
+        .iter()
+        .filter(|(_, _, ev)| ev.event_type == "conversation.read")
+        .map(|(o, u, ev)| (*o, *u, ev.data.clone()))
+        .collect();
+    assert_eq!(
+        read_events,
+        vec![(
+            org_b,
+            ub,
+            serde_json::json!({
+                "conversationId": dm.id.to_string(),
+                "lastReadSeq": 2,
+                "unreadCount": 1
+            })
+        )]
+    );
+
+    let mut member_read_events: Vec<(Uuid, Uuid, Uuid, serde_json::Value)> = events
+        .iter()
+        .filter(|(_, _, ev)| ev.event_type == "conversation.member_read")
+        .map(|(o, u, ev)| (*o, *u, ev.tenant_id, ev.data.clone()))
+        .collect();
+    member_read_events.sort_by_key(|(_, u, _, _)| *u);
+    let mut expected_users = vec![(org_a, ua), (org_b, ub)];
+    expected_users.sort_by_key(|(_, u)| *u);
+    let expected_payload = serde_json::json!({
+        "conversationId": dm.id.to_string(),
+        "userId": ub.to_string(),
+        "lastReadSeq": 2
+    });
+    assert_eq!(
+        member_read_events,
+        vec![
+            (
+                expected_users[0].0,
+                expected_users[0].1,
+                expected_users[0].0,
+                expected_payload.clone()
+            ),
+            (
+                expected_users[1].0,
+                expected_users[1].1,
+                expected_users[1].0,
+                expected_payload
+            ),
+        ]
+    );
+
+    // Non-advancing read emits neither event.
+    let stale = f.service.mark_read(&cb, dm.id, 1).await.unwrap();
+    assert_eq!(stale.last_read_seq, 2);
+    assert_eq!(stale.unread_count, 1);
+    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    assert!(fanout.take().is_empty());
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn chat_membership_hook_emits_member_updated_without_locking_counters() {
+    let f = Fixture::new().await;
+    let org_a = f.create_org("OrgA").await;
+    let org_b = f.create_org("OrgB").await;
+    let u_a = f.create_user(org_a, "owner", "Alice").await;
+    let u_peer = f.create_user(org_a, "member", "Bob").await;
+    let u_unrelated = f.create_user(org_a, "admin", "Cara").await;
+    let u_b = f.create_user(org_b, "member", "Dan").await;
+    f.accept_external_contact(org_a, u_a, "a@a.test", org_b, u_b, "b@b.test")
+        .await;
+
+    let ca = caller(org_a, u_a, OrgRole::Owner);
+    let c_unrelated = caller(org_a, u_unrelated, OrgRole::Admin);
+
+    let shared_ch = f
+        .service
+        .create_channel(
+            &ca,
+            CreateChannelInput {
+                name: "shared".to_owned(),
+                description: String::new(),
+                member_ids: vec![u_peer.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+    let ext_dm = match f.service.create_ext_dm(&ca, u_b).await.unwrap() {
+        ConversationOutcome::Created(c) | ConversationOutcome::Existing(c) => c,
+    };
+    let unrelated_ch = f
+        .service
+        .create_channel(
+            &c_unrelated,
+            CreateChannelInput {
+                name: "unrelated".to_owned(),
+                description: String::new(),
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let fanout = RecordingFanout::default();
+    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    fanout.take();
+
+    // Hold FOR UPDATE on chat_channel_counters to verify the hook never touches or locks it.
+    let mut counter_lock_tx = f.db.pool.begin().await.unwrap();
+    sqlx::query("SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE")
+        .bind(shared_ch.id)
+        .fetch_one(&mut *counter_lock_tx)
+        .await
+        .unwrap();
+
+    let mut hook_tx = f.db.pool.begin().await.unwrap();
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
+        .bind(org_a)
+        .bind(u_a)
+        .execute(&mut *hook_tx)
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        ChatMembershipHook.membership_changed(&mut hook_tx, org_a, u_a, false),
+    )
+    .await
+    .expect("hook must not block on chat_channel_counters")
+    .unwrap();
+    hook_tx.commit().await.unwrap();
+    counter_lock_tx.commit().await.unwrap();
+
+    while process_one_outbox_row(&f.db.pool, &fanout).await.unwrap() {}
+    let events = fanout.take();
+
+    let mut delivered: Vec<(Uuid, Uuid, serde_json::Value)> = events
+        .into_iter()
+        .map(|(o, u, ev)| {
+            assert_eq!(ev.event_type, "conversation.member_updated");
+            assert_eq!(ev.tenant_id, o);
+            (o, u, ev.data)
+        })
+        .collect();
+    delivered.sort_by_key(|(_, u, _)| *u);
+    assert_eq!(
+        delivered,
+        vec![
+            (
+                org_a,
+                u_peer,
+                serde_json::json!({
+                    "conversationId": shared_ch.id.to_string(),
+                    "userId": u_a.to_string(),
+                    "isActive": false
+                })
+            ),
+            (
+                org_b,
+                u_b,
+                serde_json::json!({
+                    "conversationId": ext_dm.id.to_string(),
+                    "userId": u_a.to_string(),
+                    "isActive": false
+                })
+            ),
+        ]
+    );
+    assert!(
+        !delivered.iter().any(|(_, u, data)| *u == u_unrelated
+            || data["conversationId"] == unrelated_ch.id.to_string())
     );
 
     f.finish().await;

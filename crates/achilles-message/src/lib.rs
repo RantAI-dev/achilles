@@ -4,6 +4,7 @@
 mod caller;
 mod cursor;
 mod error;
+mod membership;
 mod outbox;
 mod queries;
 mod service;
@@ -12,6 +13,7 @@ mod validation;
 
 pub use caller::Caller;
 pub use error::MessageError;
+pub use membership::ChatMembershipHook;
 pub use outbox::{Fanout, RealtimeEvent, process_one_outbox_row, run_dispatcher};
 pub use service::{MessageService, PreparedChannel, PreparedDm, PreparedExtDm, PreparedSend};
 pub use types::{

@@ -7,6 +7,7 @@ pub mod email;
 mod error;
 mod invite_resend;
 mod log_only;
+mod membership;
 mod model;
 mod password;
 mod rate_limit;
@@ -15,6 +16,7 @@ mod token;
 
 pub use crate::error::AuthError;
 pub use crate::log_only::LogOnly;
+pub use crate::membership::{BoxFuture, MembershipHook, MembershipHookError, NoopMembershipHook};
 pub use crate::model::{
     AuthSettings, ClientInfo, InviteIssued, Me, MeOrganization, MeUser, NewInvite, NewSession,
     OrgRole, PreparedInvite, PreparedPasswordReset, SessionContext,

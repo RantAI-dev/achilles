@@ -25,6 +25,7 @@ use crate::ws::handlers::WsTicketResponse;
         crate::auth::handlers::confirm_password_reset,
         crate::blobs::handlers::create_blob,
         crate::blobs::handlers::get_blob,
+        crate::blobs::handlers::cancel_blob,
         crate::blobs::handlers::complete_blob,
         crate::blobs::handlers::download_blob,
         crate::ws::handlers::issue_ticket,
@@ -80,6 +81,7 @@ mod tests {
         assert!(paths["/v1/blobs"]["post"]["responses"]["201"].is_object());
         assert!(paths["/v1/blobs"]["post"]["responses"]["503"].is_object());
         assert!(paths["/v1/blobs/{id}"]["get"]["responses"]["200"].is_object());
+        assert!(paths["/v1/blobs/{id}"]["delete"]["responses"]["204"].is_object());
         assert!(paths["/v1/blobs/{id}/complete"]["post"]["responses"]["200"].is_object());
         assert!(paths["/v1/blobs/{id}/download"]["get"]["responses"]["200"].is_object());
 

@@ -44,7 +44,10 @@ pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
 pub(crate) fn router() -> Router<BlobState> {
     Router::new()
         .route("/v1/blobs", post(handlers::create_blob))
-        .route("/v1/blobs/{id}", get(handlers::get_blob))
+        .route(
+            "/v1/blobs/{id}",
+            get(handlers::get_blob).delete(handlers::cancel_blob),
+        )
         .route("/v1/blobs/{id}/complete", post(handlers::complete_blob))
         .route("/v1/blobs/{id}/download", get(handlers::download_blob))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))

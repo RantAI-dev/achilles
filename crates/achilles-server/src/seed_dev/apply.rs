@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use achilles_auth::{AuthService, ClientInfo, OrgRole};
+use achilles_auth::{AuthService, ClientInfo, NoopMembershipHook, OrgRole};
 use achilles_contacts::Caller;
 use achilles_contacts::admin::{InviteUserInput, OrgAdminService};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
@@ -47,7 +47,11 @@ pub(super) async fn execute(
 
     create_orgs(pool, &auth, fixtures, plan, &owners_by_org, &client).await?;
 
-    let org_admin = OrgAdminService::new(pool.clone(), Arc::clone(&auth));
+    let org_admin = OrgAdminService::new(
+        pool.clone(),
+        Arc::clone(&auth),
+        Arc::new(NoopMembershipHook),
+    );
     invite_non_owners(&org_admin, &auth, fixtures, plan, &owners_by_org, &client).await?;
     apply_managers(&org_admin, fixtures, plan, &owners_by_org).await?;
     create_teams(pool, fixtures, plan, &owners_by_org).await?;

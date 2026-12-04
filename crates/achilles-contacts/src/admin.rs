@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use achilles_auth::{AuthService, NewInvite, OrgRole, PreparedInvite};
+use achilles_auth::{AuthService, MembershipHook, NewInvite, OrgRole, PreparedInvite};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -34,10 +34,17 @@ pub struct InviteUserInput {
 }
 
 /// Organization admin operations over PostgreSQL and [`AuthService`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct OrgAdminService {
     pool: PgPool,
     auth: Arc<AuthService>,
+    membership_hook: Arc<dyn MembershipHook>,
+}
+
+impl std::fmt::Debug for OrgAdminService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OrgAdminService").finish_non_exhaustive()
+    }
 }
 
 type AdminUserRow = (
@@ -53,8 +60,16 @@ type AdminUserRow = (
 
 impl OrgAdminService {
     #[must_use]
-    pub fn new(pool: PgPool, auth: Arc<AuthService>) -> Self {
-        Self { pool, auth }
+    pub fn new(
+        pool: PgPool,
+        auth: Arc<AuthService>,
+        membership_hook: Arc<dyn MembershipHook>,
+    ) -> Self {
+        Self {
+            pool,
+            auth,
+            membership_hook,
+        }
     }
 
     /// Lists every membership of the caller's organization in ascending user id order.
@@ -239,6 +254,10 @@ impl OrgAdminService {
             )
             .await?;
 
+        self.membership_hook
+            .membership_changed(&mut tx, caller.org_id, target_user_id, false)
+            .await?;
+
         let user = fetch_admin_user(&mut *tx, caller.org_id, target_user_id).await?;
         tx.commit().await?;
         Ok(user)
@@ -293,6 +312,10 @@ impl OrgAdminService {
                     "role": target.role.as_str(),
                 }),
             )
+            .await?;
+
+        self.membership_hook
+            .membership_changed(&mut tx, caller.org_id, target_user_id, true)
             .await?;
 
         let user = fetch_admin_user(&mut *tx, caller.org_id, target_user_id).await?;

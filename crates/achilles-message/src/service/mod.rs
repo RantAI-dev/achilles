@@ -2,6 +2,7 @@
 
 mod conversations;
 mod dm;
+mod leave;
 mod messages;
 
 use std::collections::{HashMap, HashSet};

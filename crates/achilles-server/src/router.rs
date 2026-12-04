@@ -200,6 +200,7 @@ mod tests {
         for (method, path) in [
             ("POST", "/v1/blobs"),
             ("GET", "/v1/blobs/not-a-uuid"),
+            ("DELETE", "/v1/blobs/not-a-uuid"),
             ("POST", "/v1/blobs/not-a-uuid/complete"),
             ("GET", "/v1/blobs/not-a-uuid/download"),
         ] {
@@ -225,20 +226,26 @@ mod tests {
     #[tokio::test]
     async fn blob_post_routes_sit_behind_origin_guard() {
         let app = test_app();
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/v1/blobs")
-                    .header(header::COOKIE, "achilles_session=x")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        let json: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(json["error"]["code"], "permission_denied");
+        for (method, path) in [("POST", "/v1/blobs"), ("DELETE", "/v1/blobs/not-a-uuid")] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header(header::COOKIE, "achilles_session=x")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {path}");
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let json: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                json["error"]["code"], "permission_denied",
+                "{method} {path}"
+            );
+        }
     }
 }

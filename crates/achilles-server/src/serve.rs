@@ -93,7 +93,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(db.pool().clone()));
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
-        .with_gateway(Arc::clone(&gateway));
+        .with_gateway(Arc::clone(&gateway))
+        .with_membership_hook(Arc::new(achilles_message::ChatMembershipHook));
     let notify = Arc::new(Notify::new());
     let chat = ChatState::new(
         auth.clone(),
