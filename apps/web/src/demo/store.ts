@@ -1,5 +1,6 @@
 import type { components } from '../api/schema.gen';
 import { ChatStore } from './chatStore';
+import { DirectoryStore } from './directoryStore';
 import { DemoEventBus } from './eventBus';
 import externalFixture from './fixtures/external.json';
 import orgFixture from './fixtures/org.json';
@@ -152,6 +153,7 @@ export class DemoStore {
   inviteResendWindows = new Map<string, { windowStart: number; count: number }>();
   readonly chat = new ChatStore();
   readonly notifications = new NotificationsStore();
+  readonly directory = new DirectoryStore();
   readonly eventBus = new DemoEventBus();
 
   private seq = 0;
@@ -159,6 +161,7 @@ export class DemoStore {
   constructor() {
     this.seedFixtures();
     this.chat.reset(this);
+    this.directory.reset(this);
   }
 
   nowIso(): string {
@@ -187,6 +190,7 @@ export class DemoStore {
     this.notifications.reset();
     this.seedFixtures();
     this.chat.reset(this);
+    this.directory.reset(this);
   }
 
   private seedFixtures(): void {
