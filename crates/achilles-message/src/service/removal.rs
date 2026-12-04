@@ -25,6 +25,12 @@ impl MessageService {
         let conv_org_id = self.require_channel(caller, conversation_id).await?;
 
         let mut tx = self.pool.begin().await?;
+        // Every path that removes a roster row takes the counter row first (docs/chat.md, "Rules for
+        // targeted rows"), so a send or buzz never targets someone removed before it committed.
+        sqlx::query("SELECT 1 FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE")
+            .bind(conversation_id)
+            .execute(&mut *tx)
+            .await?;
         lock_roster(&mut tx, conversation_id).await?;
         let caller_entry = caller_roster_entry(&mut tx, caller, conversation_id).await?;
         if !caller_entry.role.can_remove_members() {

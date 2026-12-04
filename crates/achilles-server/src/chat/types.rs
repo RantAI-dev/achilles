@@ -1,9 +1,9 @@
 //! Wire DTOs and OpenAPI schemas for `/v1/conversations*`.
 
 use achilles_message::{
-    Attachment, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind as DomainKind, GroupRole,
-    Member, Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer, PendingBuzz,
-    Reaction, ReactionSet, ReadState,
+    Attachment, Buzz, BuzzAck, BuzzRecipient, Conversation, ConversationKind as DomainKind,
+    GroupRole, Member, Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer,
+    PendingBuzz, Reaction, ReactionSet, ReadState,
 };
 use serde::{Deserialize, Serialize};
 
