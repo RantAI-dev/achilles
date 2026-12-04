@@ -3,7 +3,8 @@ import departmentsFixture from './fixtures/departments.json';
 import orgFixture from './fixtures/org.json';
 import userGroupsFixture from './fixtures/user-groups.json';
 import usersFixture from './fixtures/users.json';
-import { computeMembershipStatus, type DemoStore } from './store';
+import { isEligibleTeamMember } from './handlers/teamsValidate';
+import type { DemoStore } from './store';
 
 export type WorkingHours = components['schemas']['WorkingHours'];
 
@@ -121,14 +122,6 @@ export function decodeWorkingHours(
     start: formatTimeMinutes(workStartMin),
     end: formatTimeMinutes(workEndMin),
   };
-}
-
-function isEligibleMember(store: DemoStore, orgId: string, userId: string): boolean {
-  const membership = store.findMembership(orgId, userId);
-  const user = store.users.get(userId);
-  if (!membership || !user) return false;
-  if (membership.role === 'guest') return false;
-  return computeMembershipStatus(user, membership) !== 'deactivated';
 }
 
 export class DirectoryStore {
@@ -306,7 +299,7 @@ export class DirectoryStore {
     let count = 0;
     for (const membership of store.memberships) {
       if (membership.orgId !== orgId) continue;
-      if (!isEligibleMember(store, orgId, membership.userId)) continue;
+      if (!isEligibleTeamMember(store, orgId, membership.userId)) continue;
       const profile = this.profiles.get(profileKey(orgId, membership.userId));
       if (profile?.departmentId === departmentId) {
         count += 1;
@@ -319,7 +312,7 @@ export class DirectoryStore {
     let count = 0;
     for (const gm of this.userGroupMembers) {
       if (gm.orgId !== orgId || gm.groupId !== groupId) continue;
-      if (isEligibleMember(store, orgId, gm.userId)) {
+      if (isEligibleTeamMember(store, orgId, gm.userId)) {
         count += 1;
       }
     }

@@ -78,13 +78,13 @@ function hasSiblingWithName(
 export function handleListDepartments(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
-  const denied = requireNotGuest(auth.caller, ctx.requestId);
-  if (denied) return denied;
-
+  // The server parses the page query in the handler, before the service's guest and lookup checks.
   const parsed = parsePageQuery(parseRawQuery(ctx.rawQuery), { strictDecodeKeys: ['limit', 'cursor'] });
   if (!parsed.ok) {
     return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
   }
+  const denied = requireNotGuest(auth.caller, ctx.requestId);
+  if (denied) return denied;
 
   const rows: DepartmentResponse[] = [];
   for (const dept of ctx.store.directory.departments.values()) {
