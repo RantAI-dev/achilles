@@ -4,7 +4,11 @@ import type { ConversationRecord } from '../chatStore';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
-async function signedIn(store: DemoStore, orgId: string, role: 'member' | 'guest' = 'member') {
+async function signedIn(
+  store: DemoStore,
+  orgId: string,
+  role: 'member' | 'guest' | 'admin' = 'member'
+) {
   const user = await store.contractFixtures().createUser({ orgId, role });
   const token = `tok-${user.userId}`;
   store.createSession(token, user.userId, orgId);
@@ -87,5 +91,72 @@ describe('demo archive rules', () => {
     const handArchived = { ...conv, id: 'conv-hand', archivedAt: '2026-12-02T00:00:00.000Z', archivedBy: 'user-x' } as ConversationRecord;
     archiveWhenRosterEmpty(store, handArchived);
     expect(handArchived.archivedBy).toBe('user-x');
+  });
+  it('an org admin of another org who is a plain member of the channel is refused, as on the server', async () => {
+    const store = new DemoStore();
+    const fetchFn = createDemoFetchWithStore(store, { capabilities: ['chat'], browserSession: false });
+    const orgA = await store.contractFixtures().createOrg();
+    const orgB = await store.contractFixtures().createOrg();
+    const owner = await signedIn(store, orgA);
+    const room = await makeChannel(store, fetchFn, owner, []);
+    const otherOrgAdmin = await signedIn(store, orgB, 'admin');
+    // Channel rosters are org-local in the demo, so this roster row is seeded directly.
+    room.record.members.push({
+      orgId: orgB,
+      userId: otherOrgAdmin.userId,
+      lastReadSeq: 0,
+      joinedOrder: 99,
+      role: 'member',
+    });
+
+    const res = await fetchFn(`/v1/conversations/${room.id}/archive`, {
+      method: 'POST',
+      headers: { cookie: otherOrgAdmin.cookie },
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('permission_denied');
+    expect(room.record.archivedAt).toBeNull();
+  });
+
+  it('a reaction and a pin on a system message in an archived group answer conversation_archived', async () => {
+    const store = new DemoStore();
+    const fetchFn = createDemoFetchWithStore(store, { capabilities: ['chat'], browserSession: false });
+    const orgId = await store.contractFixtures().createOrg();
+    const owner = await signedIn(store, orgId);
+    const member = await signedIn(store, orgId);
+    const room = await makeChannel(store, fetchFn, owner, [member.userId]);
+    const systemId = crypto.randomUUID();
+    const messages = store.chat.messagesByConversation.get(room.id) ?? [];
+    messages.push({
+      id: systemId,
+      conversationId: room.id,
+      seq: 1,
+      senderId: owner.userId,
+      kind: 'system',
+      body: 'Owner added Member',
+      attachments: [],
+      createdAt: store.nowIso(),
+    });
+    store.chat.messagesByConversation.set(room.id, messages);
+
+    const archived = await fetchFn(`/v1/conversations/${room.id}/archive`, {
+      method: 'POST',
+      headers: { cookie: owner.cookie },
+    });
+    expect(archived.status).toBe(204);
+
+    const react = await fetchFn(
+      `/v1/conversations/${room.id}/messages/${systemId}/reactions/${encodeURIComponent('👍')}`,
+      { method: 'PUT', headers: { cookie: member.cookie } }
+    );
+    expect(react.status).toBe(409);
+    expect(((await react.json()) as { error: { code: string } }).error.code).toBe('conversation_archived');
+
+    const pin = await fetchFn(`/v1/conversations/${room.id}/messages/${systemId}/pin`, {
+      method: 'PUT',
+      headers: { cookie: member.cookie },
+    });
+    expect(pin.status).toBe(409);
+    expect(((await pin.json()) as { error: { code: string } }).error.code).toBe('conversation_archived');
   });
 });
