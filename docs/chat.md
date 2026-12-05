@@ -1067,8 +1067,10 @@ With a cut, every route below treats a hidden message as unknown:
   leaves such members out.
 - Route 11 answers `404` unless the blob is attached to at least one message the caller can see.
 - `GET /v1/buzzes` needs no change: it already drops recipient rows older than the caller's roster row.
-- An idempotent replay of a send still returns the original message even when the sender can no longer
-  see it, because the replay check comes first (as in W2-10). It is the sender's own content.
+- An idempotent replay of a top-level send still returns the original message even when the sender can
+  no longer see it, because the replay check comes first (as in W2-10). It is the sender's own content.
+  A replay of a reply whose root the sender can no longer see is `400` on `/threadRootId`, because route 8
+  checks `threadRootId` before the replay (PR2), and that root now reads as unknown.
 - There is no server-side chat search. A future search must apply the same rule.
 
 ### Events and notifications
