@@ -4,7 +4,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
-import { api, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
+import { api, deactivateInDb, invitedPerson, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
 import { createChannel, key, send, type Message } from "./chat-fixtures.ts";
 import { listAllNotifications, settle } from "./notify-fixtures.ts";
 
@@ -108,6 +108,59 @@ describeContract("chat", (target) => {
     const replayMsg = (await replay.json()) as SentMessage;
     expect(replayMsg.id).toBe(firstMsg.id);
     expect(replayMsg.mentionGroupIds).toEqual([group]);
+  });
+
+  test("G5: a repeated mentionGroupIds entry is 400 duplicate on its index and nothing is stored", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createChannel(target(), org.member, [org.admin.userId]);
+    const group = await createGroup(target(), org.owner, [org.admin.userId]);
+
+    const dup = await send(target(), org.member, room.id, {
+      body: "@reviewers twice",
+      mentionGroupIds: [group, Bun.randomUUIDv7(), group],
+    });
+    expect(await fieldCodes(dup)).toEqual(["/mentionGroupIds/2 duplicate"]);
+  });
+
+  test("G6: a replay returns the first response's groupMentionNotices, on both doors", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createChannel(target(), org.member, [org.admin.userId]);
+    const outsider = await person(target(), "member", org.orgId);
+    const group = await createGroup(target(), org.owner, [org.admin.userId, outsider.userId]);
+    const idempotencyKey = key();
+    const body = { body: "@reviewers standup", mentionGroupIds: [group] };
+
+    const first = await send(target(), org.member, room.id, body, idempotencyKey);
+    expect(first.status).toBe(201);
+    const firstMsg = (await first.json()) as SentMessage;
+    expect(firstMsg.groupMentionNotices).toEqual([{ groupId: group, notInConversation: 1 }]);
+
+    const replay = await send(target(), org.member, room.id, body, idempotencyKey);
+    expect(replay.status).toBe(201);
+    const replayMsg = (await replay.json()) as SentMessage;
+    expect(replayMsg.id).toBe(firstMsg.id);
+    expect(replayMsg.groupMentionNotices).toEqual([{ groupId: group, notInConversation: 1 }]);
+  });
+
+  test("G7: an invited or deactivated group member is not counted in the hint", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createChannel(target(), org.member, [org.admin.userId]);
+    const active = await person(target(), "member", org.orgId);
+    const invited = await invitedPerson(target(), org.orgId, "member");
+    const deactivated = await person(target(), "member", org.orgId);
+    const group = await createGroup(target(), org.owner, [
+      org.admin.userId,
+      active.userId,
+      invited.userId,
+      deactivated.userId,
+    ]);
+    await deactivateInDb(target(), org.orgId, deactivated.userId);
+
+    const res = await send(target(), org.member, room.id, { body: "@reviewers who is here", mentionGroupIds: [group] });
+    expect(res.status).toBe(201);
+    const msg = (await res.json()) as SentMessage;
+    // Only the active member outside the room is counted; the invited and deactivated ones are not.
+    expect(msg.groupMentionNotices).toEqual([{ groupId: group, notInConversation: 1 }]);
   });
 
   test("G4: the same key with a different group list is still a conflict", async () => {

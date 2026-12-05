@@ -136,7 +136,7 @@ pub(crate) fn parse_thread_root_id(
 }
 
 /// Computes `sha256` over the canonicalized send request: `(body, attachmentIds)`, adding
-/// `threadRootId` when replying and `(mentionUserIds sorted+deduped, hasMentionAll)` only when
+/// `threadRootId` when replying and `(mentionUserIds sorted, hasMentionAll)` only when
 /// mentions are present. Mentioned groups join the mention list as `group:{id}` strings, so a
 /// send without groups hashes exactly as before.
 pub(crate) fn compute_request_hash(
@@ -161,7 +161,6 @@ pub(crate) fn compute_request_hash(
         )
         .collect();
     mention_strings.sort_unstable();
-    mention_strings.dedup();
     let has_mentions = !mention_strings.is_empty() || has_mention_all;
 
     let encoded = match (thread_root_id, has_mentions) {
@@ -225,8 +224,9 @@ fn sorted_keys(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// Parses `mentionUserIds` (at most 50 UUIDs; duplicates allowed for request hashing). A nil UUID
-/// parses and is later dropped as a non-member, as docs/chat.md rejects only a non-UUID entry.
+/// Parses `mentionUserIds` (at most 50 UUIDs, no repeats). A repeated id is `duplicate` on its
+/// index, as for attachments (W2-15). A nil UUID parses and is later dropped as a non-member, as
+/// docs/chat.md rejects only a non-UUID entry.
 pub(crate) fn parse_mention_user_ids(
     raw_ids: &[String],
     errors: &mut Vec<FieldError>,
@@ -240,10 +240,16 @@ pub(crate) fn parse_mention_user_ids(
         return Vec::new();
     }
 
+    let mut seen = HashSet::with_capacity(raw_ids.len());
     let mut parsed = Vec::with_capacity(raw_ids.len());
     for (idx, raw) in raw_ids.iter().enumerate() {
         match Uuid::parse_str(raw) {
-            Ok(id) => parsed.push(id),
+            Ok(id) if seen.insert(id) => parsed.push(id),
+            Ok(_) => errors.push(field_error(
+                &format!("/mentionUserIds/{idx}"),
+                "duplicate",
+                "Duplicate user id.",
+            )),
             Err(_) => errors.push(field_error(
                 &format!("/mentionUserIds/{idx}"),
                 "invalid",
@@ -464,6 +470,18 @@ mod tests {
     }
 
     #[test]
+    fn mention_ids_reject_a_repeat_on_its_own_index() {
+        let mut errors = Vec::new();
+        let a = Uuid::from_u128(1).to_string();
+        let b = Uuid::from_u128(2).to_string();
+        let parsed = parse_mention_user_ids(&[a.clone(), b, a], &mut errors);
+        assert_eq!(parsed, vec![Uuid::from_u128(1), Uuid::from_u128(2)]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].field, "/mentionUserIds/2");
+        assert_eq!(errors[0].code, "duplicate");
+    }
+
+    #[test]
     fn mention_and_buzz_hash_normalization() {
         let a = Uuid::from_u128(10);
         let b = Uuid::from_u128(20);
@@ -474,8 +492,8 @@ mod tests {
             compute_request_hash("hi", &[], None, &[], &[], false).unwrap(),
             compute_request_hash("hi", &[], None, &[], &[], false).unwrap()
         );
-        // Mention duplicates and order normalize away in the request hash.
-        let m1 = compute_request_hash("hi", &[], None, &[b, a, b], &[], false).unwrap();
+        // Order normalizes away in the request hash. Repeats never reach it: parsing rejects them.
+        let m1 = compute_request_hash("hi", &[], None, &[b, a], &[], false).unwrap();
         let m2 = compute_request_hash("hi", &[], None, &[a, b], &[], false).unwrap();
         assert_eq!(m1, m2);
 

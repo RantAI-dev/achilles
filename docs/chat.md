@@ -265,8 +265,8 @@ counter row, the message row (the root for a reply), the caller's roster row, th
 - `Message` gains:
   - `kind: "text" | "system" | "card"`. Clients send only `text`. The server writes `system` and
     `card` (PR3b).
-  - `mentionUserIds: string[]`: the mentioned members. They keep request order, with duplicates and
-    the sender removed, limited to active members with a direct tuple at send time. At most 50.
+  - `mentionUserIds: string[]`: the mentioned members. They keep request order, with the sender
+    removed, limited to active members with a direct tuple at send time. At most 50, no repeats.
   - `hasMentionAll: boolean`.
   - `buzzedAt: string | null`: the time of the latest buzz on the message. Each buzz raises `rev`.
   - No field depends on the caller.
@@ -286,13 +286,14 @@ counter row, the message row (the root for a reply), the caller's roster row, th
    - These answers are `400`:
      - a wrong JSON type, on `/mentionUserIds` or `/hasMentionAll`;
      - more than 50 entries, on `/mentionUserIds`;
-     - an entry that is not a UUID, on `/mentionUserIds/<i>`.
+     - an entry that is not a UUID, on `/mentionUserIds/<i>`;
+     - a repeated id, on `/mentionUserIds/<i>` with code `duplicate` (W2-15).
      They join the request's other field errors in one `400`, and tests compare the set of fields.
    - A guest sending `hasMentionAll: true` gets `403 permission_denied`. Only the JSON value `true`
      triggers it. The check runs after the body parses and before field validation.
-   - The server stores the requested ids in request order, with duplicates and the sender's own id
-     removed, intersected with the active direct members read inside the send transaction. A
-     non-member is dropped, never `400`.
+   - The server stores the requested ids in request order, with the sender's own id removed,
+     intersected with the active direct members read inside the send transaction. A non-member is
+     dropped, never `400`.
    - The request hash gains a mentions part only when `mentionUserIds` is non-empty or
      `hasMentionAll` is `true` (see "Idempotency normalization"). Otherwise the hash is unchanged.
 
@@ -364,8 +365,8 @@ message cannot be buzzed and carries no mentions.
 - Route 8: the hash input is `(body, attachmentIds)`.
   - It adds `threadRootId` when one is set (PR2).
   - It adds `(mentionUserIds, hasMentionAll)` when mentions are present. Here `mentionUserIds` is
-    deduplicated and sorted, and keeps the sender's id and non-member ids. The hash covers the
-    request, not the stored set.
+    sorted, and keeps the sender's id and non-member ids. A repeated id never reaches the hash,
+    because it is `400` (W2-15). The hash covers the request, not the stored set.
 - Route 21: the hash input is `(isAll, recipientIds sorted)`.
 - Routes 8 and 21 keep separate key spaces. A key starting with `sys.` is `400` on
   `Idempotency-Key` on both routes.
@@ -923,19 +924,44 @@ audits names the actor.
 10, and `invalid` on `/mentionGroupIds/{i}` for a value that is not a UUID.
 
 The server reads the conversation's active members once, then resolves every named group in one query through
-`UserGroupService::resolve_mention_groups`. The query returns, per visible group, its active non-guest members who
-are in the conversation and a count of those outside it, so the cost follows the conversation size, not the group
-size. A group the sender cannot see is plain text and notifies nobody: a guest sender sees no group, and a deleted
-group or one in another organization is dropped without an error. The message stores the visible ids in
-`mentionGroupIds`, so the client renders each `@GroupName` as a chip.
+`UserGroupService::resolve_mention_groups`. The query reads every member row of each named group (at most 10
+groups) and filters to the active non-guest members in SQL. It returns, per visible group, those who are in
+the conversation and a count of those outside it. So its cost follows the group sizes, not the conversation
+size (W2-15). A group the sender cannot see is plain text and notifies nobody: a guest sender sees no group,
+and a deleted group or one in another organization is dropped without an error. The message stores the visible
+ids in `mentionGroupIds`, so the client renders each `@GroupName` as a chip.
 
 A group notifies its members who are active in the conversation. The sender is never notified, and a person
 named again by a direct mention or by `@all` gets one `message.mentioned` row. A group member outside the
 conversation is not added. The send response carries `groupMentionNotices`: one `{ groupId, notInConversation }`
-per group with such members, so the composer can say how many were not notified. The notices are never stored,
-so an idempotent replay returns the message without them.
+per group with such members, so the composer can say how many were not notified. The notices are stored with the
+message (`mention_group_notices`, W2-15), so an idempotent replay returns the first response's
+`groupMentionNotices` as well as its message. A list omits them.
 
-The idempotency hash covers the group ids the client sent, after parsing and deduplication and before
-visibility, as `group:{id}` entries next to the user ids. A replay after a group is deleted or a sender is
-demoted therefore returns the first response, as the conventions require. A send without groups hashes as before.
-The demo transport follows the same rules.
+The idempotency hash covers the group ids the client sent, after parsing and before visibility, as `group:{id}`
+entries next to the user ids. A replay after a group is deleted or a sender is demoted therefore returns the first
+response in full: the message, its `mentionGroupIds` and its `groupMentionNotices` (W2-15). A send without groups
+hashes as before. The demo transport follows the same rules.
+
+## W2-15 additions: @UserGroup and time zone edge cases
+
+Fixes for W2-12 (@UserGroup mentions), found after it merged. Both doors follow them.
+
+- Repeats. `mentionGroupIds` and `mentionUserIds` follow the attachments rule. A repeated id is `400` with
+  code `duplicate` on `/mentionGroupIds/<i>` or `/mentionUserIds/<i>`, at the index of the repeat, and joins
+  the request's other field errors. The web composer removes repeats before it sends (`pruneMentions`,
+  `pruneGroupMentions`), so a normal send never repeats one.
+- A group deleted during a send. The handler resolves the groups before the send transaction opens, so a
+  group can be deleted in between. The send transaction re-checks each visible group against `user_groups`
+  for the sender's organization with `FOR SHARE`, and drops any that is gone before it stores anything. A
+  dropped group is plain text: it is not stored, notifies nobody and yields no hint. The demo transport
+  re-checks right before its write.
+- A replay returns the first response. The sender's `groupMentionNotices` are stored with the message, so a
+  replay with the same `Idempotency-Key` and body returns them, next to the stored `mentionGroupIds`.
+- Resolution cost. The resolver reads every member row of each named group (at most 10 groups), so its cost
+  follows the group sizes, not the conversation size.
+- Members who are not counted. A member whose membership is deactivated, whose user is not `active` (for
+  example `invited`), or who is a guest counts in neither `member_ids` nor the outside count. Notices and
+  notifications skip them.
+- The idempotency hash no longer deduplicates, because a repeat is rejected before hashing. Its sorted order is
+  unchanged, so a valid replay still matches.

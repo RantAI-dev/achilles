@@ -27,8 +27,10 @@ import {
   groupMentionNoticesFor,
   normalizeMentionsForHash,
   parseSendMentions,
+  dropDeletedMentionGroups,
   resolveVisibleMentionGroups,
   sameMentionsHash,
+  withGroupNotices,
 } from './chatMentions';
 import {
   checkBodyLimit,
@@ -273,7 +275,6 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   // The idempotency hash covers the ids the client sent, before visibility, so a replay after a
   // group is deleted matches the first send (W2-12).
   const resolvedGroups = resolveVisibleMentionGroups(ctx.store, caller, conv, parsedMentions.rawGroupIds);
-  const mentionGroupIds = resolvedGroups.map((g) => g.groupId);
   const mentionsHash = normalizeMentionsForHash(
     parsedMentions.rawMentionIds,
     parsedMentions.hasMentionAll,
@@ -296,7 +297,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     }
     const live = findMessageInConversation(ctx.store, convId, existing.messageId);
     const replayMsg = live ? ctx.store.chat.extras.toMessageResponse(live) : existing.message;
-    return jsonResponse(replayMsg, 201, ctx.requestId);
+    return jsonResponse(withGroupNotices(replayMsg, existing.groupMentionNotices), 201, ctx.requestId);
   }
 
   const unwritable = unwritableRefusal(ctx, conv);
@@ -308,6 +309,11 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     caller.userId,
     parsedMentions.rawMentionIds
   );
+
+  // A group deleted since it was resolved is dropped now, so it is not stored (W2-15).
+  const writtenGroups = dropDeletedMentionGroups(ctx.store, caller.orgId, resolvedGroups);
+  const mentionGroupIds = writtenGroups.map((g) => g.groupId);
+  const groupNotices = groupMentionNoticesFor(writtenGroups);
 
   conv.lastSeq += 1;
   const seq = conv.lastSeq;
@@ -349,6 +355,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     cardHash: null,
     messageId: record.id,
     message: wireMsg,
+    groupMentionNotices: groupNotices,
   });
 
   const senderMember = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
@@ -372,16 +379,10 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     caller.userId,
     storedMentionUserIds,
     parsedMentions.hasMentionAll,
-    resolvedGroups.flatMap((g) => g.memberIds)
+    writtenGroups.flatMap((g) => g.memberIds)
   );
 
-  // The hint is for this response only, as on the server: a replay returns the message alone.
-  const groupNotices = groupMentionNoticesFor(resolvedGroups);
-  return jsonResponse(
-    groupNotices.length > 0 ? { ...wireMsg, groupMentionNotices: groupNotices } : wireMsg,
-    201,
-    ctx.requestId
-  );
+  return jsonResponse(withGroupNotices(wireMsg, groupNotices), 201, ctx.requestId);
 }
 
 export function handleListMessages(ctx: RequestContext): Response {

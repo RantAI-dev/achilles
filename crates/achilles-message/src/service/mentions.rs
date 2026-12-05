@@ -42,6 +42,43 @@ pub(crate) fn resolve_stored_mentions(
     out
 }
 
+/// Drops each visible group that no longer exists in the sender's organization (W2-15). The handler
+/// resolved the groups before the send transaction opened, so a delete may have committed since.
+/// `FOR SHARE` makes a delete that races this send wait until the send commits or rolls back. A
+/// dropped group becomes plain text: it is not stored, notifies nobody and yields no hint.
+pub(crate) async fn drop_deleted_mention_groups(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    groups: Vec<ResolvedMentionGroup>,
+) -> Result<Vec<ResolvedMentionGroup>, MessageError> {
+    let visible_ids: Vec<Uuid> = groups
+        .iter()
+        .filter(|g| g.visible)
+        .map(|g| g.group_id)
+        .collect();
+    if visible_ids.is_empty() {
+        return Ok(groups);
+    }
+    let live: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM user_groups WHERE org_id = $1 AND id = ANY($2) FOR SHARE",
+    )
+    .bind(org_id)
+    .bind(&visible_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(groups
+        .into_iter()
+        .map(|mut group| {
+            if group.visible && !live.contains(&group.group_id) {
+                group.visible = false;
+                group.member_ids.clear();
+                group.outside_count = 0;
+            }
+            group
+        })
+        .collect())
+}
+
 /// Plans the recipients and sender hints for the groups a send mentioned (W2-12).
 ///
 /// Only visible groups count. A recipient is a member who is still active in the conversation and

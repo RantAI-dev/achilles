@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use super::types::{
@@ -142,7 +143,8 @@ pub(crate) async fn send_message(
     };
     let mention_user_ids = parse_raw_mention_ids(req.mention_user_ids, &mut pre_errors);
     let mention_group_ids = parse_raw_mention_group_ids(req.mention_group_ids, &mut pre_errors);
-    // One query resolves every named group, bounded by the conversation size (W2-12).
+    // One query resolves every named group. It reads each named group's member rows, so its cost
+    // follows the group sizes (at most 10 groups), not the conversation size alone (W2-15).
     let mention_groups = if mention_group_ids.is_empty() {
         Vec::new()
     } else {
@@ -206,10 +208,15 @@ fn parse_raw_mention_group_ids(raw: Option<Value>, errors: &mut Vec<FieldError>)
                 return Vec::new();
             }
             let mut ids: Vec<Uuid> = Vec::with_capacity(items.len());
+            let mut seen = HashSet::with_capacity(items.len());
             for (index, item) in items.iter().enumerate() {
                 match item.as_str().and_then(|s| Uuid::parse_str(s).ok()) {
-                    Some(id) if !ids.contains(&id) => ids.push(id),
-                    Some(_) => {}
+                    Some(id) if seen.insert(id) => ids.push(id),
+                    Some(_) => errors.push(FieldError {
+                        field: format!("/mentionGroupIds/{index}"),
+                        code: "duplicate".to_owned(),
+                        message: "Duplicate group id.".to_owned(),
+                    }),
                     None => errors.push(FieldError {
                         field: format!("/mentionGroupIds/{index}"),
                         code: "invalid".to_owned(),
