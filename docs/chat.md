@@ -862,8 +862,8 @@ and is not audited, as `/v1/admin/users` is not.
 - Idempotent replay is unchanged: a send with an idempotency key that committed before the dissolve still returns
   its message, because the replay check runs before the writable check, as in W2-10.
 - Notifications stay. A former member's notification row comes back restricted (`isRestricted: true`, `preview`
-  and `target` null), and the unread count still counts it, as it counts every restricted row. Changing that is a
-  notify change outside W2-11.
+  and `target` null). Since W2-14 the unread count no longer counts it, and the badge drops live through
+  `notification.restricted` ([docs/notifications.md](notifications.md)).
 - The uploader keeps the owner and viewer tuples of their own blob, so the blob download route still serves
   the uploader's own file. That is not someone else's content.
 - Pending buzzes for the group leave `GET /v1/buzzes`.

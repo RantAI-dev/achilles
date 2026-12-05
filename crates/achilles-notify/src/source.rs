@@ -70,6 +70,10 @@ pub struct Draft {
     /// transaction-id order, not commit order, so a bump applies its preview, actor and time only
     /// when its `group_seq` is higher than the stored one. Requires `group_key`.
     pub group_seq: Option<i64>,
+    /// When true, the draft is dropped if any notification of this (recipient, source, kind,
+    /// group key) exists, read or unread: one notification per group, ever (chat: one per message
+    /// per reactor). Requires `group_key`.
+    pub once: bool,
 }
 
 /// What one event asks the Notification Center to do.
@@ -84,6 +88,21 @@ pub enum SourceAction {
         kind: &'static str,
         group_key: String,
         up_to_seq: i64,
+    },
+    /// Marks the recipient's unread notifications of `kind` whose target's `parent_id` is
+    /// `parent_id` and whose `group_seq` is at most `up_to_seq` read, e.g. thread replies in a
+    /// conversation the user read up to `up_to_seq`.
+    MarkReadByParent {
+        recipient: Recipient,
+        kind: &'static str,
+        parent_id: Uuid,
+        up_to_seq: i64,
+    },
+    /// The recipient may have lost sight of some notifications (left or removed from a
+    /// conversation). The consumer recounts the unread notifications the recipient can still see
+    /// and sends `notification.restricted` with that count.
+    Recount {
+        recipient: Recipient,
     },
 }
 

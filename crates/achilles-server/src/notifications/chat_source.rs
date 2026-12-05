@@ -251,6 +251,7 @@ fn dm_draft(
         preview: preview.map(str::to_owned),
         group_key: Some(group_key.to_owned()),
         group_seq: Some(payload.message.seq),
+        once: false,
     })
 }
 
@@ -288,6 +289,7 @@ fn on_targeted_message(
         preview,
         group_key: None,
         group_seq: None,
+        once: false,
     })])
 }
 

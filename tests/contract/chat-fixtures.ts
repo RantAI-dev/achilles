@@ -362,13 +362,18 @@ export interface ReadyBlob {
 }
 
 /** A blob uploaded by `who` and completed, so it is `ready` in `who`'s org (W1-5 flow). */
-export async function readyBlob(target: ContractTarget, who: Person, filename = "notes.txt"): Promise<ReadyBlob> {
+export async function readyBlob(
+  target: ContractTarget,
+  who: Person,
+  filename = "notes.txt",
+  contentType = "text/plain",
+): Promise<ReadyBlob> {
   const bytes = new TextEncoder().encode(`chat ${crypto.randomUUID()}`);
   const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
   const created = await json<{ blob: { id: string }; upload: { url: string; headers: { name: string; value: string }[] } }>(
     await api(target, "POST", "/v1/blobs", {
       cookie: who.cookie,
-      body: { filename, contentType: "text/plain", sizeBytes: bytes.length, sha256 },
+      body: { filename, contentType, sizeBytes: bytes.length, sha256 },
     }),
     201,
   );
@@ -376,7 +381,7 @@ export async function readyBlob(target: ContractTarget, who: Person, filename = 
   for (const h of created.upload.headers) headers[h.name] = h.value;
   expect((await target.external(created.upload.url, { method: "PUT", headers, body: bytes })).status).toBe(200);
   await json(await api(target, "POST", `/v1/blobs/${created.blob.id}/complete`, { cookie: who.cookie }), 200);
-  return { id: created.blob.id, filename, contentType: "text/plain", sizeBytes: bytes.length, bytes };
+  return { id: created.blob.id, filename, contentType, sizeBytes: bytes.length, bytes };
 }
 
 /** A blob created by `who` but never uploaded, so it stays `pending`. */

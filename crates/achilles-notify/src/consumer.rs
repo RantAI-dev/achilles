@@ -371,6 +371,8 @@ async fn ingest_event(
                         },
                     ));
                 }
+                // W2-14 contract: slice A implements both (docs/notifications.md).
+                SourceAction::MarkReadByParent { .. } | SourceAction::Recount { .. } => {}
                 SourceAction::MarkRead {
                     recipient,
                     kind,
