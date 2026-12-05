@@ -85,7 +85,7 @@ pub(crate) async fn list_notifications(
     }
 }
 
-/// Returns the caller's unread notification count, including restricted items.
+/// Returns the caller's unread notification count. The count follows visibility.
 #[utoipa::path(
     get,
     path = "/v1/notifications/unread-count",

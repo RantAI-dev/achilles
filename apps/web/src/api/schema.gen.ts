@@ -979,7 +979,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Returns the caller's unread notification count, including restricted items. */
+        /** Returns the caller's unread notification count. The count follows visibility. */
         get: operations["unread_count"];
         put?: never;
         post?: never;
