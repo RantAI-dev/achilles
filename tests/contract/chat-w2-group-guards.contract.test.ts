@@ -5,7 +5,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, deactivateInDb, invitedPerson, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
-import { createChannel, key, send, type Message } from "./chat-fixtures.ts";
+import { createChannel, key, messagesPage, type Message, type Page, say, send } from "./chat-fixtures.ts";
 import { listAllNotifications, settle } from "./notify-fixtures.ts";
 
 setDefaultTimeout(60_000);
@@ -120,6 +120,15 @@ describeContract("chat", (target) => {
       mentionGroupIds: [group, Bun.randomUUIDv7(), group],
     });
     expect(await fieldCodes(dup)).toEqual(["/mentionGroupIds/2 duplicate"]);
+
+    // The rejected send wrote no message: the list is empty, and only the later send appears.
+    const listed = await messagesPage(target(), org.member, room.id);
+    expect(listed.status).toBe(200);
+    const page = (await listed.json()) as Page<Message>;
+    expect(page.data).toEqual([]);
+    const after = await say(target(), org.member, room.id, "after the rejected send");
+    const afterPage = (await (await messagesPage(target(), org.member, room.id)).json()) as Page<Message>;
+    expect(afterPage.data.map((m) => m.id)).toEqual([after.id]);
   });
 
   test("G6: a replay returns the first response's groupMentionNotices, on both doors", async () => {
