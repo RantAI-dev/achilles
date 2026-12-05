@@ -119,7 +119,7 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
       <DialogContent
         title="New Group Chat"
         description={isExternal ? 'Create a group with colleagues and accepted contacts from other organizations.' : 'Create a group conversation with members of your organization.'}
-        className="max-w-lg p-0 overflow-hidden max-h-[82vh] flex flex-col"
+        className="max-w-lg p-0 overflow-hidden h-[min(82vh,640px)] max-h-[82vh] flex flex-col"
       >
         <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
           <div className="p-5 space-y-3.5 flex-1 min-h-0 overflow-y-auto">
@@ -276,9 +276,11 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
+            {/* min-width fits the longer label, so Cancel does not move while the label changes. */}
             <Button
               type="submit"
               size="sm"
+              className="min-w-[8.5rem]"
               disabled={!name.trim() || createChannel.isPending}
             >
               {createChannel.isPending ? 'Creating…' : 'Create Group'}

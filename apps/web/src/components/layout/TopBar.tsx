@@ -479,28 +479,31 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setAppMode('prototype')}
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer ${
+            aria-label="Live Prototype"
+            title="Live Prototype"
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 sm:px-3.5 py-1.5 text-sm font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer ${
               effectiveAppMode === 'prototype'
                 ? 'bg-background text-foreground shadow-2xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <Layers className="h-4 w-4" />
-            {/* Narrow screens keep the short name so the switcher stays on one line. */}
+            {/* Below sm the switcher is icon-only, so it fits beside the breadcrumb. */}
             <span className="hidden sm:inline">Live Prototype</span>
-            <span className="sm:hidden">Prototype</span>
           </button>
           <button
             type="button"
             onClick={() => setAppMode('docs')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer ${
+            aria-label="Requirements & Architecture"
+            title="Requirements & Architecture"
+            className={`inline-flex items-center gap-1.5 rounded-md px-2 sm:px-3.5 py-1.5 text-sm font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer ${
               effectiveAppMode === 'docs'
                 ? 'bg-background text-foreground shadow-2xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <BookOpen className="h-4 w-4" />
-            <span>Requirements &amp; Architecture</span>
+            <span className="hidden sm:inline">Requirements &amp; Architecture</span>
           </button>
         </div>
       ) : (
@@ -537,6 +540,7 @@ export const TopBar: React.FC = () => {
           >
             <button
               type="button"
+              aria-label="Copilot"
               onClick={() => {
                 if (isHomeInlineCopilot) {
                   setCopilotOpen(false);
@@ -552,7 +556,7 @@ export const TopBar: React.FC = () => {
               }`}
             >
               <Sparkles className="h-4 w-4" />
-              <span>Copilot</span>
+              <span className="hidden sm:inline">Copilot</span>
               <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
                 ⌘J
               </kbd>
