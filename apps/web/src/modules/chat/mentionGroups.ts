@@ -1,17 +1,18 @@
 import type { components } from '../../api/schema.gen';
 import { includesMentionToken } from './state/mentions';
 
-/** A user group the composer can mention. Only groups the caller can see are listed (W2-12). */
+/** A user group the composer can mention. Only groups the caller can see are listed (W2-12).
+ * The `@handle` token uses the group's stored handle, never its display name. */
 export interface MentionGroup {
   groupId: string;
-  name: string;
+  handle: string;
   memberCount: number;
 }
 
 /** A group picked in the composer, kept until the send. */
 export interface PickedGroupMention {
   groupId: string;
-  name: string;
+  handle: string;
 }
 
 export type GroupMentionNotice = components['schemas']['GroupMentionNoticeResponse'];
@@ -21,8 +22,8 @@ export function pruneGroupMentions(text: string, picked: readonly PickedGroupMen
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of picked) {
-    if (seen.has(item.groupId) || item.name.length === 0) continue;
-    if (includesMentionToken(text, `@${item.name}`)) {
+    if (seen.has(item.groupId) || item.handle.length === 0) continue;
+    if (includesMentionToken(text, `@${item.handle}`)) {
       seen.add(item.groupId);
       out.push(item.groupId);
     }
@@ -32,7 +33,7 @@ export function pruneGroupMentions(text: string, picked: readonly PickedGroupMen
 
 /**
  * The sender-only hint after a send: one line per group with members outside the conversation.
- * `nameOf` supplies the group's name, and the id is the fallback when no name is known.
+ * `nameOf` supplies the group's `@handle`, and 'group' is the fallback when no handle is known.
  */
 export function groupMentionHintLines(
   notices: readonly GroupMentionNotice[],
@@ -40,10 +41,10 @@ export function groupMentionHintLines(
 ): string[] {
   return notices.map((notice) => {
     const count = notice.notInConversation;
-    const name = nameOf(notice.groupId) ?? 'group';
+    const handle = nameOf(notice.groupId) ?? 'group';
     const members = count === 1 ? '1 member' : `${count} members`;
     const verb = count === 1 ? 'is' : 'are';
     const pastVerb = count === 1 ? 'was' : 'were';
-    return `${members} of @${name} ${verb} not in this chat and ${pastVerb} not notified.`;
+    return `${members} of @${handle} ${verb} not in this chat and ${pastVerb} not notified.`;
   });
 }

@@ -4,9 +4,9 @@ import { mentionRanges } from './state/mentions';
 export interface MessageTextProps {
   body: string;
   mentionUserIds?: readonly string[];
-  /** Groups the message mentioned (W2-12). A group without a known name stays plain text. */
+  /** Groups the message mentioned (W2-12). A group without a known `@handle` stays plain text. */
   mentionGroupIds?: readonly string[];
-  groupNameOf?: (groupId: string) => string | null;
+  groupHandleOf?: (groupId: string) => string | null;
   hasMentionAll?: boolean;
   selfUserId?: string;
   nameOf?: (userId: string) => string | null;
@@ -100,7 +100,7 @@ export const MessageText: React.FC<MessageTextProps> = ({
   body,
   mentionUserIds = [],
   mentionGroupIds = [],
-  groupNameOf,
+  groupHandleOf,
   hasMentionAll = false,
   selfUserId = '',
   nameOf,
@@ -111,8 +111,8 @@ export const MessageText: React.FC<MessageTextProps> = ({
   });
 
   const groupRefs = mentionGroupIds.flatMap((groupId) => {
-    const name = groupNameOf?.(groupId) ?? null;
-    return name ? [{ groupId, name }] : [];
+    const handle = groupHandleOf?.(groupId) ?? null;
+    return handle ? [{ groupId, handle }] : [];
   });
   const ranges =
     mentionUserIds.length > 0 || hasMentionAll || groupRefs.length > 0

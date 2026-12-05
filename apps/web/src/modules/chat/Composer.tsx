@@ -184,7 +184,7 @@ export const Composer: React.FC<ComposerProps> = ({
       setPickedGroups((prev) =>
         prev.some((g) => g.groupId === item.groupId)
           ? prev
-          : [...prev, { groupId: item.groupId, name: item.displayName }]
+          : [...prev, { groupId: item.groupId, handle: item.displayName }]
       );
     } else {
       // Guard against picks racing the re-render that closes the picker at the cap.
@@ -304,7 +304,7 @@ export const Composer: React.FC<ComposerProps> = ({
         setGroupHints(
           groupMentionHintLines(
             notices,
-            (groupId) => sentGroups.find((g) => g.groupId === groupId)?.name ?? null
+            (groupId) => sentGroups.find((g) => g.groupId === groupId)?.handle ?? null
           )
         );
       }

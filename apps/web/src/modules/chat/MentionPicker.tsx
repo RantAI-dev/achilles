@@ -50,12 +50,12 @@ export function filterMentionItems(
   }
 
   for (const g of groups) {
-    if (q.length === 0 || g.name.toLowerCase().includes(q)) {
+    if (q.length === 0 || g.handle.toLowerCase().includes(q)) {
       items.push({
         kind: 'group',
         id: `group:${g.groupId}`,
         groupId: g.groupId,
-        displayName: g.name,
+        displayName: g.handle,
         memberCount: g.memberCount,
       });
     }

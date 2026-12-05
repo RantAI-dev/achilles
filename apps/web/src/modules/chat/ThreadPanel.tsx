@@ -17,7 +17,7 @@ import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { groupMessages, membersWhoCanSee, resolveIanaTimeZone } from './state/messageGroups';
 import { threadQueryKey, type ThreadLog } from './state/threadLog';
 import { QUOTE_HIGHLIGHT_MS, useJumpToQuoted } from './state/useJumpToQuoted';
-import { useGroupNameLookup } from './state/useMentionGroups';
+import { useGroupHandleLookup } from './state/useMentionGroups';
 
 export interface ThreadPanelProps {
   conversationId: string;
@@ -99,7 +99,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     () => (root ? membersWhoCanSee(members, root.seq) : members),
     [root, members]
   );
-  const groupNameOf = useGroupNameLookup(threadMessages, isGuest);
+  const groupHandleOf = useGroupHandleLookup(threadMessages, isGuest);
 
   const timeZone = useMemo(
     () => resolveIanaTimeZone(currentUser.timezone),
@@ -271,7 +271,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                 canPin={!isGuest}
                 canBuzz={!isGuest}
                 nameOf={nameOf}
-                groupNameOf={groupNameOf}
+                groupHandleOf={groupHandleOf}
                 onQuoteReply={onQuoteReply}
                 onQuotedClick={onJumpToMainQuoted}
                 onToggleReaction={onToggleReaction}
@@ -350,7 +350,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                         allowBuzz={!isGuest}
                         highlightedMessageId={highlightId}
                         nameOf={nameOf}
-                        groupNameOf={groupNameOf}
+                        groupHandleOf={groupHandleOf}
                         onQuoteReply={onQuoteReply}
                         onQuotedClick={handleReplyQuotedClick}
                         onToggleReaction={onToggleReaction}
