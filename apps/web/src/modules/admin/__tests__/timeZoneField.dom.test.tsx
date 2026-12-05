@@ -66,6 +66,40 @@ describe('TimeZoneField', () => {
     expect(seen).toEqual(['Asia/Jakarta']);
   });
 
+  it('picks the named city with Enter when the search is a city another zone also contains', async () => {
+    const seen: Array<string | null> = [];
+    render(<Harness initial={null} onSpy={(next) => seen.push(next)} />);
+    await openPicker();
+    await pasteQuery(screen.getByRole('combobox', { name: 'Time zones' }), 'Tokyo');
+    expect((await screen.findAllByRole('option'))[0].textContent).toContain('Tokyo');
+    await userEvent.keyboard('{Enter}');
+    expect(seen).toEqual(['Asia/Tokyo']);
+  });
+
+  it('lists Los Angeles first for PST and Jakarta first for WIB', async () => {
+    render(<Harness initial={null} onSpy={() => {}} />);
+    await openPicker();
+    const input = screen.getByRole('combobox', { name: 'Time zones' });
+    await pasteQuery(input, 'PST');
+    expect((await screen.findAllByRole('option'))[0].textContent).toContain('Los Angeles');
+    await userEvent.clear(input);
+    await userEvent.paste('WIB');
+    expect((await screen.findAllByRole('option'))[0].textContent).toContain('Jakarta');
+  });
+
+  it('lists half-hour offsets, and shows the empty text for text that matches nothing', async () => {
+    render(<Harness initial={null} onSpy={() => {}} />);
+    await openPicker();
+    const input = screen.getByRole('combobox', { name: 'Time zones' });
+    await pasteQuery(input, '+05:30');
+    const kolkata = (await screen.findAllByRole('option')).map((o) => o.textContent ?? '');
+    expect(kolkata.some((text) => text.includes('Kolkata') || text.includes('Calcutta'))).toBe(true);
+    await userEvent.clear(input);
+    await userEvent.paste('zzzz');
+    expect(await screen.findByText('No time zone matches.')).toBeTruthy();
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+  });
+
   it('clears to No time zone from the list', async () => {
     const seen: Array<string | null> = [];
     render(<Harness initial="Asia/Jakarta" onSpy={(next) => seen.push(next)} />);
