@@ -347,7 +347,7 @@ export const TopBar: React.FC = () => {
   ]);
 
   return (
-    <header className="h-14 shrink-0 border-b border-border bg-background/95 backdrop-blur-md px-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 z-30">
+    <header className="h-14 shrink-0 border-b border-border bg-background/95 backdrop-blur-md px-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-sm:grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 z-30">
       {/* Left: Logo + Global Back/Forward + Contextual Sidebar Toggle + Dynamic Clickable Breadcrumbs */}
       <div className="min-w-0 flex items-center gap-2">
         <Tooltip content="Achilles Home" side="bottom">

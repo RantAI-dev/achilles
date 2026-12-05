@@ -258,6 +258,13 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     expect(earlier.className).toContain('truncate');
   });
 
+  it('gives the breadcrumb the free width on a phone instead of an equal share with the right cluster', async () => {
+    mountShell({ path: '/admin', config: API_ONLY, features: ['admin'] });
+    const header = screen.getByRole('navigation', { name: 'Breadcrumb' }).closest('header');
+    // Below sm the right column takes only its content, so the left one gets the rest of the row.
+    expect(header?.className).toContain('max-sm:grid-cols-[minmax(0,1fr)_auto_auto]');
+  });
+
   it('shows Admin without tab crumb when no admin tab is accessible', async () => {
     mountShell({
       path: '/admin',
