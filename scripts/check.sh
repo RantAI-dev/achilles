@@ -69,12 +69,17 @@ contract_fast() { echo "check: contract skipped (staged mode)"; }
 # for the variables that stop `docker compose config` (the staging stack names them with :?).
 deploy_paths='^deploy/|^docker-compose\.yml$'
 deploy_full() {
-  local t
-  for t in deploy/staging/tests/*_test.sh; do
+  local t found=0
+  # The pathspec's `*` also crosses directories, so a test at any depth under deploy/ runs.
+  while IFS= read -r -d '' t; do
+    found=1
     bash "$t" || { echo "deploy: $t failed"; return 1; }
-  done
+  done < <(git ls-files -z -- 'deploy/*_test.sh')
+  # Zero tests would pass silently, so an empty selection fails.
+  [ "$found" = 1 ] || { echo "deploy: no *_test.sh under deploy/ was found"; return 1; }
   if command -v shellcheck >/dev/null 2>&1; then
-    git ls-files -z -- 'deploy/*.sh' | xargs -0 -r shellcheck || return 1
+    # -x follows `. lib.sh`; -P SCRIPTDIR resolves the sourced path against each script's directory.
+    git ls-files -z -- 'deploy/*.sh' | xargs -0 -r shellcheck -x -P SCRIPTDIR || return 1
   elif [ "${CI:-}" = true ]; then
     echo "deploy: shellcheck is not installed, and CI=true must run it"; return 1
   else
@@ -87,6 +92,9 @@ deploy_full() {
       ACHILLES_S3_SECRET_ACCESS_KEY=check POSTGRES_PASSWORD=check \
       docker compose -f deploy/staging/compose.yaml config -q || return 1
   else
+    if [ "${CI:-}" = true ]; then
+      echo "deploy: docker compose is not installed, and CI=true must parse the compose files"; return 1
+    fi
     echo "deploy: docker compose not installed here, so the compose files were not parsed (CI runs it)"
   fi
 }
