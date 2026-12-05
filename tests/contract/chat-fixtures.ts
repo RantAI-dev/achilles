@@ -122,6 +122,23 @@ export interface Message {
   card: CardView | null;
   /** W2-1 PR3b: set only when `kind` is `system`. */
   system: SystemInfo | null;
+  /** W2-17: the quoted message as this reader sees it; `null` when the message quotes nothing. */
+  quotedMessage: QuotedMessage | null;
+}
+
+/** W2-17: a quote summary. When `isAvailable` is false every other field is `null`. */
+export interface QuotedMessage {
+  messageId: string | null;
+  isAvailable: boolean;
+  senderId: string | null;
+  senderDisplayName: string | null;
+  kind: "text" | "card" | null;
+  snippet: string | null;
+  attachmentKind: "image" | "file" | null;
+  attachmentCount: number | null;
+  seq: number | null;
+  threadRootId: string | null;
+  createdAt: string | null;
 }
 
 export type CardActionStyle = "primary" | "default" | "danger";
@@ -176,6 +193,7 @@ export const MESSAGE_KEYS = [
   "mentionUserIds",
   "pinnedAt",
   "pinnedBy",
+  "quotedMessage",
   "reactions",
   "replyCount",
   "rev",

@@ -224,6 +224,58 @@ pub struct Message {
     pub card: Option<CardView>,
     /// Set only when `kind` is [`MessageKind::System`]. Hydrated from the `messages.payload`.
     pub system: Option<SystemInfo>,
+    /// The quoted message as this message's reader sees it (W2-17); `None` when it quotes nothing.
+    /// Rendered for each reader at read time from the quoted row, never stored.
+    pub quoted_message: Option<QuotedMessage>,
+}
+
+/// Whether a quoted message's attachments are all images (W2-17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotedAttachmentKind {
+    Image,
+    File,
+}
+
+/// A quote summary for one reader (docs/chat.md, W2-17). When `is_available` is false every other
+/// field is `None`, so a reader never learns anything about a message hidden from them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotedMessage {
+    #[serde(serialize_with = "opt_uuid_string")]
+    pub message_id: Option<Uuid>,
+    pub is_available: bool,
+    #[serde(serialize_with = "opt_uuid_string")]
+    pub sender_id: Option<Uuid>,
+    pub sender_display_name: Option<String>,
+    pub kind: Option<MessageKind>,
+    pub snippet: Option<String>,
+    pub attachment_kind: Option<QuotedAttachmentKind>,
+    pub attachment_count: Option<i64>,
+    pub seq: Option<i64>,
+    #[serde(serialize_with = "opt_uuid_string")]
+    pub thread_root_id: Option<Uuid>,
+    pub created_at: Option<String>,
+}
+
+impl QuotedMessage {
+    /// The summary of a quote the reader cannot see.
+    #[must_use]
+    pub const fn unavailable() -> Self {
+        Self {
+            message_id: None,
+            is_available: false,
+            sender_id: None,
+            sender_display_name: None,
+            kind: None,
+            snippet: None,
+            attachment_kind: None,
+            attachment_count: None,
+            seq: None,
+            thread_root_id: None,
+            created_at: None,
+        }
+    }
 }
 
 /// Visual style of a card action button.

@@ -8360,7 +8360,8 @@
           "buzzedAt",
           "rev",
           "card",
-          "system"
+          "system",
+          "quotedMessage"
         ],
         "properties": {
           "attachments": {
@@ -8440,6 +8441,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "quotedMessage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/QuotedMessageResponse",
+                "description": "The quoted message as the reader sees it (W2-17); `null` when the message quotes nothing."
+              }
             ]
           },
           "reactions": {
@@ -8813,6 +8825,108 @@
           }
         }
       },
+      "QuotedAttachmentKind": {
+        "type": "string",
+        "description": "Whether a quoted message's attachments are all images (W2-17).",
+        "enum": [
+          "image",
+          "file"
+        ]
+      },
+      "QuotedMessageResponse": {
+        "type": "object",
+        "description": "A quote summary rendered for one reader (W2-17). When `isAvailable` is false every other field\nis `null`.",
+        "required": [
+          "messageId",
+          "isAvailable",
+          "senderId",
+          "senderDisplayName",
+          "kind",
+          "snippet",
+          "attachmentKind",
+          "attachmentCount",
+          "seq",
+          "threadRootId",
+          "createdAt"
+        ],
+        "properties": {
+          "attachmentCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "attachmentKind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/QuotedAttachmentKind"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isAvailable": {
+            "type": "boolean"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MessageKind",
+                "description": "`text` or `card`; a system message cannot be quoted."
+              }
+            ]
+          },
+          "messageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "senderDisplayName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "senderId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "snippet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The trimmed body cut to 140 characters, or the attachment-only wording."
+          },
+          "threadRootId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ReactionResponse": {
         "type": "object",
         "description": "Emoji reaction summary on a message.",
@@ -8946,6 +9060,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "replyToMessageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The message this one quotes (W2-17): a message the sender can see, in the same conversation\nand the same thread scope. `null` counts as absent."
           },
           "threadRootId": {
             "type": [
