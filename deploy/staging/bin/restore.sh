@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Restore a PostgreSQL custom dump into the staging database (docs/staging.md; plan W1-10 F2).
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 SCRATCH_DB="achilles_restore"

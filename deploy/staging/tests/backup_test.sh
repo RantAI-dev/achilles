@@ -11,6 +11,16 @@ B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 failures=0; passed=0; case_name=""
 fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
+# True when a file in DIR has a name matching the ERE RE. A glob keeps names with spaces intact,
+# which `ls | grep` would split.
+dir_has() {
+  local f
+  for f in "$1"/*; do
+    [ -e "$f" ] || continue
+    grep -Eq -- "$2" <<<"${f##*/}" && return 0
+  done
+  return 1
+}
 
 setup() {
   case_name="$1"; case_ok=1
@@ -56,7 +66,7 @@ teardown
 
 setup "a daily backup writes the dump and an ok status"
 run; expect_pass
-ls "$T/backups" | grep -Eq '^achilles-[0-9TZ]+\.dump$' || fail "no daily dump in $T/backups"
+dir_has "$T/backups" '^achilles-[0-9TZ]+\.dump$' || fail "no daily dump in $T/backups"
 grep -q '^result=ok$' "$T/home/state/last-backup" 2>/dev/null || fail "last-backup is not ok"
 teardown
 
@@ -64,8 +74,9 @@ setup "the restore-test container is removed together with its volumes"
 run --test-only "$T/dump"; expect_pass
 grep -qx 'docker rm -fv achilles-staging-restore-test' "$FAKE_DIR/log" \
   || fail "no 'docker rm -fv' of the restore-test container in: $(tr '\n' '|' <"$FAKE_DIR/log")"
-if grep -E '^docker rm ' "$FAKE_DIR/log" | grep -qvE -- '^docker rm -[a-z]*v[a-z]* achilles-staging-restore-test$'; then
-  fail "a docker rm without -v in: $(grep -E '^docker rm ' "$FAKE_DIR/log" | tr '\n' '|')"
+rm_lines="$(grep -E '^docker rm ' "$FAKE_DIR/log" || true)"
+if [ -n "$rm_lines" ] && grep -qvE -- '^docker rm -[a-z]*v[a-z]* achilles-staging-restore-test$' <<<"$rm_lines"; then
+  fail "a docker rm without -v in: $(tr '\n' '|' <<<"$rm_lines")"
 fi
 teardown
 

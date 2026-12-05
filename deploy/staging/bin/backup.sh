@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Daily staging PostgreSQL backup, restore verification, and retention pruning (plan W1-10 H1-H5).
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 RESTORE_TEST_CONTAINER="achilles-staging-restore-test"
