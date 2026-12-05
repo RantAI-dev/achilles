@@ -439,7 +439,7 @@ export const TopBar: React.FC = () => {
                 {isLeaf ? (
                   <span
                     title={crumb.label}
-                    className="px-1 text-xs sm:text-sm font-semibold text-foreground truncate max-w-[150px] xl:max-w-[220px]"
+                    className="px-1 text-xs sm:text-sm font-semibold text-foreground shrink-0"
                   >
                     {crumb.label}
                   </span>
@@ -448,14 +448,14 @@ export const TopBar: React.FC = () => {
                     type="button"
                     onClick={crumb.onClick}
                     title={crumb.label}
-                    className="px-1.5 py-1 rounded-md text-xs sm:text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] truncate max-w-[120px] xl:max-w-[160px] cursor-pointer"
+                    className="px-1.5 py-1 rounded-md text-xs sm:text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] truncate min-w-0 max-w-[120px] xl:max-w-[160px] cursor-pointer"
                   >
                     {crumb.label}
                   </button>
                 ) : (
                   <span
                     title={crumb.label}
-                    className="px-1.5 py-1 text-xs sm:text-sm font-medium text-muted-foreground truncate max-w-[140px] xl:max-w-[200px]"
+                    className="px-1.5 py-1 text-xs sm:text-sm font-medium text-muted-foreground truncate min-w-0 max-w-[140px] xl:max-w-[200px]"
                   >
                     {crumb.label}
                   </span>
