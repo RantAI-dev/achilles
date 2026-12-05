@@ -8,6 +8,7 @@
 # Read-only: takes no lock and changes no state, and it prints links to stdout only, never to the
 # journal.
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 case "${1:-}" in

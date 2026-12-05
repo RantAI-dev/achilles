@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Staging rollback (docs/staging.md; plan W1-10 F1).
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 pull_or_local() {

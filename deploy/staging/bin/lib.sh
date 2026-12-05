@@ -1,6 +1,7 @@
 # Shared paths and helpers for the staging scripts (docs/staging.md). Sourced, never run.
 # Every path can be overridden from the environment so tests and a local trial run without root.
 # shellcheck shell=bash
+# shellcheck disable=SC2034 # every variable here is read by the scripts that source this file
 
 STG_HOME="${ACHILLES_STAGING_HOME:-/opt/achilles-staging}"
 STG_ETC="${ACHILLES_STAGING_ETC:-/etc/achilles-staging}"
