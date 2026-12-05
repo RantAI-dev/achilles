@@ -212,7 +212,8 @@ describe('ThreadSummary & ThreadPanel', () => {
     rerender(
       <ThreadSummary
         replyCount={3}
-        lastReplyAt="2026-12-04T09:15:00.000Z"
+        // Today in UTC: the list shows a bare time only for the current day, so a fixed date breaks the next day.
+        lastReplyAt={`${new Date().toISOString().slice(0, 10)}T09:15:00.000Z`}
         timeZone="UTC"
         onOpen={() => {
           opened += 1;
