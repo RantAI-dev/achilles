@@ -324,7 +324,7 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
         let (kind, conv_org_id) = self
-            .load_message_conversation_meta(conversation_id, message_id)
+            .load_message_conversation_meta(caller, conversation_id, message_id)
             .await?;
         if caller.is_guest() {
             return Err(MessageError::PermissionDenied);
