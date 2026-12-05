@@ -62,12 +62,22 @@ export function detachDom(): void {
 
 let cleanupFn: (() => void) | null = null;
 
+/**
+ * Every test starts at `/`. The URL is not part of the DOM reset, and the chat room route reads it on
+ * mount, so a room that an earlier test left in the path would open in the next one.
+ */
+export function resetWindowLocation(): void {
+  if (typeof window === 'undefined') return;
+  window.history.replaceState(null, '', '/');
+}
+
 export async function resetDom(): Promise<void> {
   if (!cleanupFn) {
     const rtl = await import('@testing-library/react');
     cleanupFn = rtl.cleanup;
   }
   cleanupFn();
+  resetWindowLocation();
   if (typeof document !== 'undefined') {
     document.body.innerHTML = '';
     document.head.innerHTML = '';

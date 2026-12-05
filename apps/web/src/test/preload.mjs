@@ -16,13 +16,16 @@ plugin({
 
       const source = await Bun.file(args.path).text();
       const footer = [
-        `import { afterAll as __afterAll, afterEach as __afterEach, beforeAll as __beforeAll } from 'bun:test';`,
-        `import { attachDom as __attachDom, detachDom as __detachDom, resetDom as __resetDom } from ${JSON.stringify(domModulePath)};`,
+        `import { afterAll as __afterAll, afterEach as __afterEach, beforeAll as __beforeAll, beforeEach as __beforeEach } from 'bun:test';`,
+        `import { attachDom as __attachDom, detachDom as __detachDom, resetDom as __resetDom, resetWindowLocation as __resetWindowLocation } from ${JSON.stringify(domModulePath)};`,
         `let __previousActEnv;`,
         `__beforeAll(() => {`,
         `  __attachDom();`,
         `  __previousActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;`,
         `  globalThis.IS_REACT_ACT_ENVIRONMENT = true;`,
+        `});`,
+        `__beforeEach(() => {`,
+        `  __resetWindowLocation();`,
         `});`,
         `__afterEach(async () => {`,
         `  await __resetDom();`,
