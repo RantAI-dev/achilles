@@ -8289,6 +8289,7 @@
           "senderDisplayName",
           "body",
           "attachmentCount",
+          "attachmentPreview",
           "createdAt",
           "threadRootId",
           "kind"
@@ -8297,6 +8298,13 @@
           "attachmentCount": {
             "type": "integer",
             "format": "int64"
+          },
+          "attachmentPreview": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The list's text for an attachment-only message, worded as the notifications word it (\"Sent a\nfile: plan.pdf\"). `null` when the message has a body or no files."
           },
           "body": {
             "type": "string"

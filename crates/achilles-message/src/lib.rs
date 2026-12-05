@@ -37,8 +37,8 @@ pub use types::{
     Attachment, AttachmentTarget, Buzz, BuzzAck, BuzzRecipient, CardAction, CardActionStyle,
     CardField, CardView, Conversation, ConversationKind, ConversationOutcome, CreateChannelInput,
     GroupMentionNotice, Member, Message, MessageKind, MessageListParams, MessagePreview,
-    PREVIEW_BODY_CHARS, Page, Peer, PendingBuzz, Reaction, ReactionSet, ReadState,
-    ResolvedMentionGroup, SendMessageInput, SendOutcome, SystemInfo, SystemMessageType,
+    PREVIEW_BODY_CHARS, Page, Peer, PendingBuzz, PreviewAttachment, Reaction, ReactionSet,
+    ReadState, ResolvedMentionGroup, SendMessageInput, SendOutcome, SystemInfo, SystemMessageType,
     preview_body,
 };
 pub use validation::{

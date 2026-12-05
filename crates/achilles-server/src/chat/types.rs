@@ -116,20 +116,40 @@ pub(crate) struct MessagePreviewResponse {
     pub sender_display_name: String,
     pub body: String,
     pub attachment_count: i64,
+    /// The list's text for an attachment-only message, worded as the notifications word it ("Sent a
+    /// file: plan.pdf"). `null` when the message has a body or no files.
+    #[schema(required = true)]
+    pub attachment_preview: Option<String>,
     pub created_at: String,
     #[schema(required = true)]
     pub thread_root_id: Option<String>,
     pub kind: MessageKind,
 }
 
+/// The attachment text of a list row. Only an attachment-only message has one, and the wording is the
+/// notification preview's, so the list and the notifications never disagree.
+fn attachment_preview_of(p: &MessagePreview) -> Option<String> {
+    if !p.body.trim().is_empty() {
+        return None;
+    }
+    let files: Vec<(&str, &str)> = p
+        .attachments
+        .iter()
+        .map(|a| (a.filename.as_str(), a.content_type.as_str()))
+        .collect();
+    crate::notifications::preview::attachment_preview(&files)
+}
+
 impl From<MessagePreview> for MessagePreviewResponse {
     fn from(p: MessagePreview) -> Self {
+        let attachment_preview = attachment_preview_of(&p);
         Self {
             id: p.id.to_string(),
             seq: p.seq,
             sender_id: p.sender_id.to_string(),
             sender_display_name: p.sender_display_name,
             body: p.body,
+            attachment_preview,
             attachment_count: p.attachment_count,
             created_at: p.created_at,
             thread_root_id: p.thread_root_id.map(|id| id.to_string()),

@@ -289,6 +289,7 @@ describe('Chat messenger UI behaviours', () => {
           senderDisplayName: 'Alex Morgan',
           body: '',
           attachmentCount: 2,
+          attachmentPreview: 'Sent 2 files',
           createdAt: today,
           threadRootId: null,
           kind: 'text',
@@ -324,7 +325,7 @@ describe('Chat messenger UI behaviours', () => {
 
     expect(await screen.findByText('Jordan Lee: Build is green')).toBeTruthy();
     expect(screen.getByText('99+')).toBeTruthy();
-    expect(screen.getByText('You: 2 attachment(s)')).toBeTruthy();
+    expect(screen.getByText('You: Sent 2 files')).toBeTruthy();
   });
 
   it('MessageList groups bubbles with Lark corners, read receipts, safe links, and image thumbnails', async () => {

@@ -804,6 +804,7 @@ describe('chatSync (scripted transport & fake ws)', () => {
       senderDisplayName: 'Other User',
       body: '😀'.repeat(200),
       attachmentCount: 0,
+      attachmentPreview: null,
       createdAt: m1.createdAt,
       threadRootId: null,
       kind: 'text',

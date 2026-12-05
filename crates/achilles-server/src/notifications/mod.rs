@@ -5,7 +5,7 @@ mod chat_reactions;
 mod chat_source;
 mod chat_threads;
 mod handlers;
-mod preview;
+pub(crate) mod preview;
 mod publisher;
 mod types;
 

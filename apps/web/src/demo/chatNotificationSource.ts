@@ -4,7 +4,7 @@ import {
   type ConversationRecord,
   type MessageRecord,
 } from './chatStore';
-import { messageNotificationPreview } from './notificationPreview';
+import { messageNotificationPreview } from '../lib/notifications/messagePreview';
 import type { DemoStore } from './store';
 
 /**

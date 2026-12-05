@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 /// Previews a message's attachments given as `(filename, content_type)` in message order. `None`
 /// when there are none. The text is cut to 140 characters.
-pub(super) fn attachment_preview(attachments: &[(&str, &str)]) -> Option<String> {
+pub(crate) fn attachment_preview(attachments: &[(&str, &str)]) -> Option<String> {
     let count = attachments.len();
     let text = match attachments {
         [] => return None,

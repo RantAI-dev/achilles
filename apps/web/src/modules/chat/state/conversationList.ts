@@ -1,4 +1,5 @@
 import type { Conversation, Message } from '../../../api/clients/chat';
+import { listAttachmentPreview } from '../../../lib/notifications/messagePreview';
 
 /** Server rule (docs/chat.md, W2-1 additions): first 200 Unicode scalar values, no ellipsis. */
 export function previewBody(body: string): string {
@@ -135,6 +136,7 @@ export function applyMessageSummaryToConversation(
       senderDisplayName: resolvedName,
       body: previewBody(message.body),
       attachmentCount: message.attachments.length,
+      attachmentPreview: listAttachmentPreview(message.body, message.attachments),
       createdAt: message.createdAt,
       threadRootId: message.threadRootId,
       kind: message.kind ?? 'text',
