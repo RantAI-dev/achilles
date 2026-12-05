@@ -4536,6 +4536,96 @@
         }
       }
     },
+    "/v1/conversations/{id}/settings": {
+      "patch": {
+        "tags": [],
+        "summary": "Turns \"new members can see chat history\" on or off for a channel. Owner or admin only.",
+        "operationId": "update_conversation_settings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConversationSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's view of the conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only an owner or admin may change the setting, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found, or the group is dissolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "dm or ext_dm, or the group is archived",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations/{id}/unarchive": {
       "post": {
         "tags": [],
@@ -7176,7 +7266,9 @@
           "createdAt",
           "updatedAt",
           "archivedAt",
-          "archivedBy"
+          "archivedBy",
+          "hiddenThroughSeq",
+          "historyVisibleToNewMembers"
         ],
         "properties": {
           "archivedAt": {
@@ -7205,6 +7297,18 @@
           },
           "hasExternalGuests": {
             "type": "boolean"
+          },
+          "hiddenThroughSeq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The caller's cut when above 0 (W2-13): messages at or below it are hidden. `null` when nothing is hidden."
+          },
+          "historyVisibleToNewMembers": {
+            "type": "boolean",
+            "description": "W2-13: `false` hides history from members who join later. Always `true` for dm and ext_dm."
           },
           "id": {
             "type": "string"
@@ -9192,6 +9296,19 @@
             "type": "string"
           }
         }
+      },
+      "UpdateConversationSettingsRequest": {
+        "type": "object",
+        "description": "Request body for `PATCH /v1/conversations/{id}/settings`.",
+        "required": [
+          "historyVisibleToNewMembers"
+        ],
+        "properties": {
+          "historyVisibleToNewMembers": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

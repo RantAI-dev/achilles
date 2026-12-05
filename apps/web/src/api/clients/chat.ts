@@ -19,6 +19,7 @@ export type MemberRole = components['schemas']['MemberRole'];
 export type ChangeMemberRoleRequest = components['schemas']['ChangeMemberRoleRequest'];
 export type TransferOwnershipRequest = components['schemas']['TransferOwnershipRequest'];
 export type LeaveConversationRequest = components['schemas']['LeaveConversationRequest'];
+export type UpdateConversationSettingsRequest = components['schemas']['UpdateConversationSettingsRequest'];
 /** The roles a caller can set with `setMemberRole`; `owner` moves only by transfer, leave or deactivation. */
 export type MemberRoleChange = Exclude<MemberRole, 'owner'>;
 
@@ -108,6 +109,20 @@ export function setMemberRole(
   return t.request<Member>({
     method: 'PATCH',
     path: `/v1/conversations/${enc(id)}/members/${enc(userId)}`,
+    body,
+  });
+}
+
+/** W2-13: turns "new members can see chat history" on or off. Owner or admin of a channel. */
+export function updateConversationSettings(
+  t: Transport,
+  id: string,
+  historyVisibleToNewMembers: boolean
+): Promise<Conversation> {
+  const body: UpdateConversationSettingsRequest = { historyVisibleToNewMembers };
+  return t.request<Conversation>({
+    method: 'PATCH',
+    path: `/v1/conversations/${enc(id)}/settings`,
     body,
   });
 }
