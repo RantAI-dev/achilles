@@ -27,6 +27,8 @@ export interface TimeZoneRow {
   offsetMinutes: number;
   /** "UTC+07:00", or "UTC" for zero. */
   offsetLabel: string;
+  /** Abbreviations people search for, such as WIB or PST. Empty when the zone has none listed. */
+  abbreviations: readonly string[];
   /** Text the search matches: city, IANA id, abbreviations, and the offset in several forms. */
   keywords: string[];
 }
@@ -67,11 +69,13 @@ export function buildTimeZoneRow(zone: string, at: Date): TimeZoneRow {
   const hours = offsetMinutes / 60;
   const sign = offsetMinutes >= 0 ? '+' : '';
   const city = cityName(zone);
+  const abbreviations = ZONE_ABBREVIATIONS[zone] ?? [];
   return {
     zone,
     city,
     offsetMinutes,
     offsetLabel,
+    abbreviations,
     keywords: [
       city,
       zone,
@@ -79,7 +83,7 @@ export function buildTimeZoneRow(zone: string, at: Date): TimeZoneRow {
       offsetLabel,
       offsetLabel.replace('UTC', 'GMT'),
       `${sign}${hours}`,
-      ...(ZONE_ABBREVIATIONS[zone] ?? []),
+      ...abbreviations,
     ],
   };
 }
