@@ -1069,6 +1069,8 @@ With a cut, every route below treats a hidden message as unknown:
 - `GET /v1/buzzes` needs no change: it already drops recipient rows older than the caller's roster row.
 - An idempotent replay of a top-level send still returns the original message even when the sender can
   no longer see it, because the replay check comes first (as in W2-10). It is the sender's own content.
+  The returned message is hydrated as it is now, so its reactions, `replyCount`, `lastReplyAt` and pin
+  state can include activity from after the sender's cut.
   A replay of a reply whose root the sender can no longer see is `400` on `/threadRootId`, because route 8
   checks `threadRootId` before the replay (PR2), and that root now reads as unknown.
 - There is no server-side chat search. A future search must apply the same rule.
@@ -1081,9 +1083,11 @@ With a cut, every route below treats a hidden message as unknown:
   recipient's current cut hides the row's `thread_seq`. A pin, a reaction or a buzz on an old message
   therefore never reaches a cut member.
 - Targeted rows (`message.mentioned`, `@all` and group mentions included, `message.replied`,
-  `message.reacted`) carry the message's `thread_seq`, so the same dispatcher filter drops a recipient
-  who cannot see the message. No event and no notification row (`chat_mention`, `chat_thread_reply`,
-  `chat_reaction`) reaches them. `message.buzzed` is checked when it is written (route 21 above).
+  `message.reacted`, `message.buzzed`) carry the message's `thread_seq`, so the same dispatcher filter
+  drops a recipient who cannot see the message from the WebSocket fan-out. The notification consumer reads
+  the outbox rows itself and drops the same recipients with the source's `visible()` check before it
+  stores a draft, so no `chat_mention`, `chat_thread_reply`, `chat_reaction` or `chat_buzz` row reaches
+  them. `message.buzzed` is also checked when it is written (route 21 above).
   A direct mention of such a member is still stored in `mentionUserIds`, and
   `groupMentionNotices.notInConversation` does not count them, because they are in the conversation.
 - The notification source checks message targets against the viewer's current cut. A notification about
