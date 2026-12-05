@@ -264,7 +264,11 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     if (lastReadSeq < existing.lastReadSeq) return;
 
     const nextRead = Math.max(existing.lastReadSeq, lastReadSeq);
-    const unreadCount = Math.max(0, eventUnreadCount ?? 0, existing.lastSeq - nextRead);
+    // W2-13: with hidden replies the seq gap is not the unread count, so the server's count stands.
+    const unreadCount =
+      typeof existing.hiddenThroughSeq === 'number' && eventUnreadCount !== undefined
+        ? Math.max(0, eventUnreadCount)
+        : Math.max(0, eventUnreadCount ?? 0, existing.lastSeq - nextRead);
     setConversations((prev) =>
       upsertConversation(prev, {
         ...existing,
@@ -377,6 +381,29 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
     toast(`${name} was dissolved. You no longer have access to it.`);
   }
 
+  /**
+   * W2-13. Turning the setting off changes nothing a member already holds. Turning it on lifts every
+   * cut: the list is refetched, the open timeline reloads, and the other loaded timelines reload on
+   * their next open (the resync plan unloads them).
+   */
+  function handleHistoryVisibilityChanged(conversationId: string, historyVisibleToNewMembers: boolean): void {
+    const list = getConversations();
+    if (!list?.some((c) => c.id === conversationId)) {
+      void fetchAndUpsertConversation(conversationId).catch(() => {});
+      return;
+    }
+    setConversations((prev) =>
+      (prev ?? []).map((c) =>
+        c.id === conversationId && c.historyVisibleToNewMembers !== historyVisibleToNewMembers
+          ? { ...c, historyVisibleToNewMembers }
+          : c
+      )
+    );
+    if (historyVisibleToNewMembers) {
+      void refreshAndCatchUp().catch(() => {});
+    }
+  }
+
   function handleMemberUpdated(conversationId: string, userId: string, isActive: boolean): void {
     patchMember(conversationId, userId, (m) => (m.isActive === isActive ? m : { ...m, isActive }));
   }
@@ -440,6 +467,9 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
         break;
       case 'conversation.unarchived':
         handleArchiveChanged(parsed.conversationId, null, null);
+        break;
+      case 'conversation.history_visibility_changed':
+        handleHistoryVisibilityChanged(parsed.conversationId, parsed.historyVisibleToNewMembers);
         break;
     }
   }
