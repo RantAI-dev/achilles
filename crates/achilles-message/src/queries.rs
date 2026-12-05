@@ -743,6 +743,7 @@ impl RawMessageRow {
             rev: self.rev,
             card: self.card,
             system: self.system,
+            quoted_message: None,
         }
     }
 }

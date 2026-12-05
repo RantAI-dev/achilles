@@ -1728,6 +1728,7 @@ export interface components {
             mentionUserIds: string[];
             pinnedAt: string | null;
             pinnedBy: string | null;
+            quotedMessage: null | components["schemas"]["QuotedMessageResponse"];
             reactions: components["schemas"]["ReactionResponse"][];
             /** Format: int64 */
             replyCount: number;
@@ -1835,6 +1836,31 @@ export interface components {
             preview: string | null;
             senderId: string;
         };
+        /**
+         * @description Whether a quoted message's attachments are all images (W2-17).
+         * @enum {string}
+         */
+        QuotedAttachmentKind: "image" | "file";
+        /**
+         * @description A quote summary rendered for one reader (W2-17). When `isAvailable` is false every other field
+         *     is `null`.
+         */
+        QuotedMessageResponse: {
+            /** Format: int64 */
+            attachmentCount: number | null;
+            attachmentKind: null | components["schemas"]["QuotedAttachmentKind"];
+            createdAt: string | null;
+            isAvailable: boolean;
+            kind: null | components["schemas"]["MessageKind"];
+            messageId: string | null;
+            senderDisplayName: string | null;
+            senderId: string | null;
+            /** Format: int64 */
+            seq: number | null;
+            /** @description The trimmed body cut to 140 characters, or the attachment-only wording. */
+            snippet: string | null;
+            threadRootId: string | null;
+        };
         /** @description Emoji reaction summary on a message. */
         ReactionResponse: {
             /** Format: int64 */
@@ -1868,6 +1894,11 @@ export interface components {
             /** @description Up to 10 user group ids. A group the sender cannot see, or a deleted one, is plain text. */
             mentionGroupIds?: string[] | null;
             mentionUserIds?: string[] | null;
+            /**
+             * @description The message this one quotes (W2-17): a message the sender can see, in the same conversation
+             *     and the same thread scope. `null` counts as absent.
+             */
+            replyToMessageId?: string | null;
             threadRootId?: string | null;
         };
         SetManagerRequest: {

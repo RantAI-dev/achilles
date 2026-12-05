@@ -151,6 +151,8 @@ export class ChatMessageExtrasStore {
       rev: state.rev,
       card: msg.card ? copyCardView(msg.card) : null,
       system: msg.system ? { ...msg.system, userIds: [...msg.system.userIds] } : null,
+      // W2-17: the quote is rendered per reader by the caller; until then a message quotes nothing.
+      quotedMessage: null,
     };
   }
 

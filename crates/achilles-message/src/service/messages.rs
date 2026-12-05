@@ -722,6 +722,7 @@ pub(super) async fn send_core(
         rev: 0,
         card: card_view,
         system: None,
+        quoted_message: None,
     };
 
     let payload = serde_json::to_value(MessageCreatedPayload {

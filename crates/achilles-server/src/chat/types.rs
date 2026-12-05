@@ -5,8 +5,9 @@ use achilles_message::{
     CardActionStyle as DomainCardActionStyle, CardField as DomainCardField,
     CardView as DomainCardView, Conversation, ConversationKind as DomainKind, GroupMentionNotice,
     GroupRole, Member, Message, MessageKind as DomainMessageKind, MessagePreview, Page, Peer,
-    PendingBuzz, Reaction, ReactionSet, ReadState, SystemInfo as DomainSystemInfo,
-    SystemMessageType as DomainSystemMessageType,
+    PendingBuzz, QuotedAttachmentKind as DomainQuotedAttachmentKind,
+    QuotedMessage as DomainQuotedMessage, Reaction, ReactionSet, ReadState,
+    SystemInfo as DomainSystemInfo, SystemMessageType as DomainSystemMessageType,
 };
 use serde::{Deserialize, Serialize};
 
@@ -420,6 +421,9 @@ pub(crate) struct MessageResponse {
     /// Set only when `kind` is `system`.
     #[schema(required = true)]
     pub system: Option<SystemInfo>,
+    /// The quoted message as the reader sees it (W2-17); `null` when the message quotes nothing.
+    #[schema(required = true)]
+    pub quoted_message: Option<QuotedMessageResponse>,
     /// Set only on a send response (the first send or its replay, W2-15), and only when a mentioned
     /// group has members outside the conversation. A list omits it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -466,7 +470,73 @@ impl From<Message> for MessageResponse {
             rev: msg.rev,
             card: msg.card.map(CardView::from),
             system: msg.system.map(SystemInfo::from),
+            quoted_message: msg.quoted_message.map(QuotedMessageResponse::from),
             group_mention_notices: Vec::new(),
+        }
+    }
+}
+
+/// Whether a quoted message's attachments are all images (W2-17).
+#[derive(Clone, Copy, Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum QuotedAttachmentKind {
+    Image,
+    File,
+}
+
+impl From<DomainQuotedAttachmentKind> for QuotedAttachmentKind {
+    fn from(kind: DomainQuotedAttachmentKind) -> Self {
+        match kind {
+            DomainQuotedAttachmentKind::Image => Self::Image,
+            DomainQuotedAttachmentKind::File => Self::File,
+        }
+    }
+}
+
+/// A quote summary rendered for one reader (W2-17). When `isAvailable` is false every other field
+/// is `null`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuotedMessageResponse {
+    #[schema(required = true)]
+    pub message_id: Option<String>,
+    pub is_available: bool,
+    #[schema(required = true)]
+    pub sender_id: Option<String>,
+    #[schema(required = true)]
+    pub sender_display_name: Option<String>,
+    /// `text` or `card`; a system message cannot be quoted.
+    #[schema(required = true)]
+    pub kind: Option<MessageKind>,
+    /// The trimmed body cut to 140 characters, or the attachment-only wording.
+    #[schema(required = true)]
+    pub snippet: Option<String>,
+    #[schema(required = true)]
+    pub attachment_kind: Option<QuotedAttachmentKind>,
+    #[schema(required = true)]
+    pub attachment_count: Option<i64>,
+    #[schema(required = true)]
+    pub seq: Option<i64>,
+    #[schema(required = true)]
+    pub thread_root_id: Option<String>,
+    #[schema(required = true)]
+    pub created_at: Option<String>,
+}
+
+impl From<DomainQuotedMessage> for QuotedMessageResponse {
+    fn from(q: DomainQuotedMessage) -> Self {
+        Self {
+            message_id: q.message_id.map(|id| id.to_string()),
+            is_available: q.is_available,
+            sender_id: q.sender_id.map(|id| id.to_string()),
+            sender_display_name: q.sender_display_name,
+            kind: q.kind.map(MessageKind::from),
+            snippet: q.snippet,
+            attachment_kind: q.attachment_kind.map(QuotedAttachmentKind::from),
+            attachment_count: q.attachment_count,
+            seq: q.seq,
+            thread_root_id: q.thread_root_id.map(|id| id.to_string()),
+            created_at: q.created_at,
         }
     }
 }
@@ -658,6 +728,9 @@ pub(crate) struct SendMessageRequest {
     /// Up to 10 user group ids. A group the sender cannot see, or a deleted one, is plain text.
     pub mention_group_ids: Option<Vec<String>>,
     pub has_mention_all: Option<bool>,
+    /// The message this one quotes (W2-17): a message the sender can see, in the same conversation
+    /// and the same thread scope. `null` counts as absent.
+    pub reply_to_message_id: Option<String>,
 }
 
 /// Request body for `POST /v1/conversations/{id}/messages/{messageId}/buzzes`.
