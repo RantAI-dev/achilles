@@ -1243,3 +1243,122 @@ async fn w2_15_stored_notices_are_camel_case_and_legacy_or_unreadable_rows_still
     );
     f.finish().await;
 }
+
+/// W2-15 lock order: the group check runs before the conversation counter lock. A send that waits on
+/// a group's share lock must not hold the counter, so a send without groups in the same conversation
+/// still completes while the first one waits. Moving the group check after the counter lock makes the
+/// plain send queue behind the grouped one, and this test then fails on its timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn w2_15_group_check_runs_before_the_counter_lock() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u_sender = f.create_user(org_id, "member", "Sender").await;
+    let u_a = f.create_user(org_id, "member", "Ann").await;
+    let c_sender = caller(org_id, u_sender, OrgRole::Member);
+    let room = f
+        .service
+        .create_channel(
+            &c_sender,
+            CreateChannelInput {
+                is_external: false,
+                name: "lock-order".to_owned(),
+                description: String::new(),
+                member_ids: vec![u_a.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+    let group_id = Uuid::from_u128(0x0057_2016);
+    insert_user_group(&f.db.pool, org_id, group_id).await;
+
+    // A transaction holds the group row, as a delete in progress would.
+    let mut group_lock = f.db.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM user_groups WHERE id = $1 FOR UPDATE")
+        .bind(group_id)
+        .fetch_one(&mut *group_lock)
+        .await
+        .unwrap();
+
+    let grouped_send = {
+        let svc = f.service.clone();
+        let caller = c_sender.clone();
+        let resolved = ResolvedMentionGroup {
+            group_id,
+            visible: true,
+            member_ids: vec![u_a],
+            outside_count: 0,
+        };
+        let room_id = room.id;
+        tokio::spawn(async move {
+            svc.send_message(
+                &caller,
+                room_id,
+                SendMessageInput {
+                    body: "@engineers first".to_owned(),
+                    attachment_ids: Vec::new(),
+                    idempotency_key: Some("w216-grouped".to_owned()),
+                    thread_root_id: None,
+                    mention_user_ids: Vec::new(),
+                    has_mention_all: false,
+                    mention_groups: vec![resolved],
+                },
+            )
+            .await
+        })
+    };
+
+    // The barrier is the database, not a fixed wait: the grouped send is queued on the group's share
+    // lock once a waiting session shows that statement.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE wait_event_type = 'Lock' AND query LIKE '%user_groups%' AND query LIKE '%FOR SHARE%'",
+        )
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the grouped send never reached the group's share lock"
+        );
+        tokio::task::yield_now().await;
+    }
+
+    // Without the group check first, this send would wait on the counter row the grouped send holds.
+    let plain = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        f.service.send_message(
+            &c_sender,
+            room.id,
+            SendMessageInput {
+                body: "no groups".to_owned(),
+                attachment_ids: Vec::new(),
+                idempotency_key: Some("w216-plain".to_owned()),
+                thread_root_id: None,
+                mention_user_ids: Vec::new(),
+                has_mention_all: false,
+                mention_groups: Vec::new(),
+            },
+        ),
+    )
+    .await
+    .expect("a send without groups waited on the counter lock held by a grouped send")
+    .unwrap();
+
+    group_lock.commit().await.unwrap();
+    let grouped = grouped_send.await.unwrap().unwrap();
+
+    let stored: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM messages WHERE conversation_id = $1 ORDER BY seq")
+            .bind(room.id)
+            .fetch_all(&f.db.pool)
+            .await
+            .unwrap();
+    // The plain send committed first, so it has the lower seq.
+    assert_eq!(stored, vec![plain.id, grouped.id]);
+    f.finish().await;
+}
