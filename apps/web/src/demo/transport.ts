@@ -53,6 +53,7 @@ import {
 } from './handlers/adminChats';
 import { handleAddMembers, handleLeaveConversation, handleListMembers } from './handlers/chatMembers';
 import { handleCardAction, handlePostCard } from './handlers/chatCards';
+import { handleUpdateConversationSettings } from './handlers/chatHistory';
 import {
   handleChangeMemberRole,
   handleRemoveMember,
@@ -201,6 +202,7 @@ const ROUTES: RouteEntry[] = [
     PATCH: handleChangeMemberRole,
   }),
   route('/v1/conversations/:id/transfer-ownership', true, { POST: handleTransferOwnership }),
+  route('/v1/conversations/:id/settings', true, { PATCH: handleUpdateConversationSettings }),
   route('/v1/conversations/:id/cards', true, { POST: handlePostCard }),
   route('/v1/conversations/:id/messages', true, { GET: handleListMessages, POST: handleSendMessage }),
   route('/v1/conversations/:id/messages/:messageId', true, { GET: handleGetMessage }),

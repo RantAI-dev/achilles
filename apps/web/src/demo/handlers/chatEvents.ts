@@ -17,6 +17,7 @@ import { messageNotificationPreview } from '../notificationPreview';
 import { resolveMentionEventRecipients } from './chatMentions';
 import type { DemoStore } from '../store';
 import { onDemoTargetedMessage } from '../chatNotificationSource';
+import { isVisibleToMember, recipientsWhoSee, threadSeqFor } from '../chatHistoryVisibility';
 
 export function publishConversationCreated(store: DemoStore, conv: ConversationRecord): void {
   const eventId = crypto.randomUUID();
@@ -34,15 +35,16 @@ export function publishConversationCreated(store: DemoStore, conv: ConversationR
   }
 }
 
-export function publishConversationEvent(
+/** One event id, sent to each member in turn: the same frame reaches every recipient. */
+function publishToMembers(
   store: DemoStore,
-  conv: ConversationRecord,
+  members: readonly ConversationMemberRecord[],
   eventType: string,
   data: unknown
 ): void {
   const eventId = crypto.randomUUID();
   const occurredAt = store.nowIso();
-  for (const member of activeEligibleMembers(store, conv)) {
+  for (const member of members) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
       id: eventId,
       type: eventType,
@@ -53,15 +55,35 @@ export function publishConversationEvent(
   }
 }
 
+export function publishConversationEvent(
+  store: DemoStore,
+  conv: ConversationRecord,
+  eventType: string,
+  data: unknown
+): void {
+  publishToMembers(store, activeEligibleMembers(store, conv), eventType, data);
+}
+
+/** W2-13: a message event goes only to the rows that can see the message, never to the others. */
+function publishMessageEvent(
+  store: DemoStore,
+  conv: ConversationRecord,
+  message: Message,
+  eventType: 'message.created' | 'message.updated'
+): void {
+  const threadSeq = threadSeqFor(store, conv.id, message.seq, message.threadRootId);
+  publishToMembers(store, recipientsWhoSee(activeEligibleMembers(store, conv), threadSeq), eventType, {
+    conversationId: conv.id,
+    message,
+  });
+}
+
 export function publishMessageCreated(
   store: DemoStore,
   conv: ConversationRecord,
   message: Message
 ): void {
-  publishConversationEvent(store, conv, 'message.created', {
-    conversationId: conv.id,
-    message,
-  });
+  publishMessageEvent(store, conv, message, 'message.created');
 }
 
 export function publishMessageUpdated(
@@ -69,10 +91,7 @@ export function publishMessageUpdated(
   conv: ConversationRecord,
   message: Message
 ): void {
-  publishConversationEvent(store, conv, 'message.updated', {
-    conversationId: conv.id,
-    message,
-  });
+  publishMessageEvent(store, conv, message, 'message.updated');
 }
 
 export function publishMessageReplied(
@@ -83,7 +102,9 @@ export function publishMessageReplied(
   senderUserId: string,
   mentionedUserIds: ReadonlySet<string> = new Set()
 ): void {
-  const recipients = collectThreadRecipients(store, conv, rootMsg, senderUserId);
+  const recipients = collectThreadRecipients(store, conv, rootMsg, senderUserId).filter((m) =>
+    isVisibleToMember(m, replyMsg)
+  );
   if (recipients.length === 0) return;
   const occurredAt = store.nowIso();
   const preview = buildEventPreview(replyMsg.body);
@@ -119,7 +140,7 @@ export function publishMessageReacted(
 ): void {
   if (targetMsg.senderId === reactorUserId) return;
   const authorMember = findActiveEligibleMember(store, conv, targetMsg.senderId);
-  if (!authorMember) return;
+  if (!authorMember || !isVisibleToMember(authorMember, targetMsg)) return;
   const occurredAt = store.nowIso();
   store.eventBus.publishToUser(authorMember.orgId, authorMember.userId, {
     id: crypto.randomUUID(),
@@ -266,7 +287,7 @@ export function publishMessageMentioned(
     storedMentionUserIds,
     hasMentionAll,
     groupMemberIds
-  );
+  ).filter((m) => isVisibleToMember(m, msg));
   if (recipients.length === 0) return;
   const occurredAt = store.nowIso();
   const preview = buildEventPreview(msg.body);
@@ -305,11 +326,12 @@ export function publishMessageBuzzed(
   senderUserId: string,
   recipients: readonly ConversationMemberRecord[]
 ): void {
-  if (recipients.length === 0) return;
+  const visible = recipients.filter((m) => isVisibleToMember(m, msg));
+  if (visible.length === 0) return;
   const occurredAt = store.nowIso();
   const preview = buildEventPreview(msg.body);
   const notifyPreview = messageNotificationPreview(msg.body, msg.attachments);
-  for (const member of recipients) {
+  for (const member of visible) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
       id: crypto.randomUUID(),
       type: 'message.buzzed',
@@ -356,6 +378,7 @@ export function publishMessageBuzzAcknowledged(
   const senderMember = findActiveEligibleMember(store, conv, msg.senderId);
   if (
     senderMember &&
+    isVisibleToMember(senderMember, msg) &&
     !(senderMember.orgId === acknowledgerOrgId && senderMember.userId === acknowledgerUserId)
   ) {
     store.eventBus.publishToUser(senderMember.orgId, senderMember.userId, {

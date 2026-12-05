@@ -259,6 +259,8 @@ export async function handleAssignOwner(ctx: RequestContext): Promise<Response> 
       lastReadSeq: conv.lastSeq,
       joinedOrder: ctx.store.chat.nextOrder(),
       role: 'owner',
+      // W2-13: the owner's newcomer row is never cut; turning the setting on would uncut everyone else.
+      hiddenThroughSeq: 0,
     };
     conv.members.push(row);
   }
