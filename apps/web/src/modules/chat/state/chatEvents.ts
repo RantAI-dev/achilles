@@ -400,6 +400,12 @@ export function createChatEventHandler(deps: ChatEventsDeps): ChatEventHandler {
       )
     );
     if (historyVisibleToNewMembers) {
+      // Every cut is lifted, so read receipts count those members again (W2-21).
+      queryClient.setQueryData<Member[]>(chatKeys.members(epoch, conversationId), (prev) =>
+        prev?.some((m) => m.hiddenThroughSeq !== null)
+          ? prev.map((m) => (m.hiddenThroughSeq === null ? m : { ...m, hiddenThroughSeq: null }))
+          : prev
+      );
       void refreshAndCatchUp().catch(() => {});
     }
   }

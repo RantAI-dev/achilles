@@ -14,7 +14,7 @@ import { DaySeparator } from './DaySeparator';
 import { MessageBubble } from './MessageBubble';
 import { MessageRunView } from './MessageRunView';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
-import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
+import { groupMessages, membersWhoCanSee, resolveIanaTimeZone } from './state/messageGroups';
 import { threadQueryKey, type ThreadLog } from './state/threadLog';
 import { QUOTE_HIGHLIGHT_MS, useJumpToQuoted } from './state/useJumpToQuoted';
 import { useGroupNameLookup } from './state/useMentionGroups';
@@ -94,6 +94,11 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     [members, usersById]
   );
   const threadMessages = useMemo(() => (root ? [root, ...replies] : replies), [root, replies]);
+  // A reply is hidden from whoever cannot see its root, so its read receipt leaves them out.
+  const replyReaders = useMemo(
+    () => (root ? membersWhoCanSee(members, root.seq) : members),
+    [root, members]
+  );
   const groupNameOf = useGroupNameLookup(threadMessages, isGuest);
 
   const timeZone = useMemo(
@@ -334,7 +339,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                         conversationId={conversationId}
                         conversationKind={conversationKind}
                         run={run}
-                        members={members}
+                        members={replyReaders}
                         membersById={membersById}
                         usersById={usersById}
                         timeZone={timeZone}
