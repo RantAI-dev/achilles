@@ -1,4 +1,0 @@
-# name<TAB>command that prints one whole number. See scripts/ratchet.sh.
-# scripts/audit.sh prints ready-made lines for the stacks it finds in this repository.
-ts-suppress	git grep -nE '@ts-(ignore|expect-error|nocheck)|(eslint|oxlint)-disable|biome-ignore' -- '*.ts' '*.tsx' ':!*.gen.ts' | wc -l
-

@@ -1,8 +1,0 @@
-# Build context for deploy/staging/web.Dockerfile. Unlike the root .dockerignore, apps/web and
-# docs/ stay in the context so `bun run sync-docs` and the Vite build see them.
-**/node_modules
-**/target
-.git
-**/dist
-**/.env
-**/.env.*

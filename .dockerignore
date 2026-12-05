@@ -1,9 +1,0 @@
-# Build context for the root Dockerfile. Only the Cargo workspace and crates/ reach the builder.
-**/target
-.git
-apps
-docs
-rust-toolchain.toml
-.env
-.env.*
-**/node_modules
