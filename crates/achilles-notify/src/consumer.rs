@@ -24,6 +24,19 @@ const BATCH_LIMIT: i64 = 500;
 const LAG_THRESHOLD_MS: i64 = 60_000;
 const LAG_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const PRUNE_BATCH: i64 = 100;
+/// First re-poll delay after a scan that found committed rows held back by `pg_snapshot_xmin`.
+/// It doubles on each held scan, up to the poll interval.
+const HELD_FIRST_RETRY: Duration = Duration::from_millis(25);
+
+/// What one consumer batch saw.
+#[derive(Default)]
+struct Scan {
+    /// Outbox rows scanned past the cursor.
+    rows: usize,
+    /// Whether committed rows past the cursor wait for an older transaction anywhere in the
+    /// cluster to end (their `tx_id` is at or above `pg_snapshot_xmin`).
+    held: bool,
+}
 
 struct OutboxRow {
     id: Uuid,
@@ -41,7 +54,9 @@ struct OutboxRow {
 /// Runs the notification outbox consumer loop until `shutdown` becomes `true`.
 ///
 /// Polls when `wake` is notified (the dispatcher claimed a committed row), every 500 ms otherwise,
-/// and again immediately after a full 500-row batch.
+/// and again immediately after a full 500-row batch. While committed rows are held back by an older
+/// open transaction, it re-polls after 25 ms, doubling up to 500 ms, so a row a wake announced is
+/// read soon after that transaction ends instead of on a later poll.
 pub async fn run_consumer(
     pool: PgPool,
     registry: Arc<NotificationRegistry>,
@@ -63,13 +78,14 @@ pub async fn run_consumer_every(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut last_lag_check: Option<Instant> = None;
+    let mut held_retry: Option<Duration> = None;
 
     loop {
         if *shutdown.borrow() {
             break;
         }
 
-        let full_batch = match poll_once_with_lag(
+        let scan = match poll_once_with_lag(
             &pool,
             registry.as_ref(),
             publisher.as_ref(),
@@ -77,20 +93,26 @@ pub async fn run_consumer_every(
         )
         .await
         {
-            Ok(scanned) => i64::try_from(scanned).unwrap_or(i64::MAX) >= BATCH_LIMIT,
+            Ok(scan) => scan,
             Err(err) => {
                 tracing::warn!(error = %err, "notification consumer batch error");
-                false
+                Scan::default()
             }
         };
 
-        if full_batch {
+        if i64::try_from(scan.rows).unwrap_or(i64::MAX) >= BATCH_LIMIT {
             continue;
         }
 
+        held_retry = scan.held.then(|| {
+            held_retry
+                .map_or(HELD_FIRST_RETRY, |d| d * 2)
+                .min(poll_interval)
+        });
+
         tokio::select! {
             () = wake.notified() => {}
-            () = tokio::time::sleep(poll_interval) => {}
+            () = tokio::time::sleep(held_retry.unwrap_or(poll_interval)) => {}
             changed = shutdown.changed() => {
                 if changed.is_err() || *shutdown.borrow() {
                     break;
@@ -108,7 +130,9 @@ pub async fn poll_once(
     publisher: &dyn NotificationPublisher,
 ) -> Result<usize, NotifyError> {
     let mut unused_lag_check = None;
-    poll_once_with_lag(pool, registry, publisher, &mut unused_lag_check).await
+    poll_once_with_lag(pool, registry, publisher, &mut unused_lag_check)
+        .await
+        .map(|scan| scan.rows)
 }
 
 async fn poll_once_with_lag(
@@ -116,7 +140,7 @@ async fn poll_once_with_lag(
     registry: &NotificationRegistry,
     publisher: &dyn NotificationPublisher,
     last_lag_check: &mut Option<Instant>,
-) -> Result<usize, NotifyError> {
+) -> Result<Scan, NotifyError> {
     let mut tx = pool.begin().await?;
 
     let Some(cursor_row) = sqlx::query(
@@ -128,7 +152,7 @@ async fn poll_once_with_lag(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        return Ok(0);
+        return Ok(Scan::default());
     };
 
     let mut last_tx_id: String = cursor_row.try_get("last_tx_id")?;
@@ -185,6 +209,10 @@ async fn poll_once_with_lag(
         .await?;
     }
 
+    // A full batch re-polls at once anyway, so the held check runs only on a short one.
+    let held = i64::try_from(scanned_count).unwrap_or(i64::MAX) < BATCH_LIMIT
+        && rows_held(&mut tx, &last_tx_id, last_id).await?;
+
     // The lag probe and the dead-failure prune run at most once a minute, not on every 500 ms poll.
     if last_lag_check.is_none_or(|t| t.elapsed() >= LAG_CHECK_INTERVAL) {
         *last_lag_check = Some(Instant::now());
@@ -196,7 +224,10 @@ async fn poll_once_with_lag(
 
     fanout::publish_pending(pool, registry, publisher, post_commit).await;
 
-    Ok(scanned_count)
+    Ok(Scan {
+        rows: scanned_count,
+        held,
+    })
 }
 
 async fn process_due_retries(
@@ -431,6 +462,25 @@ async fn fetch_outbox_batch(
     .await?;
 
     rows.iter().map(parse_outbox_row).collect()
+}
+
+/// Whether committed outbox rows past the cursor are waiting for `pg_snapshot_xmin` to pass them.
+/// A row of a transaction still in progress is invisible here, so it does not count.
+async fn rows_held(
+    conn: &mut PgConnection,
+    last_tx_id: &str,
+    last_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM outbox_events oe \
+             WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
+               AND oe.tx_id >= pg_snapshot_xmin(pg_current_snapshot()))",
+    )
+    .bind(last_tx_id)
+    .bind(last_id)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 async fn fetch_outbox_by_id(
