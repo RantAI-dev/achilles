@@ -260,6 +260,7 @@ impl OrgAdminService {
 
         let user = fetch_admin_user(&mut *tx, caller.org_id, target_user_id).await?;
         tx.commit().await?;
+        self.membership_hook.committed();
         Ok(user)
     }
 
@@ -320,6 +321,7 @@ impl OrgAdminService {
 
         let user = fetch_admin_user(&mut *tx, caller.org_id, target_user_id).await?;
         tx.commit().await?;
+        self.membership_hook.committed();
         Ok(user)
     }
 

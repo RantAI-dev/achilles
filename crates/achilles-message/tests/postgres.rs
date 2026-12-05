@@ -1490,7 +1490,7 @@ async fn chat_membership_hook_emits_member_updated_without_locking_counters() {
         .unwrap();
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        ChatMembershipHook.membership_changed(&mut hook_tx, org_a, u_a, false),
+        ChatMembershipHook::default().membership_changed(&mut hook_tx, org_a, u_a, false),
     )
     .await
     .expect("hook must not block on chat_channel_counters")

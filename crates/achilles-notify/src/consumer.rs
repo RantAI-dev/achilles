@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use crate::error::NotifyError;
@@ -40,11 +40,26 @@ struct OutboxRow {
 
 /// Runs the notification outbox consumer loop until `shutdown` becomes `true`.
 ///
-/// Polls every 500 ms and polls again immediately after a full 500-row batch.
+/// Polls when `wake` is notified (the dispatcher claimed a committed row), every 500 ms otherwise,
+/// and again immediately after a full 500-row batch.
 pub async fn run_consumer(
     pool: PgPool,
     registry: Arc<NotificationRegistry>,
     publisher: Arc<dyn NotificationPublisher>,
+    wake: Arc<Notify>,
+    shutdown: watch::Receiver<bool>,
+) {
+    run_consumer_every(pool, registry, publisher, wake, POLL_INTERVAL, shutdown).await;
+}
+
+/// [`run_consumer`] with its fallback poll interval as a parameter, so a test can tell a wake from
+/// a poll.
+pub async fn run_consumer_every(
+    pool: PgPool,
+    registry: Arc<NotificationRegistry>,
+    publisher: Arc<dyn NotificationPublisher>,
+    wake: Arc<Notify>,
+    poll_interval: Duration,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut last_lag_check: Option<Instant> = None;
@@ -74,7 +89,8 @@ pub async fn run_consumer(
         }
 
         tokio::select! {
-            () = tokio::time::sleep(POLL_INTERVAL) => {}
+            () = wake.notified() => {}
+            () = tokio::time::sleep(poll_interval) => {}
             changed = shutdown.changed() => {
                 if changed.is_err() || *shutdown.borrow() {
                     break;

@@ -29,6 +29,8 @@ pub struct Fixture {
     pub users: Vec<Uuid>,
     pub msgs: MessageService,
     pub source: Arc<dyn NotificationSource>,
+    /// The dispatcher wake `msgs` notifies after each commit that wrote outbox rows.
+    pub wake: Arc<Notify>,
 }
 
 impl Fixture {
@@ -68,7 +70,8 @@ impl Fixture {
         }
 
         let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
-        let msgs = MessageService::new(db.pool.clone(), perm.clone(), Arc::new(Notify::new()));
+        let wake = Arc::new(Notify::new());
+        let msgs = MessageService::new(db.pool.clone(), perm.clone(), Arc::clone(&wake));
         let source = chat_source_for_test(perm.clone(), db.pool.clone());
         Self {
             db,
@@ -76,6 +79,7 @@ impl Fixture {
             users,
             msgs,
             source,
+            wake,
         }
     }
 

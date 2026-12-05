@@ -98,10 +98,15 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     };
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(db.pool().clone()));
+    // Wakes the outbox dispatcher after a commit that wrote outbox rows.
+    let notify = Arc::new(Notify::new());
+    // Wakes the notification consumer each time the dispatcher claims a committed row.
+    let consumer_wake = Arc::new(Notify::new());
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_gateway(Arc::clone(&gateway))
-        .with_membership_hook(Arc::new(achilles_message::ChatMembershipHook));
-    let notify = Arc::new(Notify::new());
+        .with_membership_hook(Arc::new(achilles_message::ChatMembershipHook::with_wake(
+            Arc::clone(&notify),
+        )));
     let cards = Arc::new(achilles_message::CardRegistry::with_builtins());
     let chat = ChatState::new(
         auth.clone(),
@@ -144,6 +149,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let dispatcher_handle = tokio::spawn(achilles_message::run_dispatcher(
         db.pool().clone(),
         notify,
+        Arc::clone(&consumer_wake),
         Arc::new(GatewayFanout::new(Arc::clone(&gateway))),
         shutdown_tx.subscribe(),
     ));
@@ -151,6 +157,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         db.pool().clone(),
         registry,
         publisher,
+        consumer_wake,
         shutdown_tx.subscribe(),
     ));
 
