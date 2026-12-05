@@ -10,7 +10,6 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use crate::error::MessageError;
-use crate::history_visibility::viewer_cut;
 use crate::queries::{active_direct_members, fetch_conversation};
 use crate::types::{Conversation, Message};
 
@@ -284,14 +283,20 @@ async fn resolve_recipients(
     let Some(thread_seq) = pending.thread_seq else {
         return Ok(recipients);
     };
-    let mut visible = Vec::with_capacity(recipients.len());
-    for (org_id, user_id) in recipients {
-        let cut = viewer_cut(&mut *conn, pending.aggregate_id, org_id, user_id).await?;
-        if cut.is_none_or(|cut| thread_seq > cut) {
-            visible.push((org_id, user_id));
-        }
-    }
-    Ok(visible)
+    let hidden: std::collections::HashSet<(Uuid, Uuid)> = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT org_id, user_id FROM conversation_members \
+         WHERE conversation_id = $1 AND hidden_through_seq >= $2",
+    )
+    .bind(pending.aggregate_id)
+    .bind(thread_seq)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
+    Ok(recipients
+        .into_iter()
+        .filter(|recipient| !hidden.contains(recipient))
+        .collect())
 }
 
 #[derive(Serialize)]
