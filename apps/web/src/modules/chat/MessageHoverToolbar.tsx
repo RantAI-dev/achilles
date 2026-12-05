@@ -6,6 +6,17 @@ import { useRoomArchived } from './ArchivedRoom';
 import type { MessageKind } from './mentionBuzzTypes';
 import { ReactionPicker } from './ReactionPicker';
 
+/**
+ * Beside the hovered bubble, in the empty space of the row, aligned with its top edge (Lark style),
+ * so it overlaps no bubble. Below `lg` the row has too little free space for the bar, so it sits in the
+ * hovered bubble's own top-right corner instead. It never sits on the bubble above (W2-21).
+ */
+function placementClass(isSelf: boolean): string {
+  return isSelf
+    ? 'top-1 right-1 lg:top-0 lg:right-full lg:mr-1.5'
+    : 'top-1 right-1 lg:top-0 lg:left-full lg:ml-1.5';
+}
+
 export interface MessageHoverToolbarProps {
   isSelf: boolean;
   messageKind?: MessageKind;
@@ -59,9 +70,7 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
 
   return (
     <div
-      className={`absolute -top-3 z-10 inline-flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-sm transition-opacity duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${visibilityClass} ${
-        isSelf ? 'right-2' : 'left-2'
-      }`}
+      className={`absolute z-10 inline-flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-sm transition-opacity duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${visibilityClass} ${placementClass(isSelf)}`}
     >
       {showReactions && (
         <ReactionPicker
