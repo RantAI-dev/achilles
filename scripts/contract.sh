@@ -39,7 +39,8 @@ if [ -n "${TEST_DATABASE_URL:-}" ]; then
   cargo test --quiet --locked "${pg_args[@]}" --features "$features" --test seed_dev_chat_pg \
     || { echo "contract: the seed-dev chat PostgreSQL tests failed"; exit 1; }
   # The chat notification source's tests drive achilles-message and achilles-notify together.
-  cargo test --quiet --locked -p achilles-server --features achilles-server/pg-tests --test notifications_chat_pg \
+  cargo test --quiet --locked -p achilles-server --features achilles-server/pg-tests \
+    --test notifications_chat_pg --test notifications_history_pg \
     || { echo "contract: the chat notification PostgreSQL tests failed"; exit 1; }
   pg_ran=1
 fi
