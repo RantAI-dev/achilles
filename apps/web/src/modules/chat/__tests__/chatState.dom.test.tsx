@@ -344,7 +344,7 @@ describe('ChatSyncProvider & hooks', () => {
               nextCursor: null,
             };
           }
-          if (req.path.startsWith('/v1/conversations/c1/members')) {
+          if (req.method === 'GET' && req.path.startsWith('/v1/conversations/c1/members')) {
             return {
               data: [
                 { userId: 'u-1', displayName: 'One', isGuest: false, isExternal: false, isActive: true, lastReadSeq: 0 },
@@ -533,7 +533,9 @@ describe('ChatSyncProvider & hooks', () => {
       });
       expect(requests.some((r) => r.method === 'POST' && r.path === '/v1/conversations/c1/leave')).toBe(true);
       expect(chatNav.getSnapshot().activeConversationId).toBeNull();
-      expect(screen.getByTestId('convs').textContent).not.toContain('c1');
+      // TanStack Query notifies observers on a setTimeout(0) batch, which `await act()` does not
+      // wait for, so the list re-renders after act returns. Reading the DOM at once was flaky.
+      await waitFor(() => expect(screen.getByTestId('convs').textContent).not.toContain('c1'));
 
       view.unmount();
       expect(revokedUrls).toEqual(['blob:test-1']);
