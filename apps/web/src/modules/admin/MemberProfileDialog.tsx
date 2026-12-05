@@ -24,6 +24,7 @@ const SERVER_FIELDS = [
   '/workingHours/days',
   '/workingHours/start',
   '/workingHours/end',
+  '/managerId',
 ] as const;
 
 const DEACTIVATED_TEXT = 'This member was deactivated, so their profile cannot change.';
@@ -210,7 +211,17 @@ function ProfileForm({
 
         <div className="space-y-1.5">
           <span className={LABEL_CLASS}>Manager</span>
-          <Select value={managerId} onValueChange={setManagerId} options={managerOptions} aria-label="Manager" className="w-full" />
+          <Select
+            value={managerId}
+            onValueChange={(next) => {
+              setManagerId(next);
+              setFieldErrors((current) => ({ ...current, '/managerId': undefined }));
+            }}
+            options={managerOptions}
+            aria-label="Manager"
+            className="w-full"
+          />
+          {fieldErrors['/managerId'] && <p role="alert" className={FIELD_ERROR_CLASS}>{fieldErrors['/managerId']}</p>}
           <p className="text-[11px] text-muted-foreground">
             The reporting line. Approvals route to the manager; the department head is set separately.
           </p>
