@@ -41,6 +41,8 @@ setup() {
   export FAKE_DIR="$T/fake" ACHILLES_STAGING_HOME="$T/home" ACHILLES_STAGING_ETC="$T/etc"
   export ACHILLES_STAGING_BACKUPS="$T/backups" ACHILLES_STAGING_LOCK="$T/lock"
   export ACHILLES_STAGING_LOCK_WAIT_SECONDS=2
+  # The ready-probe failure case waits out this deadline; the 60 s default made it most of the run.
+  export ACHILLES_PROBE_TIMEOUT_SECONDS=4
   mkdir -p "$FAKE_DIR" "$T/fakebin" "$T/etc" "$T/home/repo/.git" "$T/home/repo/deploy/staging" "$T/home/state"
   : >"$FAKE_DIR/log"; : >"$FAKE_DIR/ancestors"
   for n in docker git curl id iptables grep date sed awk cat mv; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
