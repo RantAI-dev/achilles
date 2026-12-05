@@ -35,6 +35,12 @@ describe('W2-12: pruneGroupMentions', () => {
   it('does not match a name inside a longer word', () => {
     expect(pruneGroupMentions('@engineers', [{ groupId: ENGINEERS.groupId, handle: 'engineer' }])).toEqual([]);
   });
+
+  it('keeps the word boundary when a character before the mention changes length on lowercasing', () => {
+    // "İ".toLowerCase() is two code units; a folded copy would shift every later index by one.
+    expect(pruneGroupMentions('İ @engineers', [{ groupId: ENGINEERS.groupId, handle: 'engineer' }])).toEqual([]);
+    expect(pruneGroupMentions('İ @Engineer', [{ groupId: ENGINEERS.groupId, handle: 'engineer' }])).toEqual([ENGINEERS.groupId]);
+  });
 });
 
 describe('W2-12: groupMentionHintLines', () => {
