@@ -343,7 +343,7 @@ describe('demo notifications routes and chat source', () => {
       preview: 'secret plans',
     });
 
-    // The demo door has no leave endpoint; removing the membership leaves the conversation.
+    // Removing the membership leaves the conversation; the row stays but no longer counts (W2-14).
     const conv = store.chat.conversations.get(dm.id);
     expect(conv).toBeDefined();
     conv!.members = conv!.members.filter((m) => m.userId !== guest.userId);
@@ -361,7 +361,7 @@ describe('demo notifications routes and chat source', () => {
       isRead: false,
     });
     expect(JSON.stringify(after[0])).not.toContain(dm.id);
-    expect(await unreadAs(guestCookie)).toBe(1);
+    expect(await unreadAs(guestCookie)).toBe(0);
 
     // member B cannot read the guest's notification.
     const readRes = await fetch(`/v1/notifications/${before[0].id}/read`, {
@@ -414,7 +414,7 @@ describe('demo notifications routes and chat source', () => {
 });
 
 describe('demo chat notification preview', () => {
-  it('previews an attachment-only message with the chat list attachment label', async () => {
+  it('previews an attachment-only message with the W2-14 file preview', async () => {
     const store = new DemoStore();
     const fetch = createDemoFetchWithStore(store, {
       capabilities: ['admin', 'chat', 'contacts', 'notifications'],
@@ -461,6 +461,6 @@ describe('demo chat notification preview', () => {
     expect(listRes.status).toBe(200);
     const page = (await listRes.json()) as { data: Array<{ kind: string; preview: string | null }> };
     expect(page.data).toHaveLength(1);
-    expect(page.data[0]).toMatchObject({ kind: 'chat_dm', preview: '2 attachment(s)' });
+    expect(page.data[0]).toMatchObject({ kind: 'chat_dm', preview: 'Sent 2 files' });
   });
 });

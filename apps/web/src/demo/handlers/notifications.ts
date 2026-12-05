@@ -1,10 +1,4 @@
-import {
-  decodeJsonCursor,
-  encodeJsonCursor,
-  isPlainObject,
-  NIL_UUID,
-  parseChatJsonBody,
-} from './chatShared';
+import { isPlainObject, parseChatJsonBody } from './chatShared';
 import {
   collectUnknownFields,
   errorResponse,
@@ -16,84 +10,19 @@ import {
   parseUuid,
   trimWhitespace,
 } from '../http';
+import { parseRfc3339, toWireNotification } from '../notificationsStore';
 import {
-  maxDayInMonth,
-  type NotificationRecord,
-  parseRfc3339,
-  toWireNotification,
-} from '../notificationsStore';
+  parseNotificationCursor,
+  type NotificationCursor,
+  selectNotificationPage,
+} from '../notificationsCursor';
 import { type RequestContext, resolveCaller } from './auth';
 
 const DEFAULT_NOTIFY_LIMIT = 30;
 const MAX_NOTIFY_LIMIT = 100;
 const WHOLE_INT_RE = /^[+-]?\d+$/;
-const CURSOR_KEYS = new Set(['v', 'oa', 'id']);
 const READ_ALL_KEYS = new Set(['upToOccurredAt']);
 const SETTINGS_KEYS = new Set(['isDndEnabled', 'dndEndsAt']);
-
-interface NotificationCursor {
-  v: 1;
-  oa: string;
-  id: string;
-}
-
-function isPgTimestamp(raw: string): boolean {
-  if (
-    raw.length !== 27 ||
-    raw[4] !== '-' ||
-    raw[7] !== '-' ||
-    raw[10] !== 'T' ||
-    raw[13] !== ':' ||
-    raw[16] !== ':' ||
-    raw[19] !== '.' ||
-    raw[26] !== 'Z'
-  ) {
-    return false;
-  }
-  const nums = [
-    raw.slice(0, 4),
-    raw.slice(5, 7),
-    raw.slice(8, 10),
-    raw.slice(11, 13),
-    raw.slice(14, 16),
-    raw.slice(17, 19),
-    raw.slice(20, 26),
-  ];
-  if (nums.some((part) => !/^\d+$/.test(part))) return false;
-  const [y, mo, d, h, mi, s] = nums.map((part) => Number.parseInt(part, 10));
-  return (
-    y >= 1 &&
-    mo >= 1 &&
-    mo <= 12 &&
-    h <= 23 &&
-    mi <= 59 &&
-    s <= 59 &&
-    d >= 1 &&
-    d <= maxDayInMonth(y, mo)
-  );
-}
-
-function parseNotificationCursor(raw: string): NotificationCursor | null {
-  const obj = decodeJsonCursor(raw);
-  if (!obj) return null;
-  for (const k of Object.keys(obj)) {
-    if (!CURSOR_KEYS.has(k)) return null;
-  }
-  if (obj.v !== 1) return null;
-  if (typeof obj.oa !== 'string' || !isPgTimestamp(obj.oa)) return null;
-  if (typeof obj.id !== 'string') return null;
-  const parsedId = parseUuid(obj.id);
-  if (!parsedId || parsedId !== obj.id || parsedId === NIL_UUID) return null;
-  return { v: 1, oa: obj.oa, id: parsedId };
-}
-
-function compareRowsDesc(a: NotificationRecord, b: NotificationRecord): number {
-  if (a.occurredAtUs !== b.occurredAtUs) {
-    return a.occurredAtUs > b.occurredAtUs ? -1 : 1;
-  }
-  if (a.id === b.id) return 0;
-  return a.id > b.id ? -1 : 1;
-}
 
 export function handleListNotifications(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
@@ -150,31 +79,26 @@ export function handleListNotifications(ctx: RequestContext): Response {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
-  const filtered = ctx.store.notifications.rows
-    .filter((r) => {
-      if (r.orgId !== caller.orgId || r.recipientId !== caller.userId) return false;
-      if (unreadOnly && r.isRead) return false;
-      if (cursor) {
-        const before =
-          r.occurredAtUs < cursor.oa || (r.occurredAtUs === cursor.oa && r.id < cursor.id);
-        if (!before) return false;
-      }
-      return true;
-    })
-    .sort(compareRowsDesc);
+  const filtered = ctx.store.notifications.rows.filter((r) => {
+    if (r.orgId !== caller.orgId || r.recipientId !== caller.userId) return false;
+    if (unreadOnly && r.isRead) return false;
+    return true;
+  });
 
-  const hasMore = filtered.length > limit;
-  const pageRows = hasMore ? filtered.slice(0, limit) : filtered;
-  const nextCursor =
-    hasMore && pageRows.length > 0
-      ? encodeJsonCursor({
-          v: 1,
-          oa: pageRows[pageRows.length - 1].occurredAtUs,
-          id: pageRows[pageRows.length - 1].id,
-        } satisfies NotificationCursor)
-      : null;
+  const page = selectNotificationPage(
+    filtered,
+    cursor,
+    limit,
+    ctx.store.notifications.bumpCounter
+  );
+  if (!page.ok) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError('cursor', 'invalid', 'Start again from the first page.')],
+    });
+  }
+  const { nextCursor } = page;
 
-  const data = pageRows.map((row) =>
+  const data = page.rows.map((row) =>
     toWireNotification(ctx.store, row, caller.orgId, caller.userId)
   );
   return jsonResponse({ data, nextCursor }, 200, ctx.requestId);
@@ -184,6 +108,7 @@ export function handleUnreadCount(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
   const unreadCount = ctx.store.notifications.unreadCount(
+    ctx.store,
     auth.caller.orgId,
     auth.caller.userId
   );

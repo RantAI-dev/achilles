@@ -12,6 +12,8 @@ import {
   collectThreadRecipients,
   findActiveEligibleMember,
 } from '../chatStoreMessages';
+import { ingestThreadReplies } from '../chatThreadNotifications';
+import { messageNotificationPreview } from '../notificationPreview';
 import { resolveMentionEventRecipients } from './chatMentions';
 import type { DemoStore } from '../store';
 import { onDemoTargetedMessage } from '../chatNotificationSource';
@@ -78,7 +80,8 @@ export function publishMessageReplied(
   conv: ConversationRecord,
   rootMsg: MessageRecord,
   replyMsg: MessageRecord,
-  senderUserId: string
+  senderUserId: string,
+  mentionedUserIds: ReadonlySet<string> = new Set()
 ): void {
   const recipients = collectThreadRecipients(store, conv, rootMsg, senderUserId);
   if (recipients.length === 0) return;
@@ -99,6 +102,11 @@ export function publishMessageReplied(
         threadRootId: rootMsg.id,
       },
     });
+  }
+  // Channel thread replies are notified here; dm/ext_dm replies are notified from
+  // `onDemoMessageCreated`, which owns the dm recipients and the mention dedupe.
+  if (conv.kind === 'channel') {
+    ingestThreadReplies(store, conv, rootMsg, replyMsg, senderUserId, mentionedUserIds);
   }
 }
 
@@ -126,6 +134,21 @@ export function publishMessageReacted(
       preview: buildEventPreview(targetMsg.body),
       emoji,
     },
+  });
+  // Each reactor notifies the author once per message; `once` drops any repeat (W2-14).
+  const messagePreview = messageNotificationPreview(targetMsg.body, targetMsg.attachments);
+  store.notifications.ingestDraft(store, {
+    recipientOrgId: authorMember.orgId,
+    recipientUserId: authorMember.userId,
+    kind: 'chat_reaction',
+    source: 'chat',
+    actorId: reactorUserId,
+    target: { type: 'message', id: targetMsg.id, parentId: conv.id },
+    preview: messagePreview ? `${emoji} ${messagePreview}` : emoji,
+    groupKey: `reaction:${targetMsg.id}:${reactorUserId}`,
+    groupSeq: null,
+    occurredAt,
+    once: true,
   });
 }
 
@@ -174,6 +197,7 @@ export function publishLeaveEvents(
     tenantId: leaverOrgId,
     data: { conversationId: conv.id, reason },
   });
+  store.notifications.publishRestricted(store, leaverOrgId, leaverUserId);
 
   publishConversationEvent(store, conv, 'conversation.members_removed', {
     conversationId: conv.id,
@@ -246,6 +270,7 @@ export function publishMessageMentioned(
   if (recipients.length === 0) return;
   const occurredAt = store.nowIso();
   const preview = buildEventPreview(msg.body);
+  const notifyPreview = messageNotificationPreview(msg.body, msg.attachments);
   for (const member of recipients) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
       id: crypto.randomUUID(),
@@ -266,7 +291,7 @@ export function publishMessageMentioned(
       senderId: senderUserId,
       recipientOrgId: member.orgId,
       recipientId: member.userId,
-      preview,
+      preview: notifyPreview,
       occurredAt,
     });
   }
@@ -283,6 +308,7 @@ export function publishMessageBuzzed(
   if (recipients.length === 0) return;
   const occurredAt = store.nowIso();
   const preview = buildEventPreview(msg.body);
+  const notifyPreview = messageNotificationPreview(msg.body, msg.attachments);
   for (const member of recipients) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
       id: crypto.randomUUID(),
@@ -304,7 +330,7 @@ export function publishMessageBuzzed(
       senderId: senderUserId,
       recipientOrgId: member.orgId,
       recipientId: member.userId,
-      preview,
+      preview: notifyPreview,
       occurredAt,
     });
   }
