@@ -14,7 +14,7 @@ import {
   unpin as unpinApi,
   unreact as unreactApi,
 } from '../../../api/clients/chatMessageActions';
-import { formatMutationError } from '../../../api/errors';
+import { formatMutationError, isApiError } from '../../../api/errors';
 import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
 import { advanceLoadedSeq, EMPTY_LOG, mergeDedupeAndSort, type MessageLog } from './messageLog';
 import { refreshIfArchived } from './archivedRefresh';
@@ -409,6 +409,11 @@ export function useJumpToMessage(
         queryClient.setQueryData<Message>(messageQueryKey(epoch, conversationId, messageId), msg);
         return msg;
       } catch (err) {
+        // W2-13: a message hidden by the cut answers 404, the same as an unknown one. The room still opens.
+        if (isApiError(err) && err.status === 404) {
+          toast('That message is not available to you.');
+          return null;
+        }
         toast.error(formatMutationError(err));
         return null;
       }

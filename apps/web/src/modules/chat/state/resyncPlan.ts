@@ -34,6 +34,14 @@ export function planResync(input: ResyncPlanInput): ResyncPlan {
   };
 }
 
+/**
+ * The newest seq the reader has seen: the loaded run, or the newest visible message. W2-13 holes
+ * mean the loaded run can stop short of the newest visible message.
+ */
+export function readableSeq(log: MessageLog | undefined, conv: Conversation | undefined): number {
+  return Math.max(log?.loadedSeq ?? 0, conv?.lastMessage?.seq ?? 0);
+}
+
 export async function executeResyncPlan(opts: {
   navTarget: Omit<ResyncPlanInput, 'loadedConversationIds'>;
   convs: readonly Conversation[];
@@ -145,12 +153,17 @@ export async function runAfterSeqCatchUp(opts: {
   isStopped: () => boolean;
   getLog: (id: string) => MessageLog | undefined;
   updateLog: (id: string, updater: (prev: MessageLog) => MessageLog) => MessageLog;
+  /** The conversation's `lastSeq` as the list knows it now. */
+  lastSeqOf: (id: string) => number;
 }): Promise<void> {
   const current = opts.getLog(opts.id);
   // Catch-up pages a loaded log forward; an unloaded log holds sends until its page is loaded.
   if (!current || !current.loaded) return;
   let cursor: string | undefined;
   const afterSeq = current.loadedSeq;
+  // W2-13: hidden replies leave holes in seq, so loadedSeq can stop short of lastSeq for good. The
+  // snapshot is the seq this run has fully fetched; a lastSeq that grows mid-run is left for the next run.
+  const snapshotSeq = opts.lastSeqOf(opts.id);
 
   for (;;) {
     if (opts.isStopped()) return;
@@ -166,4 +179,7 @@ export async function runAfterSeqCatchUp(opts: {
     if (page.nextCursor === null) break;
     cursor = page.nextCursor;
   }
+  opts.updateLog(opts.id, (prev) =>
+    prev.loadedSeq < snapshotSeq ? { ...prev, loadedSeq: snapshotSeq } : prev
+  );
 }

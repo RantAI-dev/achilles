@@ -338,6 +338,7 @@ export const ChatModule: React.FC = () => {
                 onOpenThread={handleOpenThread}
                 onToggleReaction={handleToggleReaction}
                 onTogglePin={handleTogglePin}
+                historyHiddenBeforeJoin={activeConversation.hiddenThroughSeq !== null}
                 {...roomBuzz.listProps}
               />
 

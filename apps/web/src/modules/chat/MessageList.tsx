@@ -41,6 +41,8 @@ interface MessageListProps {
     open?: boolean;
   };
   onBuzzReceiptsOpenChange?: (messageId: string, open: boolean) => void;
+  /** W2-13: the viewer's cut is set, so messages from before they joined are not in this timeline. */
+  historyHiddenBeforeJoin?: boolean;
 }
 
 const EMPTY_MESSAGES: never[] = [];
@@ -65,6 +67,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   onBuzz,
   getBuzzReceipts,
   onBuzzReceiptsOpenChange,
+  historyHiddenBeforeJoin = false,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const liveMessageIds = useLiveMessageIds(conversationId);
@@ -172,6 +175,12 @@ export const MessageList: React.FC<MessageListProps> = ({
             )}
           </Button>
         </div>
+      )}
+
+      {historyHiddenBeforeJoin && !log?.hasOlder && (
+        <p role="note" className="pb-3 text-center text-xs text-muted-foreground">
+          Messages before you joined are hidden
+        </p>
       )}
 
       {messages.length === 0 && pending.length === 0 ? (
