@@ -262,6 +262,12 @@ if [ -z "$only" ] || [ "$only" = repo ]; then
     ran+=("errors")
   fi
 
+  # The commit-msg hook: its own cases, so a rule change cannot silently stop rejecting what it should.
+  if [ -f tests/hooks/commit_msg_test.sh ]; then
+    if bash tests/hooks/commit_msg_test.sh >"$log" 2>&1; then echo "check: hooks ok"; else cat "$log"; failed+=("hooks"); fi
+    ran+=("hooks")
+  fi
+
   # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
   if [ "$mode" != staged ] && [ -x scripts/ratchet.sh ] && grep -qEv '^[[:space:]]*(#|$)' .agents/ratchet.tsv 2>/dev/null; then
     if scripts/ratchet.sh >"$log" 2>&1; then echo "check: ratchet ok"; else cat "$log"; failed+=("ratchet"); fi

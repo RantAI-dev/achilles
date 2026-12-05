@@ -19,7 +19,7 @@ fi
 case "$subject" in
   docs\(backlog\)*) ;;
   *)
-    if printf '%s' "$subject" | grep -Eiq '\bw[0-9]+(-[0-9]+[a-z]*)?\b|\bwave\b|\bpr ?[0-9]+[a-z]?\b'; then
+    if printf '%s' "$subject" | grep -Eiq '(^|[^[:alnum:]_])(w[0-9]+(-[0-9]+[a-z]*)?|waves?[0-9]*|pr ?[0-9]+[a-z]?)([^[:alnum:]_]|$)'; then
       cat >&2 <<EOF
 commit-msg: rejected "$subject"
 The subject names a ticket, a wave or a delivery phase. Put that code in the body instead:
