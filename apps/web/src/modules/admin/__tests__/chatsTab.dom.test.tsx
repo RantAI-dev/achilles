@@ -106,6 +106,19 @@ describe('Admin Chats tab: filters and rows', () => {
   });
 });
 
+describe('Admin Chats tab: narrow table', () => {
+  it('keeps the actions column pinned to the right edge, so it stays reachable while the table scrolls', async () => {
+    setup({ pages: { orphaned: { data: [row({ id: 'o1', name: 'Launch' })], nextCursor: null } } });
+    const launch = await screen.findByRole('row', { name: /Launch/ });
+    const actions = within(launch).getByRole('button', { name: 'Assign owner' }).closest('td') as HTMLElement;
+    expect(actions.className).toContain('sticky');
+    expect(actions.className).toContain('right-0');
+    const header = screen.getByRole('columnheader', { name: 'Actions' });
+    expect(header.className).toContain('sticky');
+    expect(header.className).toContain('right-0');
+  });
+});
+
 describe('Admin Chats tab: row actions', () => {
   it('disables Unarchive on an orphaned archived row, and enables it on one with an owner', async () => {
     setup({
@@ -148,12 +161,15 @@ describe('Admin Chats tab: row actions', () => {
     });
     await user.click(await screen.findByRole('button', { name: 'Assign owner' }));
     const dialog = await screen.findByRole('dialog', { name: 'Assign an owner to Launch' });
-    const select = within(dialog).getByLabelText('New owner') as HTMLSelectElement;
-    expect(select.value).toBe(SELF);
-    expect(within(select).getByRole('option', { name: 'Assign to me' })).toBeTruthy();
-    expect(within(select).queryByRole('option', { name: 'Gail Guest' })).toBeNull();
+    // The shared Select, not a native <select>.
+    expect(dialog.querySelector('select')).toBeNull();
+    const picker = within(dialog).getByRole('combobox', { name: 'New owner' });
+    expect(picker.textContent).toContain('Assign to me');
 
-    await user.selectOptions(select, GRACE);
+    await user.click(picker);
+    expect(screen.queryByRole('option', { name: 'Gail Guest' })).toBeNull();
+    await user.click(await screen.findByRole('option', { name: 'Grace Hopper' }));
+    expect(within(dialog).getByRole('combobox', { name: 'New owner' }).textContent).toContain('Grace Hopper');
     await user.click(within(dialog).getByRole('button', { name: 'Assign owner' }));
     await waitFor(() => expect(calls.find((c) => c.key === 'POST /v1/admin/conversations/o1/assign-owner')?.body).toEqual({ userId: GRACE }));
   });
@@ -168,13 +184,14 @@ describe('Admin Chats tab: assign-owner dialog per row', () => {
     const [first, second] = await screen.findAllByRole('button', { name: 'Assign owner' });
     await user.click(first);
     const dialog = await screen.findByRole('dialog', { name: 'Assign an owner to Launch' });
-    await user.selectOptions(within(dialog).getByLabelText('New owner'), GRACE);
+    await user.click(within(dialog).getByRole('combobox', { name: 'New owner' }));
+    await user.click(await screen.findByRole('option', { name: 'Grace Hopper' }));
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     await user.click(second);
     const next = await screen.findByRole('dialog', { name: 'Assign an owner to Payroll' });
-    expect((within(next).getByLabelText('New owner') as HTMLSelectElement).value).toBe(SELF);
+    expect(within(next).getByRole('combobox', { name: 'New owner' }).textContent).toContain('Assign to me');
   });
 });
 
