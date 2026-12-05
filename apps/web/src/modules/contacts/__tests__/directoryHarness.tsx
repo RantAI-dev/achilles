@@ -10,6 +10,7 @@ import { useAchilles } from '../../../store/AchillesContext';
 import type { ContactsTab } from '../../../store/types';
 import { useContactsStore } from '../contactsStore';
 import { ContactsModule } from '../ContactsModule';
+import { ContactsSidebarSection } from '../ContactsSidebarSection';
 
 // The API answers the same data the demo fixtures hold, so the org chart reads what it reads in demo mode.
 const AT = '2026-11-11T08:30:00.000Z';
@@ -87,6 +88,8 @@ export function mountDirectory(opts: {
   tab?: ContactsTab;
   departmentId?: string | null;
   routes?: Record<string, Route>;
+  /** Renders the Contacts sidebar beside the module, as the app shell does. */
+  sidebar?: boolean;
 }) {
   const me = {
     ...ME,
@@ -107,6 +110,7 @@ export function mountDirectory(opts: {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/contacts', search: '' }}>
         <ContactsSetup tab={opts.tab} departmentId={opts.departmentId ?? null} />
+        {opts.sidebar && <ContactsSidebarSection />}
         <ContactsModule />
       </SessionGate>
     </QueryClientProvider>

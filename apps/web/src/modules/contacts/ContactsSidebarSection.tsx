@@ -2,12 +2,14 @@ import React from 'react';
 import { Bot, Building2, ChevronRight, Globe, Users, UsersRound } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDepartments } from '../../api/queries/useDepartments';
+import { useDirectory } from '../../api/queries/useContacts';
 import { canViewAgent } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ContactsTab } from '../../store/types';
 import { effectiveContactsTab, isContactsTabVisible } from './contactsAccess';
 import { useContactsStore } from './contactsStore';
-import { buildDepartmentForest, type DepartmentNode } from './departmentTree';
+import type { DepartmentNode } from './departmentTree';
+import { useDepartmentPeopleCounts } from './useDepartmentPeopleCounts';
 
 export const ContactsSidebarSection: React.FC = () => {
   const {
@@ -19,13 +21,14 @@ export const ContactsSidebarSection: React.FC = () => {
     setContactsTab,
   } = useAchilles();
   const { canAccess } = useAccess();
-  // Guests are refused departments (403), so they never ask.
-  const { data: departments = [] } = useDepartments({ enabled: currentUser.orgRole !== 'guest' });
+  const isGuest = currentUser.orgRole === 'guest';
+  // Guests are refused departments (403), so they never ask. The directory is gated the same way.
+  const { data: departments = [] } = useDepartments({ enabled: !isGuest });
+  const { data: directory = [] } = useDirectory({ enabled: !isGuest });
+  const { forest, peopleCountById } = useDepartmentPeopleCounts(departments, directory);
   const selectedDepartmentId = useContactsStore((s) => s.selectedDepartmentId);
   const setSelectedDepartmentId = useContactsStore((s) => s.setSelectedDepartmentId);
-  const forest = buildDepartmentForest(departments);
 
-  const isGuest = currentUser.orgRole === 'guest';
   const effectiveTab = effectiveContactsTab(contactsTab, isGuest, canAccess);
   const viewablePublishedAgentsCount = agents.filter(
     (a) => a.status === 'published' && canViewAgent(currentUser, a, teams, projects)
@@ -73,7 +76,7 @@ export const ContactsSidebarSection: React.FC = () => {
               <span className="truncate">{dept.name}</span>
             </span>
             <span className="text-xs font-mono text-muted-foreground tabular-nums">
-              {node.subtreeMemberCount}
+              {peopleCountById.get(dept.id) ?? 0}
             </span>
           </button>
           {renderDepartments(node.children, depth + 1)}
