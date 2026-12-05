@@ -34,6 +34,8 @@ export interface MessagePr2State {
   hasMentionAll: boolean;
   buzzedAt: string | null;
   rev: number;
+  /** W2-17: the message this one quotes, or `null`. The summary is rendered per reader, never stored. */
+  quotedMessageId: string | null;
 }
 
 function emptyState(
@@ -54,6 +56,7 @@ function emptyState(
     hasMentionAll,
     buzzedAt: null,
     rev: 0,
+    quotedMessageId: null,
   };
 }
 
@@ -77,7 +80,8 @@ export class ChatMessageExtrasStore {
   initMessage(
     messageId: string,
     threadRootId: string | null,
-    mentions?: { mentionUserIds: string[]; mentionGroupIds?: string[]; hasMentionAll: boolean }
+    mentions?: { mentionUserIds: string[]; mentionGroupIds?: string[]; hasMentionAll: boolean },
+    quotedMessageId: string | null = null
   ): void {
     const state = emptyState(
       threadRootId,
@@ -85,6 +89,7 @@ export class ChatMessageExtrasStore {
       mentions?.hasMentionAll ?? false
     );
     state.mentionGroupIds = [...(mentions?.mentionGroupIds ?? [])];
+    state.quotedMessageId = quotedMessageId;
     this.states.set(messageId, state);
   }
 
@@ -99,6 +104,10 @@ export class ChatMessageExtrasStore {
 
   threadRootId(messageId: string): string | null {
     return this.states.get(messageId)?.threadRootId ?? null;
+  }
+
+  quotedMessageId(messageId: string): string | null {
+    return this.states.get(messageId)?.quotedMessageId ?? null;
   }
 
   formatReactions(messageId: string): Reaction[] {
@@ -151,7 +160,7 @@ export class ChatMessageExtrasStore {
       rev: state.rev,
       card: msg.card ? copyCardView(msg.card) : null,
       system: msg.system ? { ...msg.system, userIds: [...msg.system.userIds] } : null,
-      // W2-17: the quote is rendered per reader by the caller; until then a message quotes nothing.
+      // W2-17: null here. The caller renders the summary for its reader (chatQuotes.ts).
       quotedMessage: null,
     };
   }

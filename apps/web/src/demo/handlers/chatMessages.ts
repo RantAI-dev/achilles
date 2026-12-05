@@ -35,6 +35,8 @@ import {
   withGroupNotices,
 } from './chatMentions';
 import { mentionedUserIdsForSend } from '../chatThreadNotifications';
+import { notifyQuotedAuthor } from '../chatQuoteNotifications';
+import { findQuoteTarget, messageForReader, QUOTE_TARGET_REFUSED } from '../chatQuotes';
 import {
   checkBodyLimit,
   decodeJsonCursor,
@@ -60,6 +62,7 @@ const MESSAGE_KEYS = new Set([
   'body',
   'attachmentIds',
   'threadRootId',
+  'replyToMessageId',
   'mentionUserIds',
   'mentionGroupIds',
   'hasMentionAll',
@@ -269,6 +272,21 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     }
   }
 
+  // W2-17: the quoted message. Its visibility and scope are checked after the replay and the archive check.
+  let replyToId: string | null = null;
+  if ('replyToMessageId' in parsed.value && parsed.value.replyToMessageId !== null) {
+    if (typeof parsed.value.replyToMessageId !== 'string') {
+      errors.push(fieldError('/replyToMessageId', 'invalid_type', 'replyToMessageId must be a string.'));
+    } else {
+      const parsedQuoteId = parseUuid(parsed.value.replyToMessageId);
+      if (!parsedQuoteId || parsedQuoteId === NIL_UUID) {
+        errors.push(fieldError('/replyToMessageId', 'invalid', 'Use a valid message id.'));
+      } else {
+        replyToId = parsedQuoteId;
+      }
+    }
+  }
+
   const parsedMentions = parseSendMentions(parsed.value, errors);
 
   if (errors.length > 0) {
@@ -284,6 +302,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     parsedMentions.rawGroupIds
   );
   const attachmentIds = attachments.map((a) => a.blobId);
+  const senderRow = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
   const existing = ctx.store.chat.getIdempotency(convId, caller.userId, idempotencyKey);
   if (existing) {
     // Routes 8 and 26 share one key space and one request hash: a card record never matches a text send.
@@ -292,6 +311,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
       existing.storedBody !== storedBody ||
       !sameStringArray(existing.attachmentIds, attachmentIds) ||
       existing.threadRootId !== threadRootId ||
+      existing.quotedMessageId !== replyToId ||
       !sameMentionsHash(existing.mentionsHash, mentionsHash)
     ) {
       return errorResponse('conflict', ctx.requestId, {
@@ -299,12 +319,22 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
       });
     }
     const live = findMessageInConversation(ctx.store, convId, existing.messageId);
-    const replayMsg = live ? ctx.store.chat.extras.toMessageResponse(live) : existing.message;
+    const replayMsg = live ? messageForReader(ctx.store, conv, senderRow, live) : existing.message;
     return jsonResponse(withGroupNotices(replayMsg, existing.groupMentionNotices), 201, ctx.requestId);
   }
 
   const unwritable = unwritableRefusal(ctx, conv);
   if (unwritable) return unwritable;
+
+  let quotedRecord: MessageRecord | undefined;
+  if (replyToId !== null) {
+    quotedRecord = findQuoteTarget(ctx.store, conv, senderRow, replyToId, threadRootId);
+    if (!quotedRecord) {
+      return errorResponse('invalid_request', ctx.requestId, {
+        errors: [fieldError('/replyToMessageId', 'invalid', QUOTE_TARGET_REFUSED)],
+      });
+    }
+  }
 
   const storedMentionUserIds = filterStoredMentionUserIds(
     ctx.store,
@@ -340,21 +370,27 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     list = [];
     ctx.store.chat.messagesByConversation.set(convId, list);
   }
-  ctx.store.chat.extras.initMessage(record.id, threadRootId, {
-    mentionUserIds: storedMentionUserIds,
-    mentionGroupIds,
-    hasMentionAll: parsedMentions.hasMentionAll,
-  });
+  ctx.store.chat.extras.initMessage(
+    record.id,
+    threadRootId,
+    {
+      mentionUserIds: storedMentionUserIds,
+      mentionGroupIds,
+      hasMentionAll: parsedMentions.hasMentionAll,
+    },
+    quotedRecord?.id ?? null
+  );
   if (rootMsg) {
     ctx.store.chat.extras.recordReply(rootMsg.id, now);
   }
   list.push(record);
 
-  const wireMsg = ctx.store.chat.extras.toMessageResponse(record);
+  const wireMsg = messageForReader(ctx.store, conv, senderRow, record);
   ctx.store.chat.setIdempotency(convId, caller.userId, idempotencyKey, {
     storedBody,
     attachmentIds,
     threadRootId,
+    quotedMessageId: quotedRecord?.id ?? null,
     mentionsHash,
     cardHash: null,
     messageId: record.id,
@@ -377,10 +413,15 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     resolvedGroups.flatMap((g) => g.memberIds)
   );
 
+  // Quote before thread reply: the quoted author gets chat_quote_reply, so the thread fan-out skips them.
+  const quoteNotified = quotedRecord
+    ? notifyQuotedAuthor(ctx.store, conv, record, quotedRecord, mentionedIds)
+    : new Set<string>();
+
   publishMessageCreated(ctx.store, conv, wireMsg);
   if (rootMsg) {
     publishMessageUpdated(ctx.store, conv, ctx.store.chat.extras.toMessageResponse(rootMsg));
-    publishMessageReplied(ctx.store, conv, rootMsg, record, caller.userId, mentionedIds);
+    publishMessageReplied(ctx.store, conv, rootMsg, record, caller.userId, new Set([...mentionedIds, ...quoteNotified]));
   }
   onDemoMessageCreated(ctx.store, conv, record, mentionedIds);
   publishMessageMentioned(
@@ -487,7 +528,7 @@ export function handleListMessages(ctx: RequestContext): Response {
     rows.reverse();
   }
 
-  const data = rows.map((r) => ctx.store.chat.extras.toMessageResponse(r));
+  const data = rows.map((r) => messageForReader(ctx.store, conv, viewerRow, r));
   let nextCursor: string | null = null;
   if (hasMore && data.length > 0) {
     const anchorSeq = direction === 'forward' ? data[data.length - 1].seq : data[0].seq;
