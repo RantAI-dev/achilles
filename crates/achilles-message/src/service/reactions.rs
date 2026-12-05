@@ -111,11 +111,14 @@ impl MessageService {
             "SELECT 1 \
              FROM conversation_members \
              WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3 \
+               AND hidden_through_seq <= $4 \
              FOR SHARE",
         )
         .bind(conversation_id)
         .bind(caller.org_id)
         .bind(caller.user_id)
+        // A rejoin since `cut` was read can raise the cut and hide the message: treat it as unknown.
+        .bind(cut)
         .fetch_optional(&mut *tx)
         .await?
         .is_some();
@@ -291,11 +294,14 @@ impl MessageService {
             "SELECT 1 \
              FROM conversation_members \
              WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3 \
+               AND hidden_through_seq <= $4 \
              FOR SHARE",
         )
         .bind(conversation_id)
         .bind(caller.org_id)
         .bind(caller.user_id)
+        // A rejoin since `cut` was read can raise the cut and hide the message: treat it as unknown.
+        .bind(cut)
         .fetch_optional(&mut *tx)
         .await?
         .is_some();
