@@ -22,9 +22,11 @@ interface TimeOfDayFieldProps {
 export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = false, placeholder }: TimeOfDayFieldProps) {
   // null while the person is not typing: the input then shows the committed value.
   const [query, setQuery] = useState<string | null>(null);
-  // The step Base UI highlights, and a flag set while Enter commits so its own selection is ignored.
+  // The step Base UI highlights.
   const highlighted = useRef<string | undefined>(undefined);
-  const skipSelection = useRef(false);
+  // The native keydown that Enter committed. Base UI reports its own selection for that key with this
+  // same event, so matching the event ignores exactly that selection, whenever it arrives.
+  const enterEvent = useRef<Event | null>(null);
   const steps = useMemo(() => (allowMidnight ? [...TIME_STEPS, '24:00'] : [...TIME_STEPS]), [allowMidnight]);
   const items = useMemo(() => filterTimeSteps(query ?? '', steps, allowMidnight), [query, steps, allowMidnight]);
 
@@ -47,9 +49,9 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
       onItemHighlighted={(next) => {
         highlighted.current = typeof next === 'string' ? next : undefined;
       }}
-      onValueChange={(next) => {
+      onValueChange={(next, details) => {
         // Enter commits on its own (see onKeyDown), so Base UI's selection for that key is ignored.
-        if (skipSelection.current) return;
+        if (details.event !== undefined && details.event === enterEvent.current) return;
         if (typeof next === 'string' && items.includes(next)) commit(next);
       }}
       autoHighlight
@@ -68,10 +70,7 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
           // The highlighted step wins when it is on screen (arrow keys), otherwise the typed text.
           const chosen = highlighted.current;
           const text = chosen !== undefined && items.includes(chosen) ? chosen : (query ?? value);
-          skipSelection.current = true;
-          setTimeout(() => {
-            skipSelection.current = false;
-          }, 0);
+          enterEvent.current = e.nativeEvent;
           flushSync(() => commit(text));
           e.currentTarget.form?.requestSubmit();
         }}
