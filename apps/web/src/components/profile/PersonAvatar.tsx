@@ -23,7 +23,7 @@ export const PersonAvatar: React.FC<PersonAvatarProps> = ({ userId, name, size =
   const user = users.find((u) => u.id === userId);
   if (user) return <UserAvatar user={user} size={size} className={className} showPresence={showPresence} />;
 
-  const initials = getInitials(name, '');
+  const initials = getInitials(name);
   const dims = size === 'xs' ? 'h-5 w-5 text-[10px]' : size === 'sm' ? 'h-7 w-7 text-[11px]' : size === 'md' ? 'h-9 w-9 text-xs' : 'h-11 w-11 text-sm';
   return (
     <div
