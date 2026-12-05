@@ -20,7 +20,9 @@ pub(crate) struct ListPageRequest {
     pub unread_only: bool,
 }
 
-/// Keyset cursor on `(occurred_at DESC, id DESC)`.
+/// Keyset cursor on `(occurred_at DESC, id DESC)`. Version 2 also carries `sx`, the snapshot xmin
+/// of the page that issued it, so the next page can return rows bumped since then (see
+/// docs/notifications.md, "Paging that survives a bump"). Version 1 has no `sx`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NotificationCursor {
@@ -28,6 +30,8 @@ pub(crate) struct NotificationCursor {
     pub oa: String,
     #[serde(with = "uuid_serde")]
     pub id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sx: Option<String>,
 }
 
 mod uuid_serde {
@@ -51,7 +55,7 @@ pub(crate) fn parse_list_page(params: &ListParams) -> Result<ListPageRequest, No
     let cursor = match params.cursor.as_deref() {
         None => None,
         Some(raw) => match decode_cursor::<NotificationCursor>(raw) {
-            Some(c) if c.v == 1 && !c.id.is_nil() && is_pg_timestamp(&c.oa) => Some(c),
+            Some(c) if is_valid_cursor(&c) => Some(c),
             _ => {
                 errors.push(FieldError {
                     field: "cursor".to_owned(),
@@ -105,6 +109,24 @@ fn parse_unread_only(raw: Option<&str>, errors: &mut Vec<FieldError>) -> bool {
             false
         }
     }
+}
+
+fn is_valid_cursor(cursor: &NotificationCursor) -> bool {
+    if cursor.id.is_nil() || !is_pg_timestamp(&cursor.oa) {
+        return false;
+    }
+    match (cursor.v, cursor.sx.as_deref()) {
+        (1, None) => true,
+        (2, Some(sx)) => is_snapshot_xmin(sx),
+        _ => false,
+    }
+}
+
+/// One to 20 ASCII digits that fit an `xid8`, so `$n::xid8` never fails on a forged cursor.
+fn is_snapshot_xmin(sx: &str) -> bool {
+    (1..=20).contains(&sx.len())
+        && sx.bytes().all(|b| b.is_ascii_digit())
+        && sx.parse::<u64>().is_ok()
 }
 
 pub(crate) fn encode_cursor(cursor: &NotificationCursor) -> Result<String, NotifyError> {
@@ -172,6 +194,7 @@ mod tests {
             v: 1,
             oa: "2026-12-04T10:00:00.123000Z".to_owned(),
             id,
+            sx: None,
         };
         let encoded = encode_cursor(&cur).unwrap();
         let parsed = parse_list_page(&ListParams {
@@ -218,5 +241,63 @@ mod tests {
             panic!("expected invalid");
         };
         assert_eq!(ts_errs[0].field, "cursor");
+    }
+
+    fn cursor_param(cursor: &NotificationCursor) -> ListParams {
+        ListParams {
+            cursor: Some(encode_cursor(cursor).unwrap()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn version_two_cursor_parses_with_a_valid_snapshot_xmin() {
+        let cur = NotificationCursor {
+            v: 2,
+            oa: "2026-12-04T10:00:00.123000Z".to_owned(),
+            id: Uuid::now_v7(),
+            sx: Some("18446744073709551615".to_owned()),
+        };
+        let parsed = parse_list_page(&cursor_param(&cur)).unwrap();
+        assert_eq!(parsed.cursor, Some(cur));
+    }
+
+    #[test]
+    fn version_two_cursor_rejects_a_forged_snapshot_xmin() {
+        let base = NotificationCursor {
+            v: 2,
+            oa: "2026-12-04T10:00:00.123000Z".to_owned(),
+            id: Uuid::now_v7(),
+            sx: None,
+        };
+        let forged = [
+            None,
+            Some(String::new()),
+            Some("12a".to_owned()),
+            Some("-1".to_owned()),
+            Some("123456789012345678901".to_owned()),
+            Some("18446744073709551616".to_owned()),
+        ];
+        for sx in forged {
+            let cur = NotificationCursor { sx, ..base.clone() };
+            let Err(NotifyError::Invalid(errs)) = parse_list_page(&cursor_param(&cur)) else {
+                panic!("expected invalid for {:?}", cur.sx);
+            };
+            assert_eq!(errs[0].field, "cursor");
+        }
+    }
+
+    #[test]
+    fn version_one_cursor_must_not_carry_a_snapshot_xmin() {
+        let cur = NotificationCursor {
+            v: 1,
+            oa: "2026-12-04T10:00:00.123000Z".to_owned(),
+            id: Uuid::now_v7(),
+            sx: Some("42".to_owned()),
+        };
+        assert!(matches!(
+            parse_list_page(&cursor_param(&cur)),
+            Err(NotifyError::Invalid(_))
+        ));
     }
 }
