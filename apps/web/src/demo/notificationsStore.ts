@@ -1,6 +1,6 @@
 import type { components } from '../api/schema.gen';
-import { NIL_UUID, requireConversationMember } from './handlers/chatShared';
 import { trimWhitespace } from './http';
+import { countVisibleUnread, isTargetVisible } from './notificationsCount';
 import type { DemoStore } from './store';
 
 export type NotificationResponse = components['schemas']['NotificationResponse'];
@@ -57,6 +57,8 @@ export interface NotificationDraft {
   groupKey: string | null;
   groupSeq: number | null;
   occurredAt?: string;
+  /** When set, the draft is dropped if any row of its group already exists, read or unread. */
+  once?: boolean;
 }
 
 export interface NotificationRecord {
@@ -82,6 +84,8 @@ export interface NotificationRecord {
   occurredAtUs: string;
   occurredAtMs: number;
   createdAt: string;
+  /** Store bump counter value when a grouped bump last moved this row; absent until first bump. */
+  bumpSeq?: number;
 }
 
 export interface NotificationSettingsRecord {
@@ -235,24 +239,6 @@ function settingsKey(orgId: string, userId: string): string {
   return `${orgId}:${userId}`;
 }
 
-function isTargetVisible(
-  store: DemoStore,
-  row: NotificationRecord,
-  orgId: string,
-  userId: string
-): boolean {
-  if (row.source === 'chat') {
-    const convId = row.target.type === 'conversation' ? row.target.id : row.target.parentId;
-    if (!convId || convId === NIL_UUID) return false;
-    return requireConversationMember(store, convId, orgId, userId) !== null;
-  }
-  // Writers in modules that are not migrated yet have no registered source to restrict them.
-  if (row.source === 'demo') {
-    return true;
-  }
-  return false;
-}
-
 export function toWireNotification(
   store: DemoStore,
   row: NotificationRecord,
@@ -299,10 +285,13 @@ export function toWireNotification(
 export class NotificationsStore {
   rows: NotificationRecord[] = [];
   settings = new Map<string, NotificationSettingsRecord>();
+  /** Plays the server's transaction id for bumped rows; see `notificationsCursor.ts`. */
+  bumpCounter = 0;
 
   reset(): void {
     this.rows = [];
     this.settings.clear();
+    this.bumpCounter = 0;
   }
 
   isDndActive(orgId: string, userId: string, nowMs = Date.now()): boolean {
@@ -339,14 +328,8 @@ export class NotificationsStore {
     return this.getSettings(orgId, userId, nowMs);
   }
 
-  unreadCount(orgId: string, userId: string): number {
-    let count = 0;
-    for (const r of this.rows) {
-      if (r.orgId === orgId && r.recipientId === userId && !r.isRead) {
-        count += 1;
-      }
-    }
-    return count;
+  unreadCount(store: DemoStore, orgId: string, userId: string): number {
+    return countVisibleUnread(store, this.rows, orgId, userId);
   }
 
   ingestDraft(store: DemoStore, draft: NotificationDraft): NotificationRecord | null {
@@ -365,6 +348,18 @@ export class NotificationsStore {
     const occurredAtUs = toOccurredAtUs(occurredAt);
     const preview = trimPreview(draft.preview);
     const isSilent = this.isDndActive(draft.recipientOrgId, draft.recipientUserId);
+
+    if (draft.once && draft.groupKey !== null) {
+      const groupExists = this.rows.some(
+        (r) =>
+          r.orgId === draft.recipientOrgId &&
+          r.recipientId === draft.recipientUserId &&
+          r.source === draft.source &&
+          r.kind === draft.kind &&
+          r.groupKey === draft.groupKey
+      );
+      if (groupExists) return null;
+    }
 
     if (draft.groupKey !== null) {
       const existing = this.rows.find(
@@ -390,6 +385,7 @@ export class NotificationsStore {
           existing.occurredAtUs = occurredAtUs;
           existing.occurredAtMs = occurredAtMs;
           existing.groupSeq = draft.groupSeq;
+          existing.bumpSeq = ++this.bumpCounter;
         }
         this.publishUpsert(store, existing, 'notification.updated');
         return existing;
@@ -455,6 +451,48 @@ export class NotificationsStore {
     return closedIds;
   }
 
+  /** `conversation.read` also closes thread replies in that conversation (W2-14). */
+  closeThreadRepliesRead(
+    store: DemoStore,
+    orgId: string,
+    userId: string,
+    conversationId: string,
+    upToSeq: number
+  ): string[] {
+    const now = store.nowIso();
+    const closedIds: string[] = [];
+    for (const r of this.rows) {
+      if (
+        r.orgId === orgId &&
+        r.recipientId === userId &&
+        r.source === 'chat' &&
+        r.kind === 'chat_thread_reply' &&
+        r.target.parentId === conversationId &&
+        !r.isRead &&
+        (r.groupSeq === null || r.groupSeq <= upToSeq)
+      ) {
+        r.isRead = true;
+        r.readAt = now;
+        closedIds.push(r.id);
+      }
+    }
+    if (closedIds.length > 0) {
+      this.publishRead(store, orgId, userId, closedIds, null);
+    }
+    return closedIds;
+  }
+
+  /** Asks the leaver's client to recount after a roster change, even when the count is unchanged. */
+  publishRestricted(store: DemoStore, orgId: string, userId: string): void {
+    store.eventBus.publishToUser(orgId, userId, {
+      id: crypto.randomUUID(),
+      type: 'notification.restricted',
+      occurredAt: store.nowIso(),
+      tenantId: orgId,
+      data: { unreadCount: this.unreadCount(store, orgId, userId) },
+    });
+  }
+
   markOneRead(
     store: DemoStore,
     orgId: string,
@@ -490,7 +528,7 @@ export class NotificationsStore {
         r.readAt = now;
       }
     }
-    const unread = this.unreadCount(orgId, userId);
+    const unread = this.unreadCount(store, orgId, userId);
     this.publishRead(store, orgId, userId, null, upTo ? upTo.wireUtc : null, unread);
     return unread;
   }
@@ -501,7 +539,7 @@ export class NotificationsStore {
     eventType: 'notification.created' | 'notification.updated'
   ): void {
     const notification = toWireNotification(store, row, row.orgId, row.recipientId);
-    const unreadCount = this.unreadCount(row.orgId, row.recipientId);
+    const unreadCount = this.unreadCount(store, row.orgId, row.recipientId);
     store.eventBus.publishToUser(row.orgId, row.recipientId, {
       id: crypto.randomUUID(),
       type: eventType,
@@ -517,7 +555,7 @@ export class NotificationsStore {
     userId: string,
     ids: string[] | null,
     upToOccurredAt: string | null,
-    unreadCount = this.unreadCount(orgId, userId)
+    unreadCount = this.unreadCount(store, orgId, userId)
   ): void {
     store.eventBus.publishToUser(orgId, userId, {
       id: crypto.randomUUID(),
