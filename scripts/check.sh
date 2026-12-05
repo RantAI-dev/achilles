@@ -184,19 +184,47 @@ if [ "$plan" -eq 1 ]; then
   printf '["repo"'; for part in "${selected[@]}"; do printf ',"%s"' "$part"; done; printf ']\n'; exit 0
 fi
 
-log="$(mktemp)"; trap 'rm -f "$log"' EXIT
+log="$(mktemp)"; work="$(mktemp -d)"
+trap 'rm -rf "$log" "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
+# Runs one part into $work/<part>.log and records its exit status and seconds. A part whose .rc
+# file is missing afterwards was killed, and counts as failed.
+run_part() {
+  local part="$1" fn="$1_full" start=$SECONDS rc
+  [ "$mode" = staged ] && fn="${part}_fast"
+  "$fn" >"$work/$part.log" 2>&1; rc=$?
+  echo "$((SECONDS - start))" >"$work/$part.secs"
+  echo "$rc" >"$work/$part.rc"
+}
+# The parts share no files, so they run side by side; each part's lines are printed together, in
+# PARTS order, once all have finished. The contract part runs after the others, on its own: its
+# realtime tests wait on a server that competes for the CPU with every other part, and its cargo
+# steps would queue on the target directory lock behind the rust part anyway. CHECK_PARALLEL=0
+# runs every part one after another.
+early=(); late=()
+for part in "${selected[@]}"; do
+  if [ "$part" = contract ]; then late+=("$part"); else early+=("$part"); fi
+done
+if [ "${CHECK_PARALLEL:-1}" = 0 ]; then
+  for part in "${early[@]}"; do run_part "$part"; done
+else
+  for part in "${early[@]}"; do run_part "$part" & done
+  wait
+fi
+for part in "${late[@]}"; do run_part "$part"; done
+
 ran=(); failed=()
 for part in "${selected[@]}"; do
-  fn="${part}_full"; [ "$mode" = staged ] && fn="${part}_fast"
-  start=$SECONDS
-  if "$fn" >"$log" 2>&1; then
-    if grep -Eq "^check: ${part} skipped" "$log"; then
-      cat "$log"; continue  # a skipped part did nothing, so it stays out of the PASS line
+  secs="$(cat "$work/$part.secs" 2>/dev/null || echo "?")"
+  rc="$(cat "$work/$part.rc" 2>/dev/null || echo missing)"
+  if [ "$rc" = 0 ]; then
+    if grep -Eq "^check: ${part} skipped" "$work/$part.log"; then
+      cat "$work/$part.log"; continue  # a skipped part did nothing, so it stays out of the PASS line
     fi
-    echo "check: $part ok ($((SECONDS - start))s)"
+    echo "check: $part ok (${secs}s)"
   else
-    echo "check: $part FAILED ($((SECONDS - start))s) — last $TAIL_LINES lines:"
-    tail -n "$TAIL_LINES" "$log"
+    echo "check: $part FAILED (${secs}s, exit $rc) — last $TAIL_LINES lines:"
+    tail -n "$TAIL_LINES" "$work/$part.log" 2>/dev/null
     failed+=("$part")
   fi
   ran+=("$part")
