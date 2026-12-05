@@ -224,6 +224,8 @@ describe('Admin Users tab', () => {
     // It sits under the manager picker, not under the name.
     expect(alert.closest('td')?.contains(within(alanRow).getByLabelText('Manager for Alan Turing'))).toBe(true);
     expect(within(alanRow).getByText('Alan Turing').closest('td')?.querySelector('[role="alert"]')).toBeNull();
+    // The refused value is not kept: the picker shows the old manager again.
+    expect(within(alanRow).getByLabelText('Manager for Alan Turing').textContent).toContain('No manager');
 
     await userEvent.click(within(alanRow).getByLabelText('Manager for Alan Turing'));
     await userEvent.click(await screen.findByRole('option', { name: 'No manager' }));
