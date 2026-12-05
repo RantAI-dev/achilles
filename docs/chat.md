@@ -147,7 +147,8 @@ from `Conversation.lastSeq`.
     Malformed `{id}` is `400`; nil, unknown, or not a member is `404`; `dm` and `ext_dm` are `409
     conflict`. Guests may leave. In one transaction the caller's roster row and both possible
     `conversation:{id}#member` tuples (`user:` and `guest:`) are deleted and `conversation.member_left`
-    is audited. The conversation and its messages stay; a member re-added later sees the history.
+    is audited. The conversation and its messages stay; a member re-added later sees the history
+    while the channel's `historyVisibleToNewMembers` is on, and only from the re-add while it is off (W2-13).
 13. `DELETE /v1/blobs/{id}` -> `204`
     Cancels the caller's own `pending` upload. Unknown id or another org is `404`; the same org
     without the `owner` grant is `403 permission_denied`; a `ready` blob is `409 conflict`; an
@@ -590,14 +591,15 @@ Auto-archive sends no event.
   after the counter, message or roster lock it already holds. The helper is `ensure_writable`, which also answers `404` for a dissolved group. Send,
   pin, unpin and buzz hold the counter row; reactions hold their roster row `FOR SHARE`, which the roster
   lock of archive waits for.
-- Add members locks the caller's roster row `FOR SHARE` first (a missing row is `404`), then calls the
-  helper, then inserts. Without the roster lock, a member could add someone while the last other member's
+- Add members takes the counter row `FOR UPDATE` first (W2-13, so the newcomer's history cut is read
+  under the same lock as every send), then locks the caller's roster row `FOR SHARE` (a missing row is
+  `404`), then calls the helper, then inserts. Without the roster lock, a member could add someone while the last other member's
   leave auto-archives the group.
 - Invariant: every writer of the `conversations` row takes the counter row first. That is send's
   `last_message_at`, archive, unarchive, the leave's auto-archive, and W2-11's dissolve and restore.
   Send updates its roster row and then the conversation after the helper's read, which is safe only
-  because of this invariant. Add members takes the caller's roster row, then the conversation row
-  `FOR SHARE`.
+  because of this invariant. Add members takes the counter row, the caller's roster row, then the
+  conversation row `FOR SHARE`.
 
 ### Client rules
 
@@ -939,3 +941,146 @@ The idempotency hash covers the group ids the client sent, after parsing and ded
 visibility, as `group:{id}` entries next to the user ids. A replay after a group is deleted or a sender is
 demoted therefore returns the first response, as the conventions require. A send without groups hashes as before.
 The demo transport follows the same rules.
+
+## W2-13 additions: new members can see chat history
+
+A channel has the setting `historyVisibleToNewMembers`, on by default. While it is off, a member who joins
+sees only the messages that arrive after their join. Members who were already in the channel keep what
+they could see. Turning it back on shows the full history to everyone.
+
+### Storage
+
+Migration `20261210090000_chat_history_visibility.sql`:
+
+- `conversations.history_visible_to_new_members`, `true` for every existing row. A CHECK keeps it `true`
+  for `dm` and `ext_dm`.
+- `conversation_members.hidden_through_seq`: the member's cut, `0` for no cut. A CHECK keeps
+  `last_read_seq >= hidden_through_seq`.
+- `messages.thread_seq`: the root's `seq` for a reply, the message's own `seq` otherwise. A
+  `BEFORE INSERT` trigger fills it when an insert leaves it out, and a CHECK ties it to `seq` and
+  `thread_root_id`.
+- `outbox_events.thread_seq`: set on `message.created`, `message.updated` and targeted rows about one
+  message, so the dispatcher can filter recipients.
+
+The cut is a seq, not a time. `created_at` is the start of the writing transaction, so it does not follow
+commit order. A seq is assigned under the counter row lock, and a join reads `last_seq` under the same
+lock, so every message is either before the join or after it.
+
+### Visibility rule
+
+A member sees message `m` when `m.thread_seq > hidden_through_seq` of the member's current roster row.
+A reply to a hidden root is hidden with it, because its `thread_seq` is the root's seq. A visible root's
+replies all come after it, so `replyCount` and `lastReplyAt` do not change. A hidden message answers
+exactly like an unknown one.
+
+### Joining and the setting
+
+- A join into an existing channel takes the counter row `FOR UPDATE` first. With the setting on the cut is
+  `0`; with it off the cut is the counter's `last_seq`. `last_read_seq` starts at the cut, so the hidden
+  history is never unread.
+- That covers the internal add (route 7) and the external-group add. An external newcomer's cut is read
+  before the `members_added` system message is written, so the newcomer sees that message and starts with
+  `unreadCount` 1.
+- Creating a channel, a dm, an ext_dm and `seed-dev` use cut `0`. So does assign-owner (W2-11) for a
+  newcomer: the owner controls the setting, and turning it on to see the history would also uncut
+  everyone else.
+- Turning the setting on sets every member's cut to `0` in the same transaction. Turning it off writes no
+  roster row. After off, on, off, everyone present at the "on" keeps the full history, and only members
+  who join after the last "off" are cut.
+- Leave and rejoin: leaving deletes the roster row, so a rejoin gets a new cut from the setting at that
+  moment. With the setting off, the rejoiner sees only what comes after the rejoin, as in Lark.
+
+### Shapes
+
+- `Conversation` gains `historyVisibleToNewMembers: boolean` (always `true` for `dm` and `ext_dm`) and
+  `hiddenThroughSeq: number | null`, the caller's cut, `null` when it is `0`.
+- `lastSeq` stays the raw counter and `lastMessageAt` stays the conversation's. With a cut both can
+  reflect a hidden reply. They affect ordering only and carry no content.
+- `lastMessage` is the newest message the caller can see, or `null`.
+- `unreadCount` is `max(0, lastSeq - lastReadSeq - h)`. `h` is `0` without a cut; with a cut it is the
+  number of replies with `seq > lastReadSeq` whose `thread_seq` is at or below the cut. The same formula
+  answers `GET /v1/conversations`, `GET /v1/conversations/{id}`, `PUT .../read` and the
+  `conversation.read` event.
+
+### Route
+
+31. `PATCH /v1/conversations/{id}/settings` with `{ "historyVisibleToNewMembers": boolean }` ->
+    `200 Conversation`, the caller's view.
+
+Check order:
+
+1. `{id}` is not a UUID: `400 invalid_request`.
+2. The body is not an object, or has an unknown, duplicate or missing key, or a value that is not a
+   boolean: `400 invalid_request`.
+3. The caller is not a member (tuple and roster row): `404 not_found`. Another org's caller and the nil
+   id get the same answer.
+4. A `dm` or `ext_dm`: `409 conflict`.
+5. The caller's group role is not `owner` or `admin`: `403 permission_denied`. Org owners and admins get
+   no bypass, as on the W2-9 role change.
+6. Dissolved: `404`. Archived: `409 conversation_archived`, also when the value would not change.
+7. The value does not change: `200`, with no write, no audit and no event.
+
+Locks: the counter row `FOR UPDATE`, the roster in `id` order (`lock_roster`), the caller's row, then
+`ensure_writable`, then the conversation row update and, when turning on, the roster reset. Every join and
+this route take the counter row first, so an add cannot miss a concurrent "on".
+
+### Read paths
+
+With a cut, every route below treats a hidden message as unknown:
+
+- Route 9 in every paging mode, route 14, and route 15 for a hidden root (`404`, before the "is a reply"
+  `400`).
+- Route 20 leaves out hidden pins. The 100-pin limit still counts every pin in the conversation.
+- Reactions, pin and unpin, buzz, the buzz list, buzz ack and card actions answer `404` at their "message
+  unknown" step. Writes re-read the cut inside their transaction.
+- Route 8 with a hidden `threadRootId` is `400` on `/threadRootId`.
+- Route 21 answers `400` on `/recipientIds/<i>` for a recipient who cannot see the message, and `isAll`
+  leaves such members out.
+- Route 11 answers `404` unless the blob is attached to at least one message the caller can see.
+- `GET /v1/buzzes` needs no change: it already drops recipient rows older than the caller's roster row.
+- An idempotent replay of a send still returns the original message even when the sender can no longer
+  see it, because the replay check comes first (as in W2-10). It is the sender's own content.
+- There is no server-side chat search. A future search must apply the same rule.
+
+### Events and notifications
+
+- `conversation.history_visibility_changed`: `{ conversationId, historyVisibleToNewMembers, changedBy }`
+  to every active member with a direct tuple.
+- The dispatcher drops a recipient of `message.created`, `message.updated` or a targeted row when the
+  recipient's current cut hides the row's `thread_seq`. A pin, a reaction or a buzz on an old message
+  therefore never reaches a cut member.
+- Targeted rows (`message.mentioned`, `@all` and group mentions included, `message.replied`,
+  `message.reacted`, `message.buzzed`) skip recipients who cannot see the message when they are written.
+  A direct mention of such a member is still stored in `mentionUserIds`, but writes no notification row,
+  and `groupMentionNotices.notInConversation` does not count them.
+- The notification source checks message targets against the viewer's current cut. A notification about
+  a message the viewer can no longer see, for example after a leave and a rejoin with a cut, comes back
+  restricted (`isRestricted: true`, `preview` and `target` null), as after a dissolve.
+
+### Audit
+
+`conversation.history_visibility_changed` in the caller's org, actor the caller, metadata
+`{ conversationId, from, to }`.
+
+### Client rules
+
+- The group info panel shows the switch to owners and admins of a live channel. It is disabled while the
+  group is archived and for everyone else, and absent in a dm or ext_dm.
+- When `hiddenThroughSeq` is not `null` and no older page remains, the timeline starts with "Messages
+  before you joined are hidden".
+- On `conversation.history_visibility_changed`, update the flag. When it turns on, refetch the
+  conversation, reload the open timeline and mark the other loaded conversations for reload.
+- With a cut, seqs up to `lastSeq` can have holes, also at the tail. The client takes `unreadCount` from
+  the server and does not raise it to `lastSeq - lastReadSeq`. An `afterSeq` catch-up records `lastSeq`
+  before its first request and, once `nextCursor` is `null`, raises `loadedSeq` to that recorded value,
+  never to a `lastSeq` that grew during the fetch. Marking read uses `max(loadedSeq, lastMessage.seq)`.
+  A visible message that follows a hidden reply still costs one catch-up request. That is expected.
+- A jump to a hidden message (a mention or a notification) opens the conversation and treats the `404`
+  as "not available".
+
+### Deviations
+
+- `historyVisibleToNewMembers` is the name the ticket gives. It does not start with `is` or `has`, as
+  docs/conventions.md asks of booleans.
+- The index `idx_messages_conversation_id_seq_replies` adds `_replies` to the `idx_<table>_<columns>`
+  pattern, because it is partial and a plain `(conversation_id, seq)` name is the unique constraint's.
