@@ -43,7 +43,7 @@ describe('TimeOfDayField', () => {
     expect(options.map((o) => o.textContent)).toEqual(['09:30']);
   });
 
-  it('submits the typed time when Enter is pressed in a form', async () => {
+  it('first Enter commits 09:30 and does not submit; a second Enter submits 09:30', async () => {
     const submitted: string[] = [];
     function Form() {
       const [value, setValue] = useState('09:00');
@@ -62,9 +62,99 @@ describe('TimeOfDayField', () => {
     render(<Form />);
     const input = screen.getByRole('combobox');
     await userEvent.clear(input);
-    await userEvent.type(input, '9.30 pm');
+    await userEvent.type(input, '9:30');
     await userEvent.keyboard('{Enter}');
-    expect(submitted).toEqual(['21:30']);
+    expect(submitted).toEqual([]);
+    expect((input as HTMLInputElement).value).toBe('09:30');
+
+    // The list closed on the first Enter and nothing is typed, so this Enter reaches native submission.
+    await userEvent.keyboard('{Enter}');
+    expect(submitted).toEqual(['09:30']);
+  });
+
+  it('Enter with the list open commits the highlighted step without submitting', async () => {
+    const seen: string[] = [];
+    const submitted: string[] = [];
+    function Form() {
+      const [value, setValue] = useState('09:00');
+      return (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitted.push(value);
+          }}
+        >
+          <TimeOfDayField
+            id="start"
+            value={value}
+            onChange={(next) => {
+              seen.push(next);
+              setValue(next);
+            }}
+          />
+          <button type="submit">Save</button>
+        </form>
+      );
+    }
+    render(<Form />);
+    const input = screen.getByRole('combobox');
+    // Opening the list with no typed text: the arrow keys move the highlight through all 96 steps.
+    await userEvent.click(input);
+    const options = await screen.findAllByRole('option');
+    expect(options.length).toBe(96);
+    await userEvent.keyboard('{ArrowDown}');
+    await userEvent.keyboard('{Enter}');
+    expect(seen.length).toBe(1);
+    expect(options.map((o) => o.textContent)).toContain(seen[0]);
+    expect(submitted).toEqual([]);
+    expect(screen.queryByRole('option')).toBeNull();
+  });
+
+  it('Enter on an untouched field submits', async () => {
+    const submitted: string[] = [];
+    function Form() {
+      const [value, setValue] = useState('09:00');
+      return (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitted.push(value);
+          }}
+        >
+          <TimeOfDayField id="start" value={value} onChange={setValue} />
+          <button type="submit">Save</button>
+        </form>
+      );
+    }
+    render(<Form />);
+    screen.getByRole('combobox').focus();
+    await userEvent.keyboard('{Enter}');
+    expect(submitted).toEqual(['09:00']);
+  });
+
+  it('the Enter that closes the list does not reach a dialog-level key handler', async () => {
+    const dialogKeys: string[] = [];
+    const submitted: string[] = [];
+    render(
+      <div onKeyDown={(e) => dialogKeys.push(e.key)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitted.push('submit');
+          }}
+        >
+          <TimeOfDayField id="start" value="09:00" onChange={() => {}} />
+          <button type="submit">Save</button>
+        </form>
+      </div>,
+    );
+    const input = screen.getByRole('combobox');
+    await userEvent.clear(input);
+    await userEvent.type(input, '10:30');
+    await userEvent.keyboard('{Enter}');
+    // Base UI consumes the Enter that closes the open list, so a dialog-level Enter handler never sees it.
+    expect(dialogKeys).not.toContain('Enter');
+    expect(submitted).toEqual([]);
   });
 
   it('commits invalid text on the first Enter', async () => {
