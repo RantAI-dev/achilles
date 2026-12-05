@@ -128,6 +128,28 @@ describe('Admin Users tab', () => {
     expect(within(dialog).queryByText(/valid email address/)).toBeNull();
   });
 
+  it('rejects emails the browser type=email rule rejects and accepts a plain one', async () => {
+    const { calls } = setup();
+    await row('Grace Hopper');
+    await userEvent.click(screen.getByRole('button', { name: 'Invite user' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Invite user' });
+    const email = within(dialog).getByLabelText('Email');
+    await userEvent.type(within(dialog).getByLabelText('Display name'), 'Katherine Johnson');
+
+    for (const bad of ['a@-b.com', 'a@.com', 'a@b..c', 'a(b)@c.com']) {
+      await userEvent.clear(email);
+      await userEvent.type(email, bad);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
+      expect(within(dialog).getByText('Enter a valid email address, like name@company.com.')).toBeTruthy();
+    }
+    expect(calls.some((c) => c.key === 'POST /v1/admin/users/invites')).toBe(false);
+
+    await userEvent.clear(email);
+    await userEvent.type(email, 'name@company.com');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
+    await waitFor(() => expect(calls.some((c) => c.key === 'POST /v1/admin/users/invites')).toBe(true));
+  });
+
   it('shows the server message when an invite is refused', async () => {
     setup({ extra: { 'POST /v1/admin/users/invites': () => envelope(409, 'conflict', { message: 'That address already belongs to someone.' }) } });
     await row('Grace Hopper');
