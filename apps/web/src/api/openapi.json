@@ -8210,11 +8210,20 @@
           "isExternal",
           "isActive",
           "lastReadSeq",
+          "hiddenThroughSeq",
           "role"
         ],
         "properties": {
           "displayName": {
             "type": "string"
+          },
+          "hiddenThroughSeq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The member's history cut: messages with `seq <= hiddenThroughSeq` are hidden from them, so\nread receipts on those messages leave them out. `null` when the member has no cut."
           },
           "isActive": {
             "type": "boolean"

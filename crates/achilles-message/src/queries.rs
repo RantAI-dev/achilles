@@ -307,6 +307,7 @@ where
                 (cm.org_id <> $2) AS is_external, \
                 (om.deactivated_at IS NULL AND u.status = 'active') AS is_active, \
                 cm.last_read_seq, \
+                cm.hidden_through_seq, \
                 cm.role \
          FROM conversation_members cm \
          JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
@@ -336,6 +337,7 @@ where
                     is_external: row.try_get("is_external")?,
                     is_active: row.try_get("is_active")?,
                     last_read_seq: row.try_get("last_read_seq")?,
+                    hidden_through_seq: row.try_get("hidden_through_seq")?,
                     role: parse_role_column(&row)?,
                 },
                 sort_name: row.try_get("sort_name")?,

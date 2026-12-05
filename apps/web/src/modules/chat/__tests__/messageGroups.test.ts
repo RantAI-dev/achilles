@@ -3,7 +3,7 @@
 // make them pass.
 import { describe, expect, it } from 'bun:test';
 import type { Member, Message } from '../../../api/clients/chat';
-import { groupMessages, readState } from '../state/messageGroups';
+import { groupMessages, membersWhoCanSee, readState } from '../state/messageGroups';
 
 const A = '0193b2c4-0000-7000-8000-0000000000a1';
 const B = '0193b2c4-0000-7000-8000-0000000000b2';
@@ -30,8 +30,17 @@ function msg(senderId: string, createdAt: string): Message {
   };
 }
 
-function member(userId: string, lastReadSeq: number, isActive = true): Member {
-  return { userId, displayName: userId.slice(-2), isGuest: false, isExternal: false, isActive, lastReadSeq };
+function member(userId: string, lastReadSeq: number, isActive = true, hiddenThroughSeq: number | null = null): Member {
+  return {
+    userId,
+    displayName: userId.slice(-2),
+    isGuest: false,
+    isExternal: false,
+    isActive,
+    lastReadSeq,
+    hiddenThroughSeq,
+    role: 'member',
+  };
 }
 
 describe('groupMessages(messages, selfUserId, timeZone)', () => {
@@ -96,5 +105,15 @@ describe('readState(message, kind, members)', () => {
 
   it('channel with nobody else: zero of zero', () => {
     expect(readState({ seq: 1, senderId: A }, 'channel', [member(A, 1)])).toEqual({ readers: 0, total: 0 });
+  });
+
+  it('channel: leaves out a member whose history cut hides the message (W2-21)', () => {
+    // C joined with the history hidden at seq 5, so its cursor starts at 5 without reading seq 3.
+    const members = [member(A, 9), member(B, 2), member(C, 5, true, 5)];
+    expect(readState({ seq: 3, senderId: A }, 'channel', members)).toEqual({ readers: 0, total: 1 });
+    expect(readState({ seq: 5, senderId: A }, 'channel', members)).toEqual({ readers: 0, total: 1 });
+    expect(readState({ seq: 6, senderId: A }, 'channel', members)).toEqual({ readers: 0, total: 2 });
+    // A reply follows its root: members who cannot see root 3 drop out before its reply at seq 7.
+    expect(readState({ seq: 7, senderId: A }, 'channel', membersWhoCanSee(members, 3))).toEqual({ readers: 0, total: 1 });
   });
 });

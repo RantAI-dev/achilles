@@ -1660,6 +1660,12 @@ export interface components {
         /** @description Conversation roster member. */
         MemberResponse: {
             displayName: string;
+            /**
+             * Format: int64
+             * @description The member's history cut: messages with `seq <= hiddenThroughSeq` are hidden from them, so
+             *     read receipts on those messages leave them out. `null` when the member has no cut.
+             */
+            hiddenThroughSeq: number | null;
             isActive: boolean;
             isExternal: boolean;
             isGuest: boolean;
