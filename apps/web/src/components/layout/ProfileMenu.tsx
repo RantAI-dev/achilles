@@ -4,6 +4,7 @@ import { Check, LogOut, RotateCcw } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useSession } from '../../auth/SessionContext';
 import { getPersonaRoleBadge, isAnyTeamLead } from '../../lib/permissions';
+import { orgRoleLabel } from '../../lib/orgRoleLabel';
 import { useAchilles } from '../../store/AchillesContext';
 import type { PresenceStatus, Team, UserProfile } from '../../types/achilles';
 import { Tooltip } from '../ui/tooltip';
@@ -15,15 +16,13 @@ const getPersonaPresetMeta = (
   teams: Team[]
 ): { tag: string; detail: string } => {
   const tag =
-    user.orgRole === 'owner'
-      ? 'Org Owner'
-      : user.orgRole === 'admin'
-        ? 'Org Admin'
-        : user.orgRole === 'guest'
-          ? 'External Guest'
-          : isAnyTeamLead(user.id, teams)
-            ? 'Team Lead'
-            : 'Member';
+    user.orgRole === 'owner' || user.orgRole === 'admin'
+      ? orgRoleLabel(user.orgRole)
+      : user.orgRole === 'guest'
+        ? 'External Guest'
+        : isAnyTeamLead(user.id, teams)
+          ? 'Team Lead'
+          : 'Member';
   const detail = [user.role, user.departmentName].filter(Boolean).join(' · ') || user.email;
   return { tag, detail };
 };

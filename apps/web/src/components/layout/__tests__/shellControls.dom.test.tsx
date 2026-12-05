@@ -120,6 +120,15 @@ describe('ProfileMenu gating', () => {
     expect(screen.getByText('Set Presence')).toBeTruthy();
   });
 
+  it('labels the owner with the same role name the Users table uses, not Org Admin', async () => {
+    // The seeded caller is the organization owner. The popover badge and the persona list read the same label.
+    mountShell({ config: API_ONLY, features: ['tasks'] });
+    await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
+    expect(screen.queryByText('Org Admin')).toBeNull();
+    expect(screen.queryByText('Org Owner')).toBeNull();
+    expect(screen.getAllByText('Owner').length).toBeGreaterThan(0);
+  });
+
   it('shows email in profile subtitle when role and departmentName are both empty', async () => {
     const dataSource = withUserPatch({
       role: '',
