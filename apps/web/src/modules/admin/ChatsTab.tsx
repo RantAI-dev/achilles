@@ -128,7 +128,8 @@ export function ChatsTab() {
                     <th className="py-2.5 px-3">Owner</th>
                     <th className="py-2.5 px-3">Created by</th>
                     <th className="py-2.5 px-3">{filter.label === 'Dissolved' ? 'Dissolved' : filter.label === 'Archived' ? 'Archived' : 'Created'}</th>
-                    <th className="py-2.5 px-4 text-right">
+                    {/* Sticky on the right: the actions stay in view while a narrow table scrolls sideways. */}
+                    <th className="sticky right-0 z-10 bg-muted py-2.5 px-4 text-right shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]">
                       <span className="sr-only">Actions</span>
                     </th>
                   </tr>
@@ -155,8 +156,8 @@ export function ChatsTab() {
                           <td className="py-2.5 px-3">{nameOf(row.ownerId)}</td>
                           <td className="py-2.5 px-3">{nameOf(row.createdBy)}</td>
                           <td className="py-2.5 px-3 text-xs text-muted-foreground">{relevantDate(row)}</td>
-                          <td className="py-2.5 px-4">
-                            <div className="flex justify-end gap-2">
+                          <td className="sticky right-0 z-[1] bg-card py-2.5 px-4 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]">
+                            <div className="flex justify-end gap-2 whitespace-nowrap">
                               {dissolved && (
                                 <Button type="button" size="sm" variant="outline" onClick={() => setRestoreTarget(row)}>
                                   Restore
