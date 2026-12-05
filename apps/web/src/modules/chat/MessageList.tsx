@@ -16,6 +16,8 @@ import { forgetSettledPending } from './state/pendingEnter';
 import { mainTimeline } from './state/messagePatches';
 import { useMessageActions } from './state/useMessageActions';
 import { useGroupHandleLookup } from './state/useMentionGroups';
+import { JumpToLatestButton } from './JumpToLatestButton';
+import { useTimelineScroll } from './useTimelineScroll';
 
 interface MessageListProps {
   conversationId: string;
@@ -127,6 +129,18 @@ export const MessageList: React.FC<MessageListProps> = ({
     [messages, currentUser.id, timeZone]
   );
 
+  const timelineScroll = useTimelineScroll({
+    scopeKey: conversationId,
+    scrollRef,
+    firstId: messages[0]?.id ?? null,
+    lastId: messages[messages.length - 1]?.id ?? null,
+    pendingCount: pending.length,
+    // Only a highlight whose target is in this timeline counts; a stale one from another scope does not.
+    highlightActive: highlightedMessageId != null && messages.some((m) => m.id === highlightedMessageId),
+    lastSenderId: messages[messages.length - 1]?.senderId ?? null,
+    selfUserId: currentUser.id,
+  });
+
   useEffect(() => {
     if (!highlightedMessageId || !scrollRef.current) return;
     const target = Array.from(scrollRef.current.querySelectorAll('[data-message-id]')).find(
@@ -159,85 +173,92 @@ export const MessageList: React.FC<MessageListProps> = ({
   }
 
   return (
-    <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 md:px-6 py-4">
-      {log?.hasOlder && (
-        <div className="flex justify-center pb-3">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={loadingOlder}
-            onClick={onLoadOlder}
-          >
-            {loadingOlder ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Loading older…</span>
-              </>
-            ) : (
-              'Load older messages'
-            )}
-          </Button>
-        </div>
-      )}
+    <div className="relative flex-1 min-h-0 flex flex-col">
+      <div
+        ref={scrollRef}
+        onScroll={timelineScroll.onScroll}
+        className="flex-1 min-h-0 overflow-y-auto px-3 md:px-6 py-4 [overflow-anchor:none]"
+      >
+        {log?.hasOlder && (
+          <div className="flex justify-center pb-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={loadingOlder}
+              onClick={onLoadOlder}
+            >
+              {loadingOlder ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Loading older…</span>
+                </>
+              ) : (
+                'Load older messages'
+              )}
+            </Button>
+          </div>
+        )}
 
-      {historyHiddenBeforeJoin && !log?.hasOlder && (
-        <p role="note" className="pb-3 text-center text-xs text-muted-foreground">
-          Messages before you joined are hidden
-        </p>
-      )}
+        {historyHiddenBeforeJoin && !log?.hasOlder && (
+          <p role="note" className="pb-3 text-center text-xs text-muted-foreground">
+            Messages before you joined are hidden
+          </p>
+        )}
 
-      {messages.length === 0 && pending.length === 0 ? (
-        <div className="h-full min-h-[180px] flex items-center justify-center text-center text-sm text-muted-foreground">
-          No messages yet. Say hello to start the conversation.
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {daySections.map((section) => (
-            <div key={section.dayKey} className="space-y-3">
-              <DaySeparator dayKey={section.dayKey} timeZone={timeZone} />
-              {section.runs.map((run) => (
-                <MessageRunView
-                  key={`${run.senderId}-${run.messages[0]?.id ?? ''}`}
-                  conversationId={conversationId}
-                  conversationKind={conversationKind}
-                  run={run}
-                  members={members}
-                  membersById={membersById}
-                  usersById={usersById}
-                  timeZone={timeZone}
-                  selfUserId={currentUser.id}
-                  isGuest={isGuest}
-                  highlightedMessageId={highlightedMessageId}
-                  nameOf={nameOf}
-                  groupHandleOf={groupHandleOf}
-                  onOpenThread={onOpenThread}
-                  onQuoteReply={onQuoteReply}
-                  onQuotedClick={onQuotedClick}
-                  onToggleReaction={onToggleReaction}
-                  onTogglePin={onTogglePin}
-                  onBuzz={onBuzz}
-                  getBuzzReceipts={getBuzzReceipts}
-                  onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
-                  liveMessageIds={liveMessageIds}
-                  busyActionKeys={busyActionKeys}
-                  onCardAction={handleCardAction}
-                />
-              ))}
-            </div>
-          ))}
-          {pending.map((p) => (
-            <PendingMessageBubble
-              key={p.key}
-              conversationId={conversationId}
-              pending={p}
-              onRetry={onRetry}
-              nameOf={nameOf}
-              onQuotedClick={onQuotedClick}
-            />
-          ))}
-        </div>
-      )}
+        {messages.length === 0 && pending.length === 0 ? (
+          <div className="h-full min-h-[180px] flex items-center justify-center text-center text-sm text-muted-foreground">
+            No messages yet. Say hello to start the conversation.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {daySections.map((section) => (
+              <div key={section.dayKey} className="space-y-3">
+                <DaySeparator dayKey={section.dayKey} timeZone={timeZone} />
+                {section.runs.map((run) => (
+                  <MessageRunView
+                    key={`${run.senderId}-${run.messages[0]?.id ?? ''}`}
+                    conversationId={conversationId}
+                    conversationKind={conversationKind}
+                    run={run}
+                    members={members}
+                    membersById={membersById}
+                    usersById={usersById}
+                    timeZone={timeZone}
+                    selfUserId={currentUser.id}
+                    isGuest={isGuest}
+                    highlightedMessageId={highlightedMessageId}
+                    nameOf={nameOf}
+                    groupHandleOf={groupHandleOf}
+                    onOpenThread={onOpenThread}
+                    onQuoteReply={onQuoteReply}
+                    onQuotedClick={onQuotedClick}
+                    onToggleReaction={onToggleReaction}
+                    onTogglePin={onTogglePin}
+                    onBuzz={onBuzz}
+                    getBuzzReceipts={getBuzzReceipts}
+                    onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
+                    liveMessageIds={liveMessageIds}
+                    busyActionKeys={busyActionKeys}
+                    onCardAction={handleCardAction}
+                  />
+                ))}
+              </div>
+            ))}
+            {pending.map((p) => (
+              <PendingMessageBubble
+                key={p.key}
+                conversationId={conversationId}
+                pending={p}
+                onRetry={onRetry}
+                nameOf={nameOf}
+                onQuotedClick={onQuotedClick}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      {timelineScroll.showJumpToLatest && <JumpToLatestButton onClick={timelineScroll.jumpToLatest} />}
     </div>
   );
 };

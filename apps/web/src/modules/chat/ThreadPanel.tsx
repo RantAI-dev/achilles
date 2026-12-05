@@ -18,6 +18,8 @@ import { groupMessages, membersWhoCanSee, resolveIanaTimeZone } from './state/me
 import { threadQueryKey, type ThreadLog } from './state/threadLog';
 import { QUOTE_HIGHLIGHT_MS, useJumpToQuoted } from './state/useJumpToQuoted';
 import { useGroupHandleLookup } from './state/useMentionGroups';
+import { JumpToLatestButton } from './JumpToLatestButton';
+import { useTimelineScroll } from './useTimelineScroll';
 
 export interface ThreadPanelProps {
   conversationId: string;
@@ -178,6 +180,26 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     }
   }, [highlightId, replies, root]);
 
+  // The thread list pins to its newest reply the same way the main timeline does (W2-21).
+  const threadScroll = useTimelineScroll({
+    scopeKey: rootId ?? '',
+    scrollRef: listRef,
+    firstId: replies[0]?.id ?? null,
+    lastId: replies[replies.length - 1]?.id ?? null,
+    pendingCount: 0,
+    highlightActive:
+      highlightId !== null &&
+      (highlightId === rootId || replies.some((r) => r.id === highlightId)),
+    lastSenderId: replies[replies.length - 1]?.senderId ?? null,
+    selfUserId: currentUser.id,
+  });
+
+  // A highlight belongs to the thread it was set in; a different thread starts with none.
+  useEffect(() => {
+    setHighlightId(null);
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+  }, [rootId]);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     if (hasOpenPopover(e.target)) return;
@@ -229,142 +251,149 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
         </Tooltip>
       </div>
 
-      <div ref={listRef} className="flex-1 overflow-y-auto px-3 md:px-4 py-3 space-y-3">
-        {loading && !root ? (
-          <div className="py-12 flex items-center justify-center text-muted-foreground">
-            <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Loading thread…</span>
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={listRef}
+        onScroll={threadScroll.onScroll}
+          className="flex-1 min-h-0 overflow-y-auto px-3 md:px-4 py-3 space-y-3 [overflow-anchor:none]"
+        >
+          {loading && !root ? (
+            <div className="py-12 flex items-center justify-center text-muted-foreground">
+              <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Loading thread…</span>
+              </div>
             </div>
-          </div>
-        ) : !root ? (
-          <div className="py-12 text-center text-sm text-muted-foreground">
-            Thread message could not be loaded.
-          </div>
-        ) : (
-          <>
-            <div
-              data-thread-root="true"
-              className={`space-y-1.5 rounded-md ${
-                root && highlightId === root.id ? 'ring-2 ring-primary/60' : ''
-              }`}
-            >
-              {rootSender && (
-                <div className="flex items-center gap-2">
-                  <UserAvatar user={rootSender.profile} size="xs" showPresence />
-                  <span className="text-xs font-medium text-foreground">
-                    {rootSender.displayName}
-                  </span>
+          ) : !root ? (
+            <div className="py-12 text-center text-sm text-muted-foreground">
+              Thread message could not be loaded.
+            </div>
+          ) : (
+            <>
+              <div
+                data-thread-root="true"
+                className={`space-y-1.5 rounded-md ${
+                  root && highlightId === root.id ? 'ring-2 ring-primary/60' : ''
+                }`}
+              >
+                {rootSender && (
+                  <div className="flex items-center gap-2">
+                    <UserAvatar user={rootSender.profile} size="xs" showPresence />
+                    <span className="text-xs font-medium text-foreground">
+                      {rootSender.displayName}
+                    </span>
+                  </div>
+                )}
+                <MessageBubble
+                  conversationId={conversationId}
+                  conversationKind={conversationKind}
+                  message={root}
+                  isSelf={root.senderId === currentUser.id}
+                  position="single"
+                  members={members}
+                  timeZone={timeZone}
+                  showTimestamp
+                  selfUserId={currentUser.id}
+                  canReply={false}
+                  canPin={!isGuest}
+                  canBuzz={!isGuest}
+                  nameOf={nameOf}
+                  groupHandleOf={groupHandleOf}
+                  onQuoteReply={onQuoteReply}
+                  onQuotedClick={onJumpToMainQuoted}
+                  onToggleReaction={onToggleReaction}
+                  onTogglePin={onTogglePin}
+                  onBuzz={onBuzz}
+                  buzzes={getBuzzReceipts?.(root.id)?.buzzes}
+                  buzzesLoading={getBuzzReceipts?.(root.id)?.loading}
+                  buzzReceiptsOpen={getBuzzReceipts?.(root.id)?.open}
+                  onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
+                />
+              </div>
+
+              <div className="flex items-center gap-2 py-1">
+                <div className="h-px flex-1 bg-border" />
+                <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                  {replyCount === 0
+                    ? 'No replies yet'
+                    : replyCount === 1
+                      ? '1 reply'
+                      : `${replyCount} replies`}
+                </span>
+                <div className="h-px flex-1 bg-border" />
+              </div>
+
+              {hasOlder && (
+                <div className="flex justify-center">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingOlder}
+                    onClick={loadOlderReplies}
+                  >
+                    {loadingOlder ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Loading older…</span>
+                      </>
+                    ) : (
+                      'Load older replies'
+                    )}
+                  </Button>
                 </div>
               )}
-              <MessageBubble
-                conversationId={conversationId}
-                conversationKind={conversationKind}
-                message={root}
-                isSelf={root.senderId === currentUser.id}
-                position="single"
-                members={members}
-                timeZone={timeZone}
-                showTimestamp
-                selfUserId={currentUser.id}
-                canReply={false}
-                canPin={!isGuest}
-                canBuzz={!isGuest}
-                nameOf={nameOf}
-                groupHandleOf={groupHandleOf}
-                onQuoteReply={onQuoteReply}
-                onQuotedClick={onJumpToMainQuoted}
-                onToggleReaction={onToggleReaction}
-                onTogglePin={onTogglePin}
-                onBuzz={onBuzz}
-                buzzes={getBuzzReceipts?.(root.id)?.buzzes}
-                buzzesLoading={getBuzzReceipts?.(root.id)?.loading}
-                buzzReceiptsOpen={getBuzzReceipts?.(root.id)?.open}
-                onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
-              />
-            </div>
 
-            <div className="flex items-center gap-2 py-1">
-              <div className="h-px flex-1 bg-border" />
-              <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
-                {replyCount === 0
-                  ? 'No replies yet'
-                  : replyCount === 1
-                    ? '1 reply'
-                    : `${replyCount} replies`}
-              </span>
-              <div className="h-px flex-1 bg-border" />
-            </div>
-
-            {hasOlder && (
-              <div className="flex justify-center">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={loadingOlder}
-                  onClick={loadOlderReplies}
-                >
-                  {loadingOlder ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Loading older…</span>
-                    </>
-                  ) : (
-                    'Load older replies'
-                  )}
-                </Button>
-              </div>
-            )}
-
-            {loading && replies.length === 0 ? (
-              <div className="py-6 flex items-center justify-center text-muted-foreground">
-                <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Loading replies…</span>
-                </div>
-              </div>
-            ) : replies.length === 0 ? (
-              <p className="py-4 text-center text-xs text-muted-foreground">
-                Start the discussion by replying below.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {replySections.map((section) => (
-                  <div key={section.dayKey} className="space-y-2.5">
-                    <DaySeparator dayKey={section.dayKey} timeZone={timeZone} />
-                    {section.runs.map((run) => (
-                      <MessageRunView
-                        key={`${run.senderId}-${run.messages[0]?.id ?? ''}`}
-                        conversationId={conversationId}
-                        conversationKind={conversationKind}
-                        run={run}
-                        members={replyReaders}
-                        membersById={membersById}
-                        usersById={usersById}
-                        timeZone={timeZone}
-                        selfUserId={currentUser.id}
-                        isGuest={isGuest}
-                        allowReply={false}
-                        allowPin={false}
-                        allowBuzz={!isGuest}
-                        highlightedMessageId={highlightId}
-                        nameOf={nameOf}
-                        groupHandleOf={groupHandleOf}
-                        onQuoteReply={onQuoteReply}
-                        onQuotedClick={handleReplyQuotedClick}
-                        onToggleReaction={onToggleReaction}
-                        onBuzz={onBuzz}
-                        getBuzzReceipts={getBuzzReceipts}
-                        onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
-                      />
-                    ))}
+              {loading && replies.length === 0 ? (
+                <div className="py-6 flex items-center justify-center text-muted-foreground">
+                  <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Loading replies…</span>
                   </div>
-                ))}
-              </div>
-            )}
-          </>
-        )}
+                </div>
+              ) : replies.length === 0 ? (
+                <p className="py-4 text-center text-xs text-muted-foreground">
+                  Start the discussion by replying below.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {replySections.map((section) => (
+                    <div key={section.dayKey} className="space-y-2.5">
+                      <DaySeparator dayKey={section.dayKey} timeZone={timeZone} />
+                      {section.runs.map((run) => (
+                        <MessageRunView
+                          key={`${run.senderId}-${run.messages[0]?.id ?? ''}`}
+                          conversationId={conversationId}
+                          conversationKind={conversationKind}
+                          run={run}
+                          members={replyReaders}
+                          membersById={membersById}
+                          usersById={usersById}
+                          timeZone={timeZone}
+                          selfUserId={currentUser.id}
+                          isGuest={isGuest}
+                          allowReply={false}
+                          allowPin={false}
+                          allowBuzz={!isGuest}
+                          highlightedMessageId={highlightId}
+                          nameOf={nameOf}
+                          groupHandleOf={groupHandleOf}
+                          onQuoteReply={onQuoteReply}
+                          onQuotedClick={handleReplyQuotedClick}
+                          onToggleReaction={onToggleReaction}
+                          onBuzz={onBuzz}
+                          getBuzzReceipts={getBuzzReceipts}
+                          onBuzzReceiptsOpenChange={onBuzzReceiptsOpenChange}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        {threadScroll.showJumpToLatest && <JumpToLatestButton onClick={threadScroll.jumpToLatest} />}
       </div>
 
       {root && renderComposer && <div className="shrink-0">{renderComposer(root.id)}</div>}
