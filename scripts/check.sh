@@ -63,6 +63,13 @@ rust_fast() {
 contract_paths='^tests/contract/|^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/|^apps/web/src/demo/'
 contract_full() { scripts/contract.sh; }
 contract_fast() { echo "check: contract skipped (staged mode)"; }
+# A part may also define <name>_early and <name>_late, which together do what <name>_full does. The
+# early half runs beside the other parts, the late half alone after them (see the run below). Here
+# the Rust PostgreSQL tests go early; the server suite goes late, because its notification tests
+# wait on a consumer that any long transaction on the PostgreSQL server holds back, and the Rust
+# tests create and drop databases.
+contract_early() { scripts/contract.sh --phase rust; }
+contract_late() { scripts/contract.sh --phase suite; }
 
 # deploy/ holds the staging stack, its shell tests and the local S3 setup. Its tests run against fake
 # docker, git and curl, so they need no daemon. Compose files are only parsed, with placeholder values
@@ -187,31 +194,42 @@ fi
 log="$(mktemp)"; work="$(mktemp -d)"
 trap 'rm -rf "$log" "$work"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
-# Runs one part into $work/<part>.log and records its exit status and seconds. A part whose .rc
-# file is missing afterwards was killed, and counts as failed.
-run_part() {
-  local part="$1" fn="$1_full" start=$SECONDS rc
-  [ "$mode" = staged ] && fn="${part}_fast"
-  "$fn" >"$work/$part.log" 2>&1; rc=$?
-  echo "$((SECONDS - start))" >"$work/$part.secs"
+# Runs one function of a part into $work/<part>.log, appending, and adds its exit status and
+# seconds to the part's. A part whose .rc file is missing afterwards was killed, and counts as failed.
+run_step() {
+  local part="$1" fn="$2" start=$SECONDS rc prev_rc prev_secs
+  "$fn" >>"$work/$part.log" 2>&1; rc=$?
+  prev_rc="$(cat "$work/$part.rc" 2>/dev/null || echo 0)"
+  prev_secs="$(cat "$work/$part.secs" 2>/dev/null || echo 0)"
+  echo "$((prev_secs + SECONDS - start))" >"$work/$part.secs"
+  if [ "$prev_rc" != 0 ]; then rc="$prev_rc"; fi
   echo "$rc" >"$work/$part.rc"
 }
+split_part() { [ "$mode" != staged ] && declare -F "$1_early" >/dev/null && declare -F "$1_late" >/dev/null; }
 # The parts share no files, so they run side by side; each part's lines are printed together, in
-# PARTS order, once all have finished. The contract part runs after the others, on its own: its
-# realtime tests wait on a server that competes for the CPU with every other part, and its cargo
-# steps would queue on the target directory lock behind the rust part anyway. CHECK_PARALLEL=0
-# runs every part one after another.
-early=(); late=()
-for part in "${selected[@]}"; do
-  if [ "$part" = contract ]; then late+=("$part"); else early+=("$part"); fi
-done
+# PARTS order, once all have finished. A part with _early and _late halves runs its early half in
+# that group and its late half alone afterwards, only if the early half passed and was not skipped. CHECK_PARALLEL=0
+# runs every part's _full (or _fast) one after another.
 if [ "${CHECK_PARALLEL:-1}" = 0 ]; then
-  for part in "${early[@]}"; do run_part "$part"; done
+  for part in "${selected[@]}"; do
+    fn="${part}_full"; [ "$mode" = staged ] && fn="${part}_fast"
+    run_step "$part" "$fn"
+  done
 else
-  for part in "${early[@]}"; do run_part "$part" & done
+  for part in "${selected[@]}"; do
+    if split_part "$part"; then fn="${part}_early"
+    else fn="${part}_full"; [ "$mode" = staged ] && fn="${part}_fast"; fi
+    run_step "$part" "$fn" &
+  done
   wait
+  for part in "${selected[@]}"; do
+    # A skipped early half means the whole part is skipped, so the late half does not run either.
+    if split_part "$part" && [ "$(cat "$work/$part.rc" 2>/dev/null)" = 0 ] \
+      && ! grep -Eq "^check: ${part} skipped" "$work/$part.log"; then
+      run_step "$part" "${part}_late"
+    fi
+  done
 fi
-for part in "${late[@]}"; do run_part "$part"; done
 
 ran=(); failed=()
 for part in "${selected[@]}"; do
