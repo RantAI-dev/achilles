@@ -53,5 +53,9 @@ required-features = ["pg-tests"]
 name = "notifications_chat_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "notifications_history_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
