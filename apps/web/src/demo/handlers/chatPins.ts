@@ -1,6 +1,7 @@
 import type { ConversationRecord, MessageRecord } from '../chatStore';
 import { unwritableRefusal } from './chatArchive';
 import { findVisibleMessage, visibleMessages } from '../chatHistoryVisibility';
+import { messageForReader } from '../chatQuotes';
 import {
   errorResponse,
   type FieldError,
@@ -122,7 +123,7 @@ export function handlePinMessage(ctx: RequestContext): Response {
     });
   }
 
-  const wireMsg = ctx.store.chat.extras.toMessageResponse(msg);
+  const wireMsg = messageForReader(ctx.store, conv, ctx.store.chat.findMember(conv, caller.orgId, caller.userId), msg);
   if (res === 'pinned') {
     ctx.store.audit(caller.orgId, 'message.pinned', 'message', msg.id);
     publishMessageUpdated(ctx.store, conv, wireMsg);
@@ -136,7 +137,7 @@ export function handleUnpinMessage(ctx: RequestContext): Response {
   const { caller, conv, msg } = checked;
 
   const res = ctx.store.chat.extras.unpinMessage(msg);
-  const wireMsg = ctx.store.chat.extras.toMessageResponse(msg);
+  const wireMsg = messageForReader(ctx.store, conv, ctx.store.chat.findMember(conv, caller.orgId, caller.userId), msg);
   if (res === 'unpinned') {
     ctx.store.audit(caller.orgId, 'message.unpinned', 'message', msg.id);
     publishMessageUpdated(ctx.store, conv, wireMsg);
@@ -177,7 +178,8 @@ export function handleListPins(ctx: RequestContext): Response {
   }
 
   const extras = ctx.store.chat.extras;
-  const allPinned = visibleMessages(ctx.store, conv, ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId)).filter(
+  const viewer = ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId);
+  const allPinned = visibleMessages(ctx.store, conv, viewer).filter(
     (m) => extras.get(m.id).pinnedAt !== null
   );
 
@@ -206,7 +208,7 @@ export function handleListPins(ctx: RequestContext): Response {
 
   const hasMore = filtered.length > limit;
   const pageRows = hasMore ? filtered.slice(0, limit) : filtered;
-  const data = pageRows.map((m) => extras.toMessageResponse(m));
+  const data = pageRows.map((m) => messageForReader(ctx.store, conv, viewer, m));
 
   let nextCursor: string | null = null;
   if (hasMore && pageRows.length > 0) {

@@ -10,6 +10,7 @@ import {
 import { errorResponse, type FieldError, fieldError, jsonResponse, parseUuid } from '../http';
 import { type RequestContext, resolveCaller } from './auth';
 import { unwritableRefusal } from './chatArchive';
+import { messageForReader } from '../chatQuotes';
 import { publishMessageCreated, publishMessageUpdated } from './chatEvents';
 import {
   checkBodyLimit,
@@ -128,7 +129,8 @@ export async function handlePostCard(ctx: RequestContext): Promise<Response> {
       });
     }
     const live = findMessageInConversation(ctx.store, convId, existing.messageId);
-    const replayMsg = live ? ctx.store.chat.extras.toMessageResponse(live) : existing.message;
+    const replayViewer = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
+    const replayMsg = live ? messageForReader(ctx.store, conv, replayViewer, live) : existing.message;
     return jsonResponse(replayMsg, 201, ctx.requestId);
   }
   // A replay above still answers; a new card in an archived (W2-10) or dissolved (W2-11) group is refused, as on
@@ -170,11 +172,12 @@ export async function handlePostCard(ctx: RequestContext): Promise<Response> {
   conv.lastMessageOrder = ctx.store.chat.nextOrder();
   conv.updatedAt = now;
 
-  const wireMsg = ctx.store.chat.extras.toMessageResponse(record);
+  const wireMsg = messageForReader(ctx.store, conv, senderMember, record);
   ctx.store.chat.setIdempotency(convId, caller.userId, idempotencyKey, {
     storedBody: created.view.title,
     attachmentIds: [],
     threadRootId: null,
+    quotedMessageId: null,
     mentionsHash: null,
     cardHash: { cardType: rawCardType, inputKey },
     messageId: record.id,
@@ -278,14 +281,15 @@ export async function handleCardAction(ctx: RequestContext): Promise<Response> {
     value: parsed.value.value ?? null,
   });
 
+  const viewer = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
   if (result.kind === 'unchanged') {
-    return jsonResponse(ctx.store.chat.extras.toMessageResponse(msg), 200, ctx.requestId);
+    return jsonResponse(messageForReader(ctx.store, conv, viewer, msg), 200, ctx.requestId);
   }
   if (result.kind === 'changed') {
     stateRecord.state = result.state;
     msg.card = result.view;
     ctx.store.chat.extras.recordCardChange(msg.id);
-    const wireMsg = ctx.store.chat.extras.toMessageResponse(msg);
+    const wireMsg = messageForReader(ctx.store, conv, viewer, msg);
     publishMessageUpdated(ctx.store, conv, wireMsg);
     return jsonResponse(wireMsg, 200, ctx.requestId);
   }

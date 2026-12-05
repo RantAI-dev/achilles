@@ -1,5 +1,6 @@
 import type { MessageRecord } from '../chatStore';
 import { findVisibleMessage, visibleMessages } from '../chatHistoryVisibility';
+import { messageForReader } from '../chatQuotes';
 import {
   errorResponse,
   type FieldError,
@@ -64,10 +65,11 @@ export function handleGetMessage(ctx: RequestContext): Response {
     });
   }
 
-  const msg = findVisibleMessage(ctx.store, conv, ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId), messageId);
+  const viewer = ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId);
+  const msg = findVisibleMessage(ctx.store, conv, viewer, messageId);
   if (!msg) return errorResponse('not_found', ctx.requestId);
 
-  return jsonResponse(ctx.store.chat.extras.toMessageResponse(msg), 200, ctx.requestId);
+  return jsonResponse(messageForReader(ctx.store, conv, viewer, msg), 200, ctx.requestId);
 }
 
 export function handleListReplies(ctx: RequestContext): Response {
@@ -158,7 +160,8 @@ export function handleListReplies(ctx: RequestContext): Response {
     seqAnchor = cursor.seq;
   }
 
-  const all = visibleMessages(ctx.store, conv, ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId)).filter(
+  const viewer = ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId);
+  const all = visibleMessages(ctx.store, conv, viewer).filter(
     (m) => ctx.store.chat.extras.threadRootId(m.id) === rootMsg.id
   );
   let rows: MessageRecord[];
@@ -178,7 +181,7 @@ export function handleListReplies(ctx: RequestContext): Response {
     rows.reverse();
   }
 
-  const data = rows.map((r) => ctx.store.chat.extras.toMessageResponse(r));
+  const data = rows.map((r) => messageForReader(ctx.store, conv, viewer, r));
   let nextCursor: string | null = null;
   if (hasMore && data.length > 0) {
     const anchorSeq = direction === 'forward' ? data[data.length - 1].seq : data[0].seq;

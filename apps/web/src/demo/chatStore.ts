@@ -81,6 +81,8 @@ export interface IdempotencyRecord {
   storedBody: string;
   attachmentIds: string[];
   threadRootId: string | null;
+  /** W2-17: the quoted message the first send named, compared like `threadRootId`. */
+  quotedMessageId: string | null;
   mentionsHash: MentionHashInput | null;
   /** PR3b route 26: set when the record came from a card post; routes 8 and 26 share one key space. */
   cardHash: { cardType: string; inputKey: string } | null;
@@ -279,6 +281,7 @@ export class ChatStore {
         storedBody: body,
         attachmentIds: [],
         threadRootId: null,
+        quotedMessageId: null,
         mentionsHash: null,
         cardHash: null,
         messageId: msg.id,
