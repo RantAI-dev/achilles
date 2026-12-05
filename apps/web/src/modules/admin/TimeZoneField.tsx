@@ -6,6 +6,7 @@ import { cn } from '../../lib/cn';
 import { TIME_ZONES } from './memberProfile';
 import { FIELD_ERROR_CLASS, LABEL_CLASS } from './adminFormStyles';
 import { buildTimeZoneRow, rowLabel, sortTimeZoneRows, type TimeZoneRow, unknownZoneLabel } from './timeZoneOptions';
+import { rankTimeZoneRows } from './timeZoneSearch';
 
 interface TimeZoneFieldProps {
   value: string | null;
@@ -25,8 +26,9 @@ function detectedZone(): string | null {
 
 /**
  * Searchable time zone picker: a Base UI popover holds a cmdk list. Rows read "(UTC+07:00) Jakarta",
- * sorted by offset, with the IANA id as muted text. Search matches the city, the id, an abbreviation
- * (WIB, PST) or the offset ("+7"). The detected zone is pinned first.
+ * sorted by offset, with the IANA id as muted text. The search ranks rows with rankTimeZoneRows (cmdk's
+ * own fuzzy filter is off), so the first row is the best match and Enter picks it. The detected zone
+ * is pinned first while the search is empty.
  */
 export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
   const id = useId();
@@ -47,6 +49,8 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
   const selectedLabel = value === null ? null : selected ? rowLabel(selected) : unknownZoneLabel(value);
   const detected = detectedZone();
   const detectedRow = open && detected ? rows.find((row) => row.zone === detected) : undefined;
+  const query = search.trim();
+  const results = useMemo(() => (query === '' ? null : rankTimeZoneRows(rows, query)), [rows, query]);
 
   const choose = (zone: string | null) => {
     onChange(zone);
@@ -108,7 +112,7 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
                 'data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]',
               )}
             >
-              <Command label="Time zones" loop className="flex min-h-0 flex-1 flex-col">
+              <Command label="Time zones" loop shouldFilter={false} className="flex min-h-0 flex-1 flex-col">
                 <Command.Input
                   autoFocus
                   value={search}
@@ -118,26 +122,33 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
                   className="w-full h-9 border-b border-border bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
                 />
                 <Command.List className="min-h-0 flex-1 max-h-[320px] overflow-y-auto p-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
-                  <Command.Empty className="px-2.5 py-2 text-sm text-muted-foreground">No time zone matches.</Command.Empty>
-                  <Command.Item
-                    value={NONE_VALUE}
-                    keywords={['no time zone', 'none']}
-                    onSelect={() => choose(null)}
-                    className={rowClass}
-                  >
-                    <span className="flex-1 min-w-0 truncate text-muted-foreground">No time zone</span>
-                    {value === null && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
-                  </Command.Item>
-                  {detectedRow && (
-                    <Command.Group heading="Detected" className="px-0">
-                      <TimeZoneItem row={detectedRow} value={value} itemValue={`detected:${detectedRow.zone}`} onChoose={choose} prefix="Detected: " />
-                    </Command.Group>
+                  {results === null ? (
+                    <>
+                      <Command.Item
+                        value={NONE_VALUE}
+                        keywords={['no time zone', 'none']}
+                        onSelect={() => choose(null)}
+                        className={rowClass}
+                      >
+                        <span className="flex-1 min-w-0 truncate text-muted-foreground">No time zone</span>
+                        {value === null && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
+                      </Command.Item>
+                      {detectedRow && (
+                        <Command.Group heading="Detected" className="px-0">
+                          <TimeZoneItem row={detectedRow} value={value} itemValue={`detected:${detectedRow.zone}`} onChoose={choose} prefix="Detected: " />
+                        </Command.Group>
+                      )}
+                      <Command.Group heading="All time zones">
+                        {rows.filter((row) => row.zone !== detectedRow?.zone).map((row) => (
+                          <TimeZoneItem key={row.zone} row={row} value={value} itemValue={row.zone} onChoose={choose} />
+                        ))}
+                      </Command.Group>
+                    </>
+                  ) : results.length === 0 ? (
+                    <p className="px-2.5 py-2 text-sm text-muted-foreground">No time zone matches.</p>
+                  ) : (
+                    results.map((row) => <TimeZoneItem key={row.zone} row={row} value={value} itemValue={row.zone} onChoose={choose} />)
                   )}
-                  <Command.Group heading="All time zones">
-                    {rows.filter((row) => row.zone !== detectedRow?.zone).map((row) => (
-                      <TimeZoneItem key={row.zone} row={row} value={value} itemValue={row.zone} onChoose={choose} />
-                    ))}
-                  </Command.Group>
                 </Command.List>
               </Command>
             </Popover.Popup>
@@ -169,7 +180,6 @@ function TimeZoneItem({
   return (
     <Command.Item
       value={itemValue}
-      keywords={row.keywords}
       onSelect={() => onChoose(row.zone)}
       className={rowClass}
     >
