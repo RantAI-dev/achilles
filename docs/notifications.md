@@ -116,11 +116,13 @@ design names one.
   every tab: the tab that logs out tells the others through the same storage channel tab presence uses.
   `pagehide` closes every alert of the page, so a reload leaves none behind. A read elsewhere closes the
   alerts of the rows it marks.
-- The notification center always shows a desktop notifications setting. Browser permission `default`:
-  a button asks the browser (inside the click), then turns alerts on for this user and clears an
-  earlier "Not now". `granted`: an on and off switch for this user. `denied`: no button, and the text
-  "Your browser blocks notifications for this site. Allow them in the browser's site settings, then
-  reload." No Notification API: the row is hidden.
+- The notification center shows one desktop notifications control at a time. Until the user enables or
+  answers "Not now", it is the first-time banner. After that it is the setting row. Browser permission
+  `default`: a button asks the browser (inside the click), then turns alerts on for this user and clears
+  an earlier "Not now". `granted`: an on and off switch for this user; turning it off counts as "Not
+  now". `denied`: no button, and the text "Your browser blocks notifications for this site. Allow them
+  in the browser's site settings, then reload." No Notification API: neither control shows. Every
+  control reads the permission again after the browser answers.
 
 ## Texts
 
