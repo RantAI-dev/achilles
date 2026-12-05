@@ -15,13 +15,16 @@ interface TimeOfDayFieldProps {
 }
 
 /**
- * Time of day as a typed combobox in 24-hour format. Typing "9", "9:30", "930" or "9.30 pm" filters the
- * 15-minute list, and the value is committed on selection, Enter or blur. Text that is not a time is
- * committed as typed, so the form's HH:MM check shows its error and nothing is swapped silently.
+ * Time of day as a typed combobox in 24-hour format, following the WAI-ARIA combobox pattern. Typing "9",
+ * "9:30", "930" or "9.30 pm" filters the 15-minute list, and the value is committed on selection, Enter or
+ * blur. Enter with something to commit (typed text or an open list) commits and stays in the form; Enter on
+ * an untouched field submits the form. Text that is not a time is committed as typed, so the form's HH:MM
+ * check shows its error and nothing is swapped silently.
  */
 export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = false, placeholder }: TimeOfDayFieldProps) {
   // null while the person is not typing: the input then shows the committed value.
   const [query, setQuery] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   // The step Base UI highlights.
   const highlighted = useRef<string | undefined>(undefined);
   // The native keydown that Enter committed. Base UI reports its own selection for that key with this
@@ -38,6 +41,8 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
 
   return (
     <Combobox.Root
+      open={open}
+      onOpenChange={(next) => setOpen(next)}
       items={steps}
       // We filter here, so Base UI must not filter again on the same text (it would hide every step).
       filter={null}
@@ -64,15 +69,18 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
         onBlur={() => commit(query ?? value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return;
-          // Commit the typed time first, then submit the form, so the submit carries the new value
-          // and never the value from before the typing.
+          // Enter only commits while there is something to commit, so a half-typed time never saves the form.
+          // With nothing to commit, the Enter is left alone and the browser's implicit submission runs.
+          if (query === null && !open) return;
           e.preventDefault();
           // The highlighted step wins when it is on screen (arrow keys), otherwise the typed text.
           const chosen = highlighted.current;
           const text = chosen !== undefined && items.includes(chosen) ? chosen : (query ?? value);
           enterEvent.current = e.nativeEvent;
-          flushSync(() => commit(text));
-          e.currentTarget.form?.requestSubmit();
+          flushSync(() => {
+            commit(text);
+            setOpen(false);
+          });
         }}
         className={`${INPUT_CLASS} font-mono`}
       />
