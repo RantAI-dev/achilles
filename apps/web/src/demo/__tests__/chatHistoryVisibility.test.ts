@@ -168,4 +168,22 @@ describe('demo chat history visibility: joins and reads', () => {
     const types = lateEvents.map((e) => e.type);
     expect(types).toContain('message.created');
   });
+
+  it('writes no thread-reply notification for a reply the rejoined replier cannot see', async () => {
+    const { store, fetchFn, owner, early, late, roomId } = await setup();
+    await req(fetchFn, 'POST', `/v1/conversations/${roomId}/members`, owner.cookie, { userIds: [late.userId] });
+    const root = (await (await send(fetchFn, roomId, owner.cookie, 'root')).json()) as { id: string };
+    await send(fetchFn, roomId, early.cookie, 'early reply', root.id);
+    await send(fetchFn, roomId, late.cookie, 'late reply', root.id);
+    await setHistory(fetchFn, roomId, owner.cookie, false);
+    expect((await req(fetchFn, 'POST', `/v1/conversations/${roomId}/leave`, early.cookie)).status).toBe(204);
+    await req(fetchFn, 'POST', `/v1/conversations/${roomId}/members`, owner.cookie, { userIds: [early.userId] });
+
+    expect((await send(fetchFn, roomId, owner.cookie, 'hidden reply', root.id)).status).toBe(201);
+    const replyRows = (userId: string) =>
+      store.notifications.rows.filter((r) => r.recipientId === userId && r.kind === 'chat_thread_reply');
+    // Early's row is from late's reply before the leave; the hidden reply must not bump it.
+    expect(replyRows(early.userId).map((r) => [r.count, r.groupSeq])).toEqual([[1, 3]]);
+    expect(replyRows(late.userId).map((r) => r.groupSeq)).toEqual([4]);
+  });
 });
