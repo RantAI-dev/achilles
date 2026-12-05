@@ -3,10 +3,11 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
-import { json, orgWithRoles, person } from "./org-fixtures.ts";
+import { api, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
 import {
   createChannel,
   fields,
+  key,
   getConversation,
   type Message,
   MESSAGE_KEYS,
@@ -14,6 +15,7 @@ import {
   type Page,
   readyBlob,
   say,
+  send,
 } from "./chat-fixtures.ts";
 import {
   getMessage,
@@ -31,6 +33,15 @@ import { sendWithMentions } from "./chat-w2-buzz-actions.ts";
 import { connect } from "./ws-fixtures.ts";
 
 setDefaultTimeout(120_000);
+
+/** Creates a user group owned by `owner` and returns its id (POST /v1/user-groups). */
+async function createUserGroup(target: Parameters<typeof api>[0], owner: Person, memberIds: string[]): Promise<string> {
+  const res = await api(target, "POST", "/v1/user-groups", {
+    cookie: owner.cookie,
+    body: { handle: `grp-${Bun.randomUUIDv7().replaceAll("-", "").slice(-10)}`, name: "order", description: "", memberIds },
+  });
+  return (await json<{ id: string }>(res, 201)).id;
+}
 
 describeContract("chat", (target) => {
   test("M1: mentionUserIds stores [B] and sends message.mentioned only to B", async () => {
@@ -192,6 +203,36 @@ describeContract("chat", (target) => {
       201,
     );
     expect(ordered.mentionUserIds).toEqual([org.owner.userId, org.admin.userId]);
+
+    // The idempotency hash sorts the ids, so the same set in another order replays the first send.
+    const idempotencyKey = key();
+    const first = await json<Message>(
+      await sendWithMentions(target(), org.member, room.id, { body: "order", mentionUserIds: [org.admin.userId, org.owner.userId] }, idempotencyKey),
+      201,
+    );
+    const replay = await json<Message>(
+      await sendWithMentions(target(), org.member, room.id, { body: "order", mentionUserIds: [org.owner.userId, org.admin.userId] }, idempotencyKey),
+      201,
+    );
+    expect(replay.id).toBe(first.id);
+  });
+
+  test("M4b: the same distinct mentionGroupIds in another order replay the first send, on both doors", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createChannel(target(), org.member, [org.admin.userId]);
+    const groupA = await createUserGroup(target(), org.owner, [org.admin.userId]);
+    const groupB = await createUserGroup(target(), org.owner, [org.admin.userId]);
+    const idempotencyKey = key();
+
+    const first = await json<Message>(
+      await send(target(), org.member, room.id, { body: "@groups order", mentionGroupIds: [groupA, groupB] }, idempotencyKey),
+      201,
+    );
+    const replay = await json<Message>(
+      await send(target(), org.member, room.id, { body: "@groups order", mentionGroupIds: [groupB, groupA] }, idempotencyKey),
+      201,
+    );
+    expect(replay.id).toBe(first.id);
   });
 
   test("M5: hasMentionAll sends message.mentioned to the three other active members in a group of four", async () => {
