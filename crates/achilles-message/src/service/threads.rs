@@ -42,7 +42,7 @@ pub(crate) async fn lock_and_validate_root(
     let row = sqlx::query_as::<_, (Option<Uuid>, String)>(
         "SELECT thread_root_id, kind \
          FROM messages \
-         WHERE conversation_id = $1 AND id = $2 AND seq > $3 \
+         WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3 \
          FOR UPDATE",
     )
     .bind(conversation_id)

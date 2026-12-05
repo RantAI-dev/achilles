@@ -147,6 +147,25 @@ describeContract("chat", (target) => {
     expect((await react(target(), member, room.id, old[0].id, "🎉")).status).toBe(200);
   });
 
+  test("H5b: a hidden message is 404 before the emoji or the guest check could answer", async () => {
+    const org = await orgWithRoles(target());
+    const owner = await person(target(), "member", org.orgId);
+    const guest = await person(target(), "guest", org.orgId);
+    const room = await createChannel(target(), owner, []);
+    const old = await say(target(), owner, room.id, "old");
+    await setHistoryOk(target(), owner, room.id, false);
+    await addMembersOk(target(), owner, room.id, [guest.userId]);
+
+    await expectErrorEnvelope(await react(target(), guest, room.id, old.id, "not-an-emoji"), "not_found");
+    await expectErrorEnvelope(await unreact(target(), guest, room.id, old.id, "not-an-emoji"), "not_found");
+    await expectErrorEnvelope(await pin(target(), guest, room.id, old.id), "not_found");
+    await expectErrorEnvelope(await unpin(target(), guest, room.id, old.id), "not_found");
+    // A visible message still reaches the later checks.
+    const fresh = await say(target(), owner, room.id, "fresh");
+    await expectErrorEnvelope(await react(target(), guest, room.id, fresh.id, "not-an-emoji"), "invalid_request");
+    await expectErrorEnvelope(await pin(target(), guest, room.id, fresh.id), "permission_denied");
+  });
+
   test("H6: a send naming a hidden root is 400; a cut buzz recipient is 400 and isAll skips them", async () => {
     const { owner, member, joiner, room, old } = await cutRoom(target(), { oldCount: 2 });
     expect(new Set(await fields(await reply(target(), joiner, room.id, old[0].id, "too old")))).toEqual(new Set(["/threadRootId"]));

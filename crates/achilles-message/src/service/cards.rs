@@ -163,7 +163,7 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
         let (kind, _) = self
-            .load_message_conversation_meta(conversation_id, message_id)
+            .load_message_conversation_meta(caller, conversation_id, message_id)
             .await?;
         if kind == ConversationKind::ExtDm {
             let mut conn = self.pool.acquire().await?;
