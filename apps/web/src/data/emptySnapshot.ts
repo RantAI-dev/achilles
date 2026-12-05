@@ -1,3 +1,4 @@
+import { getInitials } from '../lib/initials';
 import type { components } from '../api/schema.gen';
 import type { UserProfile, WorkspaceOrganization } from '../types/achilles';
 import type { WorkspaceDataSource, WorkspaceSnapshot } from './dataSource';
@@ -5,17 +6,7 @@ import type { WorkspaceDataSource, WorkspaceSnapshot } from './dataSource';
 type MeResponse = components['schemas']['MeResponse'];
 
 function computeInitials(displayName: string, email: string): string {
-  const words = displayName.trim().split(/\s+/).filter(Boolean);
-  if (words.length >= 2) {
-    const first = Array.from(words[0])[0] ?? '';
-    const second = Array.from(words[1])[0] ?? '';
-    return `${first}${second}`.toUpperCase();
-  }
-  if (words.length === 1) {
-    return (Array.from(words[0])[0] ?? '').toUpperCase();
-  }
-  const emailChar = Array.from(email.trim())[0] ?? '?';
-  return emailChar.toUpperCase();
+  return getInitials(displayName, (Array.from(email.trim())[0] ?? '?').toUpperCase());
 }
 
 export function meToUserProfile(me: MeResponse): UserProfile {

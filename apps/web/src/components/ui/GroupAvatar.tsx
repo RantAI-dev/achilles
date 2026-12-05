@@ -1,6 +1,7 @@
 import React from 'react';
 import { Lock } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { getInitials } from '../../lib/initials';
 
 const GROUP_TONES = [
   'bg-sky-600/15 text-sky-700 border-sky-600/20 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-400/25',
@@ -12,13 +13,7 @@ const GROUP_TONES = [
 ];
 
 function getGroupInitials(name: string): string {
-  const cleaned = name.replace(/^#/, '').trim();
-  if (!cleaned) return 'GR';
-  const words = cleaned.split(/[\s-_]+/).filter(Boolean);
-  if (words.length >= 2) {
-    return `${words[0][0]}${words[1][0]}`.toUpperCase();
-  }
-  return cleaned.slice(0, 2).toUpperCase();
+  return getInitials(name.replace(/^#/, '').trim(), 'GR');
 }
 
 function getToneClass(seed: string): string {
