@@ -103,6 +103,21 @@ describe('W2-12: group chip in the message bubble', () => {
       />
     );
     const chips = container.querySelectorAll(`[data-mention="group:${ENGINEERS.groupId}"]`);
+    expect(chips.length).toBe(2);
+    expect(chips[0]?.textContent).toBe('@engineer');
+    expect(chips[1]?.textContent).toBe('@engineer');
+  });
+
+  it('renders an old body with @Engineer as the stored-handle chip', () => {
+    const { container } = render(
+      <MessageText
+        body="ping @Engineer on the old message"
+        mentionGroupIds={[ENGINEERS.groupId]}
+        groupHandleOf={(id) => (id === ENGINEERS.groupId ? 'engineer' : null)}
+        selfUserId={ANN.userId}
+      />
+    );
+    const chips = container.querySelectorAll(`[data-mention="group:${ENGINEERS.groupId}"]`);
     expect(chips.length).toBe(1);
     expect(chips[0]?.textContent).toBe('@engineer');
   });

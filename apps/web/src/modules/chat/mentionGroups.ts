@@ -23,7 +23,7 @@ export function pruneGroupMentions(text: string, picked: readonly PickedGroupMen
   const out: string[] = [];
   for (const item of picked) {
     if (seen.has(item.groupId) || item.handle.length === 0) continue;
-    if (includesMentionToken(text, `@${item.handle}`)) {
+    if (includesMentionToken(text, `@${item.handle}`, true)) {
       seen.add(item.groupId);
       out.push(item.groupId);
     }
