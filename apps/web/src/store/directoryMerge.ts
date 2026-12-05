@@ -1,3 +1,4 @@
+import { getInitials } from '../lib/initials';
 import type { components } from '../api/schema.gen';
 import type { Team, UserProfile } from '../types/achilles';
 
@@ -5,16 +6,7 @@ type DirectoryEntry = components['schemas']['DirectoryEntryResponse'];
 type TeamResponse = components['schemas']['TeamResponse'];
 
 function computeInitials(displayName: string, email: string): string {
-  const words = displayName.trim().split(/\s+/).filter(Boolean);
-  if (words.length >= 2) {
-    const first = Array.from(words[0])[0] ?? '';
-    const second = Array.from(words[1])[0] ?? '';
-    return `${first}${second}`.toUpperCase();
-  }
-  if (words.length === 1) {
-    return (Array.from(words[0])[0] ?? '').toUpperCase();
-  }
-  return (Array.from(email.trim())[0] ?? '?').toUpperCase();
+  return getInitials(displayName, (Array.from(email.trim())[0] ?? '?').toUpperCase());
 }
 
 /** Context users updated from the directory: known ids keep their demo-only fields; new ids are appended. */

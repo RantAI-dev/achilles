@@ -143,6 +143,18 @@ describe('NotificationItem', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it('shows the first two words initials for a three-word actor name', () => {
+    render(
+      <NotificationItem
+        notification={makeNotification()}
+        actor={{ name: 'Samuel Robert Sidabalok', avatarUrl: null }}
+        onOpen={() => {}}
+        now={now}
+      />
+    );
+    expect(screen.getByText('SR')).toBeTruthy();
+  });
+
   it('exposes the unread state in the accessible name and drops it once read', () => {
     const onOpen = mock(() => {});
 
