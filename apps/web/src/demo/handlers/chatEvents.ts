@@ -18,6 +18,7 @@ import { resolveMentionEventRecipients } from './chatMentions';
 import type { DemoStore } from '../store';
 import { onDemoTargetedMessage } from '../chatNotificationSource';
 import { isVisibleToMember, recipientsWhoSee, threadSeqFor } from '../chatHistoryVisibility';
+import { withQuoteFor } from '../chatQuotes';
 
 export function publishConversationCreated(store: DemoStore, conv: ConversationRecord): void {
   const eventId = crypto.randomUUID();
@@ -64,7 +65,10 @@ export function publishConversationEvent(
   publishToMembers(store, activeEligibleMembers(store, conv), eventType, data);
 }
 
-/** W2-13: a message event goes only to the rows that can see the message, never to the others. */
+/**
+ * W2-13: a message event goes only to the rows that can see the message, never to the others.
+ * W2-17: each recipient gets the quote summary rendered for its own cut.
+ */
 function publishMessageEvent(
   store: DemoStore,
   conv: ConversationRecord,
@@ -72,10 +76,20 @@ function publishMessageEvent(
   eventType: 'message.created' | 'message.updated'
 ): void {
   const threadSeq = threadSeqFor(store, conv.id, message.seq, message.threadRootId);
-  publishToMembers(store, recipientsWhoSee(activeEligibleMembers(store, conv), threadSeq), eventType, {
-    conversationId: conv.id,
-    message,
-  });
+  const eventId = crypto.randomUUID();
+  const occurredAt = store.nowIso();
+  for (const member of recipientsWhoSee(activeEligibleMembers(store, conv), threadSeq)) {
+    store.eventBus.publishToUser(member.orgId, member.userId, {
+      id: eventId,
+      type: eventType,
+      occurredAt,
+      tenantId: member.orgId,
+      data: {
+        conversationId: conv.id,
+        message: withQuoteFor(store, conv, member, message),
+      },
+    });
+  }
 }
 
 export function publishMessageCreated(
@@ -100,7 +114,7 @@ export function publishMessageReplied(
   rootMsg: MessageRecord,
   replyMsg: MessageRecord,
   senderUserId: string,
-  mentionedUserIds: ReadonlySet<string> = new Set()
+  skipUserIds: ReadonlySet<string> = new Set()
 ): void {
   const recipients = collectThreadRecipients(store, conv, rootMsg, senderUserId).filter((m) =>
     isVisibleToMember(m, replyMsg)
@@ -127,7 +141,7 @@ export function publishMessageReplied(
   // Channel thread replies are notified here; dm/ext_dm replies are notified from
   // `onDemoMessageCreated`, which owns the dm recipients and the mention dedupe.
   if (conv.kind === 'channel') {
-    ingestThreadReplies(store, conv, rootMsg, replyMsg, senderUserId, mentionedUserIds);
+    ingestThreadReplies(store, conv, rootMsg, replyMsg, senderUserId, skipUserIds);
   }
 }
 
