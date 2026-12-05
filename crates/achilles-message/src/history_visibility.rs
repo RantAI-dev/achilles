@@ -64,9 +64,12 @@ where
     if cut == 0 {
         return Ok((last_seq - last_read_seq).max(0));
     }
+    // Every counted row is a reply (`last_read_seq >= cut`); the `thread_root_id` predicate lets
+    // the partial index idx_messages_conversation_id_seq_replies serve the count.
     let hidden = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*)::bigint FROM messages \
-         WHERE conversation_id = $1 AND seq > $2 AND seq <= $3 AND thread_seq <= $4",
+         WHERE conversation_id = $1 AND seq > $2 AND seq <= $3 AND thread_seq <= $4 \
+           AND thread_root_id IS NOT NULL",
     )
     .bind(conversation_id)
     .bind(last_read_seq)
