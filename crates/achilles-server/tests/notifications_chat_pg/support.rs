@@ -69,7 +69,7 @@ impl Fixture {
 
         let perm = Arc::new(PgPermissionService::new(db.pool.clone()));
         let msgs = MessageService::new(db.pool.clone(), perm.clone(), Arc::new(Notify::new()));
-        let source = chat_source_for_test(perm.clone());
+        let source = chat_source_for_test(perm.clone(), db.pool.clone());
         Self {
             db,
             org_id,
