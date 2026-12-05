@@ -9,7 +9,11 @@ import { selectPendingBuzzRows } from '../../../demo/handlers/chatBuzz';
 import { DemoStore } from '../../../demo/store';
 import type { Transport } from '../../../api/http';
 import { mentionRanges, MAX_MENTIONS_PER_MESSAGE, pruneMentions } from '../state/mentions';
-import { parseSendMentions } from '../../../demo/handlers/chatMentions';
+import {
+  dropDeletedMentionGroups,
+  parseSendMentions,
+  withGroupNotices,
+} from '../../../demo/handlers/chatMentions';
 import {
   createPendingBuzzReloadDelta,
   mergeReloadWithDeltas,
@@ -286,5 +290,48 @@ describe('finding 8: demo route-24 selection mirrors the server SQL filters', ()
     const row = store.chat.buzz.listRecipientRowsForUser(ORG, RECIPIENT)[0];
     row.recipient.acknowledgedAt = store.nowIso();
     expect(selectPendingBuzzRows(store, ORG, RECIPIENT, [row])).toEqual([]);
+  });
+});
+
+describe('W2-15: a repeated mention id is 400 duplicate on its index, as for attachments', () => {
+  it('reports duplicate on the repeated mentionUserIds and mentionGroupIds entries', () => {
+    const errors: { field: string; code: string }[] = [];
+    const a = '0193b2c4-0000-7000-8000-0000000000a1';
+    const b = '0193b2c4-0000-7000-8000-0000000000b2';
+    const g = '0193b2c4-0000-7000-8000-0000000000c1';
+    const parsed = parseSendMentions(
+      { mentionUserIds: [a, b, a], mentionGroupIds: [g, g] },
+      errors as never
+    );
+    expect(errors.map((e) => `${e.field}:${e.code}`)).toEqual([
+      '/mentionGroupIds/1:duplicate',
+      '/mentionUserIds/2:duplicate',
+    ]);
+    expect(parsed.rawMentionIds).toEqual([a, b]);
+    expect(parsed.rawGroupIds).toEqual([g]);
+  });
+});
+
+describe('W2-15: a group deleted after resolution is dropped before the write', () => {
+  it('keeps a group that still exists and drops one deleted since it was resolved', async () => {
+    const { DemoStore } = await import('../../../demo/store');
+    const store = new DemoStore();
+    const [groupId, group] = [...store.directory.userGroups.entries()][0];
+    const resolved = [{ groupId, memberIds: [group.orgId], outsideCount: 2 }];
+    expect(dropDeletedMentionGroups(store, group.orgId, resolved)).toEqual(resolved);
+
+    store.directory.userGroups.delete(groupId);
+    expect(dropDeletedMentionGroups(store, group.orgId, resolved)).toEqual([]);
+  });
+});
+
+describe('W2-15: notices are returned only when there are some', () => {
+  it('omits the field for no notices and includes the stored ones otherwise', () => {
+    const message = { id: 'm1' };
+    expect(withGroupNotices(message, [])).toEqual({ id: 'm1' });
+    expect(withGroupNotices(message, [{ groupId: 'g1', notInConversation: 2 }])).toEqual({
+      id: 'm1',
+      groupMentionNotices: [{ groupId: 'g1', notInConversation: 2 }],
+    });
   });
 });

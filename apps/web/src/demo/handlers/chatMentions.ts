@@ -53,7 +53,9 @@ export function parseSendMentions(
         const parsed = typeof obj.mentionGroupIds[i] === 'string' ? parseUuid(obj.mentionGroupIds[i] as string) : null;
         if (!parsed) {
           errors.push(fieldError(`/mentionGroupIds/${i}`, 'invalid', 'Use a valid UUID.'));
-        } else if (!rawGroupIds.includes(parsed)) {
+        } else if (rawGroupIds.includes(parsed)) {
+          errors.push(fieldError(`/mentionGroupIds/${i}`, 'duplicate', 'Duplicate group id.'));
+        } else {
           rawGroupIds.push(parsed);
         }
       }
@@ -84,6 +86,10 @@ export function parseSendMentions(
           errors.push(fieldError(`/mentionUserIds/${i}`, 'invalid', 'Use a valid UUID.'));
           continue;
         }
+        if (rawMentionIds.includes(parsed)) {
+          errors.push(fieldError(`/mentionUserIds/${i}`, 'duplicate', 'Duplicate user id.'));
+          continue;
+        }
         rawMentionIds.push(parsed);
       }
     }
@@ -110,7 +116,8 @@ export function normalizeMentionsForHash(
   hasMentionAll: boolean,
   groupIds: readonly string[] = []
 ): MentionHashInput | null {
-  const mentionIdsKey = [...new Set(rawMentionIds), ...groupIds.map((id) => `group:${id}`)].sort();
+  // Repeats never get here: parseSendMentions rejects them (W2-15).
+  const mentionIdsKey = [...rawMentionIds, ...groupIds.map((id) => `group:${id}`)].sort();
   if (mentionIdsKey.length === 0 && !hasMentionAll) {
     return null;
   }
@@ -156,6 +163,30 @@ function isActiveNonGuest(store: DemoStore, orgId: string, userId: string): bool
     membership.deactivatedAt === null &&
     membership.role !== 'guest'
   );
+}
+
+/**
+ * Drops each resolved group that no longer exists in the sender's organization (W2-15). The groups
+ * were resolved before the write, so a delete may have happened since. The check runs right before
+ * the write, as the server's share-locked re-check does. A dropped group is plain text.
+ */
+export function dropDeletedMentionGroups(
+  store: DemoStore,
+  orgId: string,
+  groups: readonly ResolvedMentionGroup[]
+): ResolvedMentionGroup[] {
+  return groups.filter((group) => store.directory.findOrgUserGroup(orgId, group.groupId) !== undefined);
+}
+
+/**
+ * The send response's sender-only hints, added only when there are some (W2-15). A replay passes
+ * the stored notices, so it returns what the first response returned.
+ */
+export function withGroupNotices<T extends object>(
+  message: T,
+  notices: readonly GroupMentionNoticeResponse[]
+): T | (T & { groupMentionNotices: GroupMentionNoticeResponse[] }) {
+  return notices.length > 0 ? { ...message, groupMentionNotices: [...notices] } : message;
 }
 
 /**

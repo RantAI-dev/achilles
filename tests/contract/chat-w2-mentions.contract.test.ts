@@ -172,58 +172,26 @@ describeContract("chat", (target) => {
     }
   });
 
-  test("M4: duplicate mention ids deduplicate in storage and in the idempotency hash", async () => {
+  test("M4: a repeated mentionUserIds entry is 400 duplicate on its index, and the order of distinct ids is kept", async () => {
     const org = await orgWithRoles(target());
     const room = await createChannel(target(), org.member, [org.admin.userId, org.owner.userId]);
-    const k1 = `dup-${Bun.randomUUIDv7()}`;
-    const first = await json<Message>(
-      await sendWithMentions(
-        target(),
-        org.member,
-        room.id,
-        { body: "ping", mentionUserIds: [org.admin.userId, org.admin.userId] },
-        k1,
-      ),
-      201,
-    );
-    expect(first.mentionUserIds).toEqual([org.admin.userId]);
 
-    const replayed = await json<Message>(
-      await sendWithMentions(
-        target(),
-        org.member,
-        room.id,
-        { body: "ping", mentionUserIds: [org.admin.userId] },
-        k1,
-      ),
-      201,
-    );
-    expect(replayed.id).toBe(first.id);
+    const dup = await sendWithMentions(target(), org.member, room.id, {
+      body: "ping",
+      mentionUserIds: [org.admin.userId, org.owner.userId, org.admin.userId],
+    });
+    const body = await expectErrorEnvelope(dup, "invalid_request");
+    expect((body.error.errors ?? []).map((e) => `${e.field} ${e.code}`)).toEqual(["/mentionUserIds/2 duplicate"]);
 
-    // Order is preserved in stored mentionUserIds, while the hash sorts and deduplicates.
-    const k2 = `order-${Bun.randomUUIDv7()}`;
+    // Distinct ids keep request order in the stored list.
     const ordered = await json<Message>(
-      await sendWithMentions(
-        target(),
-        org.member,
-        room.id,
-        { body: "two", mentionUserIds: [org.owner.userId, org.admin.userId, org.owner.userId] },
-        k2,
-      ),
+      await sendWithMentions(target(), org.member, room.id, {
+        body: "two",
+        mentionUserIds: [org.owner.userId, org.admin.userId],
+      }),
       201,
     );
     expect(ordered.mentionUserIds).toEqual([org.owner.userId, org.admin.userId]);
-    const reorderedReplay = await json<Message>(
-      await sendWithMentions(
-        target(),
-        org.member,
-        room.id,
-        { body: "two", mentionUserIds: [org.admin.userId, org.owner.userId] },
-        k2,
-      ),
-      201,
-    );
-    expect(reorderedReplay.id).toBe(ordered.id);
   });
 
   test("M5: hasMentionAll sends message.mentioned to the three other active members in a group of four", async () => {
