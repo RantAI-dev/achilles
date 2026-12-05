@@ -1023,6 +1023,11 @@ exactly like an unknown one.
 
 - `Conversation` gains `historyVisibleToNewMembers: boolean` (always `true` for `dm` and `ext_dm`) and
   `hiddenThroughSeq: number | null`, the caller's cut, `null` when it is `0`.
+- `Member` gains `hiddenThroughSeq: number | null`, that member's cut, `null` when it is `0` (W2-21). A
+  read receipt counts only the members who can see the message: a top-level message at `seq` counts a
+  member whose cut is below `seq`, and a reply counts a member whose cut is below its root's seq. A
+  newcomer's `lastReadSeq` starts at the cut, so without this rule they would count as a reader of
+  history they cannot see.
 - `lastSeq` stays the raw counter and `lastMessageAt` stays the conversation's. With a cut both can
   reflect a hidden reply. They affect ordering only and carry no content.
 - `lastMessage` is the newest message the caller can see, or `null`.

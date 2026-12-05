@@ -118,17 +118,27 @@ export function groupMessages(
 }
 
 /**
- * Computes read receipt progress for an own message from the conversation's member cursors.
+ * The members who can see a message at `seq`: those whose history cut (W2-13) is below it. A reply's
+ * visibility follows its root, so a thread passes the root's seq.
+ */
+export function membersWhoCanSee(members: readonly Member[], seq: number): readonly Member[] {
+  return members.filter((m) => (m.hiddenThroughSeq ?? 0) < seq);
+}
+
+/**
+ * Computes read receipt progress for an own message from the conversation's member cursors. A
+ * member who joined with the history hidden cannot see the message, so they are not counted.
  */
 export function readState(
   message: { seq: number; senderId: string },
   kind: ConversationKind,
   members: readonly Member[]
 ): ReadReceiptState {
+  const visible = membersWhoCanSee(members, message.seq);
   const others =
     kind === 'channel'
-      ? members.filter((m) => m.isActive && m.userId !== message.senderId)
-      : members.filter((m) => m.userId !== message.senderId);
+      ? visible.filter((m) => m.isActive && m.userId !== message.senderId)
+      : visible.filter((m) => m.userId !== message.senderId);
 
   let readers = 0;
   for (const m of others) {

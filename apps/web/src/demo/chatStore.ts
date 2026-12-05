@@ -519,6 +519,7 @@ export function renderMember(
     isExternal: member.orgId !== viewerOrgId,
     isActive: membership.deactivatedAt === null && user.status === 'active',
     lastReadSeq: member.lastReadSeq,
+    hiddenThroughSeq: wireHiddenThroughSeq(member),
     role: member.role,
   };
 }
