@@ -24,8 +24,8 @@ const BATCH_LIMIT: i64 = 500;
 const LAG_THRESHOLD_MS: i64 = 60_000;
 const LAG_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const PRUNE_BATCH: i64 = 100;
-/// First re-poll delay after a scan that found committed rows held back by `pg_snapshot_xmin`.
-/// It doubles on each held scan, up to the poll interval.
+/// First re-poll delay after a scan that left committed rows past the cursor, which are held back
+/// by `pg_snapshot_xmin`. It doubles on each such scan, up to the poll interval.
 const HELD_FIRST_RETRY: Duration = Duration::from_millis(25);
 
 /// What one consumer batch saw.
@@ -33,8 +33,8 @@ const HELD_FIRST_RETRY: Duration = Duration::from_millis(25);
 struct Scan {
     /// Outbox rows scanned past the cursor.
     rows: usize,
-    /// Whether committed rows past the cursor wait for an older transaction anywhere in the
-    /// cluster to end (their `tx_id` is at or above `pg_snapshot_xmin`).
+    /// Whether committed rows past the cursor remain unread, nearly always because an older
+    /// transaction anywhere in the cluster has not ended (`tx_id` at or above `pg_snapshot_xmin`).
     held: bool,
 }
 
@@ -464,8 +464,10 @@ async fn fetch_outbox_batch(
     rows.iter().map(parse_outbox_row).collect()
 }
 
-/// Whether committed outbox rows past the cursor are waiting for `pg_snapshot_xmin` to pass them.
-/// A row of a transaction still in progress is invisible here, so it does not count.
+/// Whether committed outbox rows past the cursor remain after the batch. Mostly these wait for
+/// `pg_snapshot_xmin` to pass them. There is deliberately no xmin test here: this statement takes a
+/// newer snapshot than the batch did, so a holder that ended in between would hide a row the batch
+/// skipped. A row of a transaction still in progress is invisible here, so it does not count.
 async fn rows_held(
     conn: &mut PgConnection,
     last_tx_id: &str,
@@ -474,8 +476,7 @@ async fn rows_held(
     sqlx::query_scalar(
         "SELECT EXISTS ( \
              SELECT 1 FROM outbox_events oe \
-             WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
-               AND oe.tx_id >= pg_snapshot_xmin(pg_current_snapshot()))",
+             WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid))",
     )
     .bind(last_tx_id)
     .bind(last_id)
