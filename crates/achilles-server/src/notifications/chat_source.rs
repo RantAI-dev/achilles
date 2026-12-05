@@ -294,25 +294,27 @@ async fn on_message_created(
     Ok(actions)
 }
 
-/// True when a read already covers `seq`. On a retry it must not recreate an unread group that no
-/// later conversation.read will close.
+/// True when a read already covers `seq`, or when the user is no longer a member. On a retry it
+/// must not recreate an unread group that no later conversation.read will close.
 pub(super) async fn read_covers(
     conn: &mut PgConnection,
     conversation_id: Uuid,
     user_id: Uuid,
     seq: i64,
 ) -> Result<bool, SourceError> {
-    let last_read_seq: i64 = sqlx::query_scalar(
+    let last_read_seq: Option<i64> = sqlx::query_scalar(
         "SELECT last_read_seq \
          FROM conversation_members \
          WHERE conversation_id = $1 AND user_id = $2",
     )
     .bind(conversation_id)
     .bind(user_id)
-    .fetch_one(conn)
+    .fetch_optional(conn)
     .await
     .map_err(|err| SourceError::Other(err.to_string()))?;
-    Ok(last_read_seq >= seq)
+    // Leave, removal and dissolve delete the member row; the consumer would drop the draft anyway,
+    // so a missing row is a skip, not a failure to retry.
+    Ok(last_read_seq.is_none_or(|last| last >= seq))
 }
 
 fn dm_draft(
