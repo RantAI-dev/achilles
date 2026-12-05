@@ -10,16 +10,16 @@ describe('ContactsModule org chart', () => {
     expect(await screen.findByRole('button', { name: /Alex Morgan/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Jordan Lee/ })).toBeNull();
 
-    await userEvent.click(screen.getByRole('button', { name: /Engineering.*people/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Engineering.*(people|person)/ }));
 
     expect(await screen.findByRole('button', { name: /Jordan Lee/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Alex Morgan/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /Engineering.*people/, pressed: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Engineering.*(people|person)/, pressed: true })).toBeTruthy();
   });
 
   it('marks the selected department from the contacts store, not the shell', async () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments'], departmentId: ENGINEERING_DEPARTMENT_ID });
     expect(await screen.findByRole('button', { name: /Jordan Lee/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Engineering.*people/, pressed: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Engineering.*(people|person)/, pressed: true })).toBeTruthy();
   });
 });

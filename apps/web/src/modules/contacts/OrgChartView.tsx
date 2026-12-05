@@ -43,6 +43,17 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({ search }) => {
     selectedId && departments.some((d) => d.id === selectedId) ? selectedId : (forest[0]?.department.id ?? null);
   const activeDept = departments.find((d) => d.id === activeId) ?? null;
 
+  // A node counts the people its card list shows: the directory entries whose own department it is.
+  // The department's server count includes invited members, and the subtree sum includes sub-teams;
+  // neither appears in the card list, so neither is counted here.
+  const peopleCountById = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of directory) {
+      if (entry.departmentId) counts.set(entry.departmentId, (counts.get(entry.departmentId) ?? 0) + 1);
+    }
+    return counts;
+  }, [directory]);
+
   const members = useMemo(() => {
     if (!activeId) return [];
     const q = search.trim().toLowerCase();
@@ -72,6 +83,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({ search }) => {
         const dept = node.department;
         const head = dept.headId ? entryById.get(dept.headId) : undefined;
         const active = dept.id === activeId;
+        const peopleCount = peopleCountById.get(dept.id) ?? 0;
         return (
           <li key={dept.id} className={isChild ? CHILD_ITEM : ROOT_ITEM}>
             <button
@@ -91,7 +103,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({ search }) => {
                 <span className="text-sm font-semibold text-foreground truncate">{dept.name}</span>
               </span>
               <span className="mt-1 block text-[11px] font-mono tabular-nums text-muted-foreground">
-                {node.subtreeMemberCount} {node.subtreeMemberCount === 1 ? 'person' : 'people'}
+                {peopleCount} {peopleCount === 1 ? 'person' : 'people'}
               </span>
             </button>
             {node.children.length > 0 && renderNodes(node.children, true)}
