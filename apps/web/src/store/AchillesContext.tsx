@@ -7,6 +7,8 @@ import type { Conversation } from '../api/clients/chat';
 import { chatKeys, useChatQueryClient } from '../api/queries/chatKeys';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import { chatNav } from '../modules/chat/state/chatNav';
+import { historyStateFor } from '../modules/chat/state/chatRouteHistory';
+import { useChatRouteSync } from '../modules/chat/state/useChatRouteSync';
 import {
   clearPersistedWorkspace,
   loadPersistedWorkspace,
@@ -508,6 +510,8 @@ export const AchillesProvider: React.FC<{
 
   const clearDocsScrollQuery = useCallback(() => setDocsScrollQuery(null), []);
 
+  // Declared before the route sync below: its pending id from the URL must be set before the first write.
+  const chatRoute = useChatRouteSync({ appMode, activeModule });
   const hasMountedRouteSyncRef = useRef(false);
   const isHandlingPopStateRef = useRef(false);
   const latestRouteRef = useRef({ appMode, activeModule, docsTab });
@@ -515,23 +519,23 @@ export const AchillesProvider: React.FC<{
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const targetPath = buildAppRoute(appMode, activeModule, docsTab);
+    const targetPath = buildAppRoute(appMode, activeModule, docsTab, chatRoute.pathChatId());
     if (!hasMountedRouteSyncRef.current) {
       hasMountedRouteSyncRef.current = true;
       if (window.location.pathname !== targetPath) {
-        window.history.replaceState(null, '', targetPath);
+        window.history.replaceState(historyStateFor(targetPath), '', targetPath);
       }
       return;
     }
     if (isHandlingPopStateRef.current) {
       isHandlingPopStateRef.current = false;
       if (window.location.pathname !== targetPath) {
-        window.history.replaceState(null, '', targetPath);
+        window.history.replaceState(historyStateFor(targetPath), '', targetPath);
       }
       return;
     }
     if (window.location.pathname !== targetPath) {
-      window.history.pushState(null, '', targetPath);
+      window.history.pushState(historyStateFor(targetPath), '', targetPath);
     }
   }, [appMode, activeModule, docsTab]);
 
@@ -554,7 +558,7 @@ export const AchillesProvider: React.FC<{
         setDocsTab(parsed.docsTab);
         setActiveModuleState(nextModule);
       } else {
-        const targetPath = buildAppRoute(parsed.appMode, nextModule, parsed.docsTab);
+        const targetPath = buildAppRoute(parsed.appMode, nextModule, parsed.docsTab, parsed.chatConversationId);
         if (window.location.pathname !== targetPath) {
           window.history.replaceState(null, '', targetPath);
         }
