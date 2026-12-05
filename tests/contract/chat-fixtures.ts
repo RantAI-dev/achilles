@@ -35,6 +35,10 @@ export interface Conversation {
   /** W2-10: set while the group is archived; `archivedBy` is null when the system archived it. */
   archivedAt: string | null;
   archivedBy: string | null;
+  /** W2-13: the channel setting; always `true` for dm and ext_dm. */
+  historyVisibleToNewMembers: boolean;
+  /** W2-13: the caller's cut. Messages whose thread is at or below it are hidden; `null` when none. */
+  hiddenThroughSeq: number | null;
 }
 
 export type MessageKind = "text" | "system" | "card";
@@ -61,6 +65,8 @@ export const CONVERSATION_KEYS = [
   "createdBy",
   "description",
   "hasExternalGuests",
+  "hiddenThroughSeq",
+  "historyVisibleToNewMembers",
   "id",
   "isExternal",
   "kind",
