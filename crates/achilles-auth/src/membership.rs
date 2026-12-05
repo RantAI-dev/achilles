@@ -26,6 +26,10 @@ pub trait MembershipHook: Send + Sync {
         user_id: Uuid,
         is_active: bool,
     ) -> BoxFuture<'a, Result<(), MembershipHookError>>;
+
+    /// Called once after the transaction that ran [`Self::membership_changed`] commits, so the hook
+    /// can wake whatever delivers the rows it wrote. Not called when the transaction rolls back.
+    fn committed(&self) {}
 }
 
 /// Default no-op [`MembershipHook`] used when downstream listeners (such as chat) are not wired.

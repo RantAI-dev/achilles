@@ -1,9 +1,12 @@
 //! Chat implementation of [`achilles_auth::MembershipHook`] for org member deactivation and
 //! reactivation events.
 
+use std::sync::Arc;
+
 use achilles_auth::{BoxFuture, MembershipHook, MembershipHookError};
 use serde::Serialize;
 use sqlx::PgConnection;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::error::MessageError;
@@ -22,12 +25,29 @@ struct MemberUpdatedPayload {
 /// conversation where `(org_id, user_id)` holds a roster row. On deactivation it first hands over
 /// every channel the user owns.
 ///
-/// Runs without locking `chat_channel_counters` and without waking the dispatcher (the 1-second
-/// poll delivers the events after commit).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ChatMembershipHook;
+/// Runs without locking `chat_channel_counters`. A hook made with [`Self::with_wake`] wakes the
+/// dispatcher once the admin transaction commits; without one, the dispatcher's 1-second poll
+/// delivers the rows.
+#[derive(Clone, Debug, Default)]
+pub struct ChatMembershipHook {
+    wake: Option<Arc<Notify>>,
+}
+
+impl ChatMembershipHook {
+    /// A hook that wakes the dispatcher waiting on `wake` after each committed change.
+    #[must_use]
+    pub fn with_wake(wake: Arc<Notify>) -> Self {
+        Self { wake: Some(wake) }
+    }
+}
 
 impl MembershipHook for ChatMembershipHook {
+    fn committed(&self) {
+        if let Some(wake) = &self.wake {
+            wake.notify_one();
+        }
+    }
+
     fn membership_changed<'a>(
         &'a self,
         tx: &'a mut PgConnection,
