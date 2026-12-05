@@ -144,7 +144,9 @@ export const MessageText: React.FC<MessageTextProps> = ({
             : 'inline-block rounded px-1 py-0.5 text-[13px] font-medium bg-primary/12 text-primary dark:bg-primary/20'
         }
       >
-        {body.slice(range.start, range.end)}
+        {isGroup
+          ? `@${groupHandleOf?.(range.groupId as string) ?? body.slice(range.start, range.end).slice(1)}`
+          : body.slice(range.start, range.end)}
       </span>
     );
     cursor = range.end;
