@@ -2,7 +2,7 @@
 // SessionGate, runtime and transport router (api door, server names admin and contacts).
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionGate } from '../../../auth/SessionGate';
 import { envelope, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
@@ -96,6 +96,38 @@ describe('Admin Users tab', () => {
     expect(within(created).getByText(/invited/i)).toBeTruthy();
   });
 
+  it('shows each role with the same label the profile badge uses', async () => {
+    setup();
+    const selfRow = await row(ME.user.displayName);
+    expect(within(selfRow).getByText('Owner')).toBeTruthy();
+    expect(within(await row('Alan Turing')).getByText('Admin')).toBeTruthy();
+    expect(within(await row('Grace Hopper')).getByText('Member')).toBeTruthy();
+  });
+
+  it('checks the invite form inline and sends nothing while a field is missing or malformed', async () => {
+    const { calls } = setup();
+    await row('Grace Hopper');
+    await userEvent.click(screen.getByRole('button', { name: 'Invite user' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Invite user' });
+    const form = dialog.querySelector('form') as HTMLFormElement;
+    expect(form.noValidate).toBe(true);
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
+    expect(within(dialog).getByText('Enter an email address.')).toBeTruthy();
+    expect(within(dialog).getByText('Enter a display name.')).toBeTruthy();
+
+    await userEvent.type(within(dialog).getByLabelText('Email'), 'katherine');
+    await userEvent.type(within(dialog).getByLabelText('Display name'), 'Katherine Johnson');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
+    expect(within(dialog).getByText('Enter a valid email address, like name@company.com.')).toBeTruthy();
+    expect(within(dialog).queryByText('Enter a display name.')).toBeNull();
+    expect(calls.some((c) => c.key === 'POST /v1/admin/users/invites')).toBe(false);
+
+    // Typing in the field clears its error.
+    await userEvent.type(within(dialog).getByLabelText('Email'), '@example.test');
+    expect(within(dialog).queryByText(/valid email address/)).toBeNull();
+  });
+
   it('shows the server message when an invite is refused', async () => {
     setup({ extra: { 'POST /v1/admin/users/invites': () => envelope(409, 'conflict', { message: 'That address already belongs to someone.' }) } });
     await row('Grace Hopper');
@@ -149,24 +181,52 @@ describe('Admin Users tab', () => {
     expect(calls.some((c) => c.key === `POST /v1/admin/users/${GRACE.id}/password-reset`)).toBe(true);
   });
 
-  it('sets a manager, and puts the old value back when the server refuses it', async () => {
+  it('sets a manager, and offers no one who would close a loop', async () => {
     const { users, calls } = setup({
       extra: {
         [`PATCH /v1/admin/users/${GRACE.id}`]: (body) => {
           users[1].managerId = (body as { managerId: string | null }).managerId;
           return Response.json(users[1]);
         },
-        [`PATCH /v1/admin/users/${ALAN.id}`]: () =>
-          envelope(400, 'invalid_request', { message: 'The request is not valid.', errors: [{ field: '/managerId', code: 'cycle', message: 'That would make a reporting loop.' }] }),
       },
     });
     await userEvent.click(within(await row('Grace Hopper')).getByLabelText('Manager for Grace Hopper'));
     await userEvent.click(await screen.findByRole('option', { name: ALAN.displayName }));
     expect(calls.find((c) => c.key === `PATCH /v1/admin/users/${GRACE.id}`)?.body).toEqual({ managerId: ALAN.id });
 
+    // Grace reports to Alan now, so Grace is not offered as Alan's manager, and Alan is not offered to himself.
+    await userEvent.click(within(await row('Alan Turing')).getByLabelText('Manager for Alan Turing'));
+    await screen.findByRole('option', { name: 'No manager' });
+    expect(screen.queryByRole('option', { name: GRACE.displayName })).toBeNull();
+    expect(screen.queryByRole('option', { name: ALAN.displayName })).toBeNull();
+  });
+
+  it('shows the server refusal at the manager picker, and clears it when the manager changes', async () => {
+    const { users } = setup({
+      extra: {
+        [`PATCH /v1/admin/users/${ALAN.id}`]: (body) => {
+          const managerId = (body as { managerId: string | null }).managerId;
+          // The client does not know Grace reports to Alan, so the server refuses the loop.
+          if (managerId === GRACE.id) {
+            return envelope(400, 'invalid_request', { message: 'The request is not valid.', errors: [{ field: '/managerId', code: 'cycle', message: 'That would make a reporting loop.' }] });
+          }
+          users[2].managerId = managerId;
+          return Response.json(users[2]);
+        },
+      },
+    });
     await userEvent.click(within(await row('Alan Turing')).getByLabelText('Manager for Alan Turing'));
     await userEvent.click(await screen.findByRole('option', { name: GRACE.displayName }));
-    expect((await within(await row('Alan Turing')).findByRole('alert', {}, { timeout: 4000 })).textContent).toContain('That would make a reporting loop.');
-    expect(within(await row('Alan Turing')).getByLabelText('Manager for Alan Turing').textContent).toContain('No manager');
+
+    const alanRow = await row('Alan Turing');
+    const alert = await within(alanRow).findByRole('alert', {}, { timeout: 4000 });
+    expect(alert.textContent).toContain('That would make a reporting loop.');
+    // It sits under the manager picker, not under the name.
+    expect(alert.closest('td')?.contains(within(alanRow).getByLabelText('Manager for Alan Turing'))).toBe(true);
+    expect(within(alanRow).getByText('Alan Turing').closest('td')?.querySelector('[role="alert"]')).toBeNull();
+
+    await userEvent.click(within(alanRow).getByLabelText('Manager for Alan Turing'));
+    await userEvent.click(await screen.findByRole('option', { name: 'No manager' }));
+    await waitFor(() => expect(within(alanRow).queryByRole('alert')).toBeNull());
   });
 });
