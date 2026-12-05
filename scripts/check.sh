@@ -64,7 +64,35 @@ contract_paths='^tests/contract/|^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.
 contract_full() { scripts/contract.sh; }
 contract_fast() { echo "check: contract skipped (staged mode)"; }
 
-PARTS=(web rust contract)
+# deploy/ holds the staging stack, its shell tests and the local S3 setup. Its tests run against fake
+# docker, git and curl, so they need no daemon. Compose files are only parsed, with placeholder values
+# for the variables that stop `docker compose config` (the staging stack names them with :?).
+deploy_paths='^deploy/|^docker-compose\.yml$'
+deploy_full() {
+  local t
+  for t in deploy/staging/tests/*_test.sh; do
+    bash "$t" || { echo "deploy: $t failed"; return 1; }
+  done
+  if command -v shellcheck >/dev/null 2>&1; then
+    git ls-files -z -- 'deploy/*.sh' | xargs -0 -r shellcheck || return 1
+  elif [ "${CI:-}" = true ]; then
+    echo "deploy: shellcheck is not installed, and CI=true must run it"; return 1
+  else
+    echo "deploy: shellcheck not installed here, so the shell lint was not run (CI runs it)"
+  fi
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    docker compose -f docker-compose.yml config -q || return 1
+    env ACHILLES_IMAGE_TAG=sha-check ACHILLES_STAGING_HOST=192.0.2.10 ACHILLES_WEB_ORIGIN=https://192.0.2.10 \
+      ACHILLES_S3_PUBLIC_ENDPOINT=https://192.0.2.10:8444 ACHILLES_S3_ACCESS_KEY_ID=check \
+      ACHILLES_S3_SECRET_ACCESS_KEY=check POSTGRES_PASSWORD=check \
+      docker compose -f deploy/staging/compose.yaml config -q || return 1
+  else
+    echo "deploy: docker compose not installed here, so the compose files were not parsed (CI runs it)"
+  fi
+}
+deploy_fast() { echo "check: deploy skipped (staged mode)"; }
+
+PARTS=(web rust contract deploy)
 
 # A changed file here can affect every part, so --changed runs all of them.
 ALL_PATHS='^scripts/|^\.github/|^\.agents/|^\.githooks/|^\.env\.example$|(^|/)Dockerfile|^compose|^migrations/'
