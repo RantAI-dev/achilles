@@ -57,4 +57,26 @@ describe('parseNotificationWsFrame', () => {
       unreadCount: 0,
     });
   });
+
+  it('parses notification.restricted and rejects one without a count', () => {
+    expect(
+      parseNotificationWsFrame({
+        type: 'event',
+        event: {
+          id: 'e-3',
+          type: 'notification.restricted',
+          occurredAt: '2026-12-04T09:10:00.000Z',
+          tenantId: 'org-1',
+          data: { unreadCount: 2 },
+        },
+      })
+    ).toEqual({ kind: 'notification.restricted', unreadCount: 2 });
+
+    expect(
+      parseNotificationWsFrame({
+        type: 'event',
+        event: { id: 'e-4', type: 'notification.restricted', occurredAt: '', tenantId: 'o', data: {} },
+      })
+    ).toBeNull();
+  });
 });

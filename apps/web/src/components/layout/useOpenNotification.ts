@@ -9,7 +9,7 @@ import type { NotificationView } from '../notifications/types';
  * nothing. Returns whether the target was opened.
  */
 export function useOpenNotification(): (
-  n: Pick<NotificationView, 'id' | 'isRead' | 'isRestricted' | 'target'>
+  n: Pick<NotificationView, 'id' | 'isRead' | 'isRestricted' | 'target' | 'kind'>
 ) => boolean {
   const { navigateToEntity } = useAchilles();
   const markRead = useMarkNotificationRead();

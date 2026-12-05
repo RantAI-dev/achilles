@@ -1,10 +1,10 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 import {
-  isDesktopDeclined,
-  isDesktopNotifyEnabled,
   setDesktopDeclined,
   setDesktopNotifyEnabled,
+  useDesktopDeclined,
+  useDesktopNotifyEnabled,
 } from '../../lib/notifications/desktopOptIn';
 
 type PermissionState = 'unsupported' | 'default' | 'granted' | 'denied';
@@ -19,18 +19,22 @@ function readPermission(): PermissionState {
  * prompt covers two cases: permission unset (Enable asks the browser, then opts this user in),
  * and permission granted but this user has not opted in (Enable only opts in, no prompt).
  * Once opted in, a compact row offers Turn off. Permission is only requested from the Enable
- * click, never on page load. The caller renders it with `key={userId}`, so the state is read
- * once per user.
+ * click, never on page load. The caller renders it with `key={userId}`; the opt-in state is
+ * read live, so the prompt also hides when the desktop notifications setting enables alerts.
  */
 export const DesktopNotifyBanner: React.FC<{ userId: string }> = ({ userId }) => {
+  const declined = useDesktopDeclined(userId);
+  const enabled = useDesktopNotifyEnabled(userId);
   const [permission, setPermission] = useState<PermissionState>(readPermission);
-  const [declined, setDeclined] = useState(() => isDesktopDeclined(userId));
-  const [enabled, setEnabled] = useState(() => isDesktopNotifyEnabled(userId));
+  // The permission can change outside this row (the desktop notifications setting, or the
+  // browser's own prompt); re-read it whenever the opt-in flips, so the prompt never lingers.
+  useEffect(() => {
+    setPermission(readPermission());
+  }, [enabled]);
 
   const handleEnable = useCallback(() => {
     if (readPermission() === 'granted') {
       setDesktopNotifyEnabled(userId, true);
-      setEnabled(true);
       return;
     }
     if (typeof Notification === 'undefined' || typeof Notification.requestPermission !== 'function') {
@@ -41,7 +45,6 @@ export const DesktopNotifyBanner: React.FC<{ userId: string }> = ({ userId }) =>
       setPermission(next);
       if (next === 'granted') {
         setDesktopNotifyEnabled(userId, true);
-        setEnabled(true);
       }
     };
     try {
@@ -54,12 +57,10 @@ export const DesktopNotifyBanner: React.FC<{ userId: string }> = ({ userId }) =>
 
   const handleTurnOff = useCallback(() => {
     setDesktopNotifyEnabled(userId, false);
-    setEnabled(false);
   }, [userId]);
 
   const handleDecline = useCallback(() => {
     setDesktopDeclined(userId);
-    setDeclined(true);
   }, [userId]);
 
   if (permission === 'granted' && enabled) {

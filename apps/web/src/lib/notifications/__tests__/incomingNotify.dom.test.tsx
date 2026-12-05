@@ -100,7 +100,7 @@ describe('notifyIncoming', () => {
     const instance = FakeNotification.instances[0];
     expect(instance.title).toBe('Jordan Lee');
     expect(instance.options.body).toBe('Hi.');
-    expect(instance.options.tag).toBe('conv-1');
+    expect(instance.options.tag).toBe('user-1:conv-1');
     expect(instance.options.icon).toBeUndefined();
     expect(instance.options.silent).toBe(false);
   });
@@ -260,7 +260,7 @@ describe('notifyIncoming', () => {
     expect(FakeNotification.instances).toHaveLength(2);
     const instance = FakeNotification.instances[0];
     expect(instance.title).toBe('Jordan Lee sent you a notification');
-    expect(instance.options.tag).toBe('n-1');
+    expect(instance.options.tag).toBe('user-1:n-1');
     expect(instance.options.body).toBe('Spec review');
     expect(FakeNotification.instances[1].options.body).toBe('Spec review');
   });

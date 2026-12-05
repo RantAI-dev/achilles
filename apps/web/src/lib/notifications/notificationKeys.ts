@@ -11,10 +11,15 @@ export function isChatNotification(n: NotificationView): boolean {
 }
 
 /**
- * Key shared by the in-app toast and the OS notification for one alert. Every chat kind keys by
- * conversation, so one toast per conversation. A buzz or mention replaces the message toast on
- * purpose. Other kinds key by notification id.
+ * Key shared by the in-app toast and the OS notification for one alert. A thread reply keys by
+ * its root (`thread:{rootId}`), a reaction by its own row (one per reactor, never replaced), and
+ * the other chat kinds by conversation, so one alert per conversation — a buzz or mention
+ * replaces the message toast on purpose. Other kinds key by notification id.
  */
 export function notificationStackKey(n: NotificationView): string {
+  if (n.kind === 'chat_thread_reply') {
+    return n.target?.type === 'message' ? `thread:${n.target.id}` : n.id;
+  }
+  if (n.kind === 'chat_reaction') return n.id;
   return isChatNotification(n) ? (targetConversationId(n) ?? n.id) : n.id;
 }

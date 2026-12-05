@@ -51,15 +51,44 @@ describe('describeNotification', () => {
     ).toBe('Alice Chen sent you a notification');
 
     expect(
-      describeNotification(makeNotification({ kind: 'chat_thread_reply' }), ALICE).title
-    ).toBe('Alice Chen sent you a notification');
-
-    expect(
       describeNotification(makeNotification({ kind: 'something_new' }), ALICE)
     ).toEqual({
       title: 'Alice Chen sent you a notification',
       body: 'Meet at 10?',
     });
+  });
+
+  it('describes chat_thread_reply with the reply count, and chat_reaction', () => {
+    expect(
+      describeNotification(makeNotification({ kind: 'chat_thread_reply', count: 1 }), ALICE)
+    ).toEqual({
+      title: 'Alice Chen replied in a thread',
+      body: 'Meet at 10?',
+    });
+
+    expect(
+      describeNotification(makeNotification({ kind: 'chat_thread_reply', count: 3 }), ALICE)
+    ).toEqual({
+      title: '3 new replies in a thread',
+      body: 'Meet at 10?',
+    });
+
+    expect(
+      describeNotification(makeNotification({ kind: 'chat_reaction', preview: '👍 Ship it' }), ALICE)
+    ).toEqual({
+      title: 'Alice Chen reacted to your message',
+      body: '👍 Ship it',
+    });
+  });
+
+  it('falls back to Someone for the thread reply and reaction titles', () => {
+    expect(
+      describeNotification(makeNotification({ kind: 'chat_thread_reply' }), null).title
+    ).toBe('Someone replied in a thread');
+
+    expect(
+      describeNotification(makeNotification({ kind: 'chat_reaction' }), { name: ' ', avatarUrl: null }).title
+    ).toBe('Someone reacted to your message');
   });
 
   it('falls back to Someone when actor is null or has blank name', () => {
