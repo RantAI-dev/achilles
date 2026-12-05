@@ -15,6 +15,7 @@ import type {
   WorkspaceAsset,
   WorkspaceSpace,
 } from '../types/achilles';
+import { orgRoleLabel } from './orgRoleLabel';
 
 export function isOrgAdmin(user: UserProfile): boolean {
   return user.orgRole === 'owner' || user.orgRole === 'admin';
@@ -497,7 +498,7 @@ export function getPersonaRoleBadge(
   teams: Team[]
 ): { label: string; kind: 'admin' | 'lead' | 'member' | 'guest' } {
   if (isOrgAdmin(user)) {
-    return { label: 'Org Admin', kind: 'admin' };
+    return { label: orgRoleLabel(user.orgRole), kind: 'admin' };
   }
   if (isAnyTeamLead(user.id, teams)) {
     return { label: 'Team Lead', kind: 'lead' };

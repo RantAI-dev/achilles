@@ -719,9 +719,9 @@ describe('getCalendarEventVisibility', () => {
 });
 
 describe('getPersonaRoleBadge', () => {
-  it('labels the owner and admin as Org Admin', () => {
-    expect(getPersonaRoleBadge(owner, teams)).toEqual({ label: 'Org Admin', kind: 'admin' });
-    expect(getPersonaRoleBadge(admin, teams)).toEqual({ label: 'Org Admin', kind: 'admin' });
+  it('labels the owner and admin with the same role name the Users table shows', () => {
+    expect(getPersonaRoleBadge(owner, teams)).toEqual({ label: 'Owner', kind: 'admin' });
+    expect(getPersonaRoleBadge(admin, teams)).toEqual({ label: 'Admin', kind: 'admin' });
   });
 
   it('labels a team leader as Team Lead', () => {
@@ -737,8 +737,8 @@ describe('getPersonaRoleBadge', () => {
     expect(getPersonaRoleBadge(guest, teams)).toEqual({ label: 'Guest', kind: 'guest' });
   });
 
-  it('prefers Org Admin over Team Lead for an admin who also leads a team', () => {
+  it('prefers the Admin label over Team Lead for an admin who also leads a team', () => {
     const adminLead = makeUser({ id: 'u-lead', orgRole: 'admin', email: 'lead@acme.test' });
-    expect(getPersonaRoleBadge(adminLead, teams)).toEqual({ label: 'Org Admin', kind: 'admin' });
+    expect(getPersonaRoleBadge(adminLead, teams)).toEqual({ label: 'Admin', kind: 'admin' });
   });
 });
