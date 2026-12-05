@@ -488,8 +488,11 @@ async fn dispatcher_retries_failing_row_with_backoff_without_blocking_other_rows
     assert!(process_one_outbox_row(&f.db.pool, &fanout).await.unwrap());
     assert!(fanout.take().is_empty());
 
-    let (status, attempts, delayed): (String, i32, bool) = sqlx::query_as(
-        "SELECT status, attempts, available_at > now() FROM outbox_events WHERE id = $1",
+    // The 1 s backoff is read against the retry's own updated_at, not now(): on a loaded machine
+    // more than a second can pass before this query runs (W2-20).
+    let (status, attempts, backoff_secs): (String, i32, f64) = sqlx::query_as(
+        "SELECT status, attempts, extract(epoch FROM available_at - updated_at)::float8 \
+         FROM outbox_events WHERE id = $1",
     )
     .bind(bad_id)
     .fetch_one(&f.db.pool)
@@ -497,7 +500,16 @@ async fn dispatcher_retries_failing_row_with_backoff_without_blocking_other_rows
     .unwrap();
     assert_eq!(status, "pending");
     assert_eq!(attempts, 1);
-    assert!(delayed);
+    assert!(
+        (backoff_secs - 1.0).abs() < 1e-6,
+        "backoff {backoff_secs} s"
+    );
+    // Keep the row inside its backoff for the next step however long this test has taken so far.
+    sqlx::query("UPDATE outbox_events SET available_at = now() + interval '1 hour' WHERE id = $1")
+        .bind(bad_id)
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
 
     // Next process skips `bad_id` (backoff in future) and publishes `good_id` cleanly.
     assert!(process_one_outbox_row(&f.db.pool, &fanout).await.unwrap());
