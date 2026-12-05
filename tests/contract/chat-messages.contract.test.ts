@@ -138,20 +138,24 @@ describeContract("chat", (target) => {
 
   test("E9: catch-up while messages keep arriving loses nothing", async () => {
     const { org, channel } = await room();
-    let stop = false;
+    // The writer's end is the only stop condition. A round budget here used to end the reader first,
+    // and a stop flag then cut the writer short under load, so the test could lose messages it never
+    // wrote. The reader keeps catching up until the writer has finished or failed, then reads the tail.
+    let writerDone = false;
     const writer = (async () => {
-      for (let i = 0; i < 40 && !stop; i++) await say(target(), org.member, channel.id, `live ${i}`);
+      try {
+        for (let i = 0; i < 40; i++) await say(target(), org.member, channel.id, `live ${i}`);
+      } finally {
+        writerDone = true;
+      }
     })();
     const seen: number[] = [];
     let loaded = 0;
-    for (let round = 0; round < 60; round++) {
+    while (!writerDone) {
       const pages = await walk(target(), org.admin, channel.id, `afterSeq=${loaded}`, 7);
       for (const m of pages.flat()) seen.push(m.seq);
       loaded = seen.length ? seen[seen.length - 1] : loaded;
-      if (round > 5 && loaded >= 40) break;
-      await Bun.sleep(20);
     }
-    stop = true;
     await writer;
     for (const m of (await walk(target(), org.admin, channel.id, `afterSeq=${loaded}`, 7)).flat()) seen.push(m.seq);
     expect(seen).toEqual(range(1, 40));

@@ -18,6 +18,7 @@ import {
   markRead,
   type Message,
   openDm,
+  outboxSettled,
   rows,
   say,
   send,
@@ -181,14 +182,7 @@ describe("chat realtime (server)", () => {
     const org = await orgWithRoles(target());
     const room = await createChannel(target(), org.member, [org.admin.userId]);
     const sent = await say(target(), org.member, room.id, "durable");
-    for (let i = 0; i < 50; i++) {
-      const [row] = await rows<{ status: string }>(
-        "SELECT status FROM outbox_events WHERE event_type = 'message.created' AND aggregate_id = $1",
-        room.id,
-      );
-      if (row?.status === "published") break;
-      await Bun.sleep(100);
-    }
+    await outboxSettled(room.id);
     const stored = await rows<{ status: string; payload: { message: { id: string } } }>(
       "SELECT status, payload FROM outbox_events WHERE event_type = 'message.created' AND aggregate_id = $1",
       room.id,
@@ -211,13 +205,9 @@ describe("chat realtime (server)", () => {
       expect(event.id).toBe(id);
       expect(event.data).toEqual({ conversationId: room.id, lastReadSeq: 1 });
       // The dispatcher fans out before it commits `published`, so the frame can arrive first.
-      let status = "";
-      for (let i = 0; i < 50 && status !== "published"; i++) {
-        if (i > 0) await Bun.sleep(100);
-        const [row] = await rows<{ status: string }>("SELECT status FROM outbox_events WHERE id = $1", id);
-        status = row.status;
-      }
-      expect(status).toBe("published");
+      await outboxSettled(room.id);
+      const [row] = await rows<{ status: string }>("SELECT status FROM outbox_events WHERE id = $1", id);
+      expect(row.status).toBe("published");
     });
   });
 });
