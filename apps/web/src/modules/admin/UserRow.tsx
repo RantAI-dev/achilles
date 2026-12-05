@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import type { AdminUserResponse } from '../../api/clients/adminUsers';
+import { orgRoleLabel } from '../../lib/orgRoleLabel';
 import {
   useDeactivateUser,
   useIssuePasswordReset,
@@ -12,6 +13,7 @@ import { Button } from '../../components/ui/button';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { formatMutationError } from '../../api/errors';
 import { MemberProfileDialog } from './MemberProfileDialog';
+import { reportingLineIds } from './memberChoices';
 
 interface UserRowProps {
   user: AdminUserResponse;
@@ -39,6 +41,7 @@ export const UserRow: React.FC<UserRowProps> = ({
   const setManagerMutation = useSetUserManager();
 
   const [rowError, setRowError] = useState<string | null>(null);
+  const [managerError, setManagerError] = useState<string | null>(null);
   const [resetIssued, setResetIssued] = useState(false);
   const [pendingManagerId, setPendingManagerId] = useState<string | undefined>(undefined);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -51,7 +54,9 @@ export const UserRow: React.FC<UserRowProps> = ({
     resendMutation.isPending ||
     setManagerMutation.isPending;
 
-  const managerOptions = eligibleManagers.filter((candidate) => candidate.id !== user.id);
+  // Hides the user and their reports, so a loop is never offered. The server still refuses one that slips through.
+  const loopIds = useMemo(() => reportingLineIds([...usersById.values()], user.id), [usersById, user.id]);
+  const managerOptions = eligibleManagers.filter((candidate) => !loopIds.has(candidate.id));
   const currentManagerMissing =
     Boolean(user.managerId) && !managerOptions.some((m) => m.id === user.managerId);
   const currentManagerFallback = currentManagerMissing && user.managerId ? usersById.get(user.managerId) : undefined;
@@ -63,7 +68,8 @@ export const UserRow: React.FC<UserRowProps> = ({
   ];
 
   const handleManagerChange = async (nextValue: string) => {
-    setRowError(null);
+    // A new choice clears the error about the old one.
+    setManagerError(null);
     setPendingManagerId(nextValue);
     try {
       await setManagerMutation.mutateAsync({
@@ -71,7 +77,7 @@ export const UserRow: React.FC<UserRowProps> = ({
         managerId: nextValue === '' ? null : nextValue,
       });
     } catch (err) {
-      setRowError(formatMutationError(err));
+      setManagerError(formatMutationError(err));
     } finally {
       setPendingManagerId(undefined);
     }
@@ -134,7 +140,7 @@ export const UserRow: React.FC<UserRowProps> = ({
       </td>
       <td className="py-3 px-3 whitespace-nowrap">
         <span className="rounded border border-border bg-muted/50 px-2 py-0.5 text-xs font-medium text-foreground capitalize">
-          {user.role}
+          {orgRoleLabel(user.role)}
         </span>
       </td>
       <td className="py-3 px-3 whitespace-nowrap">
@@ -152,6 +158,11 @@ export const UserRow: React.FC<UserRowProps> = ({
           options={managerSelectOptions}
           className="min-w-[10rem]"
         />
+        {managerError && (
+          <p role="alert" className="text-xs text-destructive mt-1 whitespace-normal max-w-[14rem]">
+            {managerError}
+          </p>
+        )}
       </td>
       <td className="py-3 px-4 text-right whitespace-nowrap">
         <div className="inline-flex items-center justify-end gap-2 flex-wrap">
@@ -183,7 +194,7 @@ export const UserRow: React.FC<UserRowProps> = ({
           {profileOpen && (
             <MemberProfileDialog
               user={user}
-              managers={eligibleManagers}
+              managers={managerOptions}
               onOpenChange={(open) => !open && setProfileOpen(false)}
             />
           )}
