@@ -1,16 +1,10 @@
+import { getInitials } from '../../lib/initials';
 import type { DirectoryEntryResponse } from '../../api/clients/contacts';
 import type { TeamMemberResponse } from '../../api/clients/teams';
 import type { OrgRole, UserProfile } from '../../types/achilles';
 
 function computeInitials(displayName: string, email: string): string {
-  const words = displayName.trim().split(/\s+/).filter(Boolean);
-  if (words.length >= 2) {
-    return `${Array.from(words[0])[0] ?? ''}${Array.from(words[1])[0] ?? ''}`.toUpperCase();
-  }
-  if (words.length === 1) {
-    return (Array.from(words[0])[0] ?? '').toUpperCase();
-  }
-  return (Array.from(email.trim())[0] ?? '?').toUpperCase();
+  return getInitials(displayName, (Array.from(email.trim())[0] ?? '?').toUpperCase());
 }
 
 function toPickerProfile(

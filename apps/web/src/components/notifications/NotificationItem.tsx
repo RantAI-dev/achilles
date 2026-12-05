@@ -3,6 +3,7 @@ import { Bell, Check, Lock } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { describeNotification } from '../../lib/notifications/describe';
 import { formatRelative } from '../../lib/notifications/relativeTime';
+import { getInitials } from '../../lib/initials';
 import type { ActorView, NotificationView } from './types';
 
 export interface NotificationItemProps {
@@ -11,13 +12,6 @@ export interface NotificationItemProps {
   onOpen: (n: NotificationView) => void;
   onMarkRead?: (n: NotificationView) => void;
   now?: Date;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export const NotificationItem: React.FC<NotificationItemProps> = ({
