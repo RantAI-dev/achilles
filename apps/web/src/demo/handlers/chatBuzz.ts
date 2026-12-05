@@ -19,6 +19,7 @@ import {
   parseRawQuery,
   parseUuid,
 } from '../http';
+import { findVisibleMessage, isVisibleToMember } from '../chatHistoryVisibility';
 import { unwritableRefusal } from './chatArchive';
 import { isActiveOrgMember } from './chatShared';
 import type { DemoStore } from '../store';
@@ -131,7 +132,7 @@ function resolveMessageTarget(ctx: RequestContext):
     };
   }
 
-  const msg = findMessageInConversation(ctx.store, convId, messageId);
+  const msg = findVisibleMessage(ctx.store, conv, ctx.store.chat.findMember(conv, caller.orgId, caller.userId), messageId);
   if (!msg) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
 
   return { ok: true, caller, conv, msg };
@@ -272,7 +273,8 @@ export async function handleBuzzMessage(ctx: RequestContext): Promise<Response> 
         continue;
       }
       const member = findActiveEligibleMember(ctx.store, conv, uid);
-      if (!member) {
+      // W2-13: a row whose cut hides the message is treated as not a member of the conversation.
+      if (!member || !isVisibleToMember(member, msg)) {
         memberErrors.push(
           fieldError(`/recipientIds/${i}`, 'invalid', 'Recipient must be an active conversation member.')
         );
@@ -288,7 +290,9 @@ export async function handleBuzzMessage(ctx: RequestContext): Promise<Response> 
   const unwritable = unwritableRefusal(ctx, conv);
   if (unwritable) return unwritable;
   if (isAll) {
-    targets = activeEligibleMembers(ctx.store, conv).filter((m) => m.userId !== caller.userId);
+    targets = activeEligibleMembers(ctx.store, conv).filter(
+      (m) => m.userId !== caller.userId && isVisibleToMember(m, msg)
+    );
     if (targets.length === 0 || targets.length > MAX_BUZZ_RECIPIENTS) {
       return errorResponse('conflict', ctx.requestId, {
         message: 'No eligible recipients to buzz in this conversation.',
@@ -446,7 +450,8 @@ export function selectPendingBuzzRows(
     if (!conv) return false;
     const member = store.chat.findMember(conv, callerOrgId, callerUserId);
     if (!member || recipient.order < member.joinedOrder) return false;
-    return findMessageInConversation(store, recipient.conversationId, recipient.messageId) !== undefined;
+    const msg = findMessageInConversation(store, recipient.conversationId, recipient.messageId);
+    return msg !== undefined && isVisibleToMember(member, msg);
   });
 }
 

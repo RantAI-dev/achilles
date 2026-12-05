@@ -1,5 +1,11 @@
 import { type AttachmentResponse, type MessageRecord } from '../chatStore';
 import { findMessageInConversation } from '../chatStoreMessages';
+import {
+  findVisibleMessage,
+  unreadCountFor,
+  visibleAttachmentBlob,
+  visibleMessages,
+} from '../chatHistoryVisibility';
 import { onDemoConversationRead, onDemoMessageCreated } from '../chatNotificationSource';
 import {
   charLength,
@@ -252,7 +258,8 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
       if (!parsedRootId || parsedRootId === NIL_UUID) {
         errors.push(fieldError('/threadRootId', 'invalid', 'Use a valid message id.'));
       } else {
-        const candidate = findMessageInConversation(ctx.store, convId, parsedRootId);
+        const viewerRow = ctx.store.chat.findMember(conv, caller.orgId, caller.userId);
+        const candidate = findVisibleMessage(ctx.store, conv, viewerRow, parsedRootId);
         if (!candidate) {
           errors.push(fieldError('/threadRootId', 'invalid', 'threadRootId must reference a message in this conversation.'));
         } else if (ctx.store.chat.extras.threadRootId(candidate.id) !== null) {
@@ -323,6 +330,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
     id: crypto.randomUUID(),
     conversationId: convId,
     seq,
+    threadSeq: rootMsg ? rootMsg.seq : seq,
     senderId: caller.userId,
     kind: 'text',
     body: storedBody,
@@ -465,7 +473,8 @@ export function handleListMessages(ctx: RequestContext): Response {
     seqAnchor = cursor.seq;
   }
 
-  const all = ctx.store.chat.messagesByConversation.get(convId) ?? [];
+  const viewerRow = ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId);
+  const all = viewerRow ? visibleMessages(ctx.store, conv, viewerRow) : [];
   let rows: MessageRecord[];
   if (direction === 'forward') {
     rows = seqAnchor === null ? [...all] : all.filter((m) => m.seq > seqAnchor);
@@ -552,9 +561,10 @@ export async function handleMarkRead(ctx: RequestContext): Promise<Response> {
 
   const target = Math.min(rawSeq, conv.lastSeq);
   const nextSeq = Math.max(member.lastReadSeq, target);
-  const unreadCount = Math.max(0, conv.lastSeq - nextSeq);
-  if (nextSeq > member.lastReadSeq) {
-    member.lastReadSeq = nextSeq;
+  const advanced = nextSeq > member.lastReadSeq;
+  if (advanced) member.lastReadSeq = nextSeq;
+  const unreadCount = unreadCountFor(ctx.store, conv, member);
+  if (advanced) {
     publishReadEvents(ctx.store, conv, caller.orgId, caller.userId, nextSeq, unreadCount);
     onDemoConversationRead(ctx.store, caller.orgId, caller.userId, convId, nextSeq);
   }
@@ -591,7 +601,8 @@ export function handleDownloadAttachment(ctx: RequestContext): Response {
   if (!conv) return errorResponse('not_found', ctx.requestId);
   if (blobId === NIL_UUID) return errorResponse('not_found', ctx.requestId);
 
-  const blob = ctx.store.chat.hasAttachmentInConversation(convId, blobId);
+  const viewerRow = ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId);
+  const blob = viewerRow ? visibleAttachmentBlob(ctx.store, conv, viewerRow, blobId) : undefined;
   if (!blob) return errorResponse('not_found', ctx.requestId);
 
   return issueDemoBlobDownload(ctx, auth.caller.orgId, blob);

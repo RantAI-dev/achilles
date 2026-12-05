@@ -131,6 +131,7 @@ describe('demo archive rules', () => {
       id: systemId,
       conversationId: room.id,
       seq: 1,
+      threadSeq: 1,
       senderId: owner.userId,
       kind: 'system',
       body: 'Owner added Member',

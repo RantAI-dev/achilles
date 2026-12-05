@@ -1,6 +1,6 @@
 import { isReactionEmoji } from '../../modules/chat/reactionSet';
 import type { ConversationRecord, MessageRecord } from '../chatStore';
-import { findMessageInConversation } from '../chatStoreMessages';
+import { findVisibleMessage } from '../chatHistoryVisibility';
 import { errorResponse, fieldError, jsonResponse, parseUuid } from '../http';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { publishMessageReacted, publishMessageUpdated } from './chatEvents';
@@ -51,7 +51,7 @@ function validateReactionRequest(ctx: RequestContext):
     };
   }
 
-  const msg = findMessageInConversation(ctx.store, convId, messageId);
+  const msg = findVisibleMessage(ctx.store, conv, ctx.store.chat.findMember(conv, caller.orgId, caller.userId), messageId);
   if (!msg) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
 
   if (conv.kind === 'ext_dm' && !isExtDmSendAllowed(ctx.store, conv, caller.orgId, caller.userId)) {

@@ -56,6 +56,7 @@ describe('demo chat W2 PR3a system message rules and defaults', () => {
       id: sysId,
       conversationId: room.id,
       seq: conv.lastSeq,
+      threadSeq: conv.lastSeq,
       senderId: actor.userId,
       kind: 'system',
       body: 'Actor added Other',
