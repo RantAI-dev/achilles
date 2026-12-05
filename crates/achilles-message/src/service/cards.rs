@@ -17,6 +17,7 @@ use crate::cards::{
     check_payload_size, check_view_limits,
 };
 use crate::error::MessageError;
+use crate::history_visibility::caller_cut;
 use crate::outbox::insert_message_updated_event;
 use crate::queries::{
     active_org_members_map, check_payload_database_limit, fetch_message_by_id, hydrate_one_message,
@@ -172,11 +173,14 @@ impl MessageService {
                 return Err(MessageError::PermissionDenied);
             }
         }
-        let message_kind: String =
-            sqlx::query_scalar("SELECT kind FROM messages WHERE conversation_id = $1 AND id = $2")
-                .bind(conversation_id)
-                .bind(message_id)
-                .fetch_optional(&self.pool)
+        let cut = caller_cut(&self.pool, conversation_id, caller).await?;
+        let message_kind: String = sqlx::query_scalar(
+            "SELECT kind FROM messages WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3",
+        )
+        .bind(conversation_id)
+        .bind(message_id)
+        .bind(cut)
+        .fetch_optional(&self.pool)
                 .await?
                 .ok_or(MessageError::NotFound)?;
         if message_kind != "card" {
@@ -201,14 +205,16 @@ impl MessageService {
 
         // Lock order (docs/chat.md): the message row, the caller's roster row, the handler's own
         // rows, then the message update.
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
         let row = sqlx::query(
             "SELECT kind, sender_org_id, sender_id, payload \
              FROM messages \
-             WHERE conversation_id = $1 AND id = $2 \
+             WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3 \
              FOR UPDATE",
         )
         .bind(conversation_id)
         .bind(message_id)
+        .bind(cut)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(MessageError::NotFound)?;
@@ -286,7 +292,8 @@ impl MessageService {
             CardOutcome::Unchanged => {
                 tx.rollback().await?;
                 let mut conn = self.pool.acquire().await?;
-                let raw = fetch_message_by_id(&mut *conn, conversation_id, message_id)
+                let cut = caller_cut(&mut *conn, conversation_id, caller).await?;
+                let raw = fetch_message_by_id(&mut *conn, conversation_id, message_id, cut)
                     .await?
                     .ok_or(MessageError::NotFound)?;
                 hydrate_one_message(&mut conn, raw).await
@@ -308,7 +315,9 @@ impl MessageService {
                 .execute(&mut *tx)
                 .await?;
 
-                let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id)
+                let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
+                let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
                     .await?
                     .ok_or(MessageError::NotFound)?;
                 let message = hydrate_one_message(&mut tx, raw).await?;

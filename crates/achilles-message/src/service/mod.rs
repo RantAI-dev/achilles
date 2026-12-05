@@ -9,6 +9,7 @@ mod conversations;
 mod dissolve;
 mod dm;
 mod ext_group;
+mod history_setting;
 mod leave;
 mod mentions;
 mod messages;

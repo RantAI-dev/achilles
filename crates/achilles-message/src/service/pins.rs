@@ -11,6 +11,7 @@ use crate::caller::Caller;
 use crate::cursor::encode_cursor;
 use crate::cursor_w2::{PinCursor, parse_pin_page};
 use crate::error::MessageError;
+use crate::history_visibility::caller_cut;
 use crate::outbox::insert_message_updated_event;
 use crate::queries::{
     fetch_message_by_id, fetch_pin_rows, hydrate_one_message, hydrate_page_messages,
@@ -47,14 +48,17 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
         let msg_row = sqlx::query(
             "SELECT kind, thread_root_id, pinned_at IS NOT NULL AS is_pinned \
              FROM messages \
-             WHERE conversation_id = $1 AND id = $2 \
+             WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3 \
              FOR UPDATE",
         )
         .bind(conversation_id)
         .bind(message_id)
+        .bind(cut)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(MessageError::NotFound)?;
@@ -88,7 +92,8 @@ impl MessageService {
         }
 
         if is_pinned {
-            let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id)
+            let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+            let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
                 .await?
                 .ok_or(MessageError::NotFound)?;
             let message = hydrate_one_message(&mut tx, raw).await?;
@@ -124,7 +129,9 @@ impl MessageService {
         .execute(&mut *tx)
         .await?;
 
-        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id)
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
+        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
         let message = hydrate_one_message(&mut tx, raw).await?;
@@ -167,14 +174,17 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
         let msg_row = sqlx::query(
             "SELECT kind, pinned_at IS NOT NULL AS is_pinned \
              FROM messages \
-             WHERE conversation_id = $1 AND id = $2 \
+             WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3 \
              FOR UPDATE",
         )
         .bind(conversation_id)
         .bind(message_id)
+        .bind(cut)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(MessageError::NotFound)?;
@@ -204,7 +214,8 @@ impl MessageService {
         }
 
         if !is_pinned {
-            let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id)
+            let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+            let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
                 .await?
                 .ok_or(MessageError::NotFound)?;
             let message = hydrate_one_message(&mut tx, raw).await?;
@@ -224,7 +235,9 @@ impl MessageService {
         .execute(&mut *tx)
         .await?;
 
-        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id)
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
+        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
         let message = hydrate_one_message(&mut tx, raw).await?;
@@ -259,11 +272,13 @@ impl MessageService {
         let page = parse_pin_page(conversation_id, limit, cursor)?;
         let fetch_limit = i64::from(page.limit) + 1;
 
+        let cut = caller_cut(&self.pool, conversation_id, caller).await?;
         let mut rows = fetch_pin_rows(
             &self.pool,
             conversation_id,
             page.cursor.as_ref(),
             fetch_limit,
+            cut,
         )
         .await?;
 

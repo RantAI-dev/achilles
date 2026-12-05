@@ -17,7 +17,7 @@ use achilles_perm::{
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::chat_reactions;
@@ -37,11 +37,12 @@ const CHAT_EVENT_TYPES: &[&str] = &[
 /// Notification source for the chat domain.
 pub(crate) struct ChatNotificationSource {
     perm: Arc<dyn PermissionService>,
+    pool: PgPool,
 }
 
 impl ChatNotificationSource {
-    pub(crate) fn new(perm: Arc<dyn PermissionService>) -> Self {
-        Self { perm }
+    pub(crate) fn new(perm: Arc<dyn PermissionService>, pool: PgPool) -> Self {
+        Self { perm, pool }
     }
 }
 
@@ -148,33 +149,71 @@ impl NotificationSource for ChatNotificationSource {
                 ObjectType::new("conversation").map_err(|e| SourceError::Other(e.to_string()))?;
 
             let mut cache: HashMap<Uuid, bool> = HashMap::new();
-            let mut out = Vec::with_capacity(targets.len());
+            let mut out = vec![false; targets.len()];
+            // Message targets also need the viewer's own cut to show the message (W2-13).
+            let mut message_checks: Vec<(usize, Uuid)> = Vec::new();
 
-            for target in targets {
+            for (index, target) in targets.iter().enumerate() {
                 let conv_id = match target.target_type.as_str() {
                     "conversation" => Some(target.id),
                     "message" => target.parent_id,
                     _ => None,
                 };
                 let Some(conv_id) = conv_id.filter(|id| !id.is_nil()) else {
-                    out.push(false);
                     continue;
                 };
-
-                if let Some(&cached) = cache.get(&conv_id) {
-                    out.push(cached);
+                let allowed = if let Some(&cached) = cache.get(&conv_id) {
+                    cached
+                } else {
+                    let object = ObjectRef::new(conv_type.clone(), conv_id)
+                        .map_err(|e| SourceError::Other(e.to_string()))?;
+                    let allowed = self
+                        .perm
+                        .check(org, &subject, &relation, &object)
+                        .await
+                        .map_err(|e| SourceError::Other(e.to_string()))?;
+                    cache.insert(conv_id, allowed);
+                    allowed
+                };
+                if !allowed {
                     continue;
                 }
+                if target.target_type == "message" {
+                    message_checks.push((index, target.id));
+                } else if let Some(slot) = out.get_mut(index) {
+                    *slot = true;
+                }
+            }
 
-                let object = ObjectRef::new(conv_type.clone(), conv_id)
-                    .map_err(|e| SourceError::Other(e.to_string()))?;
-                let allowed = self
-                    .perm
-                    .check(org, &subject, &relation, &object)
-                    .await
-                    .map_err(|e| SourceError::Other(e.to_string()))?;
-                cache.insert(conv_id, allowed);
-                out.push(allowed);
+            if !message_checks.is_empty() {
+                // One query for every message target: visible when the viewer is on the roster and the
+                // message is above the viewer's current cut. A message the cut hides renders restricted.
+                let ids: Vec<Uuid> = message_checks.iter().map(|(_, id)| *id).collect();
+                let rows = sqlx::query_as::<_, (Uuid, bool)>(
+                    "SELECT m.id, \
+                            COALESCE(cm.user_id IS NOT NULL \
+                                AND m.seq > cm.hidden_through_seq \
+                                AND m.thread_seq > cm.hidden_through_seq, FALSE) \
+                     FROM messages m \
+                     LEFT JOIN conversation_members cm \
+                       ON cm.conversation_id = m.conversation_id \
+                      AND cm.org_id = $2 AND cm.user_id = $3 \
+                     WHERE m.id = ANY($1)",
+                )
+                .bind(&ids)
+                .bind(viewer.org_id)
+                .bind(viewer.user_id)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| SourceError::Other(e.to_string()))?;
+                let shown: HashMap<Uuid, bool> = rows.into_iter().collect();
+                for (index, id) in message_checks {
+                    // A message row that does not exist is not hidden by a cut: the permission check
+                    // above still decides the conversation. A viewer with no roster row gets `false`.
+                    if let Some(slot) = out.get_mut(index) {
+                        *slot = shown.get(&id).copied().unwrap_or(true);
+                    }
+                }
             }
 
             Ok(out)

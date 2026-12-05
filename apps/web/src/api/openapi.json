@@ -4453,6 +4453,96 @@
         }
       }
     },
+    "/v1/conversations/{id}/settings": {
+      "patch": {
+        "tags": [],
+        "summary": "Turns \"new members can see chat history\" on or off. Turning it on gives every member the full\nhistory; turning it off hides history from members who join afterwards.",
+        "operationId": "update_history_setting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistorySettingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's view of the conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid conversation id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a channel owner or admin may change the setting, or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "dm or ext_dm, or archived",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations/{id}/transfer-ownership": {
       "post": {
         "tags": [],
@@ -4525,96 +4615,6 @@
           },
           "409": {
             "description": "Target is yourself, a guest, deactivated, or dm or ext_dm",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/conversations/{id}/settings": {
-      "patch": {
-        "tags": [],
-        "summary": "Turns \"new members can see chat history\" on or off for a channel. Owner or admin only.",
-        "operationId": "update_conversation_settings",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Conversation id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateConversationSettingsRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The caller's view of the conversation",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConversationResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid id or body",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No live session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Only an owner or admin may change the setting, or origin disallowed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Conversation not found, or the group is dissolved",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "dm or ext_dm, or the group is archived",
             "content": {
               "application/json": {
                 "schema": {
@@ -7261,14 +7261,14 @@
           "lastSeq",
           "lastReadSeq",
           "unreadCount",
+          "historyVisibleToNewMembers",
+          "hiddenThroughSeq",
           "lastMessageAt",
           "lastMessage",
           "createdAt",
           "updatedAt",
           "archivedAt",
-          "archivedBy",
-          "hiddenThroughSeq",
-          "historyVisibleToNewMembers"
+          "archivedBy"
         ],
         "properties": {
           "archivedAt": {
@@ -7304,11 +7304,11 @@
               "null"
             ],
             "format": "int64",
-            "description": "The caller's cut when above 0 (W2-13): messages at or below it are hidden. `null` when nothing is hidden."
+            "description": "The caller's cut when the caller cannot see the history before it; `null` for full history."
           },
           "historyVisibleToNewMembers": {
             "type": "boolean",
-            "description": "W2-13: `false` hides history from members who join later. Always `true` for dm and ext_dm."
+            "description": "The group setting \"new members can see chat history\" (W2-13). Always `true` for dm and ext_dm."
           },
           "id": {
             "type": "string"
@@ -7367,7 +7367,8 @@
           },
           "unreadCount": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Unread messages the caller can see (hidden replies are not counted)."
           },
           "updatedAt": {
             "type": "string"
@@ -8002,6 +8003,19 @@
         "properties": {
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "HistorySettingRequest": {
+        "type": "object",
+        "description": "`PATCH /v1/conversations/{id}/settings` body.",
+        "required": [
+          "historyVisibleToNewMembers"
+        ],
+        "properties": {
+          "historyVisibleToNewMembers": {
+            "type": "boolean",
+            "description": "`true` shows the full history to everyone; `false` shows a new member only the messages\nsent after they joined."
           }
         }
       },
@@ -9296,19 +9310,6 @@
             "type": "string"
           }
         }
-      },
-      "UpdateConversationSettingsRequest": {
-        "type": "object",
-        "description": "Request body for `PATCH /v1/conversations/{id}/settings`.",
-        "required": [
-          "historyVisibleToNewMembers"
-        ],
-        "properties": {
-          "historyVisibleToNewMembers": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
       }
     }
   }
