@@ -14,6 +14,23 @@ EOF
   exit 1
 fi
 
+# The subject never names a ticket, a wave or a delivery phase; the code goes in the body as a
+# trailer. Only a backlog commit may name tickets, because it is the record of the tickets.
+case "$subject" in
+  docs\(backlog\)*) ;;
+  *)
+    if printf '%s' "$subject" | grep -Eiq '\bw[0-9]+(-[0-9]+[a-z]*)?\b|\bwave\b|\bpr ?[0-9]+[a-z]?\b'; then
+      cat >&2 <<EOF
+commit-msg: rejected "$subject"
+The subject names a ticket, a wave or a delivery phase. Put that code in the body instead:
+  Refs: <id>        e.g.  Refs: W2-1
+Only a backlog commit (docs(backlog): ...) may name tickets in its subject.
+EOF
+      exit 1
+    fi
+    ;;
+esac
+
 if [ "${#subject}" -le 72 ] && printf '%s' "$subject" |
   grep -Eq '^(feat|fix|refactor|perf|test|docs|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: [^ ].*[^. ]$'; then
   exit 0
