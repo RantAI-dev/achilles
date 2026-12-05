@@ -100,6 +100,7 @@ impl NotificationSource for FakeSource {
                     preview,
                     group_key: Some(target_id.to_string()),
                     group_seq: Some(seq),
+                    once: false,
                 })]);
             }
 
@@ -115,6 +116,7 @@ impl NotificationSource for FakeSource {
                 preview,
                 group_key: None,
                 group_seq: None,
+                once: false,
             })])
         })
     }
