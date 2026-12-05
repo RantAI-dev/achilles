@@ -1121,3 +1121,103 @@ With a cut, every route below treats a hidden message as unknown:
   docs/conventions.md asks of booleans.
 - The index `idx_messages_conversation_id_seq_replies` adds `_replies` to the `idx_<table>_<columns>`
   pattern, because it is partial and a plain `(conversation_id, seq)` name is the unique constraint's.
+
+## W2-17 additions: quote reply
+
+A member can reply to an earlier message with a normal message that quotes it, as in Lark and Slack. The
+quoting message is a top-level message in the main timeline, or a reply inside a thread. "Reply in thread"
+is unchanged.
+
+### Storage
+
+Migration `20261213090000_chat_quote_reply.sql`:
+
+- `messages.reply_to_message_id`, with a foreign key on `(conversation_id, reply_to_message_id)`, so a quote
+  never leaves its conversation. Only a `text` message can quote, and never itself.
+- The key is `ON DELETE NO ACTION`. A conversation purge deletes quoted and quoting rows in one statement, so it
+  still works. A future single-message delete must be a soft delete that keeps the row; the quote then reads
+  as unavailable.
+- `outbox_events.quoted_thread_seq`: the `thread_seq` of the message quoted by the event's message, on
+  `message.created` and `message.updated`. `insert_outbox_event` fills it, so no writer sets it by hand.
+
+Only the reference is stored. The summary is rendered for each reader when the message is read.
+
+### What can be quoted
+
+- A top-level message can quote only a top-level message. The main timeline hides replies, so a quote of a
+  reply there would point at a message the reader cannot see in place.
+- A thread reply with `threadRootId` R can quote R or another reply of R. Such a quote has the same
+  `thread_seq` as the reply, so a reader who sees the reply always sees the quote.
+- A `card` can be quoted; its snippet is its title. A `system` message cannot.
+
+### Route 8
+
+8. (changed) `POST /v1/conversations/{id}/messages` accepts `replyToMessageId`. `null` counts as absent.
+   - A value that is not a string is `400` on `/replyToMessageId` with code `invalid_type`. A string that is
+     not a UUID, or the nil UUID, is `400` with code `invalid`. Both join the other field errors.
+   - The target is checked inside the send transaction, after the idempotency replay and after the archive
+     check. An unknown id, an id in another conversation, a message the sender's cut hides, a `system`
+     message, and a message outside the scope above all get the same answer: `400 invalid_request` with one
+     error on `/replyToMessageId`, code `invalid`. A hidden message is indistinguishable from a missing one.
+   - Check order: `{id}` malformed `400`, not a member `404`, `ext_dm` inactive `403`, guest `@all` `403`, body
+     fields `400`, `threadRootId` `400`, the counter lock, the replay, archived `409` or dissolved `404`, the
+     quote target `400`, the write.
+   - The request hash gains a `reply:{id}` part, with the id in lower-case hyphenated form, only when
+     `replyToMessageId` is set. A send without it hashes as before. The same key with another quote, or with
+     a quote added or removed, is `409`.
+   - A replay returns the first message even when the quoted message is now hidden from the sender, because
+     the target check comes after the replay. Its `quotedMessage` renders for the sender's current view.
+
+### Shapes
+
+- `Message` gains `quotedMessage: QuotedMessage | null`. It is `null` when the message quotes nothing. It is
+  the only field of `Message` that depends on the reader.
+- `QuotedMessage`: `{ messageId, isAvailable, senderId, senderDisplayName, kind, snippet, attachmentKind,
+  attachmentCount, seq, threadRootId, createdAt }`.
+  - `kind` is `text` or `card`.
+  - `snippet` is the trimmed body cut to 140 Unicode scalar values. A message with a blank body and
+    attachments gets the attachment wording of docs/notifications.md (`Sent a file: plan.pdf`). A card gets
+    its title.
+  - `attachmentKind` is `image` when every attachment is an image, `file` when any is not, `null` with
+    none. `attachmentCount` counts the attachments.
+  - `senderDisplayName` is the sender's current name, also after the sender left.
+  - When the reader cannot see the quoted message, `isAvailable` is `false` and every other field is `null`,
+    the id included.
+- The request has no field beside `replyToMessageId`, and the response never echoes the id outside
+  `quotedMessage`.
+
+### Who sees the quote
+
+A quote is available to a reader when the reader's cut (W2-13) is below the quoted message's `thread_seq`.
+Messages are never edited or deleted today, and a former member or a dissolved group reads nothing, so the cut
+is the only thing that varies between readers. Turning the history setting on makes the quote available on the
+next read.
+
+Every read path renders the quote for its caller: route 9 in every paging mode, routes 14, 15 and 20, the
+send and replay responses, the pin routes and the card-action response.
+
+### Events
+
+- `message.created` and `message.updated` store the summary as a reader with no cut sees it. Every writer
+  does this, whoever acts: a member whose cut hides the quote and who reacts to or pins the quoting message
+  still sends the full summary to everyone else. The dispatcher puts the unavailable summary in the frame of
+  each recipient whose cut is at or above `quoted_thread_seq`.
+- A quote on a screen keeps its snippet and sender name until the next fetch. A card action that changes a
+  card's title, or a renamed sender, sends no `message.updated` for the messages that quote it.
+- `message.quoted`: `{ conversationId, messageId, senderId, recipientId, preview, quotedMessageId }`, one
+  targeted row to the quoted message's author. It is written only in a `channel`, and only when the author is
+  not the sender, is an active member with a direct tuple, and can see the quoted message. It carries the
+  reply's `thread_seq`. A `dm` or `ext_dm` writes none, because `chat_dm` or the DM `chat_thread_reply`
+  already reaches the other member. Notifications are in docs/notifications.md.
+
+### Client rules
+
+- "Reply" sits in the hover bar beside "Reply in thread", and in the message context menu (right-click, or
+  Shift+F10 or the ContextMenu key with focus in the message), on text and card messages where sending is
+  allowed. In the thread panel it quotes inside the thread.
+- The composer shows "Reply to {name}" and the snippet with a close button. Esc closes the bar without closing
+  the thread panel or the room. The bar clears on a successful send and on a conversation switch, and stays
+  after a failed send; a retry sends the same key and quote.
+- A bubble shows the quote above its body. Clicking it highlights the quoted message for 2 seconds, loading
+  up to 10 older pages to reach it; otherwise a toast says "Couldn't reach that message." In a thread, a
+  quote of the root highlights the root. An unavailable quote reads "Message unavailable" and does nothing.
