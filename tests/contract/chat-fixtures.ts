@@ -419,6 +419,8 @@ export async function contactRowId(target: ContractTarget, who: Person, peer: Pe
  * Waits until every outbox row of an aggregate is published. The dispatcher fans a row out before it
  * marks it published, so when this returns the frames for those rows are on their way to the sockets.
  * A poll on the database with a deadline, not a fixed wait: under load the dispatcher can lag.
+ * The deadline must stay below the timeout of the calling file (setDefaultTimeout, 60 s in every file
+ * that calls this), so the helper's own error is what fails when a row never publishes.
  */
 export async function outboxSettled(aggregateId: string, deadlineMs = 10_000): Promise<void> {
   const deadline = Date.now() + deadlineMs;
