@@ -116,29 +116,29 @@ afterEach(async () => {
 });
 
 const ARCHIVE_ROLE_CASES: Array<{ who: string; input: Parameters<typeof canArchiveGroup>[0]; expected: boolean }> = [
-    { who: 'channel owner', input: { kind: 'channel', callerRole: 'owner', orgRole: 'member', sameOrg: true }, expected: true },
-    { who: 'channel admin', input: { kind: 'channel', callerRole: 'admin', orgRole: 'member', sameOrg: true }, expected: true },
-    { who: 'org admin, plain member row', input: { kind: 'channel', callerRole: 'member', orgRole: 'admin', sameOrg: true }, expected: true },
-    { who: 'org owner, plain member row', input: { kind: 'channel', callerRole: 'member', orgRole: 'owner', sameOrg: true }, expected: true },
-    { who: 'plain member', input: { kind: 'channel', callerRole: 'member', orgRole: 'member', sameOrg: true }, expected: false },
-    { who: 'guest', input: { kind: 'channel', callerRole: 'member', orgRole: 'guest', sameOrg: true }, expected: false },
-    { who: 'DM', input: { kind: 'dm', callerRole: 'owner', orgRole: 'owner', sameOrg: true }, expected: false },
-    { who: 'ext DM', input: { kind: 'ext_dm', callerRole: undefined, orgRole: 'owner', sameOrg: true }, expected: false },
-  ];
+  { who: 'channel owner', input: { kind: 'channel', callerRole: 'owner', orgRole: 'member', sameOrg: true }, expected: true },
+  { who: 'channel admin', input: { kind: 'channel', callerRole: 'admin', orgRole: 'member', sameOrg: true }, expected: true },
+  { who: 'org admin, plain member row', input: { kind: 'channel', callerRole: 'member', orgRole: 'admin', sameOrg: true }, expected: true },
+  { who: 'org owner, plain member row', input: { kind: 'channel', callerRole: 'member', orgRole: 'owner', sameOrg: true }, expected: true },
+  { who: 'plain member', input: { kind: 'channel', callerRole: 'member', orgRole: 'member', sameOrg: true }, expected: false },
+  { who: 'guest', input: { kind: 'channel', callerRole: 'member', orgRole: 'guest', sameOrg: true }, expected: false },
+  { who: 'DM', input: { kind: 'dm', callerRole: 'owner', orgRole: 'owner', sameOrg: true }, expected: false },
+  { who: 'ext DM', input: { kind: 'ext_dm', callerRole: undefined, orgRole: 'owner', sameOrg: true }, expected: false },
+];
 
 describe('Archive group menu', () => {
-// One case per test: each case opens the menu once, so a slow machine cannot push all eight past the
-// 5 s test timeout, and a timeout cannot leave one case's menu open for the next.
-it.each(ARCHIVE_ROLE_CASES)('offers Archive only by the role table: $who', async (c) => {
-  const user = userEvent.setup();
-  renderHeader(makeConv(), canArchiveGroup(c.input));
-  const labels = await menuLabels(user);
-  if (c.expected) {
-    expect(labels, c.who).toContain('Archive group');
-  } else {
-    expect(labels, c.who).not.toContain('Archive group');
-  }
-});
+  // One case per test: each case opens the menu once, so a slow machine cannot push all eight past the
+  // 5 s test timeout, and a timeout cannot leave one case's menu open for the next.
+  it.each(ARCHIVE_ROLE_CASES)('offers Archive only by the role table: $who', async (c) => {
+    const user = userEvent.setup();
+    renderHeader(makeConv(), canArchiveGroup(c.input));
+    const labels = await menuLabels(user);
+    if (c.expected) {
+      expect(labels, c.who).toContain('Archive group');
+    } else {
+      expect(labels, c.who).not.toContain('Archive group');
+    }
+  });
 
   it('hides the options menu entirely in a DM', () => {
     renderHeader(makeConv({ kind: 'dm', name: null, peer: null }), false);
