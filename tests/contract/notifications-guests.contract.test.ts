@@ -102,7 +102,7 @@ describeContract("notifications", (target) => {
     expect(await listAllNotifications(target(), org.guest)).toEqual([]);
   });
 
-  test("N5: after a guest loses access, its notification is restricted: no actor, target or preview, still counted", async () => {
+  test("N5: after a guest loses access, its notification is restricted: no actor, target or preview, not counted", async () => {
     // Removing a DM participant has no endpoint in v1, so the tuple is deleted by SQL (server only).
     if (target().name !== "server") return;
     const { org, dm } = await setup();
@@ -126,7 +126,8 @@ describeContract("notifications", (target) => {
       preview: null,
     });
     expect(JSON.stringify(after)).not.toContain(dm.id);
-    expect(await unreadCount(target(), org.guest)).toBe(1);
+    // W2-14: the count follows the list's visibility rule (docs/notifications.md).
+    expect(await unreadCount(target(), org.guest)).toBe(0);
     expect((await markOneRead(target(), org.guest, before.id)).status).toBe(204);
     expect(await unreadCount(target(), org.guest)).toBe(0);
   });

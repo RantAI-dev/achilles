@@ -93,7 +93,8 @@ describeContract("chat", (target) => {
     const [after] = await listAllNotifications(target(), org.member);
     expect(after).toMatchObject({ id: note.id, isRestricted: true, actorId: null, target: null, preview: null });
     expect(JSON.stringify(after)).not.toContain(room.id);
-    expect(await unreadCount(target(), org.member)).toBe(unreadBefore);
+    // W2-14: the count follows visibility, so the restricted mention no longer counts.
+    expect(await unreadCount(target(), org.member)).toBe(unreadBefore - 1);
   });
 
   test("D2: the owner or an org admin of the channel's org may dissolve; nobody else may", async () => {
