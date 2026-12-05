@@ -12,11 +12,9 @@ use crate::cursor::encode_cursor;
 use crate::cursor_w2::{PinCursor, parse_pin_page};
 use crate::error::MessageError;
 use crate::history_visibility::caller_cut;
+use crate::hydrate::{hydrate_one_message, hydrate_page_messages};
 use crate::outbox::insert_message_updated_event;
-use crate::queries::{
-    fetch_message_by_id, fetch_pin_rows, hydrate_one_message, hydrate_page_messages,
-    is_ext_dm_send_allowed,
-};
+use crate::queries::{fetch_message_by_id, fetch_pin_rows, is_ext_dm_send_allowed};
 use crate::types::{ConversationKind, Message, Page};
 
 /// Maximum number of pinned messages per conversation (docs/chat.md).
@@ -96,7 +94,7 @@ impl MessageService {
             let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
                 .await?
                 .ok_or(MessageError::NotFound)?;
-            let message = hydrate_one_message(&mut tx, raw).await?;
+            let message = hydrate_one_message(&mut tx, raw, cut).await?;
             tx.commit().await?;
             return Ok(message);
         }
@@ -134,7 +132,7 @@ impl MessageService {
         let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
-        let message = hydrate_one_message(&mut tx, raw).await?;
+        let message = hydrate_one_message(&mut tx, raw, cut).await?;
 
         record_pin_audit(
             &mut tx,
@@ -218,7 +216,7 @@ impl MessageService {
             let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
                 .await?
                 .ok_or(MessageError::NotFound)?;
-            let message = hydrate_one_message(&mut tx, raw).await?;
+            let message = hydrate_one_message(&mut tx, raw, cut).await?;
             tx.commit().await?;
             return Ok(message);
         }
@@ -240,7 +238,7 @@ impl MessageService {
         let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
-        let message = hydrate_one_message(&mut tx, raw).await?;
+        let message = hydrate_one_message(&mut tx, raw, cut).await?;
 
         record_pin_audit(
             &mut tx,
@@ -290,7 +288,8 @@ impl MessageService {
 
         let last_pa = rows.last().map(|(_, pa)| pa.clone());
         let raw_rows = rows.into_iter().map(|(raw, _)| raw).collect();
-        let data = hydrate_page_messages(&self.pool, raw_rows).await?;
+        let mut conn = self.pool.acquire().await?;
+        let data = hydrate_page_messages(&mut conn, raw_rows, cut).await?;
 
         let next_cursor = if has_more {
             match (data.last(), last_pa) {
