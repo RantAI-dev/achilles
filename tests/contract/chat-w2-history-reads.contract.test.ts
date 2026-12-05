@@ -76,7 +76,8 @@ describeContract("chat", (target) => {
     expect(await ids("beforeSeq=6")).toEqual([m4.id, m5.id]);
     expect(await ids("beforeSeq=5")).toEqual([m4.id]);
     expect((await walk(target(), joiner, room.id, "afterSeq=0", 1)).flat().map((m) => m.id)).toEqual([m4.id, m5.id]);
-    expect((await walk(target(), joiner, room.id, "", 1)).flat().map((m) => m.id)).toEqual([m4.id, m5.id]);
+    // Walking backwards returns the newest page first.
+    expect((await walk(target(), joiner, room.id, "", 1)).flat().map((m) => m.id)).toEqual([m5.id, m4.id]);
     // The owner still reads everything, in order.
     expect((await walk(target(), owner, room.id, "afterSeq=0", 2)).flat().map((m) => m.seq)).toEqual([1, 2, 3, 4, 5]);
   });
@@ -169,10 +170,17 @@ describeContract("chat", (target) => {
   });
 
   test("H7: an attachment is downloadable only through a message the caller can see", async () => {
-    const { owner, joiner, room } = await cutRoom(target(), { oldCount: 1 });
+    // The room is built by hand so the attachment message is written before the join.
+    const org = await orgWithRoles(target());
+    const owner = await person(target(), "member", org.orgId);
+    const joiner = await person(target(), "member", org.orgId);
+    const room = await createChannel(target(), owner, []);
     const oldOnly = await readyBlob(target(), owner, "old.txt");
     const shared = await readyBlob(target(), owner, "shared.txt");
     await json(await send(target(), owner, room.id, { body: "", attachmentIds: [oldOnly.id, shared.id] }), 201);
+    await setHistoryOk(target(), owner, room.id, false);
+    await addMembersOk(target(), owner, room.id, [joiner.userId]);
+    expect((await getConversation(target(), joiner, room.id)).hiddenThroughSeq).toBe(1);
     const fresh = await readyBlob(target(), owner, "fresh.txt");
     await json(await send(target(), owner, room.id, { body: "", attachmentIds: [fresh.id, shared.id] }), 201);
 
