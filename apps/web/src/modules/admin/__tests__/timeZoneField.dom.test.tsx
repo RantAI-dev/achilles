@@ -23,23 +23,36 @@ async function openPicker() {
   await userEvent.click(trigger);
 }
 
+// One input event per query. The list is about 400 rows and re-filters on every change, so typing a
+// query key by key renders it once per key; under load that alone can outrun the 5 s test timeout.
+async function pasteQuery(input: HTMLElement, query: string) {
+  await userEvent.click(input);
+  await userEvent.paste(query);
+}
+
 afterEach(cleanup);
 
 describe('TimeZoneField', () => {
-  it('filters the list by city, abbreviation and offset', async () => {
+  // Each search has its own test. One open plus one search is the whole cost of a test, so a slow
+  // machine cannot push the three searches of a single test past the 5 s timeout.
+  it('filters the list by city', async () => {
     render(<Harness initial={null} onSpy={() => {}} />);
     await openPicker();
-    const search = screen.getByRole('combobox', { name: 'Time zones' });
-
-    await userEvent.type(search, 'jakarta');
+    await pasteQuery(screen.getByRole('combobox', { name: 'Time zones' }), 'jakarta');
     expect(screen.getByText('(UTC+07:00) Jakarta', { exact: false })).toBeTruthy();
+  });
 
-    await userEvent.clear(search);
-    await userEvent.type(search, 'WIB');
+  it('filters the list by abbreviation', async () => {
+    render(<Harness initial={null} onSpy={() => {}} />);
+    await openPicker();
+    await pasteQuery(screen.getByRole('combobox', { name: 'Time zones' }), 'WIB');
     expect(screen.getByText('(UTC+07:00) Jakarta', { exact: false })).toBeTruthy();
+  });
 
-    await userEvent.clear(search);
-    await userEvent.type(search, 'zzz-no-match');
+  it('says so when nothing matches', async () => {
+    render(<Harness initial={null} onSpy={() => {}} />);
+    await openPicker();
+    await pasteQuery(screen.getByRole('combobox', { name: 'Time zones' }), 'zzz-no-match');
     expect(screen.getByText('No time zone matches.')).toBeTruthy();
   });
 
@@ -47,7 +60,7 @@ describe('TimeZoneField', () => {
     const seen: Array<string | null> = [];
     render(<Harness initial={null} onSpy={(next) => seen.push(next)} />);
     await openPicker();
-    await userEvent.type(screen.getByRole('combobox', { name: 'Time zones' }), 'jakarta');
+    await pasteQuery(screen.getByRole('combobox', { name: 'Time zones' }), 'jakarta');
     // cmdk highlights the first match as the search changes, so Enter picks it.
     await userEvent.keyboard('{Enter}');
     expect(seen).toEqual(['Asia/Jakarta']);
@@ -85,7 +98,7 @@ describe('TimeZoneField', () => {
     render(<Harness initial={null} onSpy={() => {}} />);
     await openPicker();
     const city = detected.split('/').pop()!.replace(/_/g, ' ');
-    await userEvent.type(screen.getByRole('combobox', { name: 'Time zones' }), city);
+    await pasteQuery(screen.getByRole('combobox', { name: 'Time zones' }), city);
     const rows = document.querySelectorAll(`[data-value="${detected}"], [data-value="detected:${detected}"]`);
     expect(rows.length).toBe(TIME_ZONES.includes(detected) ? 1 : 0);
   });
