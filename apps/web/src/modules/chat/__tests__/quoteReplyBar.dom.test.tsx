@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import type { Conversation, Message } from '../../../api/clients/chat';
+import type { Conversation, Member, Message } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { Transport, TransportRequest } from '../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -98,12 +98,77 @@ function makeRuntime(): RuntimeHandle {
 
 const NAME_OF = (id: string) => (id === 'u-alice' ? 'Alice Chen' : 'Jordan Lee');
 
+// One client, runtime and conversation for every render: a fresh one per render re-keys the
+// providers and the thread panel loops, which is what hung this file before.
+const sharedQueryClient = new QueryClient();
+const sharedRuntime = makeRuntime();
+const sharedConv = makeConv();
+const sharedUsers = new Map<string, UserProfile>();
+const sharedMembers: Member[] = [];
+
+/** Wires ThreadPanel with a root and a reply the way RoomSidePanel does, one reply bar per thread. */
+function makeThreadComposerHarness() {
+  let closedCount = 0;
+  // Built once per harness, not per render: fresh objects on every setTarget re-render made the
+  // thread panel loop (the 9 GB run).
+  const queryClient = new QueryClient();
+  const runtime = makeRuntime();
+  const conv = makeConv();
+  const self = makeProfile('u-self', 'Self User');
+  const root = makeMsg('m-root');
+  const replies = [makeMsg('m-r1', { seq: 2, id: 'm-r1', threadRootId: 'm-root', body: 'a thread reply' })];
+  const usersById = new Map<string, UserProfile>();
+  function ThreadHarness() {
+    const [target, setTarget] = useState<QuoteReplyTarget | null>(null);
+    return (
+      <QueryClientProvider client={queryClient}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
+            <TooltipProvider>
+              <RoomArchivedProvider archived={false}>
+                <ThreadPanel
+                  conversationId="c1"
+                  conversationKind="channel"
+                  root={root}
+                  replies={replies}
+                  loading={false}
+                  hasOlder={false}
+                  onLoadOlder={() => {}}
+                  onClose={() => {
+                    closedCount += 1;
+                  }}
+                  members={sharedMembers}
+                  usersById={usersById}
+                  currentUser={self}
+                  isGuest={false}
+                  onQuoteReply={(m) => setTarget(quoteReplyTargetFor(m, NAME_OF))}
+                  renderComposer={() => (
+                    <Composer
+                      conversation={conv}
+                      threadRootId="m-root"
+                      replyTarget={target}
+                      onCancelReply={() => setTarget(null)}
+                      onSend={() => Promise.resolve(null)}
+                      placeholder="Reply in thread..."
+                    />
+                  )}
+                />
+              </RoomArchivedProvider>
+            </TooltipProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+  }
+  return { ThreadHarness, closed: () => closedCount };
+}
+
 /** Wires the bubble and composer the way ChatModule does: one reply bar per room. */
 function ReplyHarness({ message }: { message: Message }) {
   const [target, setTarget] = useState<QuoteReplyTarget | null>(null);
   return (
-    <QueryClientProvider client={new QueryClient()}>
-      <RuntimeProvider runtime={makeRuntime()}>
+    <QueryClientProvider client={sharedQueryClient}>
+      <RuntimeProvider runtime={sharedRuntime}>
         <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
           <TooltipProvider>
             <RoomArchivedProvider archived={false}>
@@ -113,14 +178,14 @@ function ReplyHarness({ message }: { message: Message }) {
                 message={message}
                 isSelf={false}
                 position="single"
-                members={[]}
+                members={sharedMembers}
                 timeZone="UTC"
                 nameOf={NAME_OF}
                 onOpenThread={() => {}}
                 onQuoteReply={(m) => setTarget(quoteReplyTargetFor(m, NAME_OF))}
               />
               <Composer
-                conversation={makeConv()}
+                conversation={sharedConv}
                 replyTarget={target}
                 onCancelReply={() => setTarget(null)}
                 onSend={() => Promise.resolve(null)}
@@ -151,7 +216,7 @@ describe('the quote reply bar', () => {
     expect(screen.getByLabelText('Message input')).toBeTruthy();
 
     await user.click(screen.getByLabelText('Cancel reply'));
-    expect(screen.queryByTestId('quote-reply-bar')).toBeNull();
+    expect(screen.queryByTestId('quote-reply-bar') === null).toBe(true);
   });
 
   it('opens from the hover Reply button with the body snippet and focuses the input', async () => {
@@ -162,7 +227,7 @@ describe('the quote reply bar', () => {
 
     expect(await screen.findByTestId('quote-reply-bar')).toBeTruthy();
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByLabelText('Message input'));
+      expect(document.activeElement === screen.getByLabelText('Message input')).toBe(true);
     });
   });
 
@@ -179,7 +244,7 @@ describe('the quote reply bar', () => {
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reply' }));
     expect(await screen.findByTestId('quote-reply-bar')).toBeTruthy();
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByRole('menu') === null).toBe(true);
   });
 
   it('opens from the context menu with Shift+F10 while focus is inside the message row', async () => {
@@ -216,34 +281,38 @@ describe('Esc cancels the reply before it closes the thread panel', () => {
     let setBarTarget: ((t: QuoteReplyTarget | null) => void) | null = null;
     let closedCount = 0;
 
+    // Built once, outside the render, so re-renders keep the same props.
+    const escRoot = makeMsg('m-root');
+    const escReplies = [makeMsg('m-r1', { seq: 2, id: 'm-r1', threadRootId: 'm-root' })];
+    const escSelf = makeProfile('u-self', 'Self User');
     function ThreadHarness() {
       const [target, setTarget] = useState<QuoteReplyTarget | null>(null);
       setBarTarget = setTarget;
       return (
-        <QueryClientProvider client={new QueryClient()}>
-          <RuntimeProvider runtime={makeRuntime()}>
+        <QueryClientProvider client={sharedQueryClient}>
+          <RuntimeProvider runtime={sharedRuntime}>
             <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
               <TooltipProvider>
                 <RoomArchivedProvider archived={false}>
                   <ThreadPanel
                     conversationId="c1"
                     conversationKind="channel"
-                    root={makeMsg('m-root')}
-                    replies={[makeMsg('m-r1', { seq: 2, id: 'm-r1', threadRootId: 'm-root' })]}
+                    root={escRoot}
+                    replies={escReplies}
                     loading={false}
                     hasOlder={false}
                     onLoadOlder={() => {}}
                     onClose={() => {
                       closedCount += 1;
                     }}
-                    members={[]}
-                    usersById={new Map()}
-                    currentUser={makeProfile('u-self', 'Self User')}
+                    members={sharedMembers}
+                    usersById={sharedUsers}
+                    currentUser={escSelf}
                     isGuest={false}
                     onQuoteReply={(m) => setTarget(quoteReplyTargetFor(m, NAME_OF))}
                     renderComposer={() => (
                       <Composer
-                        conversation={makeConv()}
+                        conversation={sharedConv}
                         threadRootId="m-root"
                         replyTarget={target}
                         onCancelReply={() => setTarget(null)}
@@ -269,7 +338,7 @@ describe('Esc cancels the reply before it closes the thread panel', () => {
     const input = screen.getByLabelText('Thread reply input');
     await user.click(input);
     await user.keyboard('{Escape}');
-    expect(screen.queryByTestId('quote-reply-bar')).toBeNull();
+    expect(screen.queryByTestId('quote-reply-bar') === null).toBe(true);
     expect(closedCount).toBe(0);
 
     // With no bar, Esc behaves as today: the panel closes.
@@ -282,7 +351,39 @@ describe('Esc cancels the reply before it closes the thread panel', () => {
     render(
       <ReplyHarness message={makeMsg('m-sys', { kind: 'system', body: 'Alice joined' })} />
     );
-    expect(screen.queryByLabelText('Reply', { exact: true })).toBeNull();
-    expect(screen.queryByLabelText('Reply in thread')).toBeNull();
+    expect(screen.queryByLabelText('Reply', { exact: true }) === null).toBe(true);
+    expect(screen.queryByLabelText('Reply in thread') === null).toBe(true);
+  });
+
+  it('focuses the input again when Reply is chosen while a bar is already open', async () => {
+    const user = userEvent.setup();
+    const { ThreadHarness } = makeThreadComposerHarness();
+    render(<ThreadHarness />);
+
+    await user.click(screen.getAllByLabelText('Reply', { exact: true })[0]);
+    const input = screen.getByLabelText('Thread reply input');
+    expect(await screen.findByTestId('quote-reply-bar')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement === input).toBe(true));
+
+    // A second Reply choice swaps the target and must hand the keyboard back to the input.
+    await user.click(screen.getAllByLabelText('Reply', { exact: true })[1]);
+    await waitFor(() => {
+      expect(document.activeElement === screen.getByLabelText('Thread reply input')).toBe(true);
+    });
+    expect(screen.getByTestId('quote-reply-bar').textContent).toContain('a thread reply');
+  });
+
+  it('cancels the reply when Esc lands on the bar while its close button is focused', async () => {
+    const { ThreadHarness, closed } = makeThreadComposerHarness();
+    render(<ThreadHarness />);
+
+    fireEvent.click(screen.getAllByLabelText('Reply', { exact: true })[0]);
+    expect(await screen.findByTestId('quote-reply-bar')).toBeTruthy();
+
+    // Tab reaches the bar's close button; Esc there cancels the reply, not the panel.
+    fireEvent.keyDown(screen.getByLabelText('Cancel reply'), { key: 'Escape' });
+
+    expect(screen.queryByTestId('quote-reply-bar') === null).toBe(true);
+    expect(closed()).toBe(0);
   });
 });

@@ -146,15 +146,11 @@ export const Composer: React.FC<ComposerProps> = ({
     setActiveIndex(0);
   }, [mentionTrigger?.start, mentionTrigger?.query]);
 
-  // Focusing the input is how choosing Reply hands the keyboard to the composer (W2-17).
-  const replyBarShown = Boolean(replyTarget);
-  const hadReplyBar = useRef(false);
+  // Each Reply choice makes a new target object, so this also runs when a bar is already open and
+  // only its text changes (W2-17).
   useEffect(() => {
-    if (replyBarShown && !hadReplyBar.current) {
-      inputRef.current?.focus();
-    }
-    hadReplyBar.current = replyBarShown;
-  }, [replyBarShown]);
+    if (replyTarget) inputRef.current?.focus();
+  }, [replyTarget]);
 
   const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);

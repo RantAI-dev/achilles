@@ -61,7 +61,12 @@ export function useJumpToQuoted(
       if (found) return found;
 
       for (let page = 0; page < MAX_QUOTE_JUMP_PAGES && hasOlder(); page += 1) {
-        await loadOlderPage();
+        try {
+          await loadOlderPage();
+        } catch {
+          // A failed page ends the jump; the toast below is the one message the user sees.
+          break;
+        }
         found = findLoaded(messageId);
         if (found) return found;
       }

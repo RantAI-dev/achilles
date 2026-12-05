@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Loader2, MessageSquare, X } from 'lucide-react';
+import { toast } from 'sonner';
 import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
+import { formatMutationError } from '../../api/errors';
+import { useSessionEpoch } from '../../api/RuntimeProvider';
+import { useChatQueryClient } from '../../api/queries/chatKeys';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -11,6 +15,7 @@ import { MessageBubble } from './MessageBubble';
 import { MessageRunView } from './MessageRunView';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
+import { threadQueryKey, type ThreadLog } from './state/threadLog';
 import { QUOTE_HIGHLIGHT_MS, useJumpToQuoted } from './state/useJumpToQuoted';
 import { useGroupNameLookup } from './state/useMentionGroups';
 
@@ -116,14 +121,31 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     []
   );
 
+  const queryClient = useChatQueryClient();
+  const epoch = useSessionEpoch();
+  const rootId = root?.id ?? null;
+  // The jump reads the thread cache, not the props: a page it has just awaited has merged into the
+  // cache, but this panel has not re-rendered with it yet.
   const threadJump = useJumpToQuoted(conversationId, {
     findLoaded: useCallback(
-      (id: string) => (root && root.id === id ? root : replies.find((m) => m.id === id) ?? null),
-      [root, replies]
+      (id: string) => {
+        if (rootId === id) return root;
+        const cached = rootId
+          ? queryClient.getQueryData<ThreadLog>(threadQueryKey(epoch, conversationId, rootId))
+          : undefined;
+        return cached?.replies.find((m) => m.id === id) ?? replies.find((m) => m.id === id) ?? null;
+      },
+      [queryClient, epoch, conversationId, rootId, root, replies]
     ),
     loadOlderPage: useCallback(() => Promise.resolve(onLoadOlder()), [onLoadOlder]),
     hasOlder: useCallback(() => hasOlder, [hasOlder]),
   });
+
+  const loadOlderReplies = () => {
+    void Promise.resolve(onLoadOlder()).catch((err: unknown) => {
+      toast.error(formatMutationError(err));
+    });
+  };
 
   const flashHighlight = (id: string) => {
     if (highlightTimer.current) clearTimeout(highlightTimer.current);
@@ -276,7 +298,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                   variant="outline"
                   size="sm"
                   disabled={loadingOlder}
-                  onClick={onLoadOlder}
+                  onClick={loadOlderReplies}
                 >
                   {loadingOlder ? (
                     <>

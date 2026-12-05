@@ -266,9 +266,6 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
           (prev) => (prev ? mergeThreadPage(prev, page.data, page.nextCursor) : prev)
         );
       })
-      .catch((err) => {
-        toast.error(formatMutationError(err));
-      })
       .finally(() => {
         setLoadingOlder(false);
       });
@@ -277,7 +274,9 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
   // The panel's Load-older button stays fire-and-forget so `act(() => thread.loadOlder())` in
   // tests keeps its synchronous shape; only the quote jump awaits the page.
   const loadOlder = useCallback((): void => {
-    void loadOlderPage();
+    loadOlderPage().catch((err) => {
+      toast.error(formatMutationError(err));
+    });
   }, [loadOlderPage]);
 
   const send = useCallback(

@@ -9,6 +9,7 @@ import {
   quoteReplyTargetFor,
   quoteSnippetFor,
 } from '../state/quoteReply';
+import { isImageContentType } from '../chatHelpers';
 import { EMPTY_LOG, mergeLatest, type MessageLog } from '../state/messageLog';
 
 const AT = '2026-12-04T10:00:00.000Z';
@@ -73,6 +74,13 @@ describe('quote snippets', () => {
       )
     ).toBe('Sent 2 files');
     expect(attachmentSnippet([])).toBe('');
+  });
+
+  it('classifies attachment types through the one shared image predicate', () => {
+    // The same helper answers for the bubble rendering and the snippet wording (review dedup).
+    expect(isImageContentType(' IMAGE/PNG ')).toBe(true);
+    expect(isImageContentType('Image/Jpeg')).toBe(true);
+    expect(isImageContentType('application/pdf')).toBe(false);
   });
 });
 
