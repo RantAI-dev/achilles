@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import type { EventPayload, ServerFrame } from '../eventBus';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
@@ -102,5 +103,56 @@ describe('demo chat_quote_reply', () => {
     };
     expect(all.data.filter((n) => n.kind === 'chat_quote_reply')).toEqual([]);
     expect(all.data.some((n) => n.kind === 'chat_dm' && n.preview === 'dm answer')).toBe(true);
+  });
+
+  it('sends message.quoted to the quoted author like the server outbox row, also when the author is mentioned', async () => {
+    const { fetchFn, store, orgPromise } = setup();
+    const orgId = await orgPromise;
+    const author = await authedUser(store, orgId);
+    const sender = await authedUser(store, orgId);
+    const created = (await (
+      await call(fetchFn, 'POST', '/v1/conversations', sender.cookie, {
+        kind: 'channel',
+        name: 'quote-frame',
+        memberIds: [author.userId],
+      })
+    ).json()) as { id: string };
+    const original = await post(fetchFn, created.id, author.cookie, { body: 'question' });
+
+    const authorEvents: EventPayload[] = [];
+    const senderEvents: EventPayload[] = [];
+    store.eventBus.subscribeUser(orgId, author.userId, (f: ServerFrame) => {
+      if (f.type === 'event') authorEvents.push(f.event);
+    });
+    store.eventBus.subscribeUser(orgId, sender.userId, (f: ServerFrame) => {
+      if (f.type === 'event') senderEvents.push(f.event);
+    });
+    const plain = await post(fetchFn, created.id, sender.cookie, { body: 'answer', replyToMessageId: original.id });
+    const mentioned = await post(fetchFn, created.id, sender.cookie, {
+      body: '@author answer',
+      replyToMessageId: original.id,
+      mentionUserIds: [author.userId],
+    });
+
+    const quoted = authorEvents.filter((e) => e.type === 'message.quoted').map((e) => e.data);
+    expect(quoted).toEqual([
+      {
+        conversationId: created.id,
+        messageId: plain.id,
+        senderId: sender.userId,
+        recipientId: author.userId,
+        preview: 'answer',
+        quotedMessageId: original.id,
+      },
+      {
+        conversationId: created.id,
+        messageId: mentioned.id,
+        senderId: sender.userId,
+        recipientId: author.userId,
+        preview: '@author answer',
+        quotedMessageId: original.id,
+      },
+    ]);
+    expect(senderEvents.filter((e) => e.type === 'message.quoted')).toEqual([]);
   });
 });
