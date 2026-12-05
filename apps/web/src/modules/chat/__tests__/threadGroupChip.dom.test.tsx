@@ -66,7 +66,7 @@ function runtimeWithGroup(): RuntimeHandle {
     async request<T>(req?: { path?: string }): Promise<T> {
       if (req?.path?.startsWith('/v1/user-groups')) {
         return {
-          data: [{ id: ENGINEERS_ID, handle: 'engineers', name: 'engineer', description: '', memberCount: 3, createdAt: '2026-12-04T09:00:00.000Z', updatedAt: '2026-12-04T09:00:00.000Z' }],
+          data: [{ id: ENGINEERS_ID, handle: 'engineer', name: 'Engineer', description: '', memberCount: 3, createdAt: '2026-12-04T09:00:00.000Z', updatedAt: '2026-12-04T09:00:00.000Z' }],
           nextCursor: null,
         } as T;
       }

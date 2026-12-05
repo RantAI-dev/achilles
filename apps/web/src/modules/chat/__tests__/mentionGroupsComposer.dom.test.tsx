@@ -39,7 +39,7 @@ function groupsHandler(req: TransportRequest): unknown {
         {
           id: ENGINEERS_ID,
           handle: 'engineer',
-          name: 'engineer',
+          name: 'Engineer',
           description: '',
           memberCount: 3,
           createdAt: AT,
