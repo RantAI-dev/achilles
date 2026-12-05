@@ -91,4 +91,26 @@ describe('TimeOfDayField', () => {
     await userEvent.click(screen.getByText('elsewhere'));
     expect(seen).toEqual(['soon']);
   });
+
+  it('commits once for an Enter that selects the highlighted step, even after a tick, and a later pick still commits (W2-15)', async () => {
+    const seen: string[] = [];
+    render(
+      <>
+        <TimeOfDayField id="start" value="09:00" onChange={(next) => seen.push(next)} />
+        <button type="button">elsewhere</button>
+      </>,
+    );
+    const input = screen.getByRole('combobox');
+    await userEvent.clear(input);
+    await userEvent.type(input, '9.30 pm');
+    await userEvent.keyboard('{Enter}');
+    // Base UI's selection for that Enter has no timer to wait for; after a tick it must still not commit again.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(seen).toEqual(['21:30']);
+
+    await userEvent.clear(input);
+    await userEvent.type(input, '10:00');
+    await userEvent.click(await screen.findByRole('option', { name: '10:00' }));
+    expect(seen).toEqual(['21:30', '10:00']);
+  });
 });
