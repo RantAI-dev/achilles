@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import type { AdminUserResponse } from '../../api/clients/adminUsers';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { Select, type SelectOption } from '../../components/ui/select';
 
 interface AssignOwnerDialogProps {
   open: boolean;
@@ -39,6 +40,10 @@ export const AssignOwnerDialog: React.FC<AssignOwnerDialogProps> = ({
   onOpenChange,
 }) => {
   const choices = useMemo(() => eligibleOwnerChoices(users, currentUserId), [users, currentUserId]);
+  const options = useMemo<SelectOption<string>[]>(
+    () => choices.map((u) => ({ value: u.id, label: u.id === currentUserId ? 'Assign to me' : u.displayName })),
+    [choices, currentUserId]
+  );
   const [picked, setPicked] = useState<string | null>(null);
   const selected = picked ?? choices[0]?.id ?? '';
 
@@ -53,19 +58,14 @@ export const AssignOwnerDialog: React.FC<AssignOwnerDialogProps> = ({
           <label htmlFor="assign-owner-user" className="text-xs font-medium text-foreground block">
             New owner
           </label>
-          <select
+          <Select<string>
             id="assign-owner-user"
-            className="w-full h-9 rounded-md border border-border bg-background px-2.5 text-sm"
+            className="w-full"
             value={selected}
             disabled={pending || choices.length === 0}
-            onChange={(e) => setPicked(e.target.value)}
-          >
-            {choices.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.id === currentUserId ? 'Assign to me' : u.displayName}
-              </option>
-            ))}
-          </select>
+            onValueChange={setPicked}
+            options={options}
+          />
           {choices.length === 0 && (
             <p className="text-xs text-muted-foreground">No active member can own this group.</p>
           )}
