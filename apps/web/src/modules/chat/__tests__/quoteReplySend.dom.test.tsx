@@ -19,6 +19,7 @@ import { RoomArchivedProvider } from '../ArchivedRoom';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import { createChatSync, type ChatSync } from '../state/chatSync';
 import { EMPTY_LOG, mergeLatest, type MessageLog } from '../state/messageLog';
+import { clearReplyAfterSend } from '../state/clearReplyAfterSend';
 import { quoteReplyTargetFor, type QuoteReplyTarget } from '../state/quoteReply';
 import { ChatSyncProvider, useChatActions, useMessageLog } from '../state/useChat';
 import type { WsState, WsTransport } from '../../../api/ws';
@@ -390,5 +391,62 @@ describe('pending bubble quote over the sync', () => {
     expect(block.textContent).toContain('Alice Chen');
     expect(block.textContent).toContain('Target body');
     expect(screen.getByTestId('pending-message-bubble').textContent).toContain('a quoted reply');
+  });
+});
+
+describe('a slow send clears only the reply it carried', () => {
+  function deferred() {
+    let resolve: (m: Message | null) => void = () => {};
+    const promise = new Promise<Message | null>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  function makeHarness() {
+    const api: {
+      target: QuoteReplyTarget | null;
+      pick: (t: QuoteReplyTarget | null) => void;
+      send: (sending: Promise<Message | null>) => void;
+    } = { target: null, pick: () => {}, send: () => {} };
+    function Harness() {
+      const [target, setTarget] = useState<QuoteReplyTarget | null>(null);
+      api.target = target;
+      api.pick = setTarget;
+      api.send = (sending) => clearReplyAfterSend(sending, target, setTarget);
+      return null;
+    }
+    return { api, Harness };
+  }
+
+  const M = quoteReplyTargetFor(makeMsg('m-1', 1, { senderId: 'u-alice', body: 'first' }), NAME_OF);
+  const N = quoteReplyTargetFor(makeMsg('m-2', 2, { senderId: 'u-alice', body: 'second' }), NAME_OF);
+
+  it('keeps a reply picked while the earlier quoted send was still in flight', async () => {
+    const { api, Harness } = makeHarness();
+    render(<Harness />);
+    act(() => api.pick(M));
+    const slow = deferred();
+    act(() => api.send(slow.promise));
+    act(() => api.pick(N));
+
+    await act(async () => slow.resolve(makeMsg('m-sent', 3)));
+
+    expect(api.target).toBe(N);
+  });
+
+  it('clears the reply it sent once the send succeeds, and keeps it when the send fails', async () => {
+    const { api, Harness } = makeHarness();
+    render(<Harness />);
+    act(() => api.pick(M));
+    const failed = deferred();
+    act(() => api.send(failed.promise));
+    await act(async () => failed.resolve(null));
+    expect(api.target).toBe(M);
+
+    const ok = deferred();
+    act(() => api.send(ok.promise));
+    await act(async () => ok.resolve(makeMsg('m-sent', 3)));
+    expect(api.target).toBeNull();
   });
 });

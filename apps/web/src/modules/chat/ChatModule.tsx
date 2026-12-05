@@ -23,6 +23,7 @@ import { useMentionCandidates } from './state/useBuzz';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
 import { stageFiles } from './state/composerDrafts';
+import { clearReplyAfterSend } from './state/clearReplyAfterSend';
 import { quoteReplyTargetFor, type QuoteReplyTarget } from './state/quoteReply';
 import { resolveIanaTimeZone } from './state/messageGroups';
 import {
@@ -194,10 +195,7 @@ export const ChatModule: React.FC = () => {
   const handleSend = (body: string, attachmentIds: string[], mentions?: ComposerMentions, replyToMessageId?: string | null) => {
     if (!activeId) return Promise.resolve(null);
     const sending = chatActions.send(activeId, body, attachmentIds, undefined, mentions, replyToMessageId);
-    // The bar clears on a successful send and stays on a failed one (W2-17), so the retry keeps its quote.
-    void sending.then((msg) => {
-      if (msg) setReplyTarget(null);
-    });
+    clearReplyAfterSend(sending, replyTarget, setReplyTarget);
     return sending;
   };
 

@@ -8,6 +8,7 @@ import { GroupInfoPanel } from './GroupInfoPanel';
 import { PinnedPanel } from './PinnedPanel';
 import type { Buzz, ChatMessage, MentionCandidate } from './mentionBuzzTypes';
 import { chatNav } from './state/chatNav';
+import { clearReplyAfterSend } from './state/clearReplyAfterSend';
 import { quoteReplyTargetFor, type QuoteReplyTarget } from './state/quoteReply';
 import { usePins, useThread } from './state/useMessageActions';
 import { ThreadPanel } from './ThreadPanel';
@@ -84,9 +85,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   const handleThreadSend = useCallback(
     (body: string, ids: string[], mentions?: Parameters<typeof thread.send>[2]) => {
       const sending = thread.send(body, ids, mentions, replyTarget?.messageId ?? null);
-      void sending.then((msg) => {
-        if (msg) setReplyTarget(null);
-      });
+      clearReplyAfterSend(sending, replyTarget, setReplyTarget);
       return sending;
     },
     [thread, replyTarget]
