@@ -43,22 +43,41 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({ search }) => {
     selectedId && departments.some((d) => d.id === selectedId) ? selectedId : (forest[0]?.department.id ?? null);
   const activeDept = departments.find((d) => d.id === activeId) ?? null;
 
-  // A node counts the people its card list shows: the directory entries whose own department it is.
-  // The department's server count includes invited members, and the subtree sum includes sub-teams;
-  // neither appears in the card list, so neither is counted here.
+  // Each department id with the ids of itself and every department below it, walked from the forest.
+  const subtreeIdsById = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    const walk = (node: DepartmentNode) => {
+      const ids = new Set<string>([node.department.id]);
+      for (const child of node.children) {
+        walk(child);
+        for (const id of map.get(child.department.id)!) ids.add(id);
+      }
+      map.set(node.department.id, ids);
+    };
+    for (const root of forest) walk(root);
+    return map;
+  }, [forest]);
+
+  // A node counts the directory people in its department and all below it, and selecting it lists
+  // exactly those cards, so the count and the cards agree. Directory entries only: the server count
+  // also includes invited members, who have no directory entry and no card.
   const peopleCountById = useMemo(() => {
     const counts = new Map<string, number>();
     for (const entry of directory) {
-      if (entry.departmentId) counts.set(entry.departmentId, (counts.get(entry.departmentId) ?? 0) + 1);
+      if (!entry.departmentId) continue;
+      for (const [deptId, subtree] of subtreeIdsById) {
+        if (subtree.has(entry.departmentId)) counts.set(deptId, (counts.get(deptId) ?? 0) + 1);
+      }
     }
     return counts;
-  }, [directory]);
+  }, [directory, subtreeIdsById]);
 
   const members = useMemo(() => {
     if (!activeId) return [];
     const q = search.trim().toLowerCase();
+    const subtree = subtreeIdsById.get(activeId);
     return directory
-      .filter((e) => e.departmentId === activeId)
+      .filter((e) => e.departmentId && (subtree ? subtree.has(e.departmentId) : e.departmentId === activeId))
       .filter(
         (e) =>
           !q ||
@@ -67,7 +86,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({ search }) => {
           e.email.toLowerCase().includes(q)
       )
       .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  }, [directory, activeId, search]);
+  }, [directory, activeId, search, subtreeIdsById]);
 
   if (forest.length === 0) {
     return (
