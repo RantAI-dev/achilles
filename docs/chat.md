@@ -965,3 +965,6 @@ Fixes for W2-12 (@UserGroup mentions), found after it merged. Both doors follow 
   notifications skip them.
 - The idempotency hash no longer deduplicates, because a repeat is rejected before hashing. Its sorted order is
   unchanged, so a valid replay still matches.
+- Sends made before W2-15 was deployed. A replay of such a send whose body repeated a mention id now gets `400`
+  `duplicate` instead of the stored message, and a replay of such a group-mention send returns an empty
+  `groupMentionNotices`, because those hints were never stored. The web client never sends repeats.

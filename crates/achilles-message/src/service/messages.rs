@@ -558,10 +558,11 @@ pub(super) async fn send_core(
         let stored_notices: serde_json::Value = row.try_get("mention_group_notices")?;
         // An unreadable stored hint must not fail the replay of a message that was stored fine:
         // the replay then returns no hints, which is what a send without groups returns.
-        let notices: Vec<GroupMentionNotice> = serde_json::from_value(stored_notices).unwrap_or_else(|err| {
-            tracing::warn!(error = %err, %msg_id, "stored group mention notices are unreadable");
-            Vec::new()
-        });
+        let notices: Vec<GroupMentionNotice> =
+            serde_json::from_value(stored_notices).unwrap_or_else(|err| {
+                tracing::warn!(error = %err, %msg_id, "stored group mention notices are unreadable");
+                Vec::new()
+            });
         let raw = fetch_message_by_id(&mut *conn, conversation_id, msg_id)
             .await?
             .ok_or(MessageError::NotFound)?;
