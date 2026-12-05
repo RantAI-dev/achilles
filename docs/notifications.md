@@ -1,4 +1,4 @@
-# Notification Center (W2-2, W2-14)
+# Notification Center (W2-2, W2-14, W2-17)
 
 Notifications come from `outbox_events` through registered `NotificationSource`s
 (`crates/achilles-notify`). The demo transport (`apps/web/src/demo`) follows the same rules. This file
@@ -39,6 +39,7 @@ their direct tuple only), and DND makes the row silent.
 | `chat_buzz` | `message.buzzed` | `message:{id}` in the conversation | none | none | reading it |
 | `chat_thread_reply` | `message.replied` in a `channel`; the reply's `message.created` in a `dm` or `ext_dm` | `message:{rootId}` in the conversation | `thread:{rootId}` | reply `seq` | `conversation.read`, or reading it |
 | `chat_reaction` | `message.reacted` | `message:{messageId}` in the conversation | `reaction:{messageId}:{reactorId}` | none | reading it |
+| `chat_quote_reply` | `message.quoted`, in a `channel` only (W2-17) | `message:{quotingMessageId}` in the conversation | none | none | reading it |
 
 Thread replies:
 
@@ -63,6 +64,15 @@ Reactions:
   notifies an author once per message: a second emoji, or removing and adding a reaction again, does
   not notify again. Removing a reaction never notifies.
 - The preview is `{emoji} {message preview}`, cut to 140 characters.
+
+Quote replies (W2-17):
+
+- The author of the quoted message is notified, never the sender, and only when they can see the quoted
+  message. A `dm` or `ext_dm` makes no `chat_quote_reply`: `chat_dm` or the DM `chat_thread_reply` covers it.
+- One notification per person per message. A mention (direct, group or `@all`) wins over a quote, and a quote
+  wins over a thread reply. The source checks the outbox rows the same transaction wrote, as for thread
+  replies. If the winning row's ingest fails for good, the person gets neither.
+- The preview is the quoting message's preview, with the attachment wording when its body is blank.
 
 A top-level DM message that also mentions the other member still makes both `chat_dm` and
 `chat_mention`, as before W2-14.
@@ -130,3 +140,4 @@ design names one.
 |---|---|---|
 | `chat_thread_reply` | `{name} replied in a thread`; `{count} new replies in a thread` when `count > 1` | title `{name}`, body the preview, or `{count} new replies · {preview}` |
 | `chat_reaction` | `{name} reacted to your message` | title `{name} reacted to your message`, body the preview |
+| `chat_quote_reply` | `{name} replied to your message` | title `{name} replied to your message`, body the preview |
