@@ -8,6 +8,7 @@ mod buzz;
 mod cards;
 mod conversations;
 mod dissolve;
+mod history_setting;
 mod members;
 mod messages;
 mod pins;
@@ -176,6 +177,7 @@ pub(crate) fn router() -> Router<ChatState> {
         .merge(pins::router())
         .merge(buzz::router())
         .merge(archive::router())
+        .merge(history_setting::router())
         .merge(dissolve::router())
         .merge(admin::router())
         .layer(DefaultBodyLimit::max(MAX_CHAT_BODY_BYTES))
@@ -193,6 +195,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(pins::PinsDoc::openapi());
     doc.merge(buzz::BuzzDoc::openapi());
     doc.merge(archive::ArchiveDoc::openapi());
+    doc.merge(history_setting::HistorySettingDoc::openapi());
     doc.merge(dissolve::DissolveDoc::openapi());
     doc.merge(admin::AdminDoc::openapi());
     doc

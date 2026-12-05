@@ -114,7 +114,7 @@ async fn targeted_chat_mention_and_buzz_events_become_notifications_for_members(
 
     let registry = Arc::new(
         NotificationRegistry::new()
-            .register(chat_source_for_test(perm))
+            .register(chat_source_for_test(perm, db.pool.clone()))
             .unwrap(),
     );
     let publisher = RecordingPublisher::default();
@@ -335,7 +335,7 @@ async fn retry_after_read_leaves_no_unread_dm_notification() {
 
     let registry = Arc::new(
         NotificationRegistry::new()
-            .register(chat_source_for_test(perm))
+            .register(chat_source_for_test(perm, db.pool.clone()))
             .unwrap(),
     );
     let publisher = RecordingPublisher::default();

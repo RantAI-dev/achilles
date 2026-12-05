@@ -15,6 +15,7 @@ use crate::archive::ensure_writable;
 use crate::caller::Caller;
 use crate::cursor::{MessageCursor, MessageDirection, encode_cursor, parse_message_page};
 use crate::error::MessageError;
+use crate::history_visibility::caller_cut;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::queries::{
     active_direct_members, check_payload_database_limit, fetch_message_by_id, fetch_message_rows,
@@ -342,12 +343,14 @@ impl MessageService {
         let fetch_limit = i64::from(page.limit) + 1;
         let ascending = page.direction == MessageDirection::Forward;
 
+        let cut = caller_cut(&self.pool, conversation_id, caller).await?;
         let mut rows = fetch_message_rows(
             &self.pool,
             conversation_id,
             ascending,
             page.seq,
             fetch_limit,
+            cut,
         )
         .await?;
 
@@ -398,14 +401,19 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
+        // A blob attached only to messages the caller cannot see reads as unknown (W2-13).
+        let cut = caller_cut(&self.pool, conversation_id, caller).await?;
         let blob_org_id = sqlx::query_scalar::<_, Uuid>(
-            "SELECT blob_org_id \
-             FROM message_attachments \
-             WHERE conversation_id = $1 AND blob_id = $2 \
+            "SELECT ma.blob_org_id \
+             FROM message_attachments ma \
+             JOIN messages m ON m.id = ma.message_id \
+             WHERE ma.conversation_id = $1 AND ma.blob_id = $2 \
+               AND m.seq > $3 AND m.thread_seq > $3 \
              LIMIT 1",
         )
         .bind(conversation_id)
         .bind(blob_id)
+        .bind(cut)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(MessageError::NotFound)?;
@@ -526,7 +534,8 @@ pub(super) async fn send_core(
     }
 
     if let Some(root_id) = thread_root_id {
-        lock_and_validate_root(conn, conversation_id, root_id).await?;
+        let cut = caller_cut(&mut *conn, conversation_id, caller).await?;
+        lock_and_validate_root(conn, conversation_id, root_id, cut).await?;
     }
 
     let existing = sqlx::query(
@@ -548,7 +557,9 @@ pub(super) async fn send_core(
             ));
         }
         let msg_id: Uuid = row.try_get("id")?;
-        let raw = fetch_message_by_id(&mut *conn, conversation_id, msg_id)
+        // A replay returns the message even when the sender's cut now hides it: the send committed
+        // while they could see it (docs/chat.md, W2-13).
+        let raw = fetch_message_by_id(&mut *conn, conversation_id, msg_id, 0)
             .await?
             .ok_or(MessageError::NotFound)?;
         let message = hydrate_one_message(conn, raw).await?;

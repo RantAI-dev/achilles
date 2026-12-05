@@ -8,6 +8,7 @@ use super::MessageService;
 use crate::archive::ensure_writable;
 use crate::caller::Caller;
 use crate::error::MessageError;
+use crate::history_visibility::caller_cut;
 use crate::outbox::{NewOutboxEvent, insert_message_updated_event, insert_outbox_event};
 use crate::queries::{
     active_direct_members, fetch_message_by_id, hydrate_one_message, hydrate_reactions,
@@ -87,14 +88,16 @@ impl MessageService {
 
         // Decision 10: react locks the message row first (no counter lock needed), then re-checks
         // membership FOR SHARE (decision 10a) so a reaction cannot land after a leave commits.
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
         let msg_row = sqlx::query(
             "SELECT sender_id, kind, body, rev \
              FROM messages \
-             WHERE conversation_id = $1 AND id = $2 \
+             WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3 \
              FOR UPDATE",
         )
         .bind(conversation_id)
         .bind(message_id)
+        .bind(cut)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(MessageError::NotFound)?;
@@ -186,7 +189,9 @@ impl MessageService {
         .execute(&mut *tx)
         .await?;
 
-        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id)
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
+        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
         let message = hydrate_one_message(&mut tx, raw).await?;
@@ -264,14 +269,17 @@ impl MessageService {
 
         let mut tx = self.pool.begin().await?;
 
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
         let msg_row = sqlx::query(
             "SELECT kind, rev \
              FROM messages \
-             WHERE conversation_id = $1 AND id = $2 \
+             WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3 \
              FOR UPDATE",
         )
         .bind(conversation_id)
         .bind(message_id)
+        .bind(cut)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(MessageError::NotFound)?;
@@ -331,7 +339,9 @@ impl MessageService {
         .execute(&mut *tx)
         .await?;
 
-        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id)
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
+        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
         let message = hydrate_one_message(&mut tx, raw).await?;

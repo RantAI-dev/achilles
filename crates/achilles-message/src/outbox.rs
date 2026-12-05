@@ -10,6 +10,7 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use crate::error::MessageError;
+use crate::history_visibility::viewer_cut;
 use crate::queries::{active_direct_members, fetch_conversation};
 use crate::types::{Conversation, Message};
 
@@ -59,17 +60,22 @@ pub(crate) async fn insert_outbox_event(
         Some((org, user)) => (Some(org), Some(user)),
         None => (None, None),
     };
+    // An event about one message carries that message's thread_seq, so the dispatcher can drop the
+    // recipients whose cut hides it (W2-13). Message events name it in their payload.
+    let message_id = event_message_id(&event.payload);
     let sql = if event.timestamp_from_send_lock {
         "INSERT INTO outbox_events \
          (id, org_id, event_type, aggregate_type, aggregate_id, target_org_id, target_user_id, \
-          payload, status, attempts, available_at, created_at, updated_at) \
+          payload, status, attempts, available_at, created_at, updated_at, thread_seq) \
          VALUES ($1, $2, $3, 'conversation', $4, $5, $6, $7, 'pending', 0, \
-                 clock_timestamp(), clock_timestamp(), clock_timestamp())"
+                 clock_timestamp(), clock_timestamp(), clock_timestamp(), \
+                 (SELECT thread_seq FROM messages WHERE id = $8 AND conversation_id = $4))"
     } else {
         "INSERT INTO outbox_events \
          (id, org_id, event_type, aggregate_type, aggregate_id, target_org_id, target_user_id, \
-          payload, status, attempts, available_at, created_at, updated_at) \
-         VALUES ($1, $2, $3, 'conversation', $4, $5, $6, $7, 'pending', 0, now(), now(), now())"
+          payload, status, attempts, available_at, created_at, updated_at, thread_seq) \
+         VALUES ($1, $2, $3, 'conversation', $4, $5, $6, $7, 'pending', 0, now(), now(), now(), \
+                 (SELECT thread_seq FROM messages WHERE id = $8 AND conversation_id = $4))"
     };
 
     sqlx::query(sql)
@@ -80,6 +86,7 @@ pub(crate) async fn insert_outbox_event(
         .bind(target_org_id)
         .bind(target_user_id)
         .bind(event.payload)
+        .bind(message_id)
         .execute(&mut *conn)
         .await?;
     Ok(())
@@ -146,6 +153,8 @@ struct PendingOutboxRow {
     payload: Value,
     attempts: i32,
     created_at_ms: i64,
+    /// The seq of the message's thread root, for an event about one message (W2-13).
+    thread_seq: Option<i64>,
 }
 
 /// Claims and processes a single due pending row in its own transaction.
@@ -159,6 +168,7 @@ pub async fn process_one_outbox_row(
     let mut tx = pool.begin().await?;
     let maybe_row = sqlx::query(
         "SELECT id, event_type, aggregate_id, target_org_id, target_user_id, payload, attempts, \
+                thread_seq, \
                 trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms \
          FROM outbox_events \
          WHERE status = 'pending' AND available_at <= now() \
@@ -174,6 +184,7 @@ pub async fn process_one_outbox_row(
     };
 
     let pending = PendingOutboxRow {
+        thread_seq: row.try_get("thread_seq")?,
         id: row.try_get("id")?,
         event_type: row.try_get("event_type")?,
         aggregate_id: row.try_get("aggregate_id")?,
@@ -261,11 +272,26 @@ async fn resolve_recipients(
     conn: &mut PgConnection,
     pending: &PendingOutboxRow,
 ) -> Result<Vec<(Uuid, Uuid)>, MessageError> {
-    if let (Some(org_id), Some(user_id)) = (pending.target_org_id, pending.target_user_id) {
-        return Ok(vec![(org_id, user_id)]);
-    }
+    let recipients =
+        if let (Some(org_id), Some(user_id)) = (pending.target_org_id, pending.target_user_id) {
+            vec![(org_id, user_id)]
+        } else {
+            active_direct_members(conn, pending.aggregate_id).await?
+        };
 
-    active_direct_members(conn, pending.aggregate_id).await
+    // An event about one message reaches only the members whose cut shows it (W2-13). The check
+    // reads each recipient's current roster row, so a cut set after publish still applies.
+    let Some(thread_seq) = pending.thread_seq else {
+        return Ok(recipients);
+    };
+    let mut visible = Vec::with_capacity(recipients.len());
+    for (org_id, user_id) in recipients {
+        let cut = viewer_cut(&mut *conn, pending.aggregate_id, org_id, user_id).await?;
+        if cut.is_none_or(|cut| thread_seq > cut) {
+            visible.push((org_id, user_id));
+        }
+    }
+    Ok(visible)
 }
 
 #[derive(Serialize)]
@@ -301,6 +327,16 @@ pub(crate) async fn insert_message_updated_event(
         },
     )
     .await
+}
+
+/// The message an event is about: `message.id` for `message.created` and `message.updated`, or
+/// `messageId` for the targeted message events. `None` for events about no single message.
+fn event_message_id(payload: &Value) -> Option<Uuid> {
+    let raw = payload
+        .get("message")
+        .and_then(|m| m.get("id"))
+        .or_else(|| payload.get("messageId"))?;
+    raw.as_str().and_then(|s| Uuid::parse_str(s).ok())
 }
 
 async fn record_outbox_retry(
