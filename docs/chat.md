@@ -1081,9 +1081,11 @@ With a cut, every route below treats a hidden message as unknown:
   recipient's current cut hides the row's `thread_seq`. A pin, a reaction or a buzz on an old message
   therefore never reaches a cut member.
 - Targeted rows (`message.mentioned`, `@all` and group mentions included, `message.replied`,
-  `message.reacted`, `message.buzzed`) skip recipients who cannot see the message when they are written.
-  A direct mention of such a member is still stored in `mentionUserIds`, but writes no notification row,
-  and `groupMentionNotices.notInConversation` does not count them.
+  `message.reacted`) carry the message's `thread_seq`, so the same dispatcher filter drops a recipient
+  who cannot see the message. No event and no notification row (`chat_mention`, `chat_thread_reply`,
+  `chat_reaction`) reaches them. `message.buzzed` is checked when it is written (route 21 above).
+  A direct mention of such a member is still stored in `mentionUserIds`, and
+  `groupMentionNotices.notInConversation` does not count them, because they are in the conversation.
 - The notification source checks message targets against the viewer's current cut. A notification about
   a message the viewer can no longer see, for example after a leave and a rejoin with a cut, comes back
   restricted (`isRestricted: true`, `preview` and `target` null), as after a dissolve.
