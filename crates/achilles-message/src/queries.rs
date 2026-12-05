@@ -13,7 +13,7 @@ use crate::reactions::MAX_LISTED_REACTORS;
 use crate::role_queries::parse_role_column;
 use crate::types::{
     Attachment, CardView, Conversation, ConversationKind, Member, Message, MessageKind,
-    MessagePreview, Peer, Reaction, SystemInfo,
+    MessagePreview, Peer, PreviewAttachment, Reaction, SystemInfo,
 };
 
 /// Shared `SELECT` projection for reading [`Conversation`] rows from a viewer's perspective. An
@@ -81,6 +81,18 @@ macro_rules! select_conversation_sql {
                     FROM message_attachments lma \
                     WHERE lma.message_id = lm.id \
                 ) AS lm_attachment_count, \
+                ( \
+                    SELECT COALESCE(array_agg(lmb.filename ORDER BY lma.position), ARRAY[]::text[]) \
+                    FROM message_attachments lma \
+                    JOIN blobs lmb ON lmb.id = lma.blob_id \
+                    WHERE lma.message_id = lm.id \
+                ) AS lm_attachment_filenames, \
+                ( \
+                    SELECT COALESCE(array_agg(lmb.content_type ORDER BY lma.position), ARRAY[]::text[]) \
+                    FROM message_attachments lma \
+                    JOIN blobs lmb ON lmb.id = lma.blob_id \
+                    WHERE lma.message_id = lm.id \
+                ) AS lm_attachment_content_types, \
                 to_char(lm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS lm_created_at, \
                 lm.thread_root_id AS lm_thread_root_id, \
                 lm.kind AS lm_kind, \
@@ -171,6 +183,16 @@ fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, 
     let kind_raw: String = row.try_get("lm_kind")?;
     let kind = MessageKind::parse(&kind_raw)
         .ok_or_else(|| MessageError::Internal(format!("unknown message kind: {kind_raw}")))?;
+    let filenames: Vec<String> = row.try_get("lm_attachment_filenames")?;
+    let content_types: Vec<String> = row.try_get("lm_attachment_content_types")?;
+    let attachments = filenames
+        .into_iter()
+        .zip(content_types)
+        .map(|(filename, content_type)| PreviewAttachment {
+            filename,
+            content_type,
+        })
+        .collect();
     Ok(Some(MessagePreview {
         id,
         seq: row.try_get("lm_seq")?,
@@ -178,6 +200,7 @@ fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, 
         sender_display_name: row.try_get("lm_sender_display_name")?,
         body: row.try_get("lm_body")?,
         attachment_count: row.try_get("lm_attachment_count")?,
+        attachments,
         created_at: row.try_get("lm_created_at")?,
         thread_root_id: row.try_get("lm_thread_root_id")?,
         kind,

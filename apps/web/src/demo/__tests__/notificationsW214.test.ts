@@ -5,7 +5,7 @@ import { encodeJsonCursor } from '../handlers/chatShared';
 import {
   attachmentNotificationPreview,
   messageNotificationPreview,
-} from '../notificationPreview';
+} from '../../lib/notifications/messagePreview';
 import type { NotificationRecord } from '../notificationsStore';
 import {
   parseNotificationCursor,

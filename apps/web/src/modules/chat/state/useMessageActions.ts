@@ -17,6 +17,7 @@ import {
 import { formatMutationError, isApiError } from '../../../api/errors';
 import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
 import { advanceLoadedSeq, EMPTY_LOG, mergeDedupeAndSort, type MessageLog } from './messageLog';
+import { listAttachmentPreview } from '../../../lib/notifications/messagePreview';
 import { refreshIfArchived } from './archivedRefresh';
 import { defaultIdempotencyKey } from './messagePatches';
 import { markMessageLive } from './liveMessages';
@@ -478,6 +479,7 @@ export function usePostCard(conversationId: string): {
                 senderDisplayName: existing.lastMessage?.senderDisplayName ?? '',
                 body: msg.body.slice(0, 200),
                 attachmentCount: msg.attachments.length,
+                attachmentPreview: listAttachmentPreview(msg.body, msg.attachments),
                 createdAt: msg.createdAt,
                 kind: msg.kind,
                 threadRootId: msg.threadRootId,

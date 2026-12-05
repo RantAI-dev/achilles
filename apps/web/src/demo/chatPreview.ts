@@ -2,6 +2,7 @@ import type { MessagePreview } from '../api/clients/chat';
 import type { ConversationMemberRecord, ConversationRecord } from './chatStore';
 import { visibleMessages } from './chatHistoryVisibility';
 import type { DemoStore } from './store';
+import { listAttachmentPreview } from '../lib/notifications/messagePreview';
 
 export type MessagePreviewResponse = MessagePreview;
 
@@ -28,6 +29,7 @@ export function lastMessagePreview(
     senderDisplayName: store.users.get(last.senderId)?.displayName ?? '',
     body: previewBody(last.body),
     attachmentCount: last.attachments.length,
+    attachmentPreview: listAttachmentPreview(last.body, last.attachments),
     createdAt: last.createdAt,
     threadRootId: store.chat.extras.threadRootId(last.id),
     kind: last.kind,

@@ -51,6 +51,8 @@ export interface MessagePreview {
   senderDisplayName: string;
   body: string;
   attachmentCount: number;
+  /** W2-2/W2-14: the list's text for an attachment-only message, e.g. "Sent a file: plan.pdf"; else null. */
+  attachmentPreview: string | null;
   createdAt: string;
   /** W2-1 PR2: set when the latest message is a thread reply. */
   threadRootId: string | null;
@@ -411,6 +413,24 @@ export async function contactRowId(target: ContractTarget, who: Person, peer: Pe
   const row = page.data.find((r) => r.contact?.userId === peer.userId);
   if (!row) throw new Error("no contact row for that peer");
   return row.id;
+}
+
+/**
+ * Waits until every outbox row of an aggregate is published. The dispatcher fans a row out before it
+ * marks it published, so when this returns the frames for those rows are on their way to the sockets.
+ * A poll on the database with a deadline, not a fixed wait: under load the dispatcher can lag.
+ */
+export async function outboxSettled(aggregateId: string, deadlineMs = 10_000): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
+  for (;;) {
+    const [row] = await rows<{ open: number }>(
+      "SELECT count(*)::int AS open FROM outbox_events WHERE aggregate_id = $1 AND status <> 'published'",
+      aggregateId,
+    );
+    if (row.open === 0) return;
+    if (Date.now() > deadline) throw new Error(`outbox rows of ${aggregateId} are still unpublished after ${deadlineMs} ms`);
+    await Bun.sleep(20);
+  }
 }
 
 /** Rows read straight from the test database. */

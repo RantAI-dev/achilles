@@ -120,10 +120,21 @@ pub struct MessagePreview {
     /// The first [`PREVIEW_BODY_CHARS`] chars of the body; `""` for an attachment-only message.
     pub body: String,
     pub attachment_count: i64,
+    /// The files on the message in position order, for naming them in the list. Not serialized: the
+    /// server turns them into the `attachmentPreview` text.
+    #[serde(skip)]
+    pub attachments: Vec<PreviewAttachment>,
     pub created_at: String,
     #[serde(serialize_with = "opt_uuid_string")]
     pub thread_root_id: Option<Uuid>,
     pub kind: MessageKind,
+}
+
+/// A file on a message, as a conversation list row names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewAttachment {
+    pub filename: String,
+    pub content_type: String,
 }
 
 /// Length of [`MessagePreview::body`] in Unicode scalar values, not bytes or graphemes.
