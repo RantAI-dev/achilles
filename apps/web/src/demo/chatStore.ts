@@ -402,6 +402,7 @@ export function toMessageResponse(msg: MessageRecord): Message {
     rev: 0,
     card: null,
     system: null,
+    quotedMessage: null,
   };
 }
 
