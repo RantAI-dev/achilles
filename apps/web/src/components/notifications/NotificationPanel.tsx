@@ -4,6 +4,7 @@ import { DesktopNotifyBanner } from './DesktopNotifyBanner';
 import { DesktopNotifySetting } from './DesktopNotifySetting';
 import { DndMenu } from './DndMenu';
 import { NotificationList } from './NotificationList';
+import { useDesktopNotifyState } from '../../lib/notifications/useDesktopNotifyState';
 import type {
   ActorView,
   NotificationSettingsView,
@@ -31,6 +32,15 @@ export interface NotificationPanelProps {
 }
 
 const SKELETON_ROWS = [0, 1, 2];
+
+/**
+ * Exactly one desktop notifications control at a time: the first-time banner until this user
+ * enables or declines, the setting row for every state after that.
+ */
+const DesktopNotifyControls: React.FC<{ userId: string }> = ({ userId }) => {
+  const { showBanner } = useDesktopNotifyState(userId);
+  return showBanner ? <DesktopNotifyBanner userId={userId} /> : <DesktopNotifySetting userId={userId} />;
+};
 
 export const NotificationPanel: React.FC<NotificationPanelProps> = ({
   items,
@@ -71,11 +81,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
       </div>
 
       {currentUserId != null && currentUserId !== '' && (
-        <DesktopNotifySetting key={currentUserId} userId={currentUserId} />
-      )}
-
-      {currentUserId != null && currentUserId !== '' && (
-        <DesktopNotifyBanner key={currentUserId} userId={currentUserId} />
+        <DesktopNotifyControls key={currentUserId} userId={currentUserId} />
       )}
 
       {isLoading ? (
