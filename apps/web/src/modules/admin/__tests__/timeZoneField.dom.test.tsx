@@ -96,4 +96,15 @@ describe('TimeZoneField', () => {
     const option = await screen.findByRole('option', { name: /Jakarta/ });
     expect(option.querySelector('svg')).not.toBeNull();
   });
+
+  it('caps the popup to the space the viewport leaves and scrolls the list inside it (W2-15)', async () => {
+    render(<Harness initial={null} onSpy={() => {}} />);
+    await openPicker();
+    const list = document.querySelector('[cmdk-list]') as HTMLElement;
+    const popup = list.closest('[cmdk-root]')?.parentElement as HTMLElement;
+    // Base UI sets --available-height on the positioner; the popup must never be taller than it,
+    // and the list is the part that scrolls.
+    expect(popup.className).toContain('max-h-[var(--available-height)]');
+    expect(list.className).toContain('overflow-y-auto');
+  });
 });

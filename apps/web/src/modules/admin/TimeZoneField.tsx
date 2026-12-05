@@ -91,22 +91,24 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
         </Popover.Trigger>
 
         <Popover.Portal>
-          {/* Open below the trigger and shrink the list to the space left, so the popup never jumps sides. */}
+          {/* Open below the trigger, flip above when there is no room below, never move to the side of the
+              trigger, and never grow taller than the space left on the side it chose (W2-15: a short window
+              cut the list off). */}
           <Popover.Positioner
             side="bottom"
             align="start"
             sideOffset={6}
-            collisionAvoidance={{ side: 'none', align: 'shift' }}
+            collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
             className="z-50"
           >
             <Popover.Popup
               className={cn(
-                'w-[var(--anchor-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none',
+                'flex max-h-[var(--available-height)] w-[var(--anchor-width)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none',
                 'origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                 'data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]',
               )}
             >
-              <Command label="Time zones" loop>
+              <Command label="Time zones" loop className="flex min-h-0 flex-1 flex-col">
                 <Command.Input
                   autoFocus
                   value={search}
@@ -115,7 +117,7 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
                   aria-label="Search time zones"
                   className="w-full h-9 border-b border-border bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
                 />
-                <Command.List className="max-h-[min(320px,var(--available-height))] overflow-y-auto p-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
+                <Command.List className="min-h-0 flex-1 max-h-[320px] overflow-y-auto p-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
                   <Command.Empty className="px-2.5 py-2 text-sm text-muted-foreground">No time zone matches.</Command.Empty>
                   <Command.Item
                     value={NONE_VALUE}
