@@ -17,6 +17,9 @@ import { ConversationHeader } from '../ConversationHeader';
 import { GroupInfoPanel } from '../GroupInfoPanel';
 import { parseChatWsFrame } from '../state/wsFrame';
 import { createChatSync } from '../state/chatSync';
+import { AccessProvider } from '../../../api/AccessProvider';
+import { useMentionCandidates } from '../state/useBuzz';
+import { useMembers } from '../state/useChat';
 
 const EPOCH = 0;
 const GROUP_ID = 'c1';
@@ -509,3 +512,36 @@ function fakeWs(): WsTransport & { emitFrame(f: unknown): void } {
     },
   };
 }
+
+describe('Member list query ownership', () => {
+  it('refetches the real roster after a role change while the mention picker also reads it', async () => {
+    const state = { members: roster() };
+    const { runtime, requests } = makeRuntime(state);
+    const qc = newClient();
+    function Probe() {
+      const members = useMembers(GROUP_ID);
+      // Mounted last so its options are the newest on the shared key, as in ChatModule.
+      useMentionCandidates(GROUP_ID);
+      return <span data-testid="count">{members.data?.length ?? 'none'}</span>;
+    }
+    render(
+      wrap(
+        runtime,
+        qc,
+        <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
+          <Probe />
+        </AccessProvider>
+      )
+    );
+    await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('6'));
+    const gets = () => requests.filter((r) => r.method === 'GET' && r.path.includes('/members')).length;
+    const before = gets();
+
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: chatKeys.members(EPOCH, GROUP_ID) });
+    });
+
+    await waitFor(() => expect(gets()).toBe(before + 1));
+    expect(screen.getByTestId('count').textContent).toBe('6');
+  });
+});

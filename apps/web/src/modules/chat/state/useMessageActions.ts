@@ -16,7 +16,7 @@ import {
 } from '../../../api/clients/chatMessageActions';
 import { formatMutationError, isApiError } from '../../../api/errors';
 import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
-import { advanceLoadedSeq, EMPTY_LOG, mergeDedupeAndSort, type MessageLog } from './messageLog';
+import { advanceLoadedSeq, mergeDedupeAndSort, type MessageLog } from './messageLog';
 import { listAttachmentPreview } from '../../../lib/notifications/messagePreview';
 import { refreshIfArchived } from './archivedRefresh';
 import { defaultIdempotencyKey } from './messagePatches';
@@ -35,7 +35,7 @@ import {
   threadNeedsCatchUp,
   threadQueryKey,
 } from './threadLog';
-import { useChatActions, useHasChatSync } from './useChat';
+import { useChatActions, useHasChatSync, useMessageLog } from './useChat';
 
 const PAGE_LIMIT = 50;
 
@@ -172,14 +172,8 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
   const chatAllowed = canAccess('chat');
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  const messageLogQuery = useQuery<MessageLog>(
-    {
-      queryKey: chatKeys.messages(epoch, conversationId),
-      queryFn: () => EMPTY_LOG,
-      enabled: false,
-    },
-    queryClient
-  );
+  // The room's log, read through its one owner so a refetch never runs a stand-in queryFn (W2-21).
+  const messageLogQuery = useMessageLog(conversationId, { enabled: false });
 
   const rootInLog = useMemo(
     () =>
