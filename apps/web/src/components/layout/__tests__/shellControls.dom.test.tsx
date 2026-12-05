@@ -244,6 +244,20 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     await expectExpandedCopilotFocused();
   });
 
+  it('never truncates the final breadcrumb segment while earlier ones truncate', async () => {
+    mountShell({
+      path: '/admin',
+      config: API_ONLY,
+      features: ['admin', 'admin.teams', 'admin.ai_gov'],
+    });
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    const leaf = within(breadcrumb).getByText('AI Governance');
+    expect(leaf.className).toContain('shrink-0');
+    expect(leaf.className).not.toContain('truncate');
+    const earlier = within(breadcrumb).getByRole('button', { name: 'Admin' });
+    expect(earlier.className).toContain('truncate');
+  });
+
   it('shows Admin without tab crumb when no admin tab is accessible', async () => {
     mountShell({
       path: '/admin',
