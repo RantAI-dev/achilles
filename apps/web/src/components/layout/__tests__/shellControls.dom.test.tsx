@@ -120,6 +120,15 @@ describe('ProfileMenu gating', () => {
     expect(screen.getByText('Set Presence')).toBeTruthy();
   });
 
+  it('labels the guest persona Guest, the same name the Users table uses', async () => {
+    // The Preview-as-Role list only exists in demo mode, where persona switching is allowed.
+    mountShell({ config: { mode: 'demo', hybrid: false }, features: ['tasks'] });
+    await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
+    expect(screen.queryByText('External Guest')).toBeNull();
+    const guestRow = screen.getByText(GUEST.name).closest('button');
+    expect(within(guestRow!).getByText(/· Guest/)).toBeTruthy();
+  });
+
   it('labels the owner with the same role name the Users table uses, not Org Admin', async () => {
     // The seeded caller is the organization owner. The popover badge and the persona list read the same label.
     mountShell({ config: API_ONLY, features: ['tasks'] });

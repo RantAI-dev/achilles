@@ -19,7 +19,7 @@ const getPersonaPresetMeta = (
     user.orgRole === 'owner' || user.orgRole === 'admin'
       ? orgRoleLabel(user.orgRole)
       : user.orgRole === 'guest'
-        ? 'External Guest'
+        ? orgRoleLabel(user.orgRole)
         : isAnyTeamLead(user.id, teams)
           ? 'Team Lead'
           : 'Member';
