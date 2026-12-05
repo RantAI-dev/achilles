@@ -44,12 +44,10 @@ has() { grep -qx -- "$1" "$FAKE_DIR/log" || fail "no step '$1' in: $(tr '\n' '|'
 lacks() { ! grep -q -- "$1" "$FAKE_DIR/log" || fail "unexpected step matching '$1' in: $(tr '\n' '|' <"$FAKE_DIR/log")"; }
 
 setup "a link maps to the right email, oldest first"
-log_line "" invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
-log_line "server-1  | " password_reset "reset-password/$RESET_TOKEN" >>"$FAKE_DIR/server-log"
+{ log_line "" invite "invite/$INVITE_TOKEN"; log_line "server-1  | " password_reset "reset-password/$RESET_TOKEN"; } >>"$FAKE_DIR/server-log"
 # Log noise that mentions an invite route but is not a mail-delivered line must be ignored.
 printf '{"ts":"2026-12-01T10:00:01.000Z","level":"info","msg":"request","path":"/invite/%s"}\n' "$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
-db_row "$RESET_TOKEN" password_reset 2026-12-01T09:00:00.000Z grace@example.test ok >>"$FAKE_DIR/tokens"
-db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
+{ db_row "$RESET_TOKEN" password_reset 2026-12-01T09:00:00.000Z grace@example.test ok; db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok; } >>"$FAKE_DIR/tokens"
 run; expect_rc 0
 printf '2026-12-01T09:00:00.000Z password_reset grace@example.test https://192.168.18.171:8443/reset-password/%s\n2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$RESET_TOKEN" "$INVITE_TOKEN" >"$T/want"
 diff -u "$T/want" "$T/out" || fail "output is not the two expected lines, oldest first"
@@ -57,10 +55,8 @@ has "logs server"
 teardown
 
 setup "the link and the token never reach a psql command line"
-log_line "" invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
-log_line "server-1  | " password_reset "reset-password/$RESET_TOKEN" >>"$FAKE_DIR/server-log"
-db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
-db_row "$RESET_TOKEN" password_reset 2026-12-01T09:00:00.000Z grace@example.test ok >>"$FAKE_DIR/tokens"
+{ log_line "" invite "invite/$INVITE_TOKEN"; log_line "server-1  | " password_reset "reset-password/$RESET_TOKEN"; } >>"$FAKE_DIR/server-log"
+{ db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok; db_row "$RESET_TOKEN" password_reset 2026-12-01T09:00:00.000Z grace@example.test ok; } >>"$FAKE_DIR/tokens"
 run; expect_rc 0
 # The links still come out on stdout, attached by the shell, not by the database session.
 printf '2026-12-01T09:00:00.000Z password_reset grace@example.test https://192.168.18.171:8443/reset-password/%s\n2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$RESET_TOKEN" "$INVITE_TOKEN" >"$T/want"
@@ -74,10 +70,8 @@ done <"$FAKE_DIR/psql-argv"
 teardown
 
 setup "a consumed token is skipped"
-log_line "" invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
-log_line "" invite "invite/$SPENT_TOKEN" >>"$FAKE_DIR/server-log"
-db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
-db_row "$SPENT_TOKEN" invite 2026-12-01T09:00:00.000Z bob@example.test consumed >>"$FAKE_DIR/tokens"
+{ log_line "" invite "invite/$INVITE_TOKEN"; log_line "" invite "invite/$SPENT_TOKEN"; } >>"$FAKE_DIR/server-log"
+{ db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok; db_row "$SPENT_TOKEN" invite 2026-12-01T09:00:00.000Z bob@example.test consumed; } >>"$FAKE_DIR/tokens"
 run; expect_rc 0
 printf '2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$INVITE_TOKEN" >"$T/want"
 diff -u "$T/want" "$T/out" || fail "the consumed token's link was printed, or the live link is wrong"
@@ -87,8 +81,7 @@ setup "a resent invite prints only the newest link (W2-8)"
 # The first invite was saved before a deploy; the resend is in the live log and consumed the first.
 ( umask 077; log_line "" invite "invite/$SPENT_TOKEN" >"$T/home/state/mail-links.log" )
 log_line "" invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
-db_row "$SPENT_TOKEN" invite 2026-12-01T09:00:00.000Z ada@example.test consumed >>"$FAKE_DIR/tokens"
-db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
+{ db_row "$SPENT_TOKEN" invite 2026-12-01T09:00:00.000Z ada@example.test consumed; db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok; } >>"$FAKE_DIR/tokens"
 run; expect_rc 0
 printf '2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$INVITE_TOKEN" >"$T/want"
 diff -u "$T/want" "$T/out" || fail "the resent invite did not print exactly the newest link"
@@ -109,8 +102,7 @@ lacks "^db " # no psql call for the invalid token
 teardown
 
 setup "a mail line whose kind and path disagree is skipped"
-log_line "" invite "reset-password/$RESET_TOKEN" >>"$FAKE_DIR/server-log"
-log_line "" password_reset "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
+{ log_line "" invite "reset-password/$RESET_TOKEN"; log_line "" password_reset "invite/$INVITE_TOKEN"; } >>"$FAKE_DIR/server-log"
 run; expect_rc 0
 [ ! -s "$T/out" ] || fail "output for a mismatched kind and path: $(cat "$T/out")"
 lacks "^db " # no psql call for either mismatched line
@@ -136,11 +128,8 @@ setup "a link in both sources prints once and file-only links still show"
 ( umask 077
   log_line "" invite "invite/$INVITE_TOKEN" >"$T/home/state/mail-links.log"
   log_line "" invite "invite/$EXTRA_TOKEN" >>"$T/home/state/mail-links.log" )
-log_line "server-1  | " invite "invite/$INVITE_TOKEN" >>"$FAKE_DIR/server-log"
-log_line "" password_reset "reset-password/$RESET_TOKEN" >>"$FAKE_DIR/server-log"
-db_row "$RESET_TOKEN" password_reset 2026-12-01T09:00:00.000Z grace@example.test ok >>"$FAKE_DIR/tokens"
-db_row "$EXTRA_TOKEN" invite 2026-12-01T09:30:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
-db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok >>"$FAKE_DIR/tokens"
+{ log_line "server-1  | " invite "invite/$INVITE_TOKEN"; log_line "" password_reset "reset-password/$RESET_TOKEN"; } >>"$FAKE_DIR/server-log"
+{ db_row "$RESET_TOKEN" password_reset 2026-12-01T09:00:00.000Z grace@example.test ok; db_row "$EXTRA_TOKEN" invite 2026-12-01T09:30:00.000Z ada@example.test ok; db_row "$INVITE_TOKEN" invite 2026-12-01T10:00:00.000Z ada@example.test ok; } >>"$FAKE_DIR/tokens"
 run; expect_rc 0
 printf '2026-12-01T09:00:00.000Z password_reset grace@example.test https://192.168.18.171:8443/reset-password/%s\n2026-12-01T09:30:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n2026-12-01T10:00:00.000Z invite ada@example.test https://192.168.18.171:8443/invite/%s\n' "$RESET_TOKEN" "$EXTRA_TOKEN" "$INVITE_TOKEN" >"$T/want"
 diff -u "$T/want" "$T/out" || fail "output is not the three expected lines, oldest first: $(cat "$T/out")"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Reconciles iptables DOCKER-USER -> ACHILLES-STAGING rules for staging Caddy (plan W1-10, G2).
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 CHAIN="ACHILLES-STAGING"
@@ -68,11 +69,11 @@ docker_user_jump_ok() {
   first="$(printf '%s\n' "$rules" | head -n1)"
   # The jump must not be scoped with -i: a rule on one NIC would let every other interface
   # (a future VPN, Tailscale, a second NIC) bypass the chain entirely.
-  printf '%s\n' "$first" | grep -qE -- "(^|[[:space:]])-i " && return 1
-  printf '%s\n' "$first" | grep -qE -- "(^|[[:space:]])-d ${CADDY_IP}(/32)?([[:space:]]|\$)" || return 1
-  printf '%s\n' "$first" | grep -qE -- "(^|[[:space:]])-p tcp([[:space:]]|\$)" || return 1
-  printf '%s\n' "$first" | grep -qE -- "(^|[[:space:]])-m multiport --dports ${PORTS}([[:space:]]|\$)" || return 1
-  printf '%s\n' "$first" | grep -qE -- "(^|[[:space:]])-j ${CHAIN}([[:space:]]|\$)" || return 1
+  grep -qE -- "(^|[[:space:]])-i " <<<"$first" && return 1
+  grep -qE -- "(^|[[:space:]])-d ${CADDY_IP}(/32)?([[:space:]]|\$)" <<<"$first" || return 1
+  grep -qE -- "(^|[[:space:]])-p tcp([[:space:]]|\$)" <<<"$first" || return 1
+  grep -qE -- "(^|[[:space:]])-m multiport --dports ${PORTS}([[:space:]]|\$)" <<<"$first" || return 1
+  grep -qE -- "(^|[[:space:]])-j ${CHAIN}([[:space:]]|\$)" <<<"$first" || return 1
 }
 
 chain_rules_ok() {

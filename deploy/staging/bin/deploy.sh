@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Staging auto-updater tick (docs/staging.md; plan W1-10 E1-E6).
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 env_val() {
@@ -107,7 +108,7 @@ if ! docker pull "$STG_SERVER_IMAGE:$STG_MOVING_TAG" >/dev/null; then
   stg_die "failed to pull $STG_SERVER_IMAGE:$STG_MOVING_TAG"
 fi
 
-target_sha="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$STG_SERVER_IMAGE:$STG_MOVING_TAG" | tr -d '[:space:]')"
+target_sha="$(docker image inspect --format "{{ index .Config.Labels \"$STG_REVISION_LABEL\" }}" "$STG_SERVER_IMAGE:$STG_MOVING_TAG" | tr -d '[:space:]')"
 [[ "$target_sha" =~ ^[0-9a-fA-F]{7,64}$ ]] || stg_die "missing or invalid revision label on $STG_SERVER_IMAGE:$STG_MOVING_TAG"
 
 current_sha="$(stg_state_get current-sha)"

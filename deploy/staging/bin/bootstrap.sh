@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Bootstraps the initial staging organization and owner (plan W1-10, J1). Takes no lock.
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 has_org=0

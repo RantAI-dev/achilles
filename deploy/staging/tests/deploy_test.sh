@@ -23,6 +23,16 @@ M=Ma1L0nZ4hTpjfM0Rc5xtCMhVxwhbwmY6VEf5oaY2sA
 
 failures=0; passed=0; skipped=0; case_name=""
 fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
+# True when a file in DIR has a name matching the ERE RE. A glob keeps names with spaces intact,
+# which `ls | grep` would split.
+dir_has() {
+  local f
+  for f in "$1"/*; do
+    [ -e "$f" ] || continue
+    grep -Eq -- "$2" <<<"${f##*/}" && return 0
+  done
+  return 1
+}
 skip() { echo "SKIP [$case_name] $*"; skipped=$((skipped + 1)); case_ok=0; }
 
 setup() {
@@ -87,7 +97,7 @@ setup "upgrade dumps first, migrates, then moves current and previous"
 deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"; run deploy.sh
 expect_rc 0; expect_state current-sha "$C"; expect_state previous-sha "$B"; expect_release "$C"
 before "dump sha-$B" "migrate sha-$C"; before "migrate sha-$C" "up sha-$C"
-ls "$T/backups" 2>/dev/null | grep -Eq "^pre-deploy-[0-9TZ]+-$C\.dump\$" || fail "no pre-deploy-<ts>-$C.dump in $T/backups: $(ls "$T/backups" 2>/dev/null)"
+dir_has "$T/backups" "^pre-deploy-[0-9TZ]+-$C\.dump\$" || fail "no pre-deploy-<ts>-$C.dump in $T/backups: $(ls "$T/backups" 2>/dev/null)"
 teardown
 
 setup "nothing new: no pull of a sha tag, no migrate"
@@ -159,7 +169,8 @@ first="$(ls "$T/backups" 2>/dev/null)"; sleep 1
 run deploy.sh --retry; : >"$FAKE_DIR/fail"; run deploy.sh
 expect_rc 0; expect_state current-sha "$C"
 for f in $first; do [ -f "$T/backups/$f" ] || fail "first pre-deploy dump $f was removed"; done
-[ "$(ls "$T/backups" | grep -c "pre-deploy-")" -ge 2 ] || fail "retry overwrote the first pre-deploy dump"
+pre=0; for f in "$T/backups"/*pre-deploy-*; do [ -e "$f" ] && pre=$((pre + 1)); done
+[ "$pre" -ge 2 ] || fail "retry overwrote the first pre-deploy dump"
 teardown
 
 setup "a deploy that recreates the server saves the mail lines first"
@@ -203,8 +214,7 @@ deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
 ( umask 077
   mail_line "2026-01-01T00:00:00.000Z" "invite/old$M" >"$T/home/state/mail-links.log"
   mail_line "$ts" "invite/kept$M" >>"$T/home/state/mail-links.log" )
-mail_line "$ts" "invite/kept$M" >>"$FAKE_DIR/server-log"
-mail_line "$ts" "invite/new$M" >>"$FAKE_DIR/server-log"
+{ mail_line "$ts" "invite/kept$M"; mail_line "$ts" "invite/new$M"; } >>"$FAKE_DIR/server-log"
 # A ts that date -d parses but that is not strict RFC3339 is dropped like an unparsable one.
 printf '{"ts":"Dec 4 2026 10:00:00","level":"info","msg":"mail delivered to log","mail_kind":"invite","link":"https://10.9.8.7:8443/invite/lax%s"}\n' "$M" >>"$FAKE_DIR/server-log"
 run deploy.sh
@@ -339,9 +349,9 @@ fw_env; run firewall.sh
 expect_rc 0
 j="$(fw_jump_lines)"
 [ "$(printf '%s\n' "$j" | wc -l)" -eq 1 ] || fail "want exactly one jump rule, got: $(printf '%s' "$j" | tr '\n' '|')"
-printf '%s\n' "$j" | grep -q -- '-i eth0' && fail "the jump is scoped to the LAN interface: $j"
-printf '%s\n' "$j" | grep -q -- '-d 10.203.71.10' || fail "the jump does not target caddy: $j"
-printf '%s\n' "$j" | grep -q -- '--dports 8443,8444' || fail "the jump does not target only the published ports: $j"
+grep -q -- '-i eth0' <<<"$j" && fail "the jump is scoped to the LAN interface: $j"
+grep -q -- '-d 10.203.71.10' <<<"$j" || fail "the jump does not target caddy: $j"
+grep -q -- '--dports 8443,8444' <<<"$j" || fail "the jump does not target only the published ports: $j"
 grep -qF -- '-A ACHILLES-STAGING -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN' "$FAKE_DIR/iptables" \
   || fail "established/related traffic is not returned: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
 grep -qF -- '-A ACHILLES-STAGING -s 192.168.18.0/24 -j RETURN' "$FAKE_DIR/iptables" \
@@ -358,7 +368,7 @@ fw_env; run firewall.sh
 expect_rc 0
 j="$(fw_jump_lines)"
 [ "$(printf '%s\n' "$j" | wc -l)" -eq 1 ] || fail "want exactly one jump rule, got: $(printf '%s' "$j" | tr '\n' '|')"
-printf '%s\n' "$j" | grep -q -- '-i eth0' && fail "the scoped jump survived: $j"
+grep -q -- '-i eth0' <<<"$j" && fail "the scoped jump survived: $j"
 teardown
 
 setup "--check rejects the scoped jump until apply reconciles it"

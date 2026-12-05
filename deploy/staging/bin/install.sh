@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs and configures the Achilles staging host layout, config, volume, firewall, and systemd units (plan W1-10).
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"

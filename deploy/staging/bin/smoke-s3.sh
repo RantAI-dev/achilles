@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end staging probe: checks /ready and S3 SigV4 PUT/GET/DELETE through Caddy (plan W1-10, B5).
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 [ -r "$STG_ENV_FILE" ] || stg_die "missing env file: $STG_ENV_FILE"
