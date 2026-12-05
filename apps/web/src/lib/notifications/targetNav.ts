@@ -1,4 +1,5 @@
 import type { NotificationView } from '../../components/notifications/types';
+import { chatNav } from '../../modules/chat/state/chatNav';
 import type { ModuleId } from '../../types/achilles';
 
 const DIRECT_TARGET_MODULES: Readonly<Record<string, ModuleId>> = {
@@ -39,9 +40,11 @@ export function shouldToastNotification(
 
 /**
  * Navigates to the notification's target entity. Restricted or targetless items open nothing.
+ * A thread reply opens its conversation with the thread open; a reaction opens the conversation,
+ * which is as close to the message as the chat module's external navigation reaches.
  */
 export function openNotificationTarget(
-  n: Pick<NotificationView, 'isRestricted' | 'target'>,
+  n: Pick<NotificationView, 'isRestricted' | 'target' | 'kind'>,
   navigateToEntity: (module: ModuleId, entityId?: string) => void
 ): boolean {
   if (n.isRestricted || !n.target) return false;
@@ -52,6 +55,11 @@ export function openNotificationTarget(
   if (n.target.type === 'message') {
     if (!n.target.parentId) return false;
     navigateToEntity('chat', n.target.parentId);
+    // navigateToEntity resets the open thread when it activates the conversation, so the
+    // thread must be opened after it.
+    if (n.kind === 'chat_thread_reply') {
+      chatNav.setOpenThread(n.target.id);
+    }
     return true;
   }
   const mod = DIRECT_TARGET_MODULES[n.target.type];

@@ -4,6 +4,7 @@ export type NotificationWsFrame =
   | { kind: 'ready' }
   | { kind: 'notification.created'; notification: NotificationResponse; unreadCount: number }
   | { kind: 'notification.updated'; notification: NotificationResponse; unreadCount: number }
+  | { kind: 'notification.restricted'; unreadCount: number }
   | {
       kind: 'notification.read';
       ids: string[] | null;
@@ -60,6 +61,11 @@ export function parseNotificationWsFrame(frame: unknown): NotificationWsFrame | 
         notification,
         unreadCount,
       };
+    }
+    case 'notification.restricted': {
+      const unreadCount = data.unreadCount;
+      if (typeof unreadCount !== 'number') return null;
+      return { kind: 'notification.restricted', unreadCount };
     }
     case 'notification.read': {
       const unreadCount = data.unreadCount;

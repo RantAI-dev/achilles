@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 import type { NotificationView } from '../../../components/notifications/types';
+import { chatNav } from '../../../modules/chat/state/chatNav';
 import { openNotificationTarget, shouldToastNotification } from '../targetNav';
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
@@ -66,5 +67,36 @@ describe('openNotificationTarget', () => {
       openNotificationTarget(makeNotification({ isRestricted: true, target: null }), navigate)
     ).toBe(false);
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('opens a thread reply with its thread open, and a reaction as the conversation alone', () => {
+    const navigate = mock(() => {});
+    chatNav.setOpenThread(null);
+
+    expect(
+      openNotificationTarget(
+        makeNotification({
+          kind: 'chat_thread_reply',
+          target: { type: 'message', id: 'root-1', parentId: 'conv-7' },
+        }),
+        navigate
+      )
+    ).toBe(true);
+    expect(navigate).toHaveBeenCalledWith('chat', 'conv-7');
+    expect(chatNav.getSnapshot().openThreadRootId).toBe('root-1');
+
+    navigate.mockClear();
+    expect(
+      openNotificationTarget(
+        makeNotification({
+          kind: 'chat_reaction',
+          target: { type: 'message', id: 'msg-1', parentId: 'conv-7' },
+        }),
+        navigate
+      )
+    ).toBe(true);
+    expect(navigate).toHaveBeenCalledWith('chat', 'conv-7');
+
+    chatNav.setOpenThread(null);
   });
 });

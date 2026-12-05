@@ -4,7 +4,7 @@ import {
   useQuery,
   type InfiniteData,
 } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
@@ -20,6 +20,7 @@ import {
   type UnreadCountResponse,
   type UpdateNotificationSettingsRequest,
 } from '../clients/notifications';
+import { isApiError } from '../errors';
 import { notificationKeys, useNotificationQueryClient } from './notificationKeys';
 import {
   compareNotificationsDesc,
@@ -31,20 +32,32 @@ import {
 const DEFAULT_PAGE_LIMIT = 30;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
+/** True when a page fetch failed with `400` naming the `cursor` field: the cursor is stale. */
+export function isStaleCursorError(err: unknown): boolean {
+  return (
+    isApiError(err) &&
+    err.status === 400 &&
+    err.fieldErrors.some((fieldError) => fieldError.field === 'cursor')
+  );
+}
+
 export function flattenNotificationPages(
   data: InfiniteData<NotificationPageResponse, string | null> | undefined
 ): NotificationResponse[] {
   if (!data) return [];
-  const seen = new Set<string>();
-  const out: NotificationResponse[] = [];
+  // A bump moves a grouped row, so a later page can repeat a row an earlier page returned; the
+  // copy with the later occurredAt wins (docs/notifications.md "Paging that survives a bump").
+  const byId = new Map<string, NotificationResponse>();
   for (const page of data.pages) {
     for (const item of page.data) {
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      out.push(item);
+      const existing = byId.get(item.id);
+      if (existing === undefined || compareNotificationsDesc(item, existing) < 0) {
+        byId.set(item.id, item);
+      }
     }
   }
-  return out;
+  // Moved rows can sit on a later page while sorting above earlier pages' rows.
+  return [...byId.values()].sort(compareNotificationsDesc);
 }
 
 export function newestLoadedOccurredAt(items: readonly NotificationResponse[]): string | null {
@@ -70,7 +83,7 @@ export function useNotificationsList(options?: {
   const unreadOnly = options?.unreadOnly ?? false;
   const limit = options?.limit ?? DEFAULT_PAGE_LIMIT;
 
-  return useInfiniteQuery<
+  const query = useInfiniteQuery<
     NotificationPageResponse,
     Error,
     NotificationPagesData,
@@ -91,6 +104,26 @@ export function useNotificationsList(options?: {
     },
     queryClient
   );
+
+  // A bump can retire the cursor mid-list; the server then answers 400 on `cursor` and the only
+  // recovery is starting over at page 1, quietly (docs/notifications.md "Paging that survives a bump").
+  const listKey = notificationKeys.list(epoch, unreadOnly);
+  const fetchNextPage = useCallback(
+    async (...args: Parameters<typeof query.fetchNextPage>): Promise<void> => {
+      // throwOnError makes the failed fetch reject here; without it the error would only land
+      // on the query state and this reset would never run. Any other failure stays on the
+      // query state (the list shows it), as before this wrapper existed.
+      try {
+        await query.fetchNextPage({ ...args[0], throwOnError: true });
+      } catch (err) {
+        if (!isStaleCursorError(err)) return;
+        await queryClient.resetQueries({ queryKey: listKey });
+      }
+    },
+    [query, queryClient, listKey]
+  );
+
+  return { ...query, fetchNextPage };
 }
 
 export function useUnreadNotificationCount(options?: { enabled?: boolean }) {
