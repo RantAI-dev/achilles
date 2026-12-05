@@ -29,6 +29,9 @@ mod history_visibility;
 #[path = "postgres/admin_chats.rs"]
 mod admin_chats;
 
+#[path = "postgres/quote_reply.rs"]
+mod quote_reply;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};

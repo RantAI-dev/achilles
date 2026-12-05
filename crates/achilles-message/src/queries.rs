@@ -693,6 +693,7 @@ macro_rules! message_select_cols {
          has_mention_all, \
          to_char(buzzed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS buzzed_at, \
          rev, \
+         reply_to_message_id, \
          payload"
     };
 }
@@ -717,6 +718,8 @@ pub(crate) struct RawMessageRow {
     pub rev: i64,
     pub card: Option<CardView>,
     pub system: Option<SystemInfo>,
+    /// The message this one quotes, if any (W2-17). The quote summary is rendered by `hydrate`.
+    pub reply_to_message_id: Option<Uuid>,
 }
 
 impl RawMessageRow {
@@ -776,6 +779,7 @@ pub(crate) fn parse_raw_message_row(
         has_mention_all: row.try_get("has_mention_all")?,
         buzzed_at: row.try_get("buzzed_at")?,
         rev: row.try_get("rev")?,
+        reply_to_message_id: row.try_get("reply_to_message_id")?,
     })
 }
 
@@ -807,36 +811,6 @@ fn parse_payload(
             Ok((None, Some(info)))
         }
     }
-}
-
-pub(crate) async fn hydrate_one_message(
-    conn: &mut PgConnection,
-    row: RawMessageRow,
-) -> Result<Message, MessageError> {
-    let ids = [row.id];
-    let mut atts = hydrate_attachments(&mut *conn, &ids).await?;
-    let mut rxns = hydrate_reactions(&mut *conn, &ids).await?;
-    Ok(row.into_message(
-        atts.remove(&ids[0]).unwrap_or_default(),
-        rxns.remove(&ids[0]).unwrap_or_default(),
-    ))
-}
-
-pub(crate) async fn hydrate_page_messages(
-    pool: &sqlx::PgPool,
-    rows: Vec<RawMessageRow>,
-) -> Result<Vec<Message>, MessageError> {
-    let message_ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
-    let mut att_map = hydrate_attachments(pool, &message_ids).await?;
-    let mut rxn_map = hydrate_reactions(pool, &message_ids).await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            let atts = att_map.remove(&r.id).unwrap_or_default();
-            let rxns = rxn_map.remove(&r.id).unwrap_or_default();
-            r.into_message(atts, rxns)
-        })
-        .collect())
 }
 
 /// A message by id, or `None` when it is unknown or hidden by `cut` (the viewer's hidden-through

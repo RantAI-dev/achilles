@@ -11,7 +11,8 @@ use uuid::Uuid;
 
 use crate::error::MessageError;
 use crate::queries::{active_direct_members, fetch_conversation};
-use crate::types::{Conversation, Message};
+use crate::quotes::outbox_view;
+use crate::types::{Conversation, Message, QuotedMessage};
 
 const DISPATCH_BATCH_LIMIT: usize = 100;
 const DISPATCH_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -60,21 +61,30 @@ pub(crate) async fn insert_outbox_event(
         None => (None, None),
     };
     // An event about one message carries that message's thread_seq, so the dispatcher can drop the
-    // recipients whose cut hides it (W2-13). Message events name it in their payload.
+    // recipients whose cut hides it (W2-13). Message events name it in their payload. The quoted
+    // message's thread_seq comes the same way, through the quoting message's reply_to (W2-17).
     let message_id = event_message_id(&event.payload);
     let sql = if event.timestamp_from_send_lock {
         "INSERT INTO outbox_events \
          (id, org_id, event_type, aggregate_type, aggregate_id, target_org_id, target_user_id, \
-          payload, status, attempts, available_at, created_at, updated_at, thread_seq) \
+          payload, status, attempts, available_at, created_at, updated_at, thread_seq, \
+          quoted_thread_seq) \
          VALUES ($1, $2, $3, 'conversation', $4, $5, $6, $7, 'pending', 0, \
                  clock_timestamp(), clock_timestamp(), clock_timestamp(), \
-                 (SELECT thread_seq FROM messages WHERE id = $8 AND conversation_id = $4))"
+                 (SELECT thread_seq FROM messages WHERE id = $8 AND conversation_id = $4), \
+                 (SELECT q.thread_seq FROM messages m \
+                  JOIN messages q ON q.conversation_id = m.conversation_id AND q.id = m.reply_to_message_id \
+                  WHERE m.id = $8 AND m.conversation_id = $4))"
     } else {
         "INSERT INTO outbox_events \
          (id, org_id, event_type, aggregate_type, aggregate_id, target_org_id, target_user_id, \
-          payload, status, attempts, available_at, created_at, updated_at, thread_seq) \
+          payload, status, attempts, available_at, created_at, updated_at, thread_seq, \
+          quoted_thread_seq) \
          VALUES ($1, $2, $3, 'conversation', $4, $5, $6, $7, 'pending', 0, now(), now(), now(), \
-                 (SELECT thread_seq FROM messages WHERE id = $8 AND conversation_id = $4))"
+                 (SELECT thread_seq FROM messages WHERE id = $8 AND conversation_id = $4), \
+                 (SELECT q.thread_seq FROM messages m \
+                  JOIN messages q ON q.conversation_id = m.conversation_id AND q.id = m.reply_to_message_id \
+                  WHERE m.id = $8 AND m.conversation_id = $4))"
     };
 
     sqlx::query(sql)
@@ -154,6 +164,9 @@ struct PendingOutboxRow {
     created_at_ms: i64,
     /// The seq of the message's thread root, for an event about one message (W2-13).
     thread_seq: Option<i64>,
+    /// The `thread_seq` of the message this one quotes (W2-17), for `message.created` and
+    /// `message.updated`.
+    quoted_thread_seq: Option<i64>,
 }
 
 /// Claims and processes a single due pending row in its own transaction.
@@ -167,7 +180,7 @@ pub async fn process_one_outbox_row(
     let mut tx = pool.begin().await?;
     let maybe_row = sqlx::query(
         "SELECT id, event_type, aggregate_id, target_org_id, target_user_id, payload, attempts, \
-                thread_seq, \
+                thread_seq, quoted_thread_seq, \
                 trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms \
          FROM outbox_events \
          WHERE status = 'pending' AND available_at <= now() \
@@ -184,6 +197,7 @@ pub async fn process_one_outbox_row(
 
     let pending = PendingOutboxRow {
         thread_seq: row.try_get("thread_seq")?,
+        quoted_thread_seq: row.try_get("quoted_thread_seq")?,
         id: row.try_get("id")?,
         event_type: row.try_get("event_type")?,
         aggregate_id: row.try_get("aggregate_id")?,
@@ -219,6 +233,7 @@ async fn resolve_and_publish(
 ) -> Result<(), MessageError> {
     let occurred_at = system_time_from_epoch_ms(pending.created_at_ms);
     let recipients = resolve_recipients(tx, pending).await?;
+    let quote_hidden = quote_hidden_recipients(tx, pending).await?;
 
     let mut deliveries = Vec::with_capacity(recipients.len());
     for (org_id, user_id) in recipients {
@@ -234,6 +249,8 @@ async fn resolve_and_publish(
             serde_json::to_value(ConversationCreatedData { conversation: conv }).map_err(|err| {
                 MessageError::Internal(format!("serialize conversation.created: {err}"))
             })?
+        } else if quote_hidden.contains(&(org_id, user_id)) {
+            with_unavailable_quote(&pending.payload)
         } else {
             pending.payload.clone()
         };
@@ -299,6 +316,41 @@ async fn resolve_recipients(
         .collect())
 }
 
+/// The recipients whose cut hides the message this row quotes. Only `message.created` and
+/// `message.updated` carry a quote, so no other row pays for the query (W2-17).
+async fn quote_hidden_recipients(
+    conn: &mut PgConnection,
+    pending: &PendingOutboxRow,
+) -> Result<std::collections::HashSet<(Uuid, Uuid)>, MessageError> {
+    let carries_quote = matches!(
+        pending.event_type.as_str(),
+        "message.created" | "message.updated"
+    );
+    let Some(quoted_seq) = pending.quoted_thread_seq.filter(|_| carries_quote) else {
+        return Ok(std::collections::HashSet::new());
+    };
+    let hidden = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT org_id, user_id FROM conversation_members \
+         WHERE conversation_id = $1 AND hidden_through_seq >= $2",
+    )
+    .bind(pending.aggregate_id)
+    .bind(quoted_seq)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(hidden.into_iter().collect())
+}
+
+/// The payload with its quote replaced by the unavailable summary, for a recipient who cannot see
+/// the quoted message (W2-17).
+fn with_unavailable_quote(payload: &Value) -> Value {
+    let mut data = payload.clone();
+    if let Some(message) = data.get_mut("message").and_then(Value::as_object_mut) {
+        let unavailable = serde_json::to_value(QuotedMessage::unavailable()).unwrap_or(Value::Null);
+        message.insert("quotedMessage".to_owned(), unavailable);
+    }
+    data
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MessageUpdatedPayload<'a> {
@@ -313,9 +365,11 @@ pub(crate) async fn insert_message_updated_event(
     message: &Message,
     timestamp_from_send_lock: bool,
 ) -> Result<(), MessageError> {
+    // The payload carries the quote for a reader with no cut; the dispatcher narrows it per recipient.
+    let view = outbox_view(conn, message).await?;
     let payload = serde_json::to_value(MessageUpdatedPayload {
         conversation_id: conversation_id.hyphenated().to_string(),
-        message,
+        message: &view,
     })
     .map_err(|err| MessageError::Internal(format!("serialize message.updated: {err}")))?;
 

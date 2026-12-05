@@ -18,9 +18,10 @@ use crate::cards::{
 };
 use crate::error::MessageError;
 use crate::history_visibility::caller_cut;
+use crate::hydrate::hydrate_one_message;
 use crate::outbox::insert_message_updated_event;
 use crate::queries::{
-    active_org_members_map, check_payload_database_limit, fetch_message_by_id, hydrate_one_message,
+    active_org_members_map, check_payload_database_limit, fetch_message_by_id,
     is_ext_dm_send_allowed,
 };
 use crate::types::{CardView, ConversationKind, Message};
@@ -299,7 +300,7 @@ impl MessageService {
                 let raw = fetch_message_by_id(&mut *conn, conversation_id, message_id, cut)
                     .await?
                     .ok_or(MessageError::NotFound)?;
-                hydrate_one_message(&mut conn, raw).await
+                hydrate_one_message(&mut conn, raw, cut).await
             }
             CardOutcome::Changed(render) => {
                 let payload = check_card_limits(&card_type, &render.state, &render.view)?;
@@ -323,7 +324,7 @@ impl MessageService {
                 let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
                     .await?
                     .ok_or(MessageError::NotFound)?;
-                let message = hydrate_one_message(&mut tx, raw).await?;
+                let message = hydrate_one_message(&mut tx, raw, cut).await?;
                 insert_message_updated_event(&mut tx, host_org_id, conversation_id, &message, true)
                     .await?;
                 tx.commit().await?;

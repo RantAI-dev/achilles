@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use achilles_message::preview::body_preview_or_attachments;
 use achilles_message::{ConversationKind, roster};
 use achilles_notify::{
     BoxFuture, Draft, NotificationSource, Recipient, SourceAction, SourceError, SourceEvent,
@@ -22,13 +23,14 @@ use uuid::Uuid;
 
 use super::chat_reactions;
 use super::chat_threads::{self, ThreadReply};
-use super::preview::{body_preview_or_attachments, event_preview};
+use super::preview::event_preview;
 
 const CHAT_EVENT_TYPES: &[&str] = &[
     "message.created",
     "message.mentioned",
     "message.buzzed",
     "message.replied",
+    "message.quoted",
     "message.reacted",
     "conversation.read",
     "conversation.left",
@@ -121,6 +123,7 @@ impl NotificationSource for ChatNotificationSource {
                 "message.mentioned" => on_targeted_message(conn, event, "chat_mention").await,
                 "message.buzzed" => on_targeted_message(conn, event, "chat_buzz").await,
                 "message.replied" => chat_threads::on_message_replied(conn, event).await,
+                "message.quoted" => on_message_quoted(conn, event).await,
                 "message.reacted" => chat_reactions::on_message_reacted(conn, event).await,
                 "conversation.read" => on_conversation_read(event),
                 "conversation.left" => on_conversation_left(event),
@@ -390,6 +393,43 @@ async fn on_targeted_message(
     Ok(vec![SourceAction::Notify(Draft {
         recipient,
         kind,
+        actor_id: Some(payload.sender_id),
+        target: TargetRef {
+            target_type: "message".to_owned(),
+            id: payload.message_id,
+            parent_id: Some(payload.conversation_id),
+        },
+        preview,
+        group_key: None,
+        group_seq: None,
+        once: false,
+    })])
+}
+
+/// `message.quoted`: the quoted author gets `chat_quote_reply` about the quoting message. A mention
+/// of the same person in the same transaction wins, so the quote makes nothing (docs/notifications.md).
+async fn on_message_quoted(
+    conn: &mut PgConnection,
+    event: &SourceEvent<'_>,
+) -> Result<Vec<SourceAction>, SourceError> {
+    let payload: TargetedMessagePayload = parse_payload(event)?;
+    let recipient = event_recipient(event, payload.recipient_id)?;
+    if chat_threads::targeted_in_same_tx(
+        &mut *conn,
+        event.id,
+        recipient.user_id,
+        payload.message_id,
+        &["message.mentioned"],
+    )
+    .await?
+    {
+        return Ok(Vec::new());
+    }
+    let preview = event_preview(conn, payload.preview.as_deref(), payload.message_id).await?;
+
+    Ok(vec![SourceAction::Notify(Draft {
+        recipient,
+        kind: "chat_quote_reply",
         actor_id: Some(payload.sender_id),
         target: TargetRef {
             target_type: "message".to_owned(),

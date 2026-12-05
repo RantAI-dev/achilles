@@ -12,10 +12,10 @@ use crate::cursor::{MessageDirection, encode_cursor};
 use crate::cursor_w2::{ReplyCursor, parse_reply_page};
 use crate::error::MessageError;
 use crate::history_visibility::caller_cut;
+use crate::hydrate::{hydrate_one_message, hydrate_page_messages};
 use crate::outbox::{NewOutboxEvent, insert_message_updated_event, insert_outbox_event};
 use crate::queries::{
-    active_direct_members, fetch_message_by_id, fetch_reply_rows, hydrate_one_message,
-    hydrate_page_messages, parse_raw_message_row,
+    active_direct_members, fetch_message_by_id, fetch_reply_rows, parse_raw_message_row,
 };
 use crate::types::{Message, MessageListParams, Page, event_preview};
 
@@ -102,6 +102,7 @@ pub(crate) async fn apply_reply(
                    root.has_mention_all, \
                    to_char(root.buzzed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS buzzed_at, \
                    root.rev, \
+                   root.reply_to_message_id, \
                    root.payload",
     )
     .bind(root_id)
@@ -111,7 +112,8 @@ pub(crate) async fn apply_reply(
     .await?;
 
     let raw = parse_raw_message_row(&row)?;
-    hydrate_one_message(conn, raw).await
+    // The root is hydrated only for its outbox payload, which renders quotes with no cut.
+    hydrate_one_message(conn, raw, 0).await
 }
 
 /// Emits `message.updated` for the root (after `message.created`) and targeted `message.replied`
@@ -209,7 +211,8 @@ impl MessageService {
             .await?
             .ok_or(MessageError::NotFound)?;
 
-        let mut msgs = hydrate_page_messages(&self.pool, vec![row]).await?;
+        let mut conn = self.pool.acquire().await?;
+        let mut msgs = hydrate_page_messages(&mut conn, vec![row], cut).await?;
         msgs.pop()
             .ok_or_else(|| MessageError::Internal("hydrated message missing".to_owned()))
     }
@@ -268,7 +271,8 @@ impl MessageService {
             rows.reverse();
         }
 
-        let data = hydrate_page_messages(&self.pool, rows).await?;
+        let mut conn = self.pool.acquire().await?;
+        let data = hydrate_page_messages(&mut conn, rows, cut).await?;
 
         let next_cursor = if has_more {
             let anchor = match page.direction {

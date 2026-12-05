@@ -139,6 +139,26 @@ pub(crate) fn parse_thread_root_id(
 /// `threadRootId` when replying and `(mentionUserIds sorted, hasMentionAll)` only when
 /// mentions are present. Mentioned groups join the mention list as `group:{id}` strings, so a
 /// send without groups hashes exactly as before.
+/// Parses `replyToMessageId`: a UUID that is not nil. A non-string value is reported by the HTTP
+/// handler as `invalid_type`, before this runs (W2-17).
+pub(crate) fn parse_reply_to_message_id(
+    raw: Option<&str>,
+    errors: &mut Vec<FieldError>,
+) -> Option<Uuid> {
+    let raw = raw?;
+    match Uuid::parse_str(raw) {
+        Ok(id) if !id.is_nil() => Some(id),
+        _ => {
+            errors.push(field_error(
+                "/replyToMessageId",
+                "invalid",
+                "Use a valid replyToMessageId.",
+            ));
+            None
+        }
+    }
+}
+
 pub(crate) fn compute_request_hash(
     stored_body: &str,
     attachment_ids: &[Uuid],
@@ -146,6 +166,7 @@ pub(crate) fn compute_request_hash(
     mention_user_ids: &[Uuid],
     mention_group_ids: &[Uuid],
     has_mention_all: bool,
+    reply_to: Option<Uuid>,
 ) -> Result<[u8; 32], MessageError> {
     let attachment_strings: Vec<String> = attachment_ids
         .iter()
@@ -163,28 +184,29 @@ pub(crate) fn compute_request_hash(
     mention_strings.sort_unstable();
     let has_mentions = !mention_strings.is_empty() || has_mention_all;
 
-    let encoded = match (thread_root_id, has_mentions) {
-        (Some(root_id), true) => serde_json::to_vec(&(
-            stored_body,
-            attachment_strings,
-            root_id.hyphenated().to_string(),
-            mention_strings,
-            has_mention_all,
-        )),
-        (Some(root_id), false) => serde_json::to_vec(&(
-            stored_body,
-            attachment_strings,
-            root_id.hyphenated().to_string(),
-        )),
-        (None, true) => serde_json::to_vec(&(
-            stored_body,
-            attachment_strings,
-            mention_strings,
-            has_mention_all,
-        )),
-        (None, false) => serde_json::to_vec(&(stored_body, attachment_strings)),
+    // The parts keep the order this hash has always used: body, attachments, root, mentions and the
+    // @all flag. A quote appends one part, so a send without `replyToMessageId` hashes as before
+    // (docs/chat.md, W2-17).
+    let mut parts = vec![
+        serde_json::json!(stored_body),
+        serde_json::json!(attachment_strings),
+    ];
+    if let Some(root_id) = thread_root_id {
+        parts.push(serde_json::json!(root_id.hyphenated().to_string()));
     }
-    .map_err(|err| MessageError::Internal(format!("request hash serialization failed: {err}")))?;
+    if has_mentions {
+        parts.push(serde_json::json!(mention_strings));
+        parts.push(serde_json::json!(has_mention_all));
+    }
+    if let Some(quoted_id) = reply_to {
+        parts.push(serde_json::json!(format!(
+            "reply:{}",
+            quoted_id.hyphenated()
+        )));
+    }
+    let encoded = serde_json::to_vec(&serde_json::Value::Array(parts)).map_err(|err| {
+        MessageError::Internal(format!("request hash serialization failed: {err}"))
+    })?;
     let digest: [u8; 32] = Sha256::digest(&encoded).into();
     Ok(digest)
 }
@@ -448,11 +470,13 @@ mod tests {
         let a = Uuid::from_u128(1);
         let b = Uuid::from_u128(2);
         let root = Uuid::from_u128(3);
-        let h1 = compute_request_hash("hello", &[a, b], None, &[], &[], false).unwrap();
-        let h2 = compute_request_hash("hello", &[a, b], None, &[], &[], false).unwrap();
-        let h_reordered = compute_request_hash("hello", &[b, a], None, &[], &[], false).unwrap();
-        let h_body = compute_request_hash("world", &[a, b], None, &[], &[], false).unwrap();
-        let h_reply = compute_request_hash("hello", &[a, b], Some(root), &[], &[], false).unwrap();
+        let h1 = compute_request_hash("hello", &[a, b], None, &[], &[], false, None).unwrap();
+        let h2 = compute_request_hash("hello", &[a, b], None, &[], &[], false, None).unwrap();
+        let h_reordered =
+            compute_request_hash("hello", &[b, a], None, &[], &[], false, None).unwrap();
+        let h_body = compute_request_hash("world", &[a, b], None, &[], &[], false, None).unwrap();
+        let h_reply =
+            compute_request_hash("hello", &[a, b], Some(root), &[], &[], false, None).unwrap();
         assert_eq!(h1, h2);
         assert_ne!(h1, h_reordered);
         assert_ne!(h1, h_body);
@@ -489,45 +513,45 @@ mod tests {
 
         // Empty mentions match omitted mentions, both top-level and reply.
         assert_eq!(
-            compute_request_hash("hi", &[], None, &[], &[], false).unwrap(),
-            compute_request_hash("hi", &[], None, &[], &[], false).unwrap()
+            compute_request_hash("hi", &[], None, &[], &[], false, None).unwrap(),
+            compute_request_hash("hi", &[], None, &[], &[], false, None).unwrap()
         );
         // Order normalizes away in the request hash. Repeats never reach it: parsing rejects them.
-        let m1 = compute_request_hash("hi", &[], None, &[b, a], &[], false).unwrap();
-        let m2 = compute_request_hash("hi", &[], None, &[a, b], &[], false).unwrap();
+        let m1 = compute_request_hash("hi", &[], None, &[b, a], &[], false, None).unwrap();
+        let m2 = compute_request_hash("hi", &[], None, &[a, b], &[], false, None).unwrap();
         assert_eq!(m1, m2);
 
         // Mentioning someone differs from no mentions and from hasMentionAll.
         assert_ne!(
             m1,
-            compute_request_hash("hi", &[], None, &[], &[], false).unwrap()
+            compute_request_hash("hi", &[], None, &[], &[], false, None).unwrap()
         );
         assert_ne!(
             m1,
-            compute_request_hash("hi", &[], None, &[a, b], &[], true).unwrap()
+            compute_request_hash("hi", &[], None, &[a, b], &[], true, None).unwrap()
         );
         // Reply + mentions differs from reply-only and top-level + mentions.
-        let r_m = compute_request_hash("hi", &[], Some(root), &[a], &[], false).unwrap();
+        let r_m = compute_request_hash("hi", &[], Some(root), &[a], &[], false, None).unwrap();
         assert_ne!(
             r_m,
-            compute_request_hash("hi", &[], Some(root), &[], &[], false).unwrap()
+            compute_request_hash("hi", &[], Some(root), &[], &[], false, None).unwrap()
         );
         assert_ne!(
             r_m,
-            compute_request_hash("hi", &[], None, &[a], &[], false).unwrap()
+            compute_request_hash("hi", &[], None, &[a], &[], false, None).unwrap()
         );
 
         // A group mention changes the hash, so a retry naming other groups conflicts instead of
         // replaying. A group id never collides with a user id, which has no `group:` prefix.
         let g = Uuid::from_u128(40);
-        let with_group = compute_request_hash("hi", &[], None, &[], &[g], false).unwrap();
+        let with_group = compute_request_hash("hi", &[], None, &[], &[g], false, None).unwrap();
         assert_ne!(
             with_group,
-            compute_request_hash("hi", &[], None, &[], &[], false).unwrap()
+            compute_request_hash("hi", &[], None, &[], &[], false, None).unwrap()
         );
         assert_ne!(
             with_group,
-            compute_request_hash("hi", &[], None, &[g], &[], false).unwrap()
+            compute_request_hash("hi", &[], None, &[g], &[], false, None).unwrap()
         );
 
         // Buzz hash normalizes recipient order and separates isAll from explicit recipients.
@@ -587,5 +611,78 @@ mod tests {
             assert_eq!(errs.len(), 1, "{bad:?}");
             assert_eq!(errs[0].field, "Idempotency-Key");
         }
+    }
+}
+
+/// Pinned digests (W2-17): a send without `replyToMessageId` must hash exactly as it did before the
+/// quote feature, so an idempotent replay keeps matching. The expected values were computed from the
+/// bodies of the pre-quote encoding, `["hello",["<a>"]]` and so on.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod quote_hash_tests {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn id(last: u8) -> Uuid {
+        Uuid::parse_str(&format!("0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d{last:02x}"))
+            .unwrap_or(Uuid::nil())
+    }
+
+    #[test]
+    fn a_send_without_a_quote_hashes_as_it_did_before_quotes() {
+        let a = id(0x90);
+        let root = id(0x91);
+        let member = id(0x92);
+        let plain = compute_request_hash("hello", &[a], None, &[], &[], false, None).unwrap();
+        assert_eq!(
+            hex(&plain),
+            "ed4a2dbea83283977e0d65dd139bbad2dc3b2db8d526efd16826bfec3579f5ce"
+        );
+        let mentioned =
+            compute_request_hash("hi", &[], Some(root), &[member], &[], true, None).unwrap();
+        assert_eq!(
+            hex(&mentioned),
+            "dfbacc44b82a0fd8642792d9e4dfc91ba822c32da710dfc6ae67cbacb375541b"
+        );
+    }
+
+    #[test]
+    fn a_quote_is_part_of_the_hash() {
+        let a = id(0x90);
+        let root = id(0x91);
+        let quoted =
+            compute_request_hash("hello", &[a], None, &[], &[], false, Some(root)).unwrap();
+        assert_eq!(
+            hex(&quoted),
+            "e52cbd7d1484a53519a384beeab737146cc338f51f9f9596c2197cb79953f4b7"
+        );
+        let plain = compute_request_hash("hello", &[a], None, &[], &[], false, None).unwrap();
+        assert_ne!(quoted, plain);
+    }
+
+    #[test]
+    fn reply_to_message_id_rejects_nil_and_non_uuid() {
+        let mut errors = Vec::new();
+        assert_eq!(parse_reply_to_message_id(None, &mut errors), None);
+        assert!(errors.is_empty());
+        assert_eq!(parse_reply_to_message_id(Some("nope"), &mut errors), None);
+        assert_eq!(
+            parse_reply_to_message_id(Some("00000000-0000-0000-0000-000000000000"), &mut errors),
+            None
+        );
+        assert_eq!(errors.len(), 2);
+        assert!(
+            errors
+                .iter()
+                .all(|e| e.field == "/replyToMessageId" && e.code == "invalid")
+        );
+        let mut ok = Vec::new();
+        assert!(
+            parse_reply_to_message_id(Some(&id(0x90).hyphenated().to_string()), &mut ok).is_some()
+        );
+        assert!(ok.is_empty());
     }
 }

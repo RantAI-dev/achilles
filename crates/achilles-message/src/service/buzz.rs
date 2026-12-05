@@ -16,10 +16,9 @@ use crate::cursor::encode_cursor;
 use crate::cursor_w2::{PendingBuzzCursor, parse_pending_buzz_page};
 use crate::error::MessageError;
 use crate::history_visibility::{caller_cut, hidden_members};
+use crate::hydrate::hydrate_one_message;
 use crate::outbox::{NewOutboxEvent, insert_message_updated_event, insert_outbox_event};
-use crate::queries::{
-    active_direct_members, fetch_message_by_id, hydrate_one_message, is_ext_dm_send_allowed,
-};
+use crate::queries::{active_direct_members, fetch_message_by_id, is_ext_dm_send_allowed};
 use crate::types::{
     Buzz, BuzzAck, ConversationKind, MessageKind, Page, PendingBuzz, event_preview,
 };
@@ -355,7 +354,8 @@ impl MessageService {
         let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
-        let message = hydrate_one_message(&mut tx, raw).await?;
+        let message = hydrate_one_message(&mut tx, raw, cut).await?;
+
         insert_message_updated_event(&mut tx, conv_org_id, conversation_id, &message, true).await?;
 
         emit_buzzed_events(
