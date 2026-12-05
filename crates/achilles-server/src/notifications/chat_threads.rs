@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::chat_source::{event_recipient, map_message_error, parse_payload};
+use super::chat_source::{event_recipient, map_message_error, parse_payload, read_covers};
 use super::preview::event_preview;
 
 /// One reply as a recipient sees it: the thread it belongs to, its seq and its preview.
@@ -96,6 +96,12 @@ pub(super) async fn on_message_replied(
         .bind(payload.message_id)
         .fetch_one(&mut *conn)
         .await?;
+    let retry = achilles_notify::is_retry(&mut *conn, event.id)
+        .await
+        .map_err(|err| SourceError::Other(err.to_string()))?;
+    if retry && read_covers(&mut *conn, payload.conversation_id, recipient.user_id, seq).await? {
+        return Ok(Vec::new());
+    }
     let preview = event_preview(conn, payload.preview.as_deref(), payload.message_id).await?;
 
     let reply = ThreadReply {

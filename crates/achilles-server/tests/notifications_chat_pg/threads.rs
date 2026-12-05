@@ -139,3 +139,47 @@ async fn dm_reply_notifies_as_thread_reply_and_never_as_dm() {
 
     fx.db.finish().await;
 }
+
+#[tokio::test]
+async fn retried_channel_reply_skips_a_reader_who_already_read_it() {
+    let fx = Fixture::new("Retry Thread Org", &["Root", "Replier"]).await;
+    let (root_author, replier) = (fx.users[0], fx.users[1]);
+    let channel = fx.channel(root_author, &[replier]).await;
+    let root = fx.send(root_author, channel, "root post").await;
+    let reply = fx
+        .send_with(
+            replier,
+            channel,
+            "late reply",
+            vec![],
+            Some(root.id),
+            vec![],
+        )
+        .await;
+    let replied = outbox_rows(fx.pool(), "message.replied").await;
+    let row = replied_for(&replied, reply.id)[0];
+
+    // The first attempt failed and the root author read the channel before the retry.
+    sqlx::query(
+        "INSERT INTO notification_ingest_failures (id, event_id, attempts, next_attempt_at) \
+         VALUES ($1, $2, 1, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(row.id)
+    .execute(fx.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE conversation_members SET last_read_seq = $1 \
+         WHERE conversation_id = $2 AND user_id = $3",
+    )
+    .bind(reply.seq)
+    .bind(channel)
+    .bind(root_author)
+    .execute(fx.pool())
+    .await
+    .unwrap();
+
+    assert_eq!(on_event(fx.pool(), &fx.source, row).await, Vec::new());
+    fx.db.finish().await;
+}

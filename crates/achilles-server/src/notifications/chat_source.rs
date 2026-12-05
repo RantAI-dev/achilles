@@ -296,7 +296,7 @@ async fn on_message_created(
 
 /// True when a read already covers `seq`. On a retry it must not recreate an unread group that no
 /// later conversation.read will close.
-async fn read_covers(
+pub(super) async fn read_covers(
     conn: &mut PgConnection,
     conversation_id: Uuid,
     user_id: Uuid,
