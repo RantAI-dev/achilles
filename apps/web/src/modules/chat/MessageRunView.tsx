@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ConversationKind, Member } from '../../api/clients/chat';
+import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
 import { buildMemberDisplayProfile } from './chatHelpers';
@@ -25,6 +25,8 @@ interface MessageRunViewProps {
   nameOf?: (userId: string) => string;
   groupNameOf?: (groupId: string) => string | null;
   onOpenThread?: (messageId: string) => void;
+  onQuoteReply?: (message: ChatMessage) => void;
+  onQuotedClick?: (quoted: QuotedMessage) => void;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
   onBuzz?: (messageId: string) => void;
@@ -84,6 +86,8 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
   nameOf,
   groupNameOf,
   onOpenThread,
+  onQuoteReply,
+  onQuotedClick,
   onToggleReaction,
   onTogglePin,
   onBuzz,
@@ -138,6 +142,8 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     groupNameOf={groupNameOf}
                     isHighlighted={highlightedMessageId === msg.id}
                     onOpenThread={onOpenThread}
+                    onQuoteReply={onQuoteReply}
+                    onQuotedClick={onQuotedClick}
                     onToggleReaction={onToggleReaction}
                     onTogglePin={onTogglePin}
                     onBuzz={onBuzz}
@@ -205,6 +211,8 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     groupNameOf={groupNameOf}
                     isHighlighted={highlightedMessageId === msg.id}
                     onOpenThread={onOpenThread}
+                    onQuoteReply={onQuoteReply}
+                    onQuotedClick={onQuotedClick}
                     onToggleReaction={onToggleReaction}
                     onTogglePin={onTogglePin}
                     animateEnter={liveMessageIds?.has(msg.id) ?? false}

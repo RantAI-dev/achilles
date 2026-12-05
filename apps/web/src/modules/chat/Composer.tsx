@@ -17,6 +17,8 @@ import {
   type PickedGroupMention,
 } from './mentionGroups';
 import { useMentionGroups } from './state/useMentionGroups';
+import { QuoteReplyBar } from './QuoteReplyBar';
+import type { QuoteReplyTarget } from './state/quoteReply';
 import {
   clearDraft,
   type DraftAttachment,
@@ -30,13 +32,21 @@ import {
 
 interface ComposerProps {
   conversation: Conversation;
-  onSend: (body: string, attachmentIds: string[], mentions?: ComposerMentions) => Promise<unknown>;
+  onSend: (
+    body: string,
+    attachmentIds: string[],
+    mentions?: ComposerMentions,
+    replyToMessageId?: string | null
+  ) => Promise<unknown>;
   threadRootId?: string | null;
   placeholder?: string;
   mentionCandidates?: readonly MentionCandidate[];
   canMentionAll?: boolean;
   /** Guests never see the poll entry (PR3b). When omitted, `canMentionAll={false}` stands in. */
   isGuest?: boolean;
+  /** The quote-reply bar's target (W2-17); the room or thread owns it across sends and retries. */
+  replyTarget?: QuoteReplyTarget | null;
+  onCancelReply?: () => void;
 }
 
 interface MentionTrigger {
@@ -64,6 +74,8 @@ export const Composer: React.FC<ComposerProps> = ({
   mentionCandidates = [],
   canMentionAll = true,
   isGuest: isGuestProp,
+  replyTarget = null,
+  onCancelReply,
 }) => {
   // Production passes canMentionAll={!isGuest}, so an omitted isGuest still hides the poll for guests.
   const isGuest = isGuestProp ?? !canMentionAll;
@@ -134,6 +146,16 @@ export const Composer: React.FC<ComposerProps> = ({
     setActiveIndex(0);
   }, [mentionTrigger?.start, mentionTrigger?.query]);
 
+  // Focusing the input is how choosing Reply hands the keyboard to the composer (W2-17).
+  const replyBarShown = Boolean(replyTarget);
+  const hadReplyBar = useRef(false);
+  useEffect(() => {
+    if (replyBarShown && !hadReplyBar.current) {
+      inputRef.current?.focus();
+    }
+    hadReplyBar.current = replyBarShown;
+  }, [replyBarShown]);
+
   const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = '';
@@ -197,6 +219,13 @@ export const Composer: React.FC<ComposerProps> = ({
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape' && !pickerOpen && replyTarget && onCancelReply) {
+      // Cancel the quote reply without also closing the thread panel or the room (W2-17).
+      e.preventDefault();
+      e.stopPropagation();
+      onCancelReply();
+      return;
+    }
     if (!pickerOpen) return;
 
     if (e.key === 'ArrowDown') {
@@ -257,13 +286,22 @@ export const Composer: React.FC<ComposerProps> = ({
     setCaretPos(null);
     setDismissedAtStart(null);
 
-    // Without a group the mentions object keeps its W2-1 shape, which the send callers compare.
+    // Without a group the mentions object keeps its W2-1 shape, which the send callers compare;
+    // the quote id rides as a 4th argument only while a reply bar is open (W2-17).
     const mentions: ComposerMentions = {
       mentionUserIds,
       hasMentionAll,
       ...(mentionGroupIds.length > 0 ? { mentionGroupIds } : {}),
     };
-    const sending = hasMentions ? onSend(bodyToSend, idsToSend, mentions) : onSend(bodyToSend, idsToSend);
+    const replyToMessageId = replyTarget?.messageId ?? null;
+    const sending =
+      hasMentions && replyToMessageId !== null
+        ? onSend(bodyToSend, idsToSend, mentions, replyToMessageId)
+        : hasMentions
+          ? onSend(bodyToSend, idsToSend, mentions)
+          : replyToMessageId !== null
+            ? onSend(bodyToSend, idsToSend, undefined, replyToMessageId)
+            : onSend(bodyToSend, idsToSend);
     void Promise.resolve(sending).then((result) => {
       const notices = (result as Message | null | undefined)?.groupMentionNotices ?? [];
       if (notices.length > 0) {
@@ -302,6 +340,10 @@ export const Composer: React.FC<ComposerProps> = ({
           onActiveIndexChange={setActiveIndex}
           onSelect={handleSelectMention}
         />
+
+        {replyTarget && (
+          <QuoteReplyBar target={replyTarget} onCancel={() => onCancelReply?.()} />
+        )}
 
         {attachments.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-2">

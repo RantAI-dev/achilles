@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import type { ConversationKind, Member } from '../../api/clients/chat';
+import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import type { UserProfile } from '../../types/achilles';
 import { createConversationNameLookup } from './chatHelpers';
@@ -8,7 +8,7 @@ import { cardActionKey } from './CardMessage';
 import { DaySeparator } from './DaySeparator';
 import { MessageRunView } from './MessageRunView';
 import { PendingMessageBubble } from './PendingMessageBubble';
-import type { Buzz } from './mentionBuzzTypes';
+import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
 import { useLiveMessageIds } from './state/liveMessages';
 import type { MessageLog } from './state/messageLog';
@@ -32,6 +32,8 @@ interface MessageListProps {
   isGuest?: boolean;
   highlightedMessageId?: string | null;
   onOpenThread?: (messageId: string) => void;
+  onQuoteReply?: (message: ChatMessage) => void;
+  onQuotedClick?: (quoted: QuotedMessage) => void;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
   onBuzz?: (messageId: string) => void;
@@ -62,6 +64,8 @@ export const MessageList: React.FC<MessageListProps> = ({
   isGuest = false,
   highlightedMessageId,
   onOpenThread,
+  onQuoteReply,
+  onQuotedClick,
   onToggleReaction,
   onTogglePin,
   onBuzz,
@@ -208,6 +212,8 @@ export const MessageList: React.FC<MessageListProps> = ({
                   nameOf={nameOf}
                   groupNameOf={groupNameOf}
                   onOpenThread={onOpenThread}
+                  onQuoteReply={onQuoteReply}
+                  onQuotedClick={onQuotedClick}
                   onToggleReaction={onToggleReaction}
                   onTogglePin={onTogglePin}
                   onBuzz={onBuzz}
@@ -221,7 +227,14 @@ export const MessageList: React.FC<MessageListProps> = ({
             </div>
           ))}
           {pending.map((p) => (
-            <PendingMessageBubble key={p.key} conversationId={conversationId} pending={p} onRetry={onRetry} />
+            <PendingMessageBubble
+              key={p.key}
+              conversationId={conversationId}
+              pending={p}
+              onRetry={onRetry}
+              nameOf={nameOf}
+              onQuotedClick={onQuotedClick}
+            />
           ))}
         </div>
       )}
