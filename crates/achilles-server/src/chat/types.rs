@@ -138,7 +138,7 @@ fn attachment_preview_of(p: &MessagePreview) -> Option<String> {
         .iter()
         .map(|a| (a.filename.as_str(), a.content_type.as_str()))
         .collect();
-    crate::notifications::preview::attachment_preview(&files)
+    achilles_message::preview::attachment_preview(&files)
 }
 
 impl From<MessagePreview> for MessagePreviewResponse {

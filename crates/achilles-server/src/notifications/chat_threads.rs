@@ -37,29 +37,49 @@ pub(super) fn thread_reply_draft(recipient: Recipient, reply: &ThreadReply) -> S
     })
 }
 
-/// True when the transaction of `event_id` also wrote `message.mentioned` for `recipient_id` on
-/// `message_id`. Mention wins, so the reply does not notify that person a second time.
-pub(super) async fn mentioned_in_same_tx(
+/// True when the transaction of `event_id` also wrote one of `event_types` for `recipient_id` on
+/// `message_id`. The producer writes the id lower-case and hyphenated, which is Uuid's display form.
+/// Mention outranks a quote, and a quote outranks a thread reply (docs/notifications.md).
+pub(super) async fn targeted_in_same_tx(
     conn: &mut PgConnection,
     event_id: Uuid,
     recipient_id: Uuid,
     message_id: Uuid,
+    event_types: &[&str],
 ) -> Result<bool, SourceError> {
-    // The producer writes the id lower-case and hyphenated, which is Uuid's display form.
+    let types: Vec<String> = event_types.iter().map(|t| (*t).to_owned()).collect();
     sqlx::query_scalar(
         "SELECT EXISTS (\
            SELECT 1 FROM outbox_events m \
            JOIN outbox_events e ON e.id = $1 AND m.tx_id = e.tx_id \
-           WHERE m.event_type = 'message.mentioned' \
+           WHERE m.event_type = ANY($4) \
              AND m.target_user_id = $2 \
              AND m.payload->>'messageId' = $3)",
     )
     .bind(event_id)
     .bind(recipient_id)
     .bind(message_id.to_string())
+    .bind(types)
     .fetch_one(conn)
     .await
     .map_err(SourceError::from)
+}
+
+/// True when the same transaction wrote `message.mentioned` for `recipient_id` on `message_id`.
+pub(super) async fn mentioned_in_same_tx(
+    conn: &mut PgConnection,
+    event_id: Uuid,
+    recipient_id: Uuid,
+    message_id: Uuid,
+) -> Result<bool, SourceError> {
+    targeted_in_same_tx(
+        conn,
+        event_id,
+        recipient_id,
+        message_id,
+        &["message.mentioned"],
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -88,7 +108,16 @@ pub(super) async fn on_message_replied(
     if matches!(kind, Some(ConversationKind::Dm | ConversationKind::ExtDm)) {
         return Ok(Vec::new());
     }
-    if mentioned_in_same_tx(&mut *conn, event.id, recipient.user_id, payload.message_id).await? {
+    // Mention and quote both outrank the thread reply in the same transaction (W2-17).
+    if targeted_in_same_tx(
+        &mut *conn,
+        event.id,
+        recipient.user_id,
+        payload.message_id,
+        &["message.mentioned", "message.quoted"],
+    )
+    .await?
+    {
         return Ok(Vec::new());
     }
 

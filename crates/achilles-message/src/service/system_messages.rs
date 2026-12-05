@@ -7,8 +7,9 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::MessageError;
+use crate::hydrate::hydrate_one_message;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
-use crate::queries::{fetch_message_by_id, hydrate_one_message};
+use crate::queries::fetch_message_by_id;
 use crate::types::{Message, SystemInfo, SystemMessageType};
 
 /// A `system` message to write: the roster change it reports, the user who acted, and the users it
@@ -124,7 +125,7 @@ pub(super) async fn insert_system_message(
     let raw = fetch_message_by_id(&mut *conn, input.conversation_id, message_id, 0)
         .await?
         .ok_or_else(|| MessageError::Internal("inserted system message missing".to_owned()))?;
-    let message = hydrate_one_message(conn, raw).await?;
+    let message = hydrate_one_message(conn, raw, 0).await?;
 
     let event_payload = serde_json::to_value(MessageCreatedPayload {
         conversation_id: input.conversation_id.hyphenated().to_string(),

@@ -14,6 +14,7 @@ mod leave;
 mod mentions;
 mod messages;
 mod pins;
+mod quote_reply;
 mod reactions;
 mod read;
 mod removal;

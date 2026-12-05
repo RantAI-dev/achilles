@@ -12,24 +12,28 @@ use super::MessageService;
 use super::mentions::{
     drop_deleted_mention_groups, emit_mention_events, plan_group_mentions, resolve_stored_mentions,
 };
+use super::quote_reply::{check_quote_target, emit_quote_event};
 use super::threads::{apply_reply, emit_reply_events, lock_and_validate_root};
 use crate::archive::ensure_writable;
 use crate::caller::Caller;
 use crate::cursor::{MessageCursor, MessageDirection, encode_cursor, parse_message_page};
 use crate::error::MessageError;
 use crate::history_visibility::caller_cut;
+use crate::hydrate::{hydrate_one_message, hydrate_page_messages};
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::queries::{
     active_direct_members, check_payload_database_limit, fetch_message_by_id, fetch_message_rows,
-    hydrate_one_message, hydrate_page_messages, is_ext_dm_send_allowed,
+    is_ext_dm_send_allowed,
 };
+use crate::quotes::{outbox_view, quote_for_reader};
 use crate::types::{
     Attachment, AttachmentTarget, CardView, ConversationKind, GroupMentionNotice, Message,
     MessageKind, MessageListParams, Page, ResolvedMentionGroup, SendMessageInput, SendOutcome,
 };
 use crate::validation::{
     compute_request_hash, field_error, parse_attachment_ids, parse_mention_user_ids,
-    parse_thread_root_id, validate_idempotency_key, validate_message_body,
+    parse_reply_to_message_id, parse_thread_root_id, validate_idempotency_key,
+    validate_message_body,
 };
 
 #[derive(Serialize)]
@@ -52,6 +56,8 @@ pub struct PreparedSend {
     has_mention_all: bool,
     request_hash: [u8; 32],
     card: Option<CardPayload>,
+    /// The message this send quotes (W2-17). Checked inside the send transaction, not here.
+    reply_to: Option<Uuid>,
 }
 
 /// The stored payload of a card message and the view it was built from.
@@ -78,6 +84,7 @@ impl PreparedSend {
             has_mention_all: false,
             request_hash,
             card: Some(CardPayload { payload, view }),
+            reply_to: None,
         }
     }
 }
@@ -90,7 +97,7 @@ impl MessageService {
         conversation_id: Uuid,
         input: SendMessageInput,
     ) -> Result<Message, MessageError> {
-        self.send_inner(caller, conversation_id, None, input, Vec::new())
+        self.send_inner(caller, conversation_id, None, input, Vec::new(), None)
             .await
             .map(|outcome| outcome.message)
     }
@@ -130,7 +137,21 @@ impl MessageService {
         input: SendMessageInput,
         pre_errors: Vec<FieldError>,
     ) -> Result<SendOutcome, MessageError> {
-        self.send_inner(caller, conversation_id, None, input, pre_errors)
+        self.send_inner(caller, conversation_id, None, input, pre_errors, None)
+            .await
+    }
+
+    /// The HTTP send of route 8 with `replyToMessageId` (W2-17). `reply_to` is the raw string the
+    /// client sent, parsed here with the other field errors. `None` means no quote.
+    pub async fn send_message_quoting_outcome(
+        &self,
+        caller: &Caller,
+        conversation_id: Uuid,
+        input: SendMessageInput,
+        pre_errors: Vec<FieldError>,
+        reply_to: Option<String>,
+    ) -> Result<SendOutcome, MessageError> {
+        self.send_inner(caller, conversation_id, None, input, pre_errors, reply_to)
             .await
     }
 
@@ -160,9 +181,16 @@ impl MessageService {
             mention_groups: Vec::new(),
             has_mention_all: false,
         };
-        self.send_inner(caller, conversation_id, Some(message_id), input, Vec::new())
-            .await
-            .map(|outcome| outcome.message)
+        self.send_inner(
+            caller,
+            conversation_id,
+            Some(message_id),
+            input,
+            Vec::new(),
+            None,
+        )
+        .await
+        .map(|outcome| outcome.message)
     }
 
     /// Validates a seed send (idempotency key = the message id, body, and attachments) against
@@ -191,7 +219,7 @@ impl MessageService {
             mention_groups: Vec::new(),
             has_mention_all: false,
         };
-        self.prepare_send(caller, input, Vec::new()).await
+        self.prepare_send(caller, input, Vec::new(), None).await
     }
 
     /// Seed-only send inside the caller's transaction, from data prepared by
@@ -239,6 +267,7 @@ impl MessageService {
         fixed_message_id: Option<Uuid>,
         input: SendMessageInput,
         pre_errors: Vec<FieldError>,
+        reply_to: Option<String>,
     ) -> Result<SendOutcome, MessageError> {
         self.require_member(caller, conversation_id).await?;
         let (kind, conv_org_id) = self
@@ -258,7 +287,9 @@ impl MessageService {
             return Err(MessageError::PermissionDenied);
         }
 
-        let prepared = self.prepare_send(caller, input, pre_errors).await?;
+        let prepared = self
+            .prepare_send(caller, input, pre_errors, reply_to)
+            .await?;
         let mut tx = self.pool.begin().await?;
         let (message, _, group_mention_notices) = send_core(
             &mut tx,
@@ -285,8 +316,10 @@ impl MessageService {
         caller: &Caller,
         input: SendMessageInput,
         pre_errors: Vec<FieldError>,
+        reply_to: Option<String>,
     ) -> Result<PreparedSend, MessageError> {
         let mut errors = pre_errors;
+        let reply_to_id = parse_reply_to_message_id(reply_to.as_deref(), &mut errors);
         let has_mention_type_error = errors.iter().any(|e| e.field == "/mentionUserIds");
         let client_msg_id = validate_idempotency_key(input.idempotency_key.as_deref(), &mut errors);
         let parsed_attachments = parse_attachment_ids(&input.attachment_ids, &mut errors);
@@ -316,6 +349,7 @@ impl MessageService {
             &mention_user_ids,
             &group_ids,
             input.has_mention_all,
+            reply_to_id,
         )?;
         Ok(PreparedSend {
             client_msg_id,
@@ -327,6 +361,7 @@ impl MessageService {
             has_mention_all: input.has_mention_all,
             request_hash,
             card: None,
+            reply_to: reply_to_id,
         })
     }
 
@@ -365,7 +400,8 @@ impl MessageService {
             rows.reverse();
         }
 
-        let data = hydrate_page_messages(&self.pool, rows).await?;
+        let mut conn = self.pool.acquire().await?;
+        let data = hydrate_page_messages(&mut conn, rows, cut).await?;
 
         let next_cursor = if has_more {
             let anchor = match page.direction {
@@ -517,6 +553,7 @@ pub(super) async fn send_core(
         has_mention_all,
         request_hash,
         card,
+        reply_to,
     } = prepared;
     let (kind, payload, card_view) = match card {
         Some(CardPayload { payload, view }) => (MessageKind::Card, Some(payload), Some(view)),
@@ -577,12 +614,23 @@ pub(super) async fn send_core(
         let raw = fetch_message_by_id(&mut *conn, conversation_id, msg_id, 0)
             .await?
             .ok_or(MessageError::NotFound)?;
-        let message = hydrate_one_message(conn, raw).await?;
+        // The quote is shown for the sender's current view (decision 4).
+        let cut = caller_cut(&mut *conn, conversation_id, caller).await?;
+        let message = hydrate_one_message(conn, raw, cut).await?;
         return Ok((message, None, notices));
     }
 
     // A replay of a send that committed before the archive returned above; a new write is refused.
     ensure_writable(conn, conversation_id).await?;
+
+    // A quote target is checked after the replay, so a replay answers with the first message even
+    // when the sender can no longer see the target (decision 4).
+    let quote = match reply_to {
+        Some(target_id) => Some(
+            check_quote_target(conn, caller, conversation_id, target_id, thread_root_id).await?,
+        ),
+        None => None,
+    };
 
     // The database stores jsonb and ck_messages_payload_size measures octet_length(payload::text),
     // which puts a space after every ',' and ':', so it is longer than the compact JSON the card handler
@@ -629,8 +677,8 @@ pub(super) async fn send_core(
         "INSERT INTO messages \
          (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, \
           kind, body, payload, thread_root_id, mention_user_ids, mention_group_ids, has_mention_all, \
-          mention_group_notices, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
+          mention_group_notices, reply_to_message_id, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
                  clock_timestamp(), clock_timestamp()) \
          RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
@@ -649,6 +697,7 @@ pub(super) async fn send_core(
     .bind(&stored_group_ids)
     .bind(has_mention_all)
     .bind(stored_notices)
+    .bind(quote.as_ref().map(|q| q.id))
     .fetch_one(&mut *conn)
     .await?;
 
@@ -700,6 +749,11 @@ pub(super) async fn send_core(
     .execute(&mut *conn)
     .await?;
 
+    let quoted_message = match &quote {
+        Some(q) => Some(quote_for_reader(conn, q.id, q.cut).await?),
+        None => None,
+    };
+
     let message = Message {
         id: message_id,
         conversation_id,
@@ -722,12 +776,14 @@ pub(super) async fn send_core(
         rev: 0,
         card: card_view,
         system: None,
-        quoted_message: None,
+        quoted_message,
     };
 
+    // The outbox carries the quote for a reader with no cut; the dispatcher narrows it per recipient.
+    let outbox_message = outbox_view(conn, &message).await?;
     let payload = serde_json::to_value(MessageCreatedPayload {
         conversation_id: conversation_id.hyphenated().to_string(),
-        message: &message,
+        message: &outbox_message,
     })
     .map_err(|err| MessageError::Internal(format!("serialize message.created: {err}")))?;
 
@@ -771,6 +827,19 @@ pub(super) async fn send_core(
         &active_members,
     )
     .await?;
+
+    if let Some(quote) = &quote {
+        emit_quote_event(
+            conn,
+            caller,
+            conversation_id,
+            conv_org_id,
+            message.id,
+            &message.body,
+            quote,
+        )
+        .await?;
+    }
 
     Ok((message, Some(outbox_id), group_mention_notices))
 }

@@ -7,6 +7,8 @@
 mod attachments;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "notifications_chat_pg/quotes.rs"]
+mod quotes;
 #[path = "notifications_chat_pg/reactions.rs"]
 mod reactions;
 #[path = "notifications_chat_pg/reads.rs"]

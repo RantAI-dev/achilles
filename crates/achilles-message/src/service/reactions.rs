@@ -9,10 +9,10 @@ use crate::archive::ensure_writable;
 use crate::caller::Caller;
 use crate::error::MessageError;
 use crate::history_visibility::caller_cut;
+use crate::hydrate::hydrate_one_message;
 use crate::outbox::{NewOutboxEvent, insert_message_updated_event, insert_outbox_event};
 use crate::queries::{
-    active_direct_members, fetch_message_by_id, hydrate_one_message, hydrate_reactions,
-    is_ext_dm_send_allowed,
+    active_direct_members, fetch_message_by_id, hydrate_reactions, is_ext_dm_send_allowed,
 };
 use crate::reactions::{MAX_DISTINCT_EMOJI_PER_MESSAGE, is_reaction_emoji};
 use crate::types::{ConversationKind, ReactionSet, event_preview};
@@ -197,7 +197,7 @@ impl MessageService {
         let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
-        let message = hydrate_one_message(&mut tx, raw).await?;
+        let message = hydrate_one_message(&mut tx, raw, cut).await?;
 
         insert_message_updated_event(&mut tx, conv_org_id, conversation_id, &message, true).await?;
 
@@ -350,7 +350,7 @@ impl MessageService {
         let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
-        let message = hydrate_one_message(&mut tx, raw).await?;
+        let message = hydrate_one_message(&mut tx, raw, cut).await?;
 
         insert_message_updated_event(&mut tx, conv_org_id, conversation_id, &message, true).await?;
 

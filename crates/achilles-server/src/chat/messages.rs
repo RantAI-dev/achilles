@@ -56,6 +56,7 @@ struct RawSendMessageRequest {
     mention_user_ids: Option<Value>,
     mention_group_ids: Option<Value>,
     has_mention_all: Option<Value>,
+    reply_to_message_id: Option<Value>,
 }
 
 pub(super) fn router() -> Router<ChatState> {
@@ -129,6 +130,19 @@ pub(crate) async fn send_message(
     };
 
     let mut pre_errors = Vec::new();
+    // `replyToMessageId` (W2-17): a string is parsed with the other field errors; `null` is absent.
+    let reply_to_message_id = match req.reply_to_message_id {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s),
+        Some(_) => {
+            pre_errors.push(FieldError {
+                field: "/replyToMessageId".to_owned(),
+                code: "invalid_type".to_owned(),
+                message: "replyToMessageId must be a string.".to_owned(),
+            });
+            None
+        }
+    };
     let has_mention_all = match req.has_mention_all {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => b,
@@ -176,7 +190,7 @@ pub(crate) async fn send_message(
     };
 
     match service
-        .send_message_with_pre_errors_outcome(&caller, id, input, pre_errors)
+        .send_message_quoting_outcome(&caller, id, input, pre_errors, reply_to_message_id)
         .await
     {
         Ok(outcome) => {
