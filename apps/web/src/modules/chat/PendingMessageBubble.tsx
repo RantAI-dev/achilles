@@ -3,6 +3,8 @@ import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useRoomArchived } from './ArchivedRoom';
 import { BUBBLE_ENTER_SELF_CLASS } from './MessageBubble';
+import { QuoteBlock } from './QuoteBlock';
+import type { QuotedMessage } from '../../api/clients/chat';
 import type { PendingMessage } from './state/messageLog';
 import { hasPendingEntered, markPendingEntered } from './state/pendingEnter';
 
@@ -10,12 +12,17 @@ interface PendingMessageBubbleProps {
   conversationId: string;
   pending: PendingMessage;
   onRetry: (key: string) => void;
+  /** Resolves the quoted sender's name while the send is still pending. */
+  nameOf?: (userId: string) => string;
+  onQuotedClick?: (quoted: QuotedMessage) => void;
 }
 
 export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({
   conversationId,
   pending,
   onRetry,
+  nameOf,
+  onQuotedClick,
 }) => {
   const isFailed = pending.status === 'failed';
   // An archived room refuses the send again, so a failed message there has nothing to retry.
@@ -30,6 +37,12 @@ export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({
     (pending.attachmentIds.length > 0
       ? `${pending.attachmentIds.length} attachment${pending.attachmentIds.length === 1 ? '' : 's'}`
       : '');
+  // The quote summary was built from the target message at send time (W2-17); a retry shows it too.
+  const quoted = pending.quoted ?? null;
+  const quotedSenderName =
+    quoted?.isAvailable && nameOf ? nameOf(quoted.senderId ?? '') || undefined : undefined;
+  const quotedJump =
+    quoted && quoted.isAvailable && onQuotedClick ? () => onQuotedClick(quoted) : undefined;
 
   return (
     <div className="flex flex-col items-end gap-1">
@@ -42,6 +55,7 @@ export const PendingMessageBubble: React.FC<PendingMessageBubbleProps> = ({
             : 'border border-primary/15 bg-primary/10 text-foreground opacity-75'
         }`}
       >
+        {quoted && <QuoteBlock quoted={quoted} senderName={quotedSenderName} onJump={quotedJump} />}
         {body}
       </div>
 

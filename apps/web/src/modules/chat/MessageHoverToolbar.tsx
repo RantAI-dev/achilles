@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MessageSquare, Pin, Smile, Zap } from 'lucide-react';
+import { MessageSquare, Pin, Reply, Smile, Zap } from 'lucide-react';
 import { Tooltip } from '../../components/ui/tooltip';
 import { chatFeatures } from './chatFeatures';
 import { useRoomArchived } from './ArchivedRoom';
@@ -13,8 +13,11 @@ export interface MessageHoverToolbarProps {
   canPin?: boolean;
   canBuzz?: boolean;
   isPinned?: boolean;
+  /** Quoting the message in the composer (W2-17); offered wherever sending is allowed. */
+  canQuote?: boolean;
   selectedEmojis?: ReadonlySet<string>;
   onReply?: () => void;
+  onQuote?: () => void;
   onSelectEmoji?: (emoji: string) => void;
   onPin?: () => void;
   onBuzz?: () => void;
@@ -27,8 +30,10 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
   canPin = true,
   canBuzz = false,
   isPinned = false,
+  canQuote = false,
   selectedEmojis,
   onReply,
+  onQuote,
   onSelectEmoji,
   onPin,
   onBuzz,
@@ -40,10 +45,11 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
   const isSystem = messageKind === 'system';
   const showReactions = chatFeatures.reactions && !isSystem && !archived;
   const showThreads = chatFeatures.threads && canReply && !isSystem && !archived;
+  const showQuote = canQuote && !isSystem && !archived;
   const showPins = chatFeatures.pins && canPin && !isSystem && !archived;
   const showBuzz = Boolean(canBuzz && isSelf && !isSystem && !archived);
 
-  if (!showReactions && !showThreads && !showPins && !showBuzz) {
+  if (!showReactions && !showThreads && !showQuote && !showPins && !showBuzz) {
     return null;
   }
 
@@ -76,6 +82,18 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
             </button>
           }
         />
+      )}
+      {showQuote && (
+        <Tooltip content="Reply" side="top">
+          <button
+            type="button"
+            onClick={onQuote}
+            aria-label="Reply"
+            className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <Reply className="h-3.5 w-3.5" />
+          </button>
+        </Tooltip>
       )}
       {showThreads && (
         <Tooltip content="Reply in thread" side="top">

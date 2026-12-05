@@ -44,10 +44,14 @@ export function showNotificationToast(
     isChat && conversationId !== null
       ? (opts.resolveConversationLabel?.(conversationId) ?? null)
       : null;
-  // Thread replies and reactions carry their own title ("... replied in a thread", "... reacted
-  // to your message"); the conversation-message kinds keep the messenger-style name plus count.
+  // Thread replies, quote replies, and reactions carry their own title ("... replied to your
+  // message", "... reacted to your message"); the conversation-message kinds keep the
+  // messenger-style name plus count.
   const isConversationChat =
-    isChat && n.kind !== 'chat_thread_reply' && n.kind !== 'chat_reaction';
+    isChat &&
+    n.kind !== 'chat_thread_reply' &&
+    n.kind !== 'chat_reaction' &&
+    n.kind !== 'chat_quote_reply';
 
   notify.custom(
     (id) => (

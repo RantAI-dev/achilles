@@ -151,7 +151,14 @@ export interface UseThreadResult {
   loading: boolean;
   hasOlder: boolean;
   loadOlder(): void;
-  send(body: string, attachmentIds?: string[], mentions?: SendMentions): Promise<Message | null>;
+  /** The same page load as `loadOlder`, awaitable so a quote jump can page step by step. */
+  loadOlderPage(): Promise<void>;
+  send(
+    body: string,
+    attachmentIds?: string[],
+    mentions?: SendMentions,
+    replyToMessageId?: string | null
+  ): Promise<Message | null>;
 }
 
 /** Loads, catches up, paginates, and sends replies for an open thread panel. */
@@ -244,15 +251,15 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
     };
   }, [transport, queryClient, epoch, conversationId, rootId, catchUpNeeded]);
 
-  const loadOlder = useCallback(() => {
-    if (!conversationId || !rootId || loadingOlder) return;
+  const loadOlderPage = useCallback((): Promise<void> => {
+    if (!conversationId || !rootId || loadingOlder) return Promise.resolve();
     const current = queryClient.getQueryData<ThreadLog>(
       threadQueryKey(epoch, conversationId, rootId)
     );
-    if (!current || !current.hasOlder || !current.olderCursor) return;
+    if (!current || !current.hasOlder || !current.olderCursor) return Promise.resolve();
     const cursor = current.olderCursor;
     setLoadingOlder(true);
-    void listReplies(transport, conversationId, rootId, { cursor, limit: PAGE_LIMIT })
+    return listReplies(transport, conversationId, rootId, { cursor, limit: PAGE_LIMIT })
       .then((page) => {
         queryClient.setQueryData<ThreadLog>(
           threadQueryKey(epoch, conversationId, rootId),
@@ -267,16 +274,23 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
       });
   }, [transport, queryClient, epoch, conversationId, rootId, loadingOlder]);
 
+  // The panel's Load-older button stays fire-and-forget so `act(() => thread.loadOlder())` in
+  // tests keeps its synchronous shape; only the quote jump awaits the page.
+  const loadOlder = useCallback((): void => {
+    void loadOlderPage();
+  }, [loadOlderPage]);
+
   const send = useCallback(
     async (
       body: string,
       attachmentIds: string[] = [],
-      mentions?: SendMentions
+      mentions?: SendMentions,
+      replyToMessageId?: string | null
     ): Promise<Message | null> => {
       if (!conversationId || !rootId) return null;
       try {
         const msg = hasChatSync
-          ? await chatActions.send(conversationId, body, attachmentIds, rootId, mentions)
+          ? await chatActions.send(conversationId, body, attachmentIds, rootId, mentions, replyToMessageId)
           : await sendMessage(
               transport,
               conversationId,
@@ -284,7 +298,8 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
               body,
               attachmentIds,
               rootId,
-              mentions
+              mentions,
+              replyToMessageId
             );
         if (!msg) {
           toast.error('Could not send reply. Try again.');
@@ -309,6 +324,7 @@ export function useThread(conversationId: string, rootId: string | null): UseThr
     loading: threadQuery.isLoading || loadingOlder,
     hasOlder: threadQuery.data?.hasOlder ?? false,
     loadOlder,
+    loadOlderPage,
     send,
   };
 }

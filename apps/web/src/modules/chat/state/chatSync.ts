@@ -31,6 +31,7 @@ import {
 import { defaultIdempotencyKey, isRetryableSendError, mainTimeline } from './messagePatches';
 import { createPendingBuzzReloadScope } from './pendingBuzzes';
 import { handOffPendingEnter } from './pendingEnter';
+import { findQuotedMessage, quotedSummaryFromMessage } from './quoteReply';
 import { catchUpLoadedConversations, executeResyncPlan, readableSeq, runAfterSeqCatchUp } from './resyncPlan';
 import {
   applyThreadCreated,
@@ -71,7 +72,8 @@ export interface ChatSync {
     body: string,
     attachmentIds?: string[],
     threadRootId?: string | null,
-    mentions?: SendMentions
+    mentions?: SendMentions,
+    replyToMessageId?: string | null
   ): Promise<Message | null>;
   retry(id: string, key: string): Promise<Message | null>;
   markRead(id: string): void;
@@ -283,9 +285,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
                 getLog,
                 updateLog,
                 hasLoadLatestInFlight: (id) => loadLatestLocks.has(id),
-                markLatestDirty: (id) => {
-                  latestDirty.add(id);
-                },
+                markLatestDirty: (id) => latestDirty.add(id),
                 ensureCatchUp,
               });
             } else {
@@ -293,9 +293,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
                 convs,
                 getLog,
                 hasLoadLatestInFlight: (id) => loadLatestLocks.has(id),
-                markLatestDirty: (id) => {
-                  latestDirty.add(id);
-                },
+                markLatestDirty: (id) => latestDirty.add(id),
                 ensureCatchUp,
               });
             }
@@ -408,7 +406,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     body: string,
     attachmentIds: string[],
     threadRootId: string | null = null,
-    mentions?: SendMentions
+    mentions?: SendMentions,
+    replyToMessageId: string | null = null
   ): Promise<Message | null> {
     const totalAttempts = 1 + retryDelaysMs.length;
     for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
@@ -417,7 +416,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         return null;
       }
       try {
-        const msg = await sendMessage(transport, id, key, body, attachmentIds, threadRootId, mentions);
+        const msg = await sendMessage(transport, id, key, body, attachmentIds, threadRootId, mentions, replyToMessageId);
         const beforeLog = getLog(id);
         // A log that only holds pending sends was never loaded; a resolved send is simply held.
         const hadLoadedLog = beforeLog?.loaded === true;
@@ -463,7 +462,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     body: string,
     attachmentIds: string[] = [],
     threadRootId: string | null = null,
-    mentions?: SendMentions
+    mentions?: SendMentions,
+    replyToMessageId?: string | null
   ): Promise<Message | null> {
     const key = newKey();
     const groupIds = mentions?.mentionGroupIds ?? [];
@@ -475,6 +475,9 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
             ...(groupIds.length > 0 ? { mentionGroupIds: [...groupIds] } : {}),
           }
         : undefined;
+    const quoted = replyToMessageId
+      ? quotedSummaryFromMessage(findQuotedMessage(queryClient, epoch, id, replyToMessageId))
+      : undefined;
     updateLog(id, (prev) =>
       addPending(prev, {
         key,
@@ -482,29 +485,26 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
         attachmentIds: [...attachmentIds],
         ...(threadRootId ? { threadRootId } : {}),
         ...(storedMentions ? { mentions: storedMentions } : {}),
+        ...(replyToMessageId ? { replyToMessageId, quoted } : {}),
         status: 'sending',
         retryable: true,
       })
     );
-    return performSendWithRetries(id, key, body, attachmentIds, threadRootId, storedMentions);
+    return performSendWithRetries(id, key, body, attachmentIds, threadRootId, storedMentions, replyToMessageId ?? null);
   }
 
   async function retry(id: string, key: string): Promise<Message | null> {
     const pending = getLog(id)?.pending.find((p) => p.key === key);
     if (!pending || !pending.retryable) return null;
-    updateLog(id, (prev) =>
-      addPending(prev, {
-        ...pending,
-        status: 'sending',
-      })
-    );
+    updateLog(id, (prev) => addPending(prev, { ...pending, status: 'sending' }));
     return performSendWithRetries(
       id,
       key,
       pending.body,
       pending.attachmentIds,
       pending.threadRootId ?? null,
-      pending.mentions
+      pending.mentions,
+      pending.replyToMessageId ?? null
     );
   }
 

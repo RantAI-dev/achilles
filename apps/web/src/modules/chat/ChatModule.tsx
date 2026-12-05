@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
@@ -17,10 +17,13 @@ import { BuzzBanner } from './BuzzBanner';
 import { RoomSidePanel } from './RoomSidePanel';
 import { useRoomBuzz } from './useRoomBuzz';
 import type { ComposerMentions } from './mentionBuzzTypes';
+import type { ChatMessage } from './mentionBuzzTypes';
+import type { QuotedMessage } from '../../api/clients/chat';
 import { useMentionCandidates } from './state/useBuzz';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
 import { stageFiles } from './state/composerDrafts';
+import { quoteReplyTargetFor, type QuoteReplyTarget } from './state/quoteReply';
 import { resolveIanaTimeZone } from './state/messageGroups';
 import {
   useChatActions,
@@ -34,6 +37,7 @@ import { useArchiveConversation } from './state/useArchiveConversation';
 import { useDissolveConversation } from './state/useDissolveConversation';
 import { canArchiveGroup, canDissolveGroup, groupOperatorFor } from './groupPermissions';
 import { useJumpToMessage, useMessageActions } from './state/useMessageActions';
+import { QUOTE_HIGHLIGHT_MS, useJumpToQuoted } from './state/useJumpToQuoted';
 
 function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
   if (typeof document !== 'undefined') {
@@ -75,12 +79,23 @@ export const ChatModule: React.FC = () => {
 
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [replyTarget, setReplyTarget] = useState<QuoteReplyTarget | null>(null);
   const messageActions = useMessageActions(activeId ?? '');
   const jumpTo = useJumpToMessage(activeId ?? '');
+  const jumpToQuoted = useJumpToQuoted(activeId ?? '');
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setHighlightedMessageId(null);
+    setReplyTarget(null);
   }, [activeId]);
+
+  useEffect(
+    () => () => {
+      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    },
+    []
+  );
 
   const usersById = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -176,9 +191,14 @@ export const ChatModule: React.FC = () => {
     }
   };
 
-  const handleSend = (body: string, attachmentIds: string[], mentions?: ComposerMentions) => {
+  const handleSend = (body: string, attachmentIds: string[], mentions?: ComposerMentions, replyToMessageId?: string | null) => {
     if (!activeId) return Promise.resolve(null);
-    return chatActions.send(activeId, body, attachmentIds, undefined, mentions);
+    const sending = chatActions.send(activeId, body, attachmentIds, undefined, mentions, replyToMessageId);
+    // The bar clears on a successful send and stays on a failed one (W2-17), so the retry keeps its quote.
+    void sending.then((msg) => {
+      if (msg) setReplyTarget(null);
+    });
+    return sending;
   };
 
   const handleRetry = (key: string) => {
@@ -213,6 +233,23 @@ export const ChatModule: React.FC = () => {
       return;
     }
     setHighlightedMessageId(message.id);
+  };
+
+  // A quote click in the main timeline: highlight the quoted message for 2s, centred (W2-17).
+  const handleJumpToQuoted = async (quoted: QuotedMessage) => {
+    const message = await jumpToQuoted(quoted);
+    if (!message) return;
+    if (message.threadRootId) {
+      handleOpenThread(message.threadRootId);
+      return;
+    }
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    setHighlightedMessageId(message.id);
+    highlightTimer.current = setTimeout(() => setHighlightedMessageId(null), QUOTE_HIGHLIGHT_MS);
+  };
+
+  const handleQuoteReply = (message: ChatMessage) => {
+    setReplyTarget(quoteReplyTargetFor(message, nameOf));
   };
 
   const handleToggleReaction = (messageId: string, emoji: string, reacted: boolean) => {
@@ -339,6 +376,8 @@ export const ChatModule: React.FC = () => {
                 onToggleReaction={handleToggleReaction}
                 onTogglePin={handleTogglePin}
                 historyHiddenBeforeJoin={activeConversation.hiddenThroughSeq !== null}
+                onQuoteReply={isArchived ? undefined : handleQuoteReply}
+                onQuotedClick={handleJumpToQuoted}
                 {...roomBuzz.listProps}
               />
 
@@ -349,6 +388,8 @@ export const ChatModule: React.FC = () => {
                   conversation={activeConversation}
                   mentionCandidates={mentionCandidates}
                   canMentionAll={!isGuest}
+                  replyTarget={replyTarget}
+                  onCancelReply={() => setReplyTarget(null)}
                   onSend={handleSend}
                 />
               )}
@@ -367,6 +408,7 @@ export const ChatModule: React.FC = () => {
               timeZone={timeZone}
               mentionCandidates={mentionCandidates}
               onJump={(messageId) => void handleJumpToMessage(messageId)}
+              onJumpToQuoted={handleJumpToQuoted}
               onToggleReaction={handleToggleReaction}
               onTogglePin={handleTogglePin}
               {...roomBuzz.listProps}

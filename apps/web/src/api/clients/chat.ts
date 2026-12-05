@@ -5,6 +5,8 @@ import { fetchAllPages } from './pages';
 export type ConversationKind = components['schemas']['ConversationKind'];
 
 export type Message = components['schemas']['MessageResponse'];
+/** A quote summary the server computed for one reader (W2-17); all fields but `isAvailable` are `null` when unavailable. */
+export type QuotedMessage = components['schemas']['QuotedMessageResponse'];
 export type MessagePreview = components['schemas']['MessagePreviewResponse'];
 export type Conversation = components['schemas']['ConversationResponse'];
 export type Attachment = components['schemas']['AttachmentResponse'];
@@ -148,18 +150,23 @@ export function sendMessage(
   body: string,
   attachmentIds: string[] = [],
   threadRootId?: string | null,
-  mentions?: SendMentions
+  mentions?: SendMentions,
+  replyToMessageId?: string | null
 ): Promise<Message> {
   const payload: {
     body: string;
     attachmentIds?: string[];
     threadRootId?: string;
+    replyToMessageId?: string;
     mentionUserIds?: string[];
     mentionGroupIds?: string[];
     hasMentionAll?: boolean;
   } = { body };
   if (attachmentIds.length > 0) payload.attachmentIds = attachmentIds;
   if (threadRootId !== undefined && threadRootId !== null) payload.threadRootId = threadRootId;
+  if (replyToMessageId !== undefined && replyToMessageId !== null) {
+    payload.replyToMessageId = replyToMessageId;
+  }
   if (mentions) {
     if (mentions.mentionUserIds.length > 0) payload.mentionUserIds = mentions.mentionUserIds;
     if (mentions.mentionGroupIds && mentions.mentionGroupIds.length > 0) {
