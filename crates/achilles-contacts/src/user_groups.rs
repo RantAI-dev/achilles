@@ -60,7 +60,8 @@ pub struct CreateUserGroup {
     pub member_ids: Vec<String>,
 }
 
-/// Input to update a user group. Explicit `null` (`Some(None)`) on any field is rejected with `400`.
+/// Input to update a user group. Explicit `null` (`Some(None)`) on any field is rejected with
+/// `400`.
 #[derive(Clone, Debug, Default)]
 pub struct UpdateUserGroup {
     pub handle: Option<Option<String>>,
@@ -452,12 +453,13 @@ impl UserGroupService {
         Ok(Page::from_rows(page, entries, |e| e.id))
     }
 
-    /// Resolves the groups a chat send mentions (W2-12) in one query. The query reads every member
-    /// row of each named group (at most 10 groups), so its cost follows the group sizes. It returns
-    /// one entry per group the caller can see, in request order: the active non-guest members who
-    /// are in `conversation_member_ids` (ascending), and how many active non-guest members are
-    /// outside it, excluding the caller. Deactivated, not-active and guest members count in neither. A deleted or other-organization group has no
-    /// entry; a guest caller gets `PermissionDenied`.
+    /// Resolves the groups a chat send mentions (W2-12) in one query. The query reads every
+    /// member row of each named group (at most 10 groups), so its cost follows the group sizes.
+    /// It returns one entry per group the caller can see, in request order: the active non-guest
+    /// members who are in `conversation_member_ids` (ascending), and how many active non-guest
+    /// members are outside it, excluding the caller. Deactivated, not-active and guest members
+    /// count in neither. A deleted or other-organization group has no entry; a guest caller gets
+    /// `PermissionDenied`.
     pub async fn resolve_mention_groups(
         &self,
         caller: &Caller,
