@@ -1226,3 +1226,38 @@ send and replay responses, the pin routes and the card-action response.
 - A bubble shows the quote above its body. Clicking it highlights the quoted message for 2 seconds, loading
   up to 10 older pages to reach it; otherwise a toast says "Couldn't reach that message." In a thread, a
   quote of the root highlights the root. An unavailable quote reads "Message unavailable" and does nothing.
+
+## W2-21 additions: timeline scroll, hover bar and toast placement
+
+Client only. No API or storage change.
+
+### Timeline scroll
+
+The main timeline and the thread panel share `useTimelineScroll` (`apps/web/src/modules/chat/useTimelineScroll.ts`).
+
+- Opening a conversation or a thread lands at the newest message. There is no first-unread divider to land
+  on, so the bottom is the only target.
+- Sending a message always scrolls to the newest message, wherever the view was.
+- A reply or message from the person (whoever sent it from this client) that arrives scrolls to the newest message too.
+- A switch to another conversation or thread always lands at the bottom. Only a highlight whose target is in
+  the new timeline stops the landing.
+- A message that arrives while the view is within 80 px of the bottom keeps the view pinned there. Away from
+  the bottom, the view does not move and "Jump to latest" appears. Clicking it scrolls to the bottom.
+- Older messages prepended at the top keep the visible message in place: the new `scrollTop` is the new
+  scroll height minus the old scroll height plus the old `scrollTop`. This holds in the same commit as a new arrival.
+- While a quote jump highlight is active, an arrival does not pull the view to the bottom (W2-17).
+- The scroller sets `overflow-anchor: none`, so the browser does not shift the view a second time.
+- A resize, a late image or a font changes the scroller or its content without a message. A `ResizeObserver`
+  on the scroller and its children re-pins a view that was at the bottom, and never during a quote jump.
+
+### Hover bar
+
+From `lg` (1024 px) the hover bar sits beside the hovered bubble, in the row's empty space: to its left for
+the person's own messages, to its right for others, aligned with the bubble's top edge. It overlaps no bubble.
+Below `lg` there is no room beside a bubble, so the bar sits in the hovered bubble's own top-right corner.
+It is shown only on hover-capable devices.
+
+### Toasts
+
+The app `Toaster` sits top right, 72 px from the top, below the 56 px top bar (`toasterPlacement.ts`).
+A toast no longer covers the composer at the bottom of a conversation.
