@@ -23,10 +23,12 @@ beforeEach(() => {
   GLOBAL.Notification = FakeNotification;
   FakeNotification.permission = 'default';
   FakeNotification.requestPermission.mockClear();
+  window.localStorage.clear();
 });
 
 afterEach(() => {
   GLOBAL.Notification = realNotification;
+  window.localStorage.clear();
 });
 
 describe('DesktopNotifyBanner', () => {
@@ -44,11 +46,10 @@ describe('DesktopNotifyBanner', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
     });
-    expect(screen.getByTestId('desktop-notify-on')).toBeTruthy();
     expect(isDesktopNotifyEnabled('u-1')).toBe(true);
   });
 
-  it('stays visible when the browser permission is refused, and does not opt the user in', async () => {
+  it('hides the prompt when the browser refuses the permission, and does not opt the user in', async () => {
     const user = userEvent.setup();
     FakeNotification.requestPermission.mockImplementationOnce(() => {
       FakeNotification.permission = 'denied';
@@ -58,10 +59,10 @@ describe('DesktopNotifyBanner', () => {
 
     await user.click(screen.getByRole('button', { name: 'Enable' }));
     await waitFor(() => {
+      // Once the browser refuses, the first-time prompt gives way to the setting row.
       expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
     });
     expect(isDesktopNotifyEnabled('u-1')).toBe(false);
-    expect(screen.queryByTestId('desktop-notify-on')).toBeNull();
   });
 
   it('keeps the prompt when requestPermission throws instead of crashing the panel', async () => {
@@ -120,38 +121,28 @@ describe('DesktopNotifyBanner', () => {
 
     expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
     expect(isDesktopNotifyEnabled('u-1')).toBe(true);
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
-    expect(screen.getByTestId('desktop-notify-on')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    });
   });
 
-  it('Turn off clears this user opt-in and offers Enable again', async () => {
-    const user = userEvent.setup();
+  it('hides the prompt for a user who already opted in', () => {
     FakeNotification.permission = 'granted';
+    window.localStorage.setItem('achilles.desktopNotify.enabled.u-1', '1');
     render(<DesktopNotifyBanner userId="u-1" />);
-    await user.click(screen.getByRole('button', { name: 'Enable' }));
-
-    await user.click(screen.getByRole('button', { name: 'Turn off' }));
-    expect(isDesktopNotifyEnabled('u-1')).toBe(false);
-    expect(screen.queryByTestId('desktop-notify-on')).toBeNull();
-    expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
+    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
   });
 
-  it('user A opts in on the shared browser, user B signs in and sees the prompt, not the on state', () => {
+  it('user A opts in on the shared browser, user B signs in and sees the prompt', () => {
     FakeNotification.permission = 'granted';
-    const userA = render(<DesktopNotifyBanner userId="user-a" />);
-    expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
-    userA.unmount();
-
-    // A opts in.
     window.localStorage.setItem('achilles.desktopNotify.enabled.user-a', '1');
-    const again = render(<DesktopNotifyBanner userId="user-a" />);
-    expect(screen.getByTestId('desktop-notify-on')).toBeTruthy();
-    again.unmount();
+    const userA = render(<DesktopNotifyBanner userId="user-a" />);
+    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    userA.unmount();
 
     // B logs in on the same browser: permission is shared, the choice is not.
     render(<DesktopNotifyBanner userId="user-b" />);
     expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
-    expect(screen.queryByTestId('desktop-notify-on')).toBeNull();
     expect(isDesktopNotifyEnabled('user-b')).toBe(false);
   });
 });

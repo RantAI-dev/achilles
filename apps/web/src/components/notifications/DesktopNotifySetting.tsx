@@ -1,20 +1,12 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback } from 'react';
 import { Bell } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { setDesktopDeclined, setDesktopNotifyEnabled } from '../../lib/notifications/desktopOptIn';
 import {
-  clearDesktopDeclined,
-  setDesktopNotifyEnabled,
-  useDesktopDeclined,
-  useDesktopNotifyEnabled,
-} from '../../lib/notifications/desktopOptIn';
+  requestDesktopPermission,
+  useDesktopNotifyState,
+} from '../../lib/notifications/useDesktopNotifyState';
 import { Switch } from '../ui/switch';
-
-type PermissionState = 'unsupported' | 'default' | 'granted' | 'denied';
-
-function readPermission(): PermissionState {
-  if (typeof Notification === 'undefined') return 'unsupported';
-  return (Notification.permission as PermissionState) || 'default';
-}
 
 const BLOCKED_TEXT =
   "Your browser blocks notifications for this site. Allow them in the browser's site settings, then reload.";
@@ -24,40 +16,26 @@ export interface DesktopNotifySettingProps {
 }
 
 /**
- * The notification center's desktop notifications row, shown for every signed-in user. Browser
- * permission `default`: the button asks the browser inside the click, then opts this user in and
- * clears an earlier "Not now". `granted`: an on/off switch for this user. `denied`: the browser
- * refuses, so only the explanation shows. Without a Notification API the row is hidden.
- * The caller renders it with `key={userId}`, so the permission is read once per user.
+ * The notification center's desktop notifications row, shown whenever the first-time banner is
+ * not: an on/off switch when the browser granted, the "Turn on desktop notifications" button
+ * while the permission is unset, the blocked text when it denies. Without a Notification API the
+ * row is hidden. The permission is read live, so a grant made through the banner swaps this row
+ * without a remount.
  */
 export const DesktopNotifySetting: React.FC<DesktopNotifySettingProps> = ({ userId }) => {
-  const [permission, setPermission] = useState<PermissionState>(readPermission);
-  const enabled = useDesktopNotifyEnabled(userId);
-  const declined = useDesktopDeclined(userId);
+  const { permission, enabled, declined } = useDesktopNotifyState(userId);
 
   const handleTurnOn = useCallback(() => {
-    if (typeof Notification === 'undefined' || typeof Notification.requestPermission !== 'function') {
-      return;
-    }
-    const finish = () => {
-      const next = readPermission();
-      setPermission(next);
-      if (next === 'granted') {
-        setDesktopNotifyEnabled(userId, true);
-        clearDesktopDeclined(userId);
-      }
-    };
-    try {
-      // Promise.resolve also covers a requestPermission that returns a non-promise.
-      Promise.resolve(Notification.requestPermission()).then(finish).catch(finish);
-    } catch {
-      finish();
-    }
+    requestDesktopPermission(userId);
   }, [userId]);
 
   const handleSwitch = useCallback(
     (checked: boolean) => {
       setDesktopNotifyEnabled(userId, checked);
+      if (!checked) {
+        // Opting out is a choice too: without the decline flag the first-time banner would ask again.
+        setDesktopDeclined(userId);
+      }
     },
     [userId]
   );
