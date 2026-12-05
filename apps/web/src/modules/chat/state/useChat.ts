@@ -141,8 +141,8 @@ export function ChatSyncProvider({
       loadConversations: () => sync.loadConversations(),
       loadLatest: (id) => sync.loadLatest(id),
       loadOlder: (id) => sync.loadOlder(id),
-      send: (id, body, attachmentIds, threadRootId, mentions) =>
-        sync.send(id, body, attachmentIds, threadRootId, mentions),
+      send: (id, body, attachmentIds, threadRootId, mentions, replyToMessageId) =>
+        sync.send(id, body, attachmentIds, threadRootId, mentions, replyToMessageId),
       retry: (id, key) => sync.retry(id, key),
       markRead: (id) => sync.markRead(id),
       leave: (id, transferTo) => sync.leave(id, transferTo),

@@ -1,12 +1,14 @@
-import React from 'react';
-import type { Conversation, Member } from '../../api/clients/chat';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Conversation, Member, QuotedMessage } from '../../api/clients/chat';
 import type { UserProfile } from '../../types/achilles';
 import { ArchivedComposerNotice, useRoomArchived } from './ArchivedRoom';
+import { createConversationNameLookup } from './chatHelpers';
 import { Composer } from './Composer';
 import { GroupInfoPanel } from './GroupInfoPanel';
 import { PinnedPanel } from './PinnedPanel';
-import type { Buzz, MentionCandidate } from './mentionBuzzTypes';
+import type { Buzz, ChatMessage, MentionCandidate } from './mentionBuzzTypes';
 import { chatNav } from './state/chatNav';
+import { quoteReplyTargetFor, type QuoteReplyTarget } from './state/quoteReply';
 import { usePins, useThread } from './state/useMessageActions';
 import { ThreadPanel } from './ThreadPanel';
 
@@ -22,6 +24,8 @@ interface RoomSidePanelProps {
   isGuest: boolean;
   timeZone: string;
   onJump: (messageId: string) => void;
+  /** Jumps to a top-level message a quote points at; owned by the main timeline. */
+  onJumpToQuoted?: (quoted: QuotedMessage) => void;
   onToggleReaction: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin: (messageId: string, pinned: boolean) => void;
   mentionCandidates?: readonly MentionCandidate[];
@@ -47,6 +51,7 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   isGuest,
   timeZone,
   onJump,
+  onJumpToQuoted,
   onToggleReaction,
   onTogglePin,
   mentionCandidates = [],
@@ -58,6 +63,35 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
   const pins = usePins(conversation.id, pinsOpen && !openThreadRootId);
   const archived = useRoomArchived();
 
+  // The thread composer's reply bar (W2-17): per thread, cleared on a switch, kept on a failed send.
+  const [replyTarget, setReplyTarget] = useState<QuoteReplyTarget | null>(null);
+  useEffect(() => {
+    setReplyTarget(null);
+  }, [openThreadRootId]);
+
+  const nameOf = useMemo(
+    () => createConversationNameLookup(members, usersById),
+    [members, usersById]
+  );
+
+  const handleQuoteReply = useCallback(
+    (message: ChatMessage) => {
+      setReplyTarget(quoteReplyTargetFor(message, nameOf));
+    },
+    [nameOf]
+  );
+
+  const handleThreadSend = useCallback(
+    (body: string, ids: string[], mentions?: Parameters<typeof thread.send>[2]) => {
+      const sending = thread.send(body, ids, mentions, replyTarget?.messageId ?? null);
+      void sending.then((msg) => {
+        if (msg) setReplyTarget(null);
+      });
+      return sending;
+    },
+    [thread, replyTarget]
+  );
+
   if (openThreadRootId) {
     return (
       <ThreadPanel
@@ -67,12 +101,14 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
         replies={thread.replies}
         loading={thread.loading}
         hasOlder={thread.hasOlder}
-        onLoadOlder={thread.loadOlder}
+        onLoadOlder={thread.loadOlderPage}
         onClose={() => chatNav.setOpenThread(null)}
         members={members}
         usersById={usersById}
         currentUser={currentUser}
         isGuest={isGuest}
+        onQuoteReply={archived ? undefined : handleQuoteReply}
+        onJumpToMainQuoted={onJumpToQuoted}
         onToggleReaction={onToggleReaction}
         onTogglePin={onTogglePin}
         onBuzz={onBuzz}
@@ -88,7 +124,9 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
               mentionCandidates={mentionCandidates}
               canMentionAll={!isGuest}
               isGuest={isGuest}
-              onSend={(body, ids, mentions) => thread.send(body, ids, mentions)}
+              replyTarget={replyTarget}
+              onCancelReply={() => setReplyTarget(null)}
+              onSend={handleThreadSend}
             />
           )
         }

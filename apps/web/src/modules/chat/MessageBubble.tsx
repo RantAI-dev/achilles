@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { Pin, Zap } from 'lucide-react';
-import type { ConversationKind, Member } from '../../api/clients/chat';
+import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { BubbleAttachment } from './BubbleAttachment';
 import { BuzzReceipts } from './BuzzReceipts';
 import { busyIndexesFor, CardMessage } from './CardMessage';
 import { chatFeatures } from './chatFeatures';
 import { formatFullDateTime, formatMessageTime } from './chatHelpers';
+import { MessageContextMenu } from './MessageContextMenu';
 import { MessageHoverToolbar } from './MessageHoverToolbar';
 import { MessageText } from './MessageText';
+import { QuoteBlock } from './QuoteBlock';
 import { pendingEnterElapsed } from './state/pendingEnter';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { ReactionBar } from './ReactionBar';
@@ -50,6 +52,10 @@ interface MessageBubbleProps {
   groupNameOf?: (groupId: string) => string | null;
   isHighlighted?: boolean;
   onOpenThread?: (messageId: string) => void;
+  /** Quote this message in the composer's reply bar (W2-17). */
+  onQuoteReply?: (message: ChatMessage) => void;
+  /** Jump to the message a quote block on this bubble points at. */
+  onQuotedClick?: (quoted: QuotedMessage) => void;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
   onBuzz?: (messageId: string) => void;
@@ -87,6 +93,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   groupNameOf,
   isHighlighted = false,
   onOpenThread,
+  onQuoteReply,
+  onQuotedClick,
   onToggleReaction,
   onTogglePin,
   onBuzz,
@@ -163,8 +171,13 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   ) : null;
 
   const allowReply = canReply ?? (isTopLevel && Boolean(onOpenThread));
+  const allowQuote = Boolean(onQuoteReply);
   const allowPin = canPin && isTopLevel;
   const allowBuzz = canBuzz && isSelf;
+  const quoted = message.quotedMessage ?? null;
+  const quotedJump = quoted && quoted.isAvailable && onQuotedClick
+    ? () => onQuotedClick(quoted)
+    : undefined;
 
   const urgentMarker = isBuzzed ? (
     isSelf ? (
@@ -199,7 +212,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   const enterClass = enters ? ` ${isSelf ? BUBBLE_ENTER_SELF_CLASS : BUBBLE_ENTER_CLASS}` : '';
   const bubbleNode = (
-    <div
+    <MessageContextMenu
+      message={message}
+      onReply={allowQuote ? () => onQuoteReply?.(message) : undefined}
+      onReplyInThread={allowReply && onOpenThread ? () => onOpenThread(message.id) : undefined}
+    >
+      <div
       data-testid="message-bubble"
       data-position={position}
       data-self={isSelf ? 'true' : 'false'}
@@ -213,11 +231,13 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         isSelf={isSelf}
         messageKind={messageKind}
         canReply={allowReply}
+        canQuote={allowQuote}
         canPin={allowPin}
         canBuzz={allowBuzz}
         isPinned={isPinned}
         selectedEmojis={selectedEmojis}
         onReply={allowReply ? () => onOpenThread?.(message.id) : undefined}
+        onQuote={allowQuote ? () => onQuoteReply?.(message) : undefined}
         onSelectEmoji={(emoji) => onToggleReaction?.(message.id, emoji, selectedEmojis.has(emoji))}
         onPin={allowPin ? () => onTogglePin?.(message.id, isPinned) : undefined}
         onBuzz={allowBuzz ? () => onBuzz?.(message.id) : undefined}
@@ -234,6 +254,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           )}
         </div>
       )}
+
+      {quoted && <QuoteBlock quoted={quoted} onJump={quotedJump} />}
 
       {messageKind === 'card' && message.card ? (
         <CardMessage
@@ -267,7 +289,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           ))}
         </div>
       )}
-    </div>
+      </div>
+    </MessageContextMenu>
   );
 
   const showReactions = chatFeatures.reactions && reactions.length > 0;

@@ -81,6 +81,25 @@ describe('describeNotification', () => {
     });
   });
 
+  it('describes chat_quote_reply with the replied-to-your-message title', () => {
+    expect(
+      describeNotification(
+        makeNotification({
+          kind: 'chat_quote_reply',
+          target: { type: 'message', id: 'quote-1', parentId: 'conv-1' },
+        }),
+        ALICE
+      )
+    ).toEqual({
+      title: 'Alice Chen replied to your message',
+      body: 'Meet at 10?',
+    });
+
+    expect(
+      describeNotification(makeNotification({ kind: 'chat_quote_reply' }), null).title
+    ).toBe('Someone replied to your message');
+  });
+
   it('falls back to Someone for the thread reply and reaction titles', () => {
     expect(
       describeNotification(makeNotification({ kind: 'chat_thread_reply' }), null).title

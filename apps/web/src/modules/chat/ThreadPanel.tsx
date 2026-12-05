@@ -1,6 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Loader2, MessageSquare, X } from 'lucide-react';
-import type { ConversationKind, Member } from '../../api/clients/chat';
+import type { ConversationKind, Member, QuotedMessage } from '../../api/clients/chat';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -11,6 +11,7 @@ import { MessageBubble } from './MessageBubble';
 import { MessageRunView } from './MessageRunView';
 import type { Buzz, ChatMessage } from './mentionBuzzTypes';
 import { groupMessages, resolveIanaTimeZone } from './state/messageGroups';
+import { QUOTE_HIGHLIGHT_MS, useJumpToQuoted } from './state/useJumpToQuoted';
 import { useGroupNameLookup } from './state/useMentionGroups';
 
 export interface ThreadPanelProps {
@@ -21,12 +22,16 @@ export interface ThreadPanelProps {
   loading: boolean;
   hasOlder: boolean;
   loadingOlder?: boolean;
-  onLoadOlder: () => void;
+  onLoadOlder: () => void | Promise<unknown>;
   onClose: () => void;
   members: readonly Member[];
   usersById: Map<string, UserProfile>;
   currentUser: UserProfile;
   isGuest: boolean;
+  /** Quote a root or reply into the thread composer's reply bar (W2-17). */
+  onQuoteReply?: (message: ChatMessage) => void;
+  /** Jumps to a top-level message quoted by the thread root; owned by the main timeline. */
+  onJumpToMainQuoted?: (quoted: QuotedMessage) => void;
   onToggleReaction?: (messageId: string, emoji: string, reacted: boolean) => void;
   onTogglePin?: (messageId: string, pinned: boolean) => void;
   onBuzz?: (messageId: string) => void;
@@ -64,6 +69,8 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
   usersById,
   currentUser,
   isGuest,
+  onQuoteReply,
+  onJumpToMainQuoted,
   onToggleReaction,
   onTogglePin,
   onBuzz,
@@ -95,6 +102,54 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
   );
 
   const replyCount = root ? Math.max(root.replyCount ?? 0, replies.length) : replies.length;
+
+  // A quote click inside the thread stays here: the root header (when the root is quoted) or the
+  // quoted reply, paging the thread's own list when needed. The root's own quote is a top-level
+  // message and belongs to the main timeline.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    },
+    []
+  );
+
+  const threadJump = useJumpToQuoted(conversationId, {
+    findLoaded: useCallback(
+      (id: string) => (root && root.id === id ? root : replies.find((m) => m.id === id) ?? null),
+      [root, replies]
+    ),
+    loadOlderPage: useCallback(() => Promise.resolve(onLoadOlder()), [onLoadOlder]),
+    hasOlder: useCallback(() => hasOlder, [hasOlder]),
+  });
+
+  const flashHighlight = (id: string) => {
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    setHighlightId(id);
+    highlightTimer.current = setTimeout(() => setHighlightId(null), QUOTE_HIGHLIGHT_MS);
+  };
+
+  const handleReplyQuotedClick = (quoted: QuotedMessage) => {
+    void threadJump(quoted).then((msg) => {
+      if (msg) flashHighlight(msg.id);
+    });
+  };
+
+  useEffect(() => {
+    if (!highlightId || !listRef.current) return;
+    const container = listRef.current;
+    const el =
+      root && highlightId === root.id
+        ? container.querySelector('[data-thread-root="true"]')
+        : Array.from(container.querySelectorAll('[data-message-id]')).find(
+            (n) => n.getAttribute('data-message-id') === highlightId
+          );
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [highlightId, replies, root]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
@@ -147,7 +202,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
         </Tooltip>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 md:px-4 py-3 space-y-3">
+      <div ref={listRef} className="flex-1 overflow-y-auto px-3 md:px-4 py-3 space-y-3">
         {loading && !root ? (
           <div className="py-12 flex items-center justify-center text-muted-foreground">
             <div role="status" className="inline-flex items-center gap-2 text-xs font-medium">
@@ -161,7 +216,12 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
           </div>
         ) : (
           <>
-            <div className="space-y-1.5">
+            <div
+              data-thread-root="true"
+              className={`space-y-1.5 rounded-md ${
+                root && highlightId === root.id ? 'ring-2 ring-primary/60' : ''
+              }`}
+            >
               {rootSender && (
                 <div className="flex items-center gap-2">
                   <UserAvatar user={rootSender.profile} size="xs" showPresence />
@@ -185,6 +245,8 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                 canBuzz={!isGuest}
                 nameOf={nameOf}
                 groupNameOf={groupNameOf}
+                onQuoteReply={onQuoteReply}
+                onQuotedClick={onJumpToMainQuoted}
                 onToggleReaction={onToggleReaction}
                 onTogglePin={onTogglePin}
                 onBuzz={onBuzz}
@@ -259,8 +321,11 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
                         allowReply={false}
                         allowPin={false}
                         allowBuzz={!isGuest}
+                        highlightedMessageId={highlightId}
                         nameOf={nameOf}
                         groupNameOf={groupNameOf}
+                        onQuoteReply={onQuoteReply}
+                        onQuotedClick={handleReplyQuotedClick}
                         onToggleReaction={onToggleReaction}
                         onBuzz={onBuzz}
                         getBuzzReceipts={getBuzzReceipts}

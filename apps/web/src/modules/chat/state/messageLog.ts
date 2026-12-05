@@ -1,4 +1,4 @@
-import type { Message, SendMentions } from '../../../api/clients/chat';
+import type { Message, QuotedMessage, SendMentions } from '../../../api/clients/chat';
 
 export interface PendingMessage {
   key: string;
@@ -6,6 +6,10 @@ export interface PendingMessage {
   attachmentIds: string[];
   threadRootId?: string | null;
   mentions?: SendMentions;
+  /** The message this one quotes (W2-17); a retry resends the same id and quote. */
+  replyToMessageId?: string | null;
+  /** Client-built preview of the server's quote summary, shown on the pending bubble. */
+  quoted?: QuotedMessage | null;
   status: 'sending' | 'failed';
   retryable: boolean;
 }

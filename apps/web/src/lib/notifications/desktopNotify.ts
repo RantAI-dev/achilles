@@ -22,15 +22,16 @@ export function showDesktopNotification(
   const { title, body } = describeNotification(n, actor);
   const snippet = body ? body.replace(/\s+/g, ' ').trim() : '';
 
-  // Thread replies and reactions describe themselves; the remaining chat kinds keep the
-  // conversation-message alert with the sender's name as the title.
+  // Thread replies, quote replies, and reactions describe themselves; the remaining chat kinds
+  // keep the conversation-message alert with the sender's name as the title.
   let osTitle: string;
   let text: string;
   if (n.kind === 'chat_thread_reply') {
     osTitle = actorDisplayName(actor);
     text =
       n.count > 1 ? `${n.count} new replies${snippet ? ` · ${snippet}` : ''}` : snippet;
-  } else if (n.kind === 'chat_reaction') {
+  } else if (n.kind === 'chat_reaction' || n.kind === 'chat_quote_reply') {
+    // A quote reply's alert is titled "{name} replied to your message", body the preview.
     osTitle = title;
     text = snippet;
   } else {

@@ -35,6 +35,9 @@ export function describeNotification(
     case 'chat_thread_reply':
       title = n.count > 1 ? `${n.count} new replies in a thread` : `${name} replied in a thread`;
       break;
+    case 'chat_quote_reply':
+      title = `${name} replied to your message`;
+      break;
     case 'chat_reaction':
       title = `${name} reacted to your message`;
       break;
