@@ -4,7 +4,11 @@
 # against it. tests/contract/harness.ts also runs a module's tests against the demo transport when
 # the module is in apps/web/src/api/migratedModules.ts.
 #
-#   scripts/contract.sh       (normally through: scripts/check.sh --part contract)
+#   scripts/contract.sh                 both phases (normally through: scripts/check.sh --part contract)
+#   scripts/contract.sh --phase rust    only the Rust PostgreSQL tests below
+#   scripts/contract.sh --phase suite   only the server and tests/contract/
+#
+# scripts/check.sh runs the rust phase beside its other parts and the suite phase alone afterwards.
 #
 # It also runs the Rust PostgreSQL tests: the `postgres` test target of every crate in
 # PG_TEST_CRATES, built with that crate's `pg-tests` feature, plus clippy over them. Those need
@@ -21,6 +25,14 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
+phase=all
+case "${1:-}" in
+  "") ;;
+  --phase) phase="${2:-}" ;;
+  *) echo "usage: scripts/contract.sh [--phase rust|suite]" >&2; exit 2 ;;
+esac
+case "$phase" in all|rust|suite) ;; *) echo "contract: --phase must be rust or suite" >&2; exit 2 ;; esac
+
 # A crate joins this list when it gains a `pg-tests` feature and a `tests/postgres.rs` target.
 PG_TEST_CRATES=(achilles-audit achilles-auth achilles-blobs achilles-message achilles-notify achilles-perm achilles-server)
 
@@ -33,7 +45,7 @@ if [ "${#missing[@]}" -gt 0 ] && [ "${CI:-}" = true ]; then
 fi
 
 pg_ran=0
-if [ -n "${TEST_DATABASE_URL:-}" ]; then
+if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
   pg_args=(); pg_features=()
   for crate in "${PG_TEST_CRATES[@]}"; do pg_args+=(-p "$crate"); pg_features+=("$crate/pg-tests"); done
   features="$(IFS=,; echo "${pg_features[*]}")"
@@ -51,10 +63,17 @@ if [ -n "${TEST_DATABASE_URL:-}" ]; then
   pg_ran=1
 fi
 
+if [ "$phase" = rust ]; then
+  if [ "$pg_ran" -eq 1 ]; then echo "contract: Rust PostgreSQL tests passed"; exit 0; fi
+  echo "check: contract skipped (set TEST_DATABASE_URL and TEST_S3_* to run; missing: ${missing[*]})"
+  exit 0
+fi
+
 if [ "${#missing[@]}" -gt 0 ]; then
-  if [ "$pg_ran" -eq 1 ]; then
-    # Not "check: contract skipped": the Rust PostgreSQL tests did run and pass.
-    echo "contract: Rust PostgreSQL tests passed; the server suite needs ${missing[*]}"
+  # Not "check: contract skipped" when the Rust PostgreSQL tests can run: they did, in this call or
+  # in the rust phase.
+  if [ -n "${TEST_DATABASE_URL:-}" ]; then
+    echo "contract: the server suite needs ${missing[*]}"
     exit 0
   fi
   echo "check: contract skipped (set TEST_DATABASE_URL and TEST_S3_* to run; missing: ${missing[*]})"
