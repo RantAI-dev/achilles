@@ -59,8 +59,8 @@ import {
   handleRemoveMember,
   handleTransferOwnership,
 } from './handlers/chatRoles';
+import { handleDownloadAttachment } from './handlers/chatAttachmentDownload';
 import {
-  handleDownloadAttachment,
   handleListMessages,
   handleMarkRead,
   handleSendMessage,
