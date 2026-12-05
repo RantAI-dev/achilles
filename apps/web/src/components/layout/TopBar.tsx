@@ -479,14 +479,16 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setAppMode('prototype')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer ${
               effectiveAppMode === 'prototype'
                 ? 'bg-background text-foreground shadow-2xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <Layers className="h-4 w-4" />
-            <span>Live Prototype</span>
+            {/* Narrow screens keep the short name so the switcher stays on one line. */}
+            <span className="hidden sm:inline">Live Prototype</span>
+            <span className="sm:hidden">Prototype</span>
           </button>
           <button
             type="button"
