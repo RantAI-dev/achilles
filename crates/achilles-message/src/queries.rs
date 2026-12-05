@@ -63,6 +63,7 @@ macro_rules! select_conversation_sql {
                           AND hm.seq > me.last_read_seq \
                           AND hm.seq <= COALESCE(ccc.last_seq, 0) \
                           AND hm.thread_seq <= me.hidden_through_seq \
+                          AND hm.thread_root_id IS NOT NULL \
                     ) END \
                 ) AS hidden_unread, \
                 to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_message_at, \
