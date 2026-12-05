@@ -228,7 +228,7 @@ describeContract("chat", (target) => {
     const all = await members(org.member.cookie, room.id);
     expect(all.data.length).toBe(5);
     for (const m of all.data) {
-      expect(Object.keys(m).sort()).toEqual(["displayName", "isActive", "isExternal", "isGuest", "lastReadSeq", "role", "userId"]);
+      expect(Object.keys(m).sort()).toEqual(["displayName", "hiddenThroughSeq", "isActive", "isExternal", "isGuest", "lastReadSeq", "role", "userId"]);
       expect(m.isExternal).toBe(false);
     }
     expect(all.data.find((m) => m.userId === extra.userId)?.isActive).toBe(false);
