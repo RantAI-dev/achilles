@@ -388,6 +388,9 @@ pub struct Member {
     pub is_external: bool,
     pub is_active: bool,
     pub last_read_seq: i64,
+    /// The member's history cut (W2-13): messages with `seq <= hidden_through_seq` are hidden from
+    /// them, so read receipts on those messages leave them out. `0` for no cut.
+    pub hidden_through_seq: i64,
     /// The member's role in the channel: `member` in a dm or ext_dm.
     pub role: GroupRole,
 }

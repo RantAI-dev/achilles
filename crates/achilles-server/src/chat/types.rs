@@ -237,6 +237,10 @@ pub(crate) struct MemberResponse {
     pub is_active: bool,
     /// The member's read cursor; an own message with `seq <= lastReadSeq` was read by them.
     pub last_read_seq: i64,
+    /// The member's history cut: messages with `seq <= hiddenThroughSeq` are hidden from them, so
+    /// read receipts on those messages leave them out. `null` when the member has no cut.
+    #[schema(required = true)]
+    pub hidden_through_seq: Option<i64>,
     /// The member's role in the channel; always `member` in a dm or ext_dm.
     pub role: MemberRole,
 }
@@ -250,6 +254,8 @@ impl From<Member> for MemberResponse {
             is_external: member.is_external,
             is_active: member.is_active,
             last_read_seq: member.last_read_seq,
+            hidden_through_seq: (member.hidden_through_seq > 0)
+                .then_some(member.hidden_through_seq),
             role: MemberRole::from(member.role),
         }
     }
