@@ -12,6 +12,12 @@
 #
 # Needs TEST_DATABASE_URL and the TEST_S3_* variables. Without them it prints
 # "check: contract skipped" and passes, except under CI=true, where it fails: CI must run it.
+#
+# The suite's files run in CONTRACT_JOBS parallel bun processes (default: half the CPUs, at most
+# 4) against the one server. One server, because the WebSocket gateway is in-process: a socket
+# must reach the server whose dispatcher publishes to it. Every test makes its own org, users and
+# client IP, and the seed and bootstrap tests make their own databases, so files share no rows.
+# CONTRACT_JOBS=1 runs the files one at a time.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -106,6 +112,50 @@ for _ in $(seq 150); do
 done
 [ "$up" -eq 1 ] || { echo "contract: achilles-server did not answer /health within 15 s. Its log:"; tail -n 40 "$log"; exit 1; }
 
-if ! CONTRACT_BASE_URL="$base" bun test ./tests/contract/; then
+# bun's own test file patterns, found on disk, so a new file runs before it is committed.
+mapfile -t files < <(find tests/contract -type f -regextype posix-extended \
+  -regex '.*[._](test|spec)\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$' | sort)
+[ "${#files[@]}" -gt 0 ] || { echo "contract: no test files under tests/contract"; exit 1; }
+jobs="${CONTRACT_JOBS:-}"
+if [ -z "$jobs" ]; then
+  jobs=$(( $(nproc 2>/dev/null || echo 2) / 2 ))
+  [ "$jobs" -gt 4 ] && jobs=4
+  [ "$jobs" -lt 1 ] && jobs=1
+fi
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "contract: CONTRACT_JOBS must be a positive integer, got '$jobs'"; exit 2; }
+
+runs="$(mktemp -d)"
+trap 'cleanup; rm -rf "$runs"' EXIT
+# One bun process per file, largest file first so a long file does not start last while the other
+# processes sit idle. Each file's log and exit status land in $runs; a missing status is a failure.
+slot() { printf '%s/%s' "$runs" "$(printf '%s' "$1" | tr '/' '_')"; }
+run_file() {
+  local out; out="$(slot "$1")"
+  CONTRACT_BASE_URL="$base" bun test "./$1" >"$out.log" 2>&1
+  echo $? >"$out.rc"
+}
+export -f slot run_file
+export base runs
+for f in "${files[@]}"; do printf '%s\t%s\n' "$(wc -c <"$f")" "$f"; done | sort -rn | cut -f2- \
+  | tr '\n' '\0' | xargs -0 -n 1 -P "$jobs" bash -c 'run_file "$1"' _
+
+failed=(); tests=0; fails=0
+for f in "${files[@]}"; do
+  out="$(slot "$f")"
+  rc="$(cat "$out.rc" 2>/dev/null || echo missing)"
+  ran="$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} across.*/\1/p' "$out.log" | tail -n 1)"
+  tests=$((tests + ${ran:-0}))
+  fails=$((fails + $(grep -c '^(fail)' "$out.log")))
+  # A file that exits 0 without bun's summary line did not run its tests.
+  if [ "$rc" != 0 ] || [ -z "$ran" ]; then failed+=("$f"); fi
+done
+echo "contract: ${#files[@]} files, $tests tests, $fails failed, $jobs bun processes at a time"
+if [ "${#failed[@]}" -gt 0 ]; then
+  for f in "${failed[@]}"; do
+    out="$(slot "$f")"
+    echo "contract: $f failed (exit $(cat "$out.rc" 2>/dev/null || echo missing)). Its failing tests, then its last lines:"
+    grep -E '^\(fail\)' "$out.log" | head -n 20
+    tail -n 30 "$out.log"
+  done
   echo "contract: the suite failed. The server log:"; tail -n 40 "$log"; exit 1
 fi
