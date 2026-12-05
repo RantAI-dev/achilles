@@ -22,6 +22,7 @@ import type { QuotedMessage } from '../../api/clients/chat';
 import { useMentionCandidates } from './state/useBuzz';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
+import { closeChatRoom } from './state/chatRouteHistory';
 import { stageFiles } from './state/composerDrafts';
 import { clearReplyAfterSend } from './state/clearReplyAfterSend';
 import { quoteReplyTargetFor, type QuoteReplyTarget } from './state/quoteReply';
@@ -205,7 +206,7 @@ export const ChatModule: React.FC = () => {
   };
 
   const handleCloseRoom = () => {
-    chatNav.setActiveConversationId(null);
+    closeChatRoom();
   };
 
   const handleOpenThread = (rootId: string) => {
