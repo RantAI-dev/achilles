@@ -380,9 +380,15 @@ pub struct ResolvedMentionGroup {
 /// Sender-only hint for a group mention: members of the group who are not in the conversation,
 /// so they were not notified. Returned with the send. It is stored with the message only so that an
 /// idempotent replay returns the same hint (W2-15); no other reader sees it.
+///
+/// Stored as camelCase JSON, like the API. Rows written before that used snake_case keys, so the
+/// aliases still read them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GroupMentionNotice {
+    #[serde(alias = "group_id")]
     pub group_id: Uuid,
+    #[serde(alias = "not_in_conversation")]
     pub not_in_conversation: i64,
 }
 
