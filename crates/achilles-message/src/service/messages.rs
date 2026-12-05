@@ -515,6 +515,11 @@ pub(super) async fn send_core(
         None => (MessageKind::Text, None, None),
     };
 
+    // A group deleted after the handler resolved it is dropped before the counter lock, under a
+    // share lock that a concurrent delete must wait for (W2-15). The request hash was computed
+    // before this, so a replay still matches the first send.
+    let mention_groups = drop_deleted_mention_groups(conn, caller.org_id, mention_groups).await?;
+
     // Decision 6 / 10: lock the counter row first, validate/lock the thread root if replying
     // (before idempotency lookup, decision 6), then run the idempotency lookup.
     let counter_exists = sqlx::query_scalar::<_, i64>(
@@ -551,8 +556,12 @@ pub(super) async fn send_core(
         }
         let msg_id: Uuid = row.try_get("id")?;
         let stored_notices: serde_json::Value = row.try_get("mention_group_notices")?;
-        let notices: Vec<GroupMentionNotice> = serde_json::from_value(stored_notices)
-            .map_err(|err| MessageError::Internal(format!("stored group notices: {err}")))?;
+        // An unreadable stored hint must not fail the replay of a message that was stored fine:
+        // the replay then returns no hints, which is what a send without groups returns.
+        let notices: Vec<GroupMentionNotice> = serde_json::from_value(stored_notices).unwrap_or_else(|err| {
+            tracing::warn!(error = %err, %msg_id, "stored group mention notices are unreadable");
+            Vec::new()
+        });
         let raw = fetch_message_by_id(&mut *conn, conversation_id, msg_id)
             .await?
             .ok_or(MessageError::NotFound)?;
@@ -585,9 +594,6 @@ pub(super) async fn send_core(
     let outbox_id = Uuid::now_v7();
     let message_id = fixed_message_id.unwrap_or_else(Uuid::now_v7);
 
-    // A group deleted after the handler resolved it is dropped here, under a share lock that a
-    // concurrent delete must wait for (W2-15).
-    let mention_groups = drop_deleted_mention_groups(conn, caller.org_id, mention_groups).await?;
     let needs_members =
         !mention_user_ids.is_empty() || has_mention_all || mention_groups.iter().any(|g| g.visible);
     let (active_members, stored_mentions) = if needs_members {
