@@ -44,7 +44,7 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
         let (kind, _) = self
-            .load_message_conversation_meta(conversation_id, message_id)
+            .load_message_conversation_meta(caller, conversation_id, message_id)
             .await?;
         if kind == ConversationKind::ExtDm {
             let mut conn = self.pool.acquire().await?;
@@ -72,7 +72,7 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
         let (kind, conv_org_id) = self
-            .load_message_conversation_meta(conversation_id, message_id)
+            .load_message_conversation_meta(caller, conversation_id, message_id)
             .await?;
         if kind == ConversationKind::ExtDm {
             let mut conn = self.pool.acquire().await?;
@@ -255,7 +255,7 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
         let (kind, conv_org_id) = self
-            .load_message_conversation_meta(conversation_id, message_id)
+            .load_message_conversation_meta(caller, conversation_id, message_id)
             .await?;
         if kind == ConversationKind::ExtDm {
             let mut conn = self.pool.acquire().await?;
@@ -358,8 +358,11 @@ impl MessageService {
         })
     }
 
+    /// The message's conversation kind and org. A message the caller's cut hides answers `404`
+    /// here, before any later check could tell it apart from an unknown id (W2-13).
     pub(super) async fn load_message_conversation_meta(
         &self,
+        caller: &Caller,
         conversation_id: Uuid,
         message_id: Uuid,
     ) -> Result<(ConversationKind, Option<Uuid>), MessageError> {
@@ -367,10 +370,18 @@ impl MessageService {
             "SELECT c.kind, c.org_id \
              FROM messages m \
              JOIN conversations c ON c.id = m.conversation_id \
-             WHERE m.conversation_id = $1 AND m.id = $2",
+             JOIN conversation_members cm \
+               ON cm.conversation_id = m.conversation_id \
+              AND cm.org_id = $3 \
+              AND cm.user_id = $4 \
+             WHERE m.conversation_id = $1 AND m.id = $2 \
+               AND m.seq > cm.hidden_through_seq \
+               AND m.thread_seq > cm.hidden_through_seq",
         )
         .bind(conversation_id)
         .bind(message_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(MessageError::NotFound)?;
