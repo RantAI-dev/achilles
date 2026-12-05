@@ -19,6 +19,7 @@ import {
   messagesPage,
   MESSAGE_KEYS,
   openDm,
+  outboxSettled,
   type Page,
   readyBlob,
   rows,
@@ -203,11 +204,16 @@ describeContract("chat", (target) => {
           threadRootId: root.id,
         });
       }
-      await say(target(), org.member, room.id, "sentinel");
-      await nextEvent(sender, "message.created", room.id);
-      await Bun.sleep(500);
-      expect(seen(sender, "message.replied", room.id)).toEqual([]);
-      expect(leaver.frames.filter((f) => JSON.stringify(f).includes(room.id))).toEqual([]);
+      // Barrier, not a fixed wait. Once the outbox has published the reply's rows, their frames are
+      // queued for every socket that should get them. A later sentinel message reaches the sender
+      // after them, because one socket delivers its frames in order. The leaver's own conversation.left
+      // frame is legitimate (it can arrive after the leaver reconnects), so only frames that carry
+      // the reply are checked.
+      await outboxSettled(room.id);
+      const sentinel = await say(target(), org.member, room.id, "sentinel");
+      await nextEvent(sender, "message.created", room.id, sentinel.id);
+      expect(seen(sender, "message.replied", room.id, sent.id)).toEqual([]);
+      expect(leaver.frames.filter((f) => JSON.stringify(f).includes(sent.id))).toEqual([]);
     } finally {
       for (const s of [author, guest, sender, leaver]) s.close();
     }
