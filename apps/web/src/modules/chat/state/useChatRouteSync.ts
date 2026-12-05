@@ -88,23 +88,34 @@ export function useChatRouteSync({ appMode, activeModule }: ChatRouteSyncArgs): 
       }
     };
 
-    const tryApply = () => {
-      const id = pending.current;
-      if (id === null || id === undefined || !inChat) return;
-      const state = queryClient.getQueryState<Conversation[]>(key);
-      if (state?.status !== 'success') return;
-      const list = queryClient.getQueryData<Conversation[]>(key) ?? [];
+    // The id is not a member as far as we can tell: show the list with one message and drop the room from the URL.
+    const rejectPending = () => {
       pending.current = null;
-      if (list.some((conversation) => conversation.id === id)) {
-        setSystemConversation(id);
-        return;
-      }
-      // Not found, not a member and dissolved look the same from here, so they get the same message.
       setSystemConversation(null);
       if (window.location.pathname !== CHAT_LIST_PATH) {
         window.history.replaceState(null, '', CHAT_LIST_PATH);
       }
       toast(UNAVAILABLE_CONVERSATION_MESSAGE);
+    };
+
+    const tryApply = () => {
+      const id = pending.current;
+      if (id === null || id === undefined || !inChat) return;
+      const state = queryClient.getQueryState<Conversation[]>(key);
+      // A failed list cannot confirm membership, so the id is rejected rather than held forever.
+      if (state?.status === 'error') {
+        rejectPending();
+        return;
+      }
+      if (state?.status !== 'success') return;
+      const list = queryClient.getQueryData<Conversation[]>(key) ?? [];
+      if (list.some((conversation) => conversation.id === id)) {
+        pending.current = null;
+        setSystemConversation(id);
+        return;
+      }
+      // Not found, not a member and dissolved look the same from here, so they get the same message.
+      rejectPending();
     };
 
     const onPopState = () => {
