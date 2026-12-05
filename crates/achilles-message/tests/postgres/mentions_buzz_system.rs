@@ -837,6 +837,21 @@ async fn p5_system_message_buzz_actor_is_conflict_and_other_is_permission_denied
     f.finish().await;
 }
 
+/// Inserts a user group row, so a send that names it sees a live group (W2-15: a send re-checks
+/// the groups it names).
+async fn insert_user_group(pool: &sqlx::PgPool, org_id: Uuid, group_id: Uuid) {
+    let handle = format!("grp-{}", group_id.simple());
+    sqlx::query(
+        "INSERT INTO user_groups (id, org_id, handle, name) VALUES ($1, $2, $3, 'engineers')",
+    )
+    .bind(group_id)
+    .bind(org_id)
+    .bind(handle)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// Outbox recipients of `message.mentioned` for one message, sorted, so a duplicate shows up.
 async fn mentioned_targets(
     pool: &sqlx::PgPool,
@@ -884,6 +899,7 @@ async fn w2_12_group_mention_notifies_conversation_members_once_and_never_the_se
         .await
         .unwrap();
     let group_id = Uuid::from_u128(0x0057_2012);
+    insert_user_group(&f.db.pool, org_id, group_id).await;
 
     // Ann is also mentioned directly, so she must still be notified only once.
     let input = SendMessageInput {
@@ -950,6 +966,8 @@ async fn w2_12_group_mention_dedupes_with_mention_all_and_checks_the_hash() {
         .unwrap();
     let group_id = Uuid::from_u128(0x0057_2013);
     let other_group = Uuid::from_u128(0x0057_2014);
+    insert_user_group(&f.db.pool, org_id, group_id).await;
+    insert_user_group(&f.db.pool, org_id, other_group).await;
     let send = |groups: Vec<Uuid>| SendMessageInput {
         body: "@all and @engineers".to_owned(),
         attachment_ids: Vec::new(),
@@ -1000,5 +1018,133 @@ async fn w2_12_group_mention_dedupes_with_mention_all_and_checks_the_hash() {
             .await,
         Err(MessageError::Conflict(_))
     ));
+    f.finish().await;
+}
+
+/// W2-15: a group deleted between the handler's resolution and the send's commit is not stored,
+/// notifies nobody and yields no hint, because the send re-checks the group under a share lock.
+#[tokio::test]
+async fn w2_15_group_deleted_after_resolution_is_not_stored_or_notified() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u_sender = f.create_user(org_id, "member", "Sender").await;
+    let u_a = f.create_user(org_id, "member", "Ann").await;
+    let c_sender = caller(org_id, u_sender, OrgRole::Member);
+
+    let room = f
+        .service
+        .create_channel(
+            &c_sender,
+            CreateChannelInput {
+                is_external: false,
+                name: "deleted-group".to_owned(),
+                description: String::new(),
+                member_ids: vec![u_a.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+    let group_id = Uuid::from_u128(0x0057_2015);
+    insert_user_group(&f.db.pool, org_id, group_id).await;
+
+    // The handler resolved the group while it still existed; the delete commits before the send.
+    let resolved = ResolvedMentionGroup {
+        group_id,
+        visible: true,
+        member_ids: vec![u_a],
+        outside_count: 2,
+    };
+    sqlx::query("DELETE FROM user_groups WHERE id = $1")
+        .bind(group_id)
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+
+    let outcome = f
+        .service
+        .send_message_with_pre_errors_outcome(
+            &c_sender,
+            room.id,
+            SendMessageInput {
+                body: "@engineers ship it".to_owned(),
+                attachment_ids: Vec::new(),
+                idempotency_key: Some("w215-deleted-group".to_owned()),
+                thread_root_id: None,
+                mention_user_ids: Vec::new(),
+                has_mention_all: false,
+                mention_groups: vec![resolved],
+            },
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+    assert!(outcome.message.mention_group_ids.is_empty());
+    assert!(outcome.group_mention_notices.is_empty());
+    assert!(
+        mentioned_targets(&f.db.pool, room.id, outcome.message.id)
+            .await
+            .is_empty()
+    );
+    f.finish().await;
+}
+
+/// W2-15: a replay returns the first send's group hints, read back from the stored message.
+#[tokio::test]
+async fn w2_15_replay_returns_the_first_group_notices() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u_sender = f.create_user(org_id, "member", "Sender").await;
+    let u_a = f.create_user(org_id, "member", "Ann").await;
+    let c_sender = caller(org_id, u_sender, OrgRole::Member);
+
+    let room = f
+        .service
+        .create_channel(
+            &c_sender,
+            CreateChannelInput {
+                is_external: false,
+                name: "replay-notices".to_owned(),
+                description: String::new(),
+                member_ids: vec![u_a.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+    let group_id = Uuid::from_u128(0x0057_2016);
+    insert_user_group(&f.db.pool, org_id, group_id).await;
+
+    let send = || SendMessageInput {
+        body: "@engineers standup".to_owned(),
+        attachment_ids: Vec::new(),
+        idempotency_key: Some("w215-replay-notices".to_owned()),
+        thread_root_id: None,
+        mention_user_ids: Vec::new(),
+        has_mention_all: false,
+        mention_groups: vec![ResolvedMentionGroup {
+            group_id,
+            visible: true,
+            member_ids: vec![u_a],
+            outside_count: 3,
+        }],
+    };
+    let first = f
+        .service
+        .send_message_with_pre_errors_outcome(&c_sender, room.id, send(), Vec::new())
+        .await
+        .unwrap();
+    let expected = vec![GroupMentionNotice {
+        group_id,
+        not_in_conversation: 3,
+    }];
+    assert_eq!(first.group_mention_notices, expected);
+
+    let replay = f
+        .service
+        .send_message_with_pre_errors_outcome(&c_sender, room.id, send(), Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(replay.message.id, first.message.id);
+    assert_eq!(replay.group_mention_notices, expected);
     f.finish().await;
 }

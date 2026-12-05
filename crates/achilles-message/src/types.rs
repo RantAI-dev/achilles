@@ -378,8 +378,9 @@ pub struct ResolvedMentionGroup {
 }
 
 /// Sender-only hint for a group mention: members of the group who are not in the conversation,
-/// so they were not notified. Returned with the send, never stored.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// so they were not notified. Returned with the send. It is stored with the message only so that an
+/// idempotent replay returns the same hint (W2-15); no other reader sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupMentionNotice {
     pub group_id: Uuid,
     pub not_in_conversation: i64,

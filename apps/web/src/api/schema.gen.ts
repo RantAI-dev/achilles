@@ -1553,7 +1553,7 @@ export interface components {
         };
         /**
          * @description A sender-only hint on the send response: `notInConversation` members of a mentioned group are
-         *     not in the conversation, so they were not notified. Never stored, so replays and lists omit it.
+         *     not in the conversation, so they were not notified. A replay returns the first send's hints (W2-15).
          */
         GroupMentionNoticeResponse: {
             groupId: string;
@@ -1672,8 +1672,8 @@ export interface components {
             conversationId: string;
             createdAt: string;
             /**
-             * @description Set only on the send response, and only when a mentioned group has members outside the
-             *     conversation. Never stored, so a replayed send or a list omits it.
+             * @description Set only on a send response (the first send or its replay, W2-15), and only when a mentioned
+             *     group has members outside the conversation. A list omits it.
              */
             groupMentionNotices?: components["schemas"]["GroupMentionNoticeResponse"][];
             hasMentionAll: boolean;

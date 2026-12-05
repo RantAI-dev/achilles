@@ -7875,7 +7875,7 @@
       },
       "GroupMentionNoticeResponse": {
         "type": "object",
-        "description": "A sender-only hint on the send response: `notInConversation` members of a mentioned group are\nnot in the conversation, so they were not notified. Never stored, so replays and lists omit it.",
+        "description": "A sender-only hint on the send response: `notInConversation` members of a mentioned group are\nnot in the conversation, so they were not notified. A replay returns the first send's hints (W2-15).",
         "required": [
           "groupId",
           "notInConversation"
@@ -8274,7 +8274,7 @@
             "items": {
               "$ref": "#/components/schemas/GroupMentionNoticeResponse"
             },
-            "description": "Set only on the send response, and only when a mentioned group has members outside the\nconversation. Never stored, so a replayed send or a list omits it."
+            "description": "Set only on a send response (the first send or its replay, W2-15), and only when a mentioned\ngroup has members outside the conversation. A list omits it."
           },
           "hasMentionAll": {
             "type": "boolean"

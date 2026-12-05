@@ -5,7 +5,7 @@ import { lastMessagePreview } from './chatPreview';
 import { ChatBuzzStore } from './chatStoreBuzz';
 import { ChatCardStore } from './chatStoreCards';
 import { ChatMessageExtrasStore } from './chatStoreMessages';
-import type { MentionHashInput } from './handlers/chatMentions';
+import type { GroupMentionNoticeResponse, MentionHashInput } from './handlers/chatMentions';
 import { trimWhitespace } from './http';
 import type { DemoStore } from './store';
 
@@ -79,6 +79,8 @@ export interface IdempotencyRecord {
   cardHash: { cardType: string; inputKey: string } | null;
   messageId: string;
   message: Message;
+  /** The first send's sender-only hints, returned again on a replay (W2-15). */
+  groupMentionNotices: GroupMentionNoticeResponse[];
 }
 
 export interface BlobRecord {
@@ -265,6 +267,7 @@ export class ChatStore {
         cardHash: null,
         messageId: msg.id,
         message: this.extras.toMessageResponse(msg),
+        groupMentionNotices: [],
       });
       conv.lastMessageAt = now;
       conv.lastMessageOrder = this.nextOrder();
