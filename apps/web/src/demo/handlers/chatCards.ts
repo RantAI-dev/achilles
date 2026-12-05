@@ -177,6 +177,7 @@ export async function handlePostCard(ctx: RequestContext): Promise<Response> {
     cardHash: { cardType: rawCardType, inputKey },
     messageId: record.id,
     message: wireMsg,
+    groupMentionNotices: [],
   });
 
   publishMessageCreated(ctx.store, conv, wireMsg);

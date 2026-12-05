@@ -9,7 +9,9 @@ use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::MessageService;
-use super::mentions::{emit_mention_events, plan_group_mentions, resolve_stored_mentions};
+use super::mentions::{
+    drop_deleted_mention_groups, emit_mention_events, plan_group_mentions, resolve_stored_mentions,
+};
 use super::threads::{apply_reply, emit_reply_events, lock_and_validate_root};
 use crate::archive::ensure_writable;
 use crate::caller::Caller;
@@ -488,7 +490,7 @@ impl MessageService {
 /// transaction the caller owns and commits. Decision 6 locks the counter first; decision 7
 /// generates the outbox id after the lock so id order equals seq order. Returns the message, the
 /// inserted outbox row id (`None` on an idempotent replay, which writes nothing), and the sender's
-/// group hints (always empty on a replay, since the hints are not stored).
+/// group hints. A replay returns the hints the first send stored (W2-15).
 pub(super) async fn send_core(
     conn: &mut PgConnection,
     caller: &Caller,
@@ -530,7 +532,7 @@ pub(super) async fn send_core(
     }
 
     let existing = sqlx::query(
-        "SELECT id, request_hash \
+        "SELECT id, request_hash, mention_group_notices \
          FROM messages \
          WHERE conversation_id = $1 AND sender_id = $2 AND client_msg_id = $3",
     )
@@ -548,11 +550,14 @@ pub(super) async fn send_core(
             ));
         }
         let msg_id: Uuid = row.try_get("id")?;
+        let stored_notices: serde_json::Value = row.try_get("mention_group_notices")?;
+        let notices: Vec<GroupMentionNotice> = serde_json::from_value(stored_notices)
+            .map_err(|err| MessageError::Internal(format!("stored group notices: {err}")))?;
         let raw = fetch_message_by_id(&mut *conn, conversation_id, msg_id)
             .await?
             .ok_or(MessageError::NotFound)?;
         let message = hydrate_one_message(conn, raw).await?;
-        return Ok((message, None, Vec::new()));
+        return Ok((message, None, notices));
     }
 
     // A replay of a send that committed before the archive returned above; a new write is refused.
@@ -580,6 +585,9 @@ pub(super) async fn send_core(
     let outbox_id = Uuid::now_v7();
     let message_id = fixed_message_id.unwrap_or_else(Uuid::now_v7);
 
+    // A group deleted after the handler resolved it is dropped here, under a share lock that a
+    // concurrent delete must wait for (W2-15).
+    let mention_groups = drop_deleted_mention_groups(conn, caller.org_id, mention_groups).await?;
     let needs_members =
         !mention_user_ids.is_empty() || has_mention_all || mention_groups.iter().any(|g| g.visible);
     let (active_members, stored_mentions) = if needs_members {
@@ -596,13 +604,15 @@ pub(super) async fn send_core(
         .filter(|g| g.visible)
         .map(|g| g.group_id)
         .collect();
+    let stored_notices = serde_json::to_value(&group_mention_notices)
+        .map_err(|err| MessageError::Internal(format!("serialize group notices: {err}")))?;
 
     let created_at = sqlx::query_scalar::<_, String>(
         "INSERT INTO messages \
          (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, \
           kind, body, payload, thread_root_id, mention_user_ids, mention_group_ids, has_mention_all, \
-          created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
+          mention_group_notices, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
                  clock_timestamp(), clock_timestamp()) \
          RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
@@ -620,6 +630,7 @@ pub(super) async fn send_core(
     .bind(&stored_mentions)
     .bind(&stored_group_ids)
     .bind(has_mention_all)
+    .bind(stored_notices)
     .fetch_one(&mut *conn)
     .await?;
 

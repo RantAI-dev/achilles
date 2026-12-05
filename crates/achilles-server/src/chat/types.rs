@@ -392,8 +392,8 @@ pub(crate) struct MessageResponse {
     /// Set only when `kind` is `system`.
     #[schema(required = true)]
     pub system: Option<SystemInfo>,
-    /// Set only on the send response, and only when a mentioned group has members outside the
-    /// conversation. Never stored, so a replayed send or a list omits it.
+    /// Set only on a send response (the first send or its replay, W2-15), and only when a mentioned
+    /// group has members outside the conversation. A list omits it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_mention_notices: Vec<GroupMentionNoticeResponse>,
 }
@@ -601,7 +601,7 @@ impl From<Page<Message>> for MessagePageResponse {
 }
 
 /// A sender-only hint on the send response: `notInConversation` members of a mentioned group are
-/// not in the conversation, so they were not notified. Never stored, so replays and lists omit it.
+/// not in the conversation, so they were not notified. A replay returns the first send's hints (W2-15).
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupMentionNoticeResponse {
