@@ -16,7 +16,7 @@
 # The suite's files run in CONTRACT_JOBS parallel bun processes (default: half the CPUs, at most
 # 4) against the one server. One server, because the WebSocket gateway is in-process: a socket
 # must reach the server whose dispatcher publishes to it. Every test makes its own org, users and
-# client IP, and the seed and bootstrap tests make their own databases, so files share no rows.
+# client IP, so files share no rows. Files that create a database run alone afterwards (see below).
 # CONTRACT_JOBS=1 runs the files one at a time.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -126,18 +126,28 @@ fi
 
 runs="$(mktemp -d)"
 trap 'cleanup; rm -rf "$runs"' EXIT
-# One bun process per file, largest file first so a long file does not start last while the other
-# processes sit idle. Each file's log and exit status land in $runs; a missing status is a failure.
+# One bun process per file. Each file's log, exit status and seconds land in $runs; a missing status
+# is a failure.
 slot() { printf '%s/%s' "$runs" "$(printf '%s' "$1" | tr '/' '_')"; }
 run_file() {
-  local out; out="$(slot "$1")"
+  local out start=$SECONDS; out="$(slot "$1")"
   CONTRACT_BASE_URL="$base" bun test "./$1" >"$out.log" 2>&1
   echo $? >"$out.rc"
+  echo $((SECONDS - start)) >"$out.secs"
 }
 export -f slot run_file
 export base runs
-for f in "${files[@]}"; do printf '%s\t%s\n' "$(wc -c <"$f")" "$f"; done | sort -rn | cut -f2- \
-  | tr '\n' '\0' | xargs -0 -n 1 -P "$jobs" bash -c 'run_file "$1"' _
+# A file that creates or drops a database runs alone, after the others. DROP DATABASE holds a
+# transaction id for seconds, and the notification consumer reads only below the cluster-wide
+# pg_snapshot_xmin, so every other file's notifications would wait that long (measured: 10.8 s).
+pool=(); solo=()
+for f in "${files[@]}"; do
+  if grep -Eq 'CREATE DATABASE|DROP DATABASE|freshDatabase' "$f"; then solo+=("$f"); else pool+=("$f"); fi
+done
+# Largest file first, so a long file does not start last while the other processes sit idle.
+for f in "${pool[@]}"; do printf '%s\t%s\n' "$(wc -c <"$f")" "$f"; done | sort -rn | cut -f2- \
+  | tr '\n' '\0' | xargs -0 -r -n 1 -P "$jobs" bash -c 'run_file "$1"' _
+for f in "${solo[@]}"; do run_file "$f"; done
 
 failed=(); tests=0; fails=0
 for f in "${files[@]}"; do
@@ -149,7 +159,10 @@ for f in "${files[@]}"; do
   # A file that exits 0 without bun's summary line did not run its tests.
   if [ "$rc" != 0 ] || [ -z "$ran" ]; then failed+=("$f"); fi
 done
-echo "contract: ${#files[@]} files, $tests tests, $fails failed, $jobs bun processes at a time"
+echo "contract: ${#files[@]} files, $tests tests, $fails failed, $jobs bun processes at a time, ${#solo[@]} files alone"
+slowest="$(for f in "${files[@]}"; do printf '%ss %s\n' "$(cat "$(slot "$f").secs" 2>/dev/null || echo 0)" "$f"; done \
+  | sort -rn | head -n 3 | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+echo "contract: slowest files: $slowest"
 if [ "${#failed[@]}" -gt 0 ]; then
   for f in "${failed[@]}"; do
     out="$(slot "$f")"
