@@ -1148,3 +1148,98 @@ async fn w2_15_replay_returns_the_first_group_notices() {
     assert_eq!(replay.group_mention_notices, expected);
     f.finish().await;
 }
+
+#[tokio::test]
+async fn w2_15_stored_notices_are_camel_case_and_legacy_or_unreadable_rows_still_replay() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let u_sender = f.create_user(org_id, "member", "Sender").await;
+    let u_a = f.create_user(org_id, "member", "Ann").await;
+    let c_sender = caller(org_id, u_sender, OrgRole::Member);
+    let room = f
+        .service
+        .create_channel(
+            &c_sender,
+            CreateChannelInput {
+                is_external: false,
+                name: "notices-shape".to_owned(),
+                description: String::new(),
+                member_ids: vec![u_a.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+    let group_id = Uuid::from_u128(0x0057_2017);
+    insert_user_group(&f.db.pool, org_id, group_id).await;
+
+    let send = || SendMessageInput {
+        body: "@engineers shape".to_owned(),
+        attachment_ids: Vec::new(),
+        idempotency_key: Some("w215-notices-shape".to_owned()),
+        thread_root_id: None,
+        mention_user_ids: Vec::new(),
+        has_mention_all: false,
+        mention_groups: vec![ResolvedMentionGroup {
+            group_id,
+            visible: true,
+            member_ids: vec![u_a],
+            outside_count: 2,
+        }],
+    };
+    let first = f
+        .service
+        .send_message_with_pre_errors_outcome(&c_sender, room.id, send(), Vec::new())
+        .await
+        .unwrap();
+    let message_id = first.message.id;
+    let expected = vec![GroupMentionNotice {
+        group_id,
+        not_in_conversation: 2,
+    }];
+
+    // The stored JSON uses the same camelCase keys as the API.
+    let stored: serde_json::Value =
+        sqlx::query_scalar("SELECT mention_group_notices FROM messages WHERE id = $1")
+            .bind(message_id)
+            .fetch_one(&f.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored,
+        json!([{ "groupId": group_id.hyphenated().to_string(), "notInConversation": 2 }])
+    );
+
+    // A row written with the old snake_case keys still replays its hint.
+    sqlx::query("UPDATE messages SET mention_group_notices = $2 WHERE id = $1")
+        .bind(message_id)
+        .bind(json!([{ "group_id": group_id.hyphenated().to_string(), "not_in_conversation": 2 }]))
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    let legacy = f
+        .service
+        .send_message_with_pre_errors_outcome(&c_sender, room.id, send(), Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(legacy.message.id, message_id);
+    assert_eq!(legacy.group_mention_notices, expected);
+
+    // An unreadable row replays the message with no hint instead of failing with a 500.
+    sqlx::query("UPDATE messages SET mention_group_notices = $2 WHERE id = $1")
+        .bind(message_id)
+        .bind(json!({ "unexpected": true }))
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    let unreadable = f
+        .service
+        .send_message_with_pre_errors_outcome(&c_sender, room.id, send(), Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(unreadable.message.id, message_id);
+    assert_eq!(
+        unreadable.group_mention_notices,
+        Vec::<GroupMentionNotice>::new()
+    );
+    f.finish().await;
+}
