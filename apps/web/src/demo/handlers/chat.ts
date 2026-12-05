@@ -255,12 +255,14 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
           orgId: caller.orgId,
           userId: caller.userId,
           lastReadSeq: 0,
+          hiddenThroughSeq: 0,
           joinedOrder: ctx.store.chat.nextOrder(),
         },
         ...externalMembers.map((addition) => ({
           orgId: addition.orgId,
           userId: addition.userId,
           lastReadSeq: 0,
+          hiddenThroughSeq: 0,
           joinedOrder: ctx.store.chat.nextOrder(),
         })),
       ]
@@ -268,6 +270,7 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
         orgId: caller.orgId,
         userId,
         lastReadSeq: 0,
+        hiddenThroughSeq: 0,
         joinedOrder: ctx.store.chat.nextOrder(),
       }));
   const conv: ConversationRecord = {
@@ -291,6 +294,7 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     dissolvedAt: null,
     dissolvedBy: null,
     dissolvedOrder: null,
+    historyVisibleToNewMembers: true,
     members: roster.map((m): ConversationMemberRecord => ({
       ...m,
       role: m.userId === caller.userId ? 'owner' : 'member',
@@ -369,10 +373,12 @@ function handleCreateDm(ctx: RequestContext, caller: CallerContext, obj: Record<
     dissolvedAt: null,
     dissolvedBy: null,
     dissolvedOrder: null,
+    historyVisibleToNewMembers: true,
     members: pair.map((userId): ConversationMemberRecord => ({
       orgId: caller.orgId,
       userId,
       lastReadSeq: 0,
+      hiddenThroughSeq: 0,
       joinedOrder: ctx.store.chat.nextOrder(),
       role: 'member',
     })),
@@ -445,10 +451,12 @@ function handleCreateExtDm(ctx: RequestContext, caller: CallerContext, obj: Reco
     dissolvedAt: null,
     dissolvedBy: null,
     dissolvedOrder: null,
+    historyVisibleToNewMembers: true,
     members: pair.map((p): ConversationMemberRecord => ({
       orgId: p.orgId,
       userId: p.userId,
       lastReadSeq: 0,
+      hiddenThroughSeq: 0,
       joinedOrder: ctx.store.chat.nextOrder(),
       role: 'member',
     })),

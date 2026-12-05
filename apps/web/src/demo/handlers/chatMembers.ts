@@ -4,6 +4,7 @@ import {
   renderConversation,
   renderMember,
 } from '../chatStore';
+import { joinCut } from '../chatHistoryVisibility';
 import { appendSystemMessage } from '../chatSystemMessages';
 import {
   collectUnknownFields,
@@ -215,15 +216,18 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
   const unwritable = unwritableRefusal(ctx, conv);
   if (unwritable) return unwritable;
 
+  // W2-13: a newcomer's cut is read before the members_added message is written, so it sees that message.
+  const cut = joinCut(conv);
   const addedIds: string[] = [];
   if (conv.isExternal) {
     for (const addition of externalAdditions) {
       conv.members.push({
         orgId: addition.orgId,
         userId: addition.userId,
-        lastReadSeq: 0,
+        lastReadSeq: cut,
         joinedOrder: ctx.store.chat.nextOrder(),
         role: 'member',
+        hiddenThroughSeq: cut,
       });
       addedIds.push(addition.userId);
     }
@@ -234,9 +238,10 @@ export async function handleAddMembers(ctx: RequestContext): Promise<Response> {
         conv.members.push({
           orgId: caller.orgId,
           userId: uid,
-          lastReadSeq: 0,
+          lastReadSeq: cut,
           joinedOrder: ctx.store.chat.nextOrder(),
           role: 'member',
+          hiddenThroughSeq: cut,
         });
         addedIds.push(uid);
       }

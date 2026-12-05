@@ -1,6 +1,6 @@
 import type { ConversationRecord, MessageRecord } from '../chatStore';
 import { unwritableRefusal } from './chatArchive';
-import { findMessageInConversation } from '../chatStoreMessages';
+import { findVisibleMessage, visibleMessages } from '../chatHistoryVisibility';
 import {
   errorResponse,
   type FieldError,
@@ -77,7 +77,7 @@ function validatePinMutation(ctx: RequestContext):
     };
   }
 
-  const msg = findMessageInConversation(ctx.store, convId, messageId);
+  const msg = findVisibleMessage(ctx.store, conv, ctx.store.chat.findMember(conv, caller.orgId, caller.userId), messageId);
   if (!msg) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
 
   if (caller.role === 'guest') {
@@ -177,7 +177,7 @@ export function handleListPins(ctx: RequestContext): Response {
   }
 
   const extras = ctx.store.chat.extras;
-  const allPinned = (ctx.store.chat.messagesByConversation.get(convId) ?? []).filter(
+  const allPinned = visibleMessages(ctx.store, conv, ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId)).filter(
     (m) => extras.get(m.id).pinnedAt !== null
   );
 

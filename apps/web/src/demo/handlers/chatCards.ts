@@ -1,6 +1,7 @@
 import type { CardView } from '../chatStore';
 import type { MessageRecord } from '../chatStore';
 import { findMessageInConversation } from '../chatStoreMessages';
+import { findVisibleMessage } from '../chatHistoryVisibility';
 import { onDemoMessageCreated } from '../chatNotificationSource';
 import {
   isCardViewWithinLimits,
@@ -142,6 +143,7 @@ export async function handlePostCard(ctx: RequestContext): Promise<Response> {
     id: crypto.randomUUID(),
     conversationId: convId,
     seq,
+    threadSeq: seq,
     senderId: caller.userId,
     kind: 'card',
     body: created.view.title,
@@ -213,7 +215,7 @@ export async function handleCardAction(ctx: RequestContext): Promise<Response> {
     });
   }
 
-  const msg = findMessageInConversation(ctx.store, convId, messageId);
+  const msg = findVisibleMessage(ctx.store, conv, ctx.store.chat.findMember(conv, caller.orgId, caller.userId), messageId);
   if (!msg) return errorResponse('not_found', ctx.requestId);
 
   if (conv.kind === 'ext_dm' && !isExtDmSendAllowed(ctx.store, conv, caller.orgId, caller.userId)) {

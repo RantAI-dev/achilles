@@ -7,6 +7,7 @@ import { ChatCardStore } from './chatStoreCards';
 import { ChatMessageExtrasStore } from './chatStoreMessages';
 import type { MentionHashInput } from './handlers/chatMentions';
 import { trimWhitespace } from './http';
+import { unreadCountFor, wireHiddenThroughSeq } from './chatHistoryVisibility';
 import type { DemoStore } from './store';
 
 export type ConversationKind = components['schemas']['ConversationKind'];
@@ -27,6 +28,8 @@ export interface ConversationMemberRecord {
   lastReadSeq: number;
   joinedOrder: number;
   role: GroupRole;
+  /** W2-13: messages with a thread seq at or below this are hidden from the row. 0 hides nothing. */
+  hiddenThroughSeq: number;
 }
 
 export interface ConversationRecord {
@@ -52,6 +55,8 @@ export interface ConversationRecord {
   dissolvedAt: string | null;
   dissolvedBy: string | null;
   dissolvedOrder: number | null;
+  /** W2-13: a channel's setting; always true for dm and ext_dm. */
+  historyVisibleToNewMembers: boolean;
   members: ConversationMemberRecord[];
 }
 
@@ -59,6 +64,8 @@ export interface MessageRecord {
   id: string;
   conversationId: string;
   seq: number;
+  /** W2-13: the root's seq for a reply, the message's own seq otherwise. */
+  threadSeq: number;
   senderId: string;
   kind: Message['kind'];
   body: string;
@@ -189,7 +196,14 @@ export class ChatStore {
         const memOrgId =
           kind === 'ext_dm' ? store.oldestActiveMembership(uid)?.orgId : convOrgId;
         if (!memOrgId) continue;
-        members.push({ orgId: memOrgId, userId: uid, lastReadSeq: 0, joinedOrder: this.nextOrder(), role: 'member' });
+        members.push({
+          orgId: memOrgId,
+          userId: uid,
+          lastReadSeq: 0,
+          joinedOrder: this.nextOrder(),
+          role: 'member',
+          hiddenThroughSeq: 0,
+        });
       }
 
       let dmKey: string | null = null;
@@ -225,6 +239,7 @@ export class ChatStore {
         dissolvedAt: null,
         dissolvedBy: null,
         dissolvedOrder: null,
+        historyVisibleToNewMembers: true,
         members,
       };
       if (kind === 'channel') {
@@ -247,6 +262,7 @@ export class ChatStore {
         id: m.id,
         conversationId: m.conversationId,
         seq,
+        threadSeq: seq,
         senderId: m.senderId,
         kind: 'text',
         body,
@@ -292,17 +308,6 @@ export class ChatStore {
 
   findMember(conv: ConversationRecord, orgId: string, userId: string): ConversationMemberRecord | undefined {
     return conv.members.find((m) => m.orgId === orgId && m.userId === userId);
-  }
-
-  hasAttachmentInConversation(conversationId: string, blobId: string): BlobRecord | undefined {
-    const messages = this.messagesByConversation.get(conversationId);
-    if (!messages) return undefined;
-    for (const msg of messages) {
-      if (msg.attachments.some((att) => att.blobId === blobId)) {
-        return this.blobs.get(blobId);
-      }
-    }
-    return undefined;
   }
 
   issueWsTicket(opts: {
@@ -441,11 +446,13 @@ export function renderConversation(
     memberCount: conv.members.length,
     lastSeq: conv.lastSeq,
     lastReadSeq: me.lastReadSeq,
-    unreadCount: Math.max(0, conv.lastSeq - me.lastReadSeq),
+    hiddenThroughSeq: wireHiddenThroughSeq(me),
+    historyVisibleToNewMembers: conv.historyVisibleToNewMembers,
+    unreadCount: unreadCountFor(store, conv, me),
     lastMessageAt: conv.lastMessageAt,
     archivedAt: conv.archivedAt,
     archivedBy: conv.archivedBy,
-    lastMessage: lastMessagePreview(store, conv),
+    lastMessage: lastMessagePreview(store, conv, me),
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
   };

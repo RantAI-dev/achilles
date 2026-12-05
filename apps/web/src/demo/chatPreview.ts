@@ -1,5 +1,6 @@
 import type { MessagePreview } from '../api/clients/chat';
-import type { ConversationRecord } from './chatStore';
+import type { ConversationMemberRecord, ConversationRecord } from './chatStore';
+import { visibleMessages } from './chatHistoryVisibility';
 import type { DemoStore } from './store';
 
 export type MessagePreviewResponse = MessagePreview;
@@ -11,10 +12,14 @@ export function previewBody(body: string): string {
   return Array.from(body).slice(0, PREVIEW_BODY_CHARS).join('');
 }
 
-/** The message at `conv.lastSeq`, as the server's `lastMessage`; `null` with no messages. */
-export function lastMessagePreview(store: DemoStore, conv: ConversationRecord): MessagePreviewResponse | null {
-  const messages = store.chat.messagesByConversation.get(conv.id) ?? [];
-  const last = messages.find((m) => m.seq === conv.lastSeq);
+/** The newest message the roster row can see, as the server's `lastMessage`; `null` when none. */
+export function lastMessagePreview(
+  store: DemoStore,
+  conv: ConversationRecord,
+  member: ConversationMemberRecord
+): MessagePreviewResponse | null {
+  const messages = visibleMessages(store, conv, member);
+  const last = messages.length > 0 ? messages[messages.length - 1] : undefined;
   if (!last) return null;
   return {
     id: last.id,
