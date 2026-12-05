@@ -33,7 +33,7 @@ export interface MentionRange {
   end: number;
   /** `null` represents an `@all` mention range, and also a group range (see `groupId`). */
   userId: string | null;
-  /** Set on a `@GroupName` range (W2-12). */
+  /** Set on a `@handle` group range (W2-12). */
   groupId?: string;
 }
 
@@ -64,7 +64,7 @@ export function mentionRanges(
   mentionUserIds: readonly string[],
   hasMentionAll: boolean,
   nameOf: (userId: string) => string | null,
-  groups: ReadonlyArray<{ groupId: string; name: string }> = []
+  groups: ReadonlyArray<{ groupId: string; handle: string }> = []
 ): MentionRange[] {
   const candidates: Array<{ token: string; userId: string | null; groupId?: string }> = [];
   const seenIds = new Set<string>();
@@ -80,8 +80,8 @@ export function mentionRanges(
     candidates.push({ token: '@all', userId: null });
   }
   for (const group of groups) {
-    if (group.name.length > 0) {
-      candidates.push({ token: `@${group.name}`, userId: null, groupId: group.groupId });
+    if (group.handle.length > 0) {
+      candidates.push({ token: `@${group.handle}`, userId: null, groupId: group.groupId });
     }
   }
   if (candidates.length === 0 || !body.includes('@')) {

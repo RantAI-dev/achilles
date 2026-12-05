@@ -23,7 +23,7 @@ interface MessageRunViewProps {
   allowBuzz?: boolean;
   highlightedMessageId?: string | null;
   nameOf?: (userId: string) => string;
-  groupNameOf?: (groupId: string) => string | null;
+  groupHandleOf?: (groupId: string) => string | null;
   onOpenThread?: (messageId: string) => void;
   onQuoteReply?: (message: ChatMessage) => void;
   onQuotedClick?: (quoted: QuotedMessage) => void;
@@ -84,7 +84,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
   allowBuzz = true,
   highlightedMessageId,
   nameOf,
-  groupNameOf,
+  groupHandleOf,
   onOpenThread,
   onQuoteReply,
   onQuotedClick,
@@ -139,7 +139,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     canPin={canPin}
                     canBuzz={canBuzz}
                     nameOf={nameOf}
-                    groupNameOf={groupNameOf}
+                    groupHandleOf={groupHandleOf}
                     isHighlighted={highlightedMessageId === msg.id}
                     onOpenThread={onOpenThread}
                     onQuoteReply={onQuoteReply}
@@ -208,7 +208,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
                     canPin={canPin}
                     canBuzz={canBuzz}
                     nameOf={nameOf}
-                    groupNameOf={groupNameOf}
+                    groupHandleOf={groupHandleOf}
                     isHighlighted={highlightedMessageId === msg.id}
                     onOpenThread={onOpenThread}
                     onQuoteReply={onQuoteReply}

@@ -8,7 +8,7 @@ import type { MentionGroup } from '../mentionGroups';
 const NO_GROUPS: MentionGroup[] = [];
 
 /**
- * The user groups an `@GroupName` mention can name (W2-12). Guests get nothing: the server refuses
+ * The user groups an `@handle` mention can name (W2-12). Guests get nothing: the server refuses
  * the list to them, and a group they cannot see stays plain text. Cached for a minute, so a group
  * created in another tab shows up shortly.
  */
@@ -22,7 +22,7 @@ export function useMentionGroups(enabled: boolean): MentionGroup[] {
       queryKey: ['chat', 'mention-groups', epoch],
       queryFn: async ({ signal }) => {
         const groups = await listUserGroups(transport, signal);
-        return groups.map((g) => ({ groupId: g.id, name: g.name, memberCount: g.memberCount }));
+        return groups.map((g) => ({ groupId: g.id, handle: g.handle, memberCount: g.memberCount }));
       },
       enabled,
       staleTime: 60_000,
@@ -35,10 +35,10 @@ export function useMentionGroups(enabled: boolean): MentionGroup[] {
 }
 
 /**
- * The `groupId` to name lookup for the group chips in `messages` (W2-12). The list is fetched only
- * when a message mentions a group, and never for a guest, who sees `@GroupName` as text.
+ * The `groupId` to `@handle` lookup for the group chips in `messages` (W2-12). The list is fetched
+ * only when a message mentions a group, and never for a guest, who sees `@handle` as text.
  */
-export function useGroupNameLookup(
+export function useGroupHandleLookup(
   messages: readonly { mentionGroupIds?: readonly string[] }[],
   isGuest: boolean
 ): (groupId: string) => string | null {
@@ -48,7 +48,7 @@ export function useGroupNameLookup(
   );
   const groups = useMentionGroups(!isGuest && hasGroupMentions);
   return useMemo(() => {
-    const names = new Map(groups.map((g) => [g.groupId, g.name] as const));
-    return (groupId: string): string | null => names.get(groupId) ?? null;
+    const handles = new Map(groups.map((g) => [g.groupId, g.handle] as const));
+    return (groupId: string): string | null => handles.get(groupId) ?? null;
   }, [groups]);
 }

@@ -15,7 +15,7 @@ import type { MessageLog } from './state/messageLog';
 import { forgetSettledPending } from './state/pendingEnter';
 import { mainTimeline } from './state/messagePatches';
 import { useMessageActions } from './state/useMessageActions';
-import { useGroupNameLookup } from './state/useMentionGroups';
+import { useGroupHandleLookup } from './state/useMentionGroups';
 
 interface MessageListProps {
   conversationId: string;
@@ -104,8 +104,8 @@ export const MessageList: React.FC<MessageListProps> = ({
     [members, usersById]
   );
 
-  // Chips need group names. A guest cannot list groups, so guests see `@GroupName` as text.
-  const groupNameOf = useGroupNameLookup(log?.messages ?? EMPTY_MESSAGES, isGuest);
+  // Chips need group `@handle`s. A guest cannot list groups, so guests see `@handle` as text.
+  const groupHandleOf = useGroupHandleLookup(log?.messages ?? EMPTY_MESSAGES, isGuest);
 
   const timeZone = useMemo(
     () => resolveIanaTimeZone(currentUser.timezone),
@@ -210,7 +210,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                   isGuest={isGuest}
                   highlightedMessageId={highlightedMessageId}
                   nameOf={nameOf}
-                  groupNameOf={groupNameOf}
+                  groupHandleOf={groupHandleOf}
                   onOpenThread={onOpenThread}
                   onQuoteReply={onQuoteReply}
                   onQuotedClick={onQuotedClick}
