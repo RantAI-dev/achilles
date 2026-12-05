@@ -1,29 +1,37 @@
 //! Chat `NotificationSource` implementation (`key = "chat"`).
 //!
-//! Converts `message.created`, `message.mentioned`, `message.buzzed`, and `conversation.read`
-//! outbox events into notification drafts and read-closures, and checks conversation visibility
-//! via `PermissionService`.
+//! Dispatches the chat outbox events to their per-kind code: DMs, mentions, buzzes and read
+//! closures live here, thread replies in `chat_threads.rs`, reactions in `chat_reactions.rs`,
+//! attachment previews in `preview.rs`. Visibility is checked via `PermissionService`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use achilles_message::{ConversationKind, MessageError, roster};
+use achilles_message::{ConversationKind, roster};
 use achilles_notify::{
     BoxFuture, Draft, NotificationSource, Recipient, SourceAction, SourceError, SourceEvent,
-    TargetRef, Viewer, trim_preview,
+    TargetRef, Viewer,
 };
 use achilles_perm::{
     ObjectRef, ObjectType, OrgId, PermissionService, Relation, Subject, SubjectType,
 };
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use sqlx::PgConnection;
 use uuid::Uuid;
+
+use super::chat_reactions;
+use super::chat_threads::{self, ThreadReply};
+use super::preview::{body_preview_or_attachments, event_preview};
 
 const CHAT_EVENT_TYPES: &[&str] = &[
     "message.created",
     "message.mentioned",
     "message.buzzed",
+    "message.replied",
+    "message.reacted",
     "conversation.read",
+    "conversation.left",
 ];
 
 /// Notification source for the chat domain.
@@ -47,14 +55,21 @@ struct MessageCreatedPayload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MessageCreatedInner {
-    #[expect(
-        dead_code,
-        reason = "presence is required by the payload; value unused"
-    )]
     id: Uuid,
     seq: i64,
     sender_id: Uuid,
     body: String,
+    #[serde(default)]
+    thread_root_id: Option<Uuid>,
+    #[serde(default)]
+    attachments: Vec<CreatedAttachment>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedAttachment {
+    filename: String,
+    content_type: String,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +90,16 @@ struct ConversationReadPayload {
     last_read_seq: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConversationLeftPayload {
+    #[expect(
+        dead_code,
+        reason = "presence is required by the payload; the recount does not depend on it"
+    )]
+    conversation_id: Uuid,
+}
+
 impl NotificationSource for ChatNotificationSource {
     fn key(&self) -> &'static str {
         "chat"
@@ -92,9 +117,12 @@ impl NotificationSource for ChatNotificationSource {
         Box::pin(async move {
             match event.event_type {
                 "message.created" => on_message_created(conn, event).await,
-                "message.mentioned" => on_targeted_message(event, "chat_mention"),
-                "message.buzzed" => on_targeted_message(event, "chat_buzz"),
+                "message.mentioned" => on_targeted_message(conn, event, "chat_mention").await,
+                "message.buzzed" => on_targeted_message(conn, event, "chat_buzz").await,
+                "message.replied" => chat_threads::on_message_replied(conn, event).await,
+                "message.reacted" => chat_reactions::on_message_reacted(conn, event).await,
                 "conversation.read" => on_conversation_read(event),
+                "conversation.left" => on_conversation_left(event),
                 _ => Ok(Vec::new()),
             }
         })
@@ -154,15 +182,46 @@ impl NotificationSource for ChatNotificationSource {
     }
 }
 
+/// Parses an event payload, or names the event as malformed.
+pub(super) fn parse_payload<T: DeserializeOwned>(
+    event: &SourceEvent<'_>,
+) -> Result<T, SourceError> {
+    serde_json::from_value(event.payload.clone()).map_err(|err| SourceError::Payload {
+        event_type: event.event_type.to_owned(),
+        reason: err.to_string(),
+    })
+}
+
+/// The event's target, once the payload names the same user as its recipient.
+pub(super) fn event_recipient(
+    event: &SourceEvent<'_>,
+    recipient_id: Uuid,
+) -> Result<Recipient, SourceError> {
+    let recipient = event.target.ok_or_else(|| SourceError::Payload {
+        event_type: event.event_type.to_owned(),
+        reason: "targeted event is missing recipient".to_owned(),
+    })?;
+    if recipient_id != recipient.user_id {
+        return Err(SourceError::Payload {
+            event_type: event.event_type.to_owned(),
+            reason: "recipientId does not match event target".to_owned(),
+        });
+    }
+    Ok(recipient)
+}
+
+pub(super) fn map_message_error(err: achilles_message::MessageError) -> SourceError {
+    match err {
+        achilles_message::MessageError::Internal(msg) => SourceError::Other(msg),
+        other => SourceError::Other(other.to_string()),
+    }
+}
+
 async fn on_message_created(
     conn: &mut PgConnection,
     event: &SourceEvent<'_>,
 ) -> Result<Vec<SourceAction>, SourceError> {
-    let payload: MessageCreatedPayload =
-        serde_json::from_value(event.payload.clone()).map_err(|err| SourceError::Payload {
-            event_type: event.event_type.to_owned(),
-            reason: err.to_string(),
-        })?;
+    let payload: MessageCreatedPayload = parse_payload(event)?;
     if payload.message.seq <= 0 {
         return Err(SourceError::Payload {
             event_type: event.event_type.to_owned(),
@@ -170,6 +229,7 @@ async fn on_message_created(
         });
     }
 
+    // A channel's reply notifies through message.replied, not here.
     let kind = roster::conversation_kind(&mut *conn, payload.conversation_id)
         .await
         .map_err(map_message_error)?;
@@ -181,7 +241,13 @@ async fn on_message_created(
         .await
         .map_err(map_message_error)?;
 
-    let preview = trim_preview(&payload.message.body);
+    let message = &payload.message;
+    let attachments: Vec<(&str, &str)> = message
+        .attachments
+        .iter()
+        .map(|a| (a.filename.as_str(), a.content_type.as_str()))
+        .collect();
+    let preview = body_preview_or_attachments(&message.body, &attachments);
     let group_key = payload.conversation_id.to_string();
 
     // Only a retry checks last_read_seq: on the first pass a recipient's own later reply also
@@ -192,55 +258,71 @@ async fn on_message_created(
 
     let mut actions = Vec::new();
     for (org_id, user_id) in recipients {
-        if user_id == payload.message.sender_id {
+        if user_id == message.sender_id {
             continue;
         }
-        if !retry {
-            actions.push(dm_draft(
+        if retry && read_covers(&mut *conn, payload.conversation_id, user_id, message.seq).await? {
+            continue;
+        }
+        let recipient = Recipient { org_id, user_id };
+        match message.thread_root_id {
+            None => actions.push(dm_draft(
                 &payload,
-                org_id,
-                user_id,
+                recipient,
                 preview.as_deref(),
                 &group_key,
-            ));
-            continue;
+            )),
+            Some(root_id) => {
+                // Mention wins: the same transaction already notifies this person about the reply.
+                if chat_threads::mentioned_in_same_tx(&mut *conn, event.id, user_id, message.id)
+                    .await?
+                {
+                    continue;
+                }
+                let reply = ThreadReply {
+                    conversation_id: payload.conversation_id,
+                    root_id,
+                    sender_id: message.sender_id,
+                    seq: message.seq,
+                    preview: preview.clone(),
+                };
+                actions.push(chat_threads::thread_reply_draft(recipient, &reply));
+            }
         }
-        // On a retry, a read that already covered this seq must not recreate an unread group
-        // that no later conversation.read will close.
-        let last_read_seq: i64 = sqlx::query_scalar(
-            "SELECT last_read_seq \
-             FROM conversation_members \
-             WHERE conversation_id = $1 AND user_id = $2",
-        )
-        .bind(payload.conversation_id)
-        .bind(user_id)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(|err| SourceError::Other(err.to_string()))?;
-        if last_read_seq >= payload.message.seq {
-            continue;
-        }
-        actions.push(dm_draft(
-            &payload,
-            org_id,
-            user_id,
-            preview.as_deref(),
-            &group_key,
-        ));
     }
 
     Ok(actions)
 }
 
+/// True when a read already covers `seq`. On a retry it must not recreate an unread group that no
+/// later conversation.read will close.
+async fn read_covers(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    user_id: Uuid,
+    seq: i64,
+) -> Result<bool, SourceError> {
+    let last_read_seq: i64 = sqlx::query_scalar(
+        "SELECT last_read_seq \
+         FROM conversation_members \
+         WHERE conversation_id = $1 AND user_id = $2",
+    )
+    .bind(conversation_id)
+    .bind(user_id)
+    .fetch_one(conn)
+    .await
+    .map_err(|err| SourceError::Other(err.to_string()))?;
+    Ok(last_read_seq >= seq)
+}
+
 fn dm_draft(
     payload: &MessageCreatedPayload,
-    org_id: Uuid,
-    user_id: Uuid,
+    recipient: Recipient,
     preview: Option<&str>,
     group_key: &str,
 ) -> SourceAction {
     SourceAction::Notify(Draft {
-        recipient: Recipient { org_id, user_id },
+        recipient,
         kind: "chat_dm",
         actor_id: Some(payload.message.sender_id),
         target: TargetRef {
@@ -255,27 +337,14 @@ fn dm_draft(
     })
 }
 
-fn on_targeted_message(
+async fn on_targeted_message(
+    conn: &mut PgConnection,
     event: &SourceEvent<'_>,
     kind: &'static str,
 ) -> Result<Vec<SourceAction>, SourceError> {
-    let recipient = event.target.ok_or_else(|| SourceError::Payload {
-        event_type: event.event_type.to_owned(),
-        reason: "targeted event is missing recipient".to_owned(),
-    })?;
-    let payload: TargetedMessagePayload =
-        serde_json::from_value(event.payload.clone()).map_err(|err| SourceError::Payload {
-            event_type: event.event_type.to_owned(),
-            reason: err.to_string(),
-        })?;
-    if payload.recipient_id != recipient.user_id {
-        return Err(SourceError::Payload {
-            event_type: event.event_type.to_owned(),
-            reason: "recipientId does not match event target".to_owned(),
-        });
-    }
-
-    let preview = payload.preview.as_deref().and_then(trim_preview);
+    let payload: TargetedMessagePayload = parse_payload(event)?;
+    let recipient = event_recipient(event, payload.recipient_id)?;
+    let preview = event_preview(conn, payload.preview.as_deref(), payload.message_id).await?;
 
     Ok(vec![SourceAction::Notify(Draft {
         recipient,
@@ -298,11 +367,7 @@ fn on_conversation_read(event: &SourceEvent<'_>) -> Result<Vec<SourceAction>, So
         event_type: event.event_type.to_owned(),
         reason: "conversation.read event is missing target".to_owned(),
     })?;
-    let payload: ConversationReadPayload =
-        serde_json::from_value(event.payload.clone()).map_err(|err| SourceError::Payload {
-            event_type: event.event_type.to_owned(),
-            reason: err.to_string(),
-        })?;
+    let payload: ConversationReadPayload = parse_payload(event)?;
     if payload.last_read_seq < 0 {
         return Err(SourceError::Payload {
             event_type: event.event_type.to_owned(),
@@ -310,17 +375,28 @@ fn on_conversation_read(event: &SourceEvent<'_>) -> Result<Vec<SourceAction>, So
         });
     }
 
-    Ok(vec![SourceAction::MarkRead {
-        recipient,
-        kind: "chat_dm",
-        group_key: payload.conversation_id.to_string(),
-        up_to_seq: payload.last_read_seq,
-    }])
+    Ok(vec![
+        SourceAction::MarkRead {
+            recipient,
+            kind: "chat_dm",
+            group_key: payload.conversation_id.to_string(),
+            up_to_seq: payload.last_read_seq,
+        },
+        SourceAction::MarkReadByParent {
+            recipient,
+            kind: "chat_thread_reply",
+            parent_id: payload.conversation_id,
+            up_to_seq: payload.last_read_seq,
+        },
+    ])
 }
 
-fn map_message_error(err: MessageError) -> SourceError {
-    match err {
-        MessageError::Internal(msg) => SourceError::Other(msg),
-        other => SourceError::Other(other.to_string()),
-    }
+/// The recipient lost sight of the conversation (left, removed or dissolved): recount their badge.
+fn on_conversation_left(event: &SourceEvent<'_>) -> Result<Vec<SourceAction>, SourceError> {
+    let recipient = event.target.ok_or_else(|| SourceError::Payload {
+        event_type: event.event_type.to_owned(),
+        reason: "conversation.left event is missing target".to_owned(),
+    })?;
+    let _: ConversationLeftPayload = parse_payload(event)?;
+    Ok(vec![SourceAction::Recount { recipient }])
 }
