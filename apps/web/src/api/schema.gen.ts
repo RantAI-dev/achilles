@@ -867,6 +867,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turns "new members can see chat history" on or off for a channel. Owner or admin only. */
+        patch: operations["update_conversation_settings"];
+        trace?: never;
+    };
     "/v1/conversations/{id}/unarchive": {
         parameters: {
             query?: never;
@@ -1369,6 +1386,13 @@ export interface components {
             createdBy: string;
             description: string;
             hasExternalGuests: boolean;
+            /**
+             * Format: int64
+             * @description The caller's cut when above 0 (W2-13): messages at or below it are hidden. `null` when nothing is hidden.
+             */
+            hiddenThroughSeq: number | null;
+            /** @description W2-13: `false` hides history from members who join later. Always `true` for dm and ext_dm. */
+            historyVisibleToNewMembers: boolean;
             id: string;
             /** @description `true` for `ext_dm` and for an external group. */
             isExternal: boolean;
@@ -1933,6 +1957,10 @@ export interface components {
         WsTicketResponse: {
             expiresAt: string;
             ticket: string;
+        };
+        /** @description Request body for `PATCH /v1/conversations/{id}/settings`. */
+        UpdateConversationSettingsRequest: {
+            historyVisibleToNewMembers: boolean;
         };
     };
     responses: never;
@@ -5506,6 +5534,78 @@ export interface operations {
                 };
             };
             /** @description Target is yourself, a guest, deactivated, or dm or ext_dm */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_conversation_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateConversationSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller's view of the conversation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationResponse"];
+                };
+            };
+            /** @description Invalid id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only an owner or admin may change the setting, or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found, or the group is dissolved */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description dm or ext_dm, or the group is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
