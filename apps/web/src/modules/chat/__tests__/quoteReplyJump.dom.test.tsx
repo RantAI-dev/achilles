@@ -5,9 +5,15 @@ import { Toaster, toast } from 'sonner';
 import { useState, useRef } from 'react';
 import type { Message, QuotedMessage } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
+import { ApiError } from '../../../api/errors';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import type { Transport, TransportRequest } from '../../../api/http';
 import { resetAllStores } from '../../../store/resetRegistry';
+import type { UserProfile } from '../../../types/achilles';
+import { ThreadPanel } from '../ThreadPanel';
+import { RoomArchivedProvider } from '../ArchivedRoom';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { useThread } from '../state/useMessageActions';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import { useJumpToQuoted, type QuoteJumpScope } from '../state/useJumpToQuoted';
 import { EMPTY_LOG, mergeLatest, type MessageLog } from '../state/messageLog';
@@ -163,7 +169,7 @@ describe('useJumpToQuoted in the main timeline', () => {
 
     await clickJump();
     expect(result?.id).toBe('m-4');
-    expect(screen.queryByText("Couldn't reach that message.")).toBeNull();
+    expect(screen.queryByText("Couldn't reach that message.") === null).toBe(true);
   });
 
   it('pages older until it reaches the quoted seq, then resolves it', async () => {
@@ -213,6 +219,28 @@ describe('useJumpToQuoted in the main timeline', () => {
     expect(await screen.findByText("Couldn't reach that message.")).toBeTruthy();
     await waitFor(() => expect(result).toBeNull());
     expect(cursor).toBe(10);
+  });
+
+  it('ends with one "Couldn\'t reach" toast when an older page request fails', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seedLog(queryClient, mergeLatest(EMPTY_LOG, [makeMsg(150)], 'cur-1'));
+    let olderRequests = 0;
+    let result: Message | null | undefined;
+    mount(
+      queryClient,
+      () => {
+        olderRequests += 1;
+        throw new ApiError({ status: 404, code: 'message_not_found', message: 'older page gone' });
+      },
+      <JumpProbe quoted={quotedFor('m-42', 42)} onResult={(m) => (result = m)} />
+    );
+
+    await clickJump();
+    expect(await screen.findByText("Couldn't reach that message.")).toBeTruthy();
+    await waitFor(() => expect(result).toBeNull());
+    expect(screen.getAllByText("Couldn't reach that message.").length).toBe(1);
+    expect(screen.queryByText('older page gone') === null).toBe(true);
+    expect(olderRequests).toBe(1);
   });
 
   it('toasts at once when there is no older page to load', async () => {
@@ -280,7 +308,7 @@ describe('useJumpToQuoted in the main timeline', () => {
     await clickJump();
     expect(result).toBeNull();
     expect(requests).toBe(0);
-    expect(screen.queryByText("Couldn't reach that message.")).toBeNull();
+    expect(screen.queryByText("Couldn't reach that message.") === null).toBe(true);
   });
 });
 
@@ -430,6 +458,127 @@ describe('useJumpToQuoted waits for each page', () => {
 
     await clickJump();
     await waitFor(() => expect(result?.id).toBe('m-7'));
-    expect(screen.queryByText("Couldn't reach that message.")).toBeNull();
+    expect(screen.queryByText("Couldn't reach that message.") === null).toBe(true);
+  });
+});
+
+const SELF_PROFILE: UserProfile = {
+  id: 'u-self',
+  name: 'Self User',
+  initials: 'SU',
+  role: 'Member',
+  departmentId: 'd1',
+  departmentName: 'Product',
+  email: 'self@rantai.test',
+  orgRole: 'member',
+  workingHours: '09:00 - 18:00',
+  timezone: 'UTC',
+  status: 'available',
+  avatarColor: '#3A5A8C',
+};
+
+/** Renders ThreadPanel on the real useThread so a quote jump pages the production path. */
+function ThreadJumpHarness({ self }: { self: UserProfile }) {
+  const thread = useThread('c1', 'm-root');
+  return (
+    <TooltipProvider>
+      <RoomArchivedProvider archived={false}>
+        <ThreadPanel
+          conversationId="c1"
+          conversationKind="channel"
+          root={thread.root}
+          replies={thread.replies}
+          loading={thread.loading}
+          hasOlder={thread.hasOlder}
+          onLoadOlder={thread.loadOlderPage}
+          onClose={() => {}}
+          members={[]}
+          usersById={new Map()}
+          currentUser={self}
+          isGuest={false}
+        />
+      </RoomArchivedProvider>
+    </TooltipProvider>
+  );
+}
+
+const ROOT_LOG = [makeMsg(10, { id: 'm-root', body: 'root body' })];
+const REPLY_WITH_QUOTE = makeMsg(12, {
+  id: 'm-r1',
+  threadRootId: 'm-root',
+  body: 'a thread reply',
+  quotedMessage: quotedFor('m-old', 3),
+});
+
+function seedRootLog(queryClient: QueryClient): void {
+  queryClient.setQueryData<MessageLog>(chatKeys.messages(EPOCH, 'c1'), mergeLatest(EMPTY_LOG, ROOT_LOG, null));
+}
+
+describe('useJumpToQuoted through the real thread panel', () => {
+  it('shows one "Couldn\'t reach" toast, not a request error, when a thread page fails', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seedRootLog(queryClient);
+    const olderRequests: string[] = [];
+    mount(
+      queryClient,
+      (req) => {
+        if (req.method === 'GET' && req.path.includes('/replies')) {
+          if (req.path.includes('cursor=')) {
+            olderRequests.push(req.path);
+            throw new ApiError({ status: 404, code: 'message_not_found', message: 'older page gone' });
+          }
+          return { data: [REPLY_WITH_QUOTE], nextCursor: 'cur-1' };
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+      <ThreadJumpHarness self={SELF_PROFILE} />
+    );
+
+    fireEvent.click(await screen.findByTestId('quote-block'));
+
+    expect(await screen.findByText("Couldn't reach that message.")).toBeTruthy();
+    expect(screen.queryByText('older page gone') === null).toBe(true);
+    expect(olderRequests).toHaveLength(1);
+  });
+
+  it('highlights a reply that lands with the first older page, without a second jump', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    seedRootLog(queryClient);
+    const olderRequests: string[] = [];
+    mount(
+      queryClient,
+      (req) => {
+        if (req.method === 'GET' && req.path.includes('/replies')) {
+          if (req.path.includes('cursor=')) {
+            olderRequests.push(req.path);
+            // Lands after the await, like a real network page, so no render has committed.
+            return new Promise((resolve) => {
+              setTimeout(
+                () =>
+                  resolve({
+                    data: [makeMsg(8, { id: 'm-old', threadRootId: 'm-root', body: 'the older reply' })],
+                    nextCursor: null,
+                  }),
+                5
+              );
+            }) as unknown;
+          }
+          return { data: [REPLY_WITH_QUOTE], nextCursor: 'cur-1' };
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+      <ThreadJumpHarness self={SELF_PROFILE} />
+    );
+
+    fireEvent.click(await screen.findByTestId('quote-block'));
+
+    await waitFor(() => {
+      const target = screen
+        .getAllByTestId('message-bubble')
+        .find((n) => n.textContent.includes('the older reply'));
+      expect(target?.className).toContain('ring-2');
+    });
+    expect(screen.queryByText("Couldn't reach that message.") === null).toBe(true);
+    expect(olderRequests).toHaveLength(1);
   });
 });

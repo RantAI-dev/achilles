@@ -26,6 +26,13 @@ export const QuoteReplyBar: React.FC<QuoteReplyBarProps> = ({ target, onCancel }
         type="button"
         aria-label="Cancel reply"
         onClick={onCancel}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          // Stopped here so the thread panel and the room keep their Esc (W2-17).
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }}
         className="shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <X className="h-3.5 w-3.5" />

@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { Message, QuotedMessage } from '../../../api/clients/chat';
 import { chatKeys } from '../../../api/queries/chatKeys';
+import { isImageContentType } from '../chatHelpers';
 import type { ChatMessage } from '../mentionBuzzTypes';
 import { messageQueryKey, type ThreadLog } from './threadLog';
 
@@ -15,10 +16,6 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-function isImage(contentType: string): boolean {
-  return contentType.trim().toLowerCase().startsWith('image/');
-}
-
 /** Attachment wording for a body-less message (W2-17 snippet wording). */
 export function attachmentSnippet(
   attachments: readonly { contentType: string; filename: string }[]
@@ -26,9 +23,9 @@ export function attachmentSnippet(
   if (attachments.length === 0) return '';
   if (attachments.length === 1) {
     const att = attachments[0];
-    return isImage(att.contentType) ? 'Sent an image' : `Sent a file: ${att.filename}`;
+    return isImageContentType(att.contentType) ? 'Sent an image' : `Sent a file: ${att.filename}`;
   }
-  const allImages = attachments.every((a) => isImage(a.contentType));
+  const allImages = attachments.every((a) => isImageContentType(a.contentType));
   return allImages ? `Sent ${attachments.length} images` : `Sent ${attachments.length} files`;
 }
 
@@ -70,7 +67,7 @@ export function quotedSummaryFromMessage(message: ChatMessage | null | undefined
   }
   const snippet = quoteSnippetFor(message);
   const attachments = message.attachments ?? [];
-  const allImages = attachments.length > 0 && attachments.every((a) => isImage(a.contentType));
+  const allImages = attachments.length > 0 && attachments.every((a) => isImageContentType(a.contentType));
   return {
     messageId: message.id,
     isAvailable: true,

@@ -140,6 +140,11 @@ export function formatUnreadBadge(count: number): string {
   return count > 99 ? '99+' : String(count);
 }
 
+/** Whether a MIME type is an image; the bubble and the quote snippet both ask this. */
+export function isImageContentType(contentType: string): boolean {
+  return contentType.trim().toLowerCase().startsWith('image/');
+}
+
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
