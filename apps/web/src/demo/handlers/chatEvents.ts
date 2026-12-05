@@ -13,7 +13,7 @@ import {
   findActiveEligibleMember,
 } from '../chatStoreMessages';
 import { ingestThreadReplies } from '../chatThreadNotifications';
-import { messageNotificationPreview } from '../notificationPreview';
+import { messageNotificationPreview } from '../../lib/notifications/messagePreview';
 import { resolveMentionEventRecipients } from './chatMentions';
 import type { DemoStore } from '../store';
 import { onDemoTargetedMessage } from '../chatNotificationSource';

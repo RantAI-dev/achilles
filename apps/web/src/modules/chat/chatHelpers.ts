@@ -91,21 +91,12 @@ export function formatConversationListTime(
   }).format(d);
 }
 
-/** Preview text for a message that has attachments but no body, as the chat list and toasts show it. */
-export function attachmentCountLabel(count: number): string {
-  return `${count} attachment(s)`;
-}
-
 export function formatConversationPreview(c: Conversation, selfUserId: string): string {
   const preview = c.lastMessage;
   if (preview) {
     const normalizedBody = preview.body.replace(/\s+/g, ' ').trim();
-    const content =
-      normalizedBody.length > 0
-        ? normalizedBody
-        : preview.attachmentCount > 0
-          ? attachmentCountLabel(preview.attachmentCount)
-          : '';
+    // An attachment-only message shows the notification wording ("Sent a file: plan.pdf"), from the server.
+    const content = normalizedBody.length > 0 ? normalizedBody : (preview.attachmentPreview ?? '');
     if (content) {
       // A system message's body is already a full sentence that names its actor.
       const prefix =

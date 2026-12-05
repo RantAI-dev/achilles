@@ -88,7 +88,7 @@ describe('formatConversationPreview', () => {
     expect(formatConversationPreview(ownDm, SELF)).toBe('You: Looks good');
   });
 
-  it('formats attachment-only previews as "{n} attachment(s)"', () => {
+  it('formats attachment-only previews with the notification wording', () => {
     const attChannel = makeConv({
       kind: 'channel',
       lastMessage: {
@@ -98,12 +98,13 @@ describe('formatConversationPreview', () => {
         senderDisplayName: 'Jordan Lee',
         body: '',
         attachmentCount: 2,
+        attachmentPreview: 'Sent 2 files',
         createdAt: '2026-12-04T09:15:00.000Z',
         threadRootId: null,
         kind: 'text',
       },
     });
-    expect(formatConversationPreview(attChannel, SELF)).toBe('Jordan Lee: 2 attachment(s)');
+    expect(formatConversationPreview(attChannel, SELF)).toBe('Jordan Lee: Sent 2 files');
 
     const ownAttDm = makeConv({
       kind: 'dm',
@@ -114,12 +115,13 @@ describe('formatConversationPreview', () => {
         senderDisplayName: 'Alex Morgan',
         body: '',
         attachmentCount: 1,
+        attachmentPreview: 'Sent a file: plan.pdf',
         createdAt: '2026-12-04T09:15:00.000Z',
         threadRootId: null,
         kind: 'text',
       },
     });
-    expect(formatConversationPreview(ownAttDm, SELF)).toBe('You: 1 attachment(s)');
+    expect(formatConversationPreview(ownAttDm, SELF)).toBe('You: Sent a file: plan.pdf');
   });
 });
 

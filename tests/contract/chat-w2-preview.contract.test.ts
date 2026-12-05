@@ -62,6 +62,7 @@ describeContract("chat", (target) => {
         senderDisplayName: expect.any(String),
         body: "second line\nwith a break",
         attachmentCount: 0,
+        attachmentPreview: null,
         createdAt: second.createdAt,
         threadRootId: null,
         kind: "text",
@@ -81,10 +82,12 @@ describeContract("chat", (target) => {
     expect(Array.from(long.lastMessage?.body ?? "")).toHaveLength(200);
     expect(long.lastMessage?.body).toBe("😀".repeat(200));
 
-    const blob = await readyBlob(target(), org.member);
+    const blob = await readyBlob(target(), org.member, "plan.pdf");
     await json<Message>(await send(target(), org.member, room.id, { body: "", attachmentIds: [blob.id] }), 201);
     const attached = await getConversation(target(), org.admin, room.id);
     expect(attached.lastMessage).toMatchObject({ seq: 2, body: "", attachmentCount: 1 });
+    // The list names the file with the notification wording, so both doors agree on the text.
+    expect(attached.lastMessage?.attachmentPreview).toBe("Sent a file: plan.pdf");
   });
 
   test("P3: every roster row carries that member's read cursor", async () => {

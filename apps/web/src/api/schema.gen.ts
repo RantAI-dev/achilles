@@ -1691,6 +1691,11 @@ export interface components {
         MessagePreviewResponse: {
             /** Format: int64 */
             attachmentCount: number;
+            /**
+             * @description The list's text for an attachment-only message, worded as the notifications word it ("Sent a
+             *     file: plan.pdf"). `null` when the message has a body or no files.
+             */
+            attachmentPreview: string | null;
             body: string;
             createdAt: string;
             id: string;

@@ -7,7 +7,7 @@ import {
 } from './chatStore';
 import { collectThreadRecipients } from './chatStoreMessages';
 import { resolveMentionEventRecipients } from './handlers/chatMentions';
-import { messageNotificationPreview } from './notificationPreview';
+import { messageNotificationPreview } from '../lib/notifications/messagePreview';
 import type { DemoStore } from './store';
 
 /** The mention targets of one send, as user ids, for the thread-reply dedupe (W2-14). */
