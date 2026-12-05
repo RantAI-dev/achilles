@@ -950,7 +950,7 @@ they could see. Turning it back on shows the full history to everyone.
 
 ### Storage
 
-Migration `20261210090000_chat_history_visibility.sql`:
+Migration `20261212090000_chat_history_visibility.sql`:
 
 - `conversations.history_visible_to_new_members`, `true` for every existing row. A CHECK keeps it `true`
   for `dm` and `ext_dm`.
