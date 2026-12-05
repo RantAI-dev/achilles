@@ -25,7 +25,13 @@ export type ChatWsFrame =
       archivedAt: string;
       archivedBy: string | null;
     }
-  | { kind: 'conversation.unarchived'; conversationId: string; unarchivedBy: string | null };
+  | { kind: 'conversation.unarchived'; conversationId: string; unarchivedBy: string | null }
+  /** W2-13: the owner or an admin changed "new members can see chat history". */
+  | {
+      kind: 'conversation.history_visibility_changed';
+      conversationId: string;
+      historyVisibleToNewMembers: boolean;
+    };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -153,6 +159,14 @@ export function parseChatWsFrame(frame: unknown): ChatWsFrame | null {
       if (!conversationId) return null;
       const unarchivedBy = typeof data.unarchivedBy === 'string' ? data.unarchivedBy : null;
       return { kind: 'conversation.unarchived', conversationId, unarchivedBy };
+    }
+    case 'conversation.history_visibility_changed': {
+      if (!conversationId || typeof data.historyVisibleToNewMembers !== 'boolean') return null;
+      return {
+        kind: 'conversation.history_visibility_changed',
+        conversationId,
+        historyVisibleToNewMembers: data.historyVisibleToNewMembers,
+      };
     }
     case 'conversation.member_read': {
       const userId = typeof data.userId === 'string' ? data.userId : null;

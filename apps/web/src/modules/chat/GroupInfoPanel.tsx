@@ -5,6 +5,7 @@ import type { Conversation, Member } from '../../api/clients/chat';
 import { formatMutationError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
+import { HistoryVisibilitySetting } from './HistoryVisibilitySetting';
 import type { UserProfile } from '../../types/achilles';
 import { useRoomArchived } from './ArchivedRoom';
 import { buildMemberDisplayProfile, conversationDisplayName } from './chatHelpers';
@@ -54,6 +55,8 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
   const callerIsGuest = caller?.isGuest ?? isGuest;
   // Adding members is a write the archived room refuses; removal and role changes stay allowed.
   const archived = useRoomArchived();
+  // W2-13: the history setting is a channel's; owners and admins change it while the room is live.
+  const canEditHistory = !archived && (caller?.role === 'owner' || caller?.role === 'admin');
   const actionsFor = (member: Member): GroupMemberAction[] => {
     const byRole = memberActionsFor(caller, member);
     if (byRole.length > 0) return byRole;
@@ -157,6 +160,9 @@ export const GroupInfoPanel: React.FC<GroupInfoPanelProps> = ({
             <UserPlus className="h-3.5 w-3.5" />
             Add members
           </Button>
+        )}
+        {conversation.kind === 'channel' && (
+          <HistoryVisibilitySetting conversation={conversation} canEdit={canEditHistory} />
         )}
       </div>
 
