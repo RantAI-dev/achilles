@@ -16,14 +16,20 @@ function isMentionEndBoundary(text: string, end: number): boolean {
   return end === text.length || !WORD_CHAR.test(text[end] ?? '');
 }
 
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
 /**
  * `text.includes(token)` but only where the token ends on a mention boundary.
  * `caseInsensitive` is for group `@handle` tokens: the server restricts handles
  * to lowercase ASCII, but an old message may carry `@Engineer`.
  */
 export function includesMentionToken(text: string, token: string, caseInsensitive = false): boolean {
-  const haystack = caseInsensitive ? text.toLowerCase() : text;
-  const needle = caseInsensitive ? token.toLowerCase() : token;
+  // ASCII-only folding keeps every index of `haystack` on the same character of `text`;
+  // `toLowerCase` would not ("İ" becomes two code units).
+  const haystack = caseInsensitive ? asciiLower(text) : text;
+  const needle = caseInsensitive ? asciiLower(token) : token;
   let pos = 0;
   while (pos <= haystack.length - needle.length) {
     const idx = haystack.indexOf(needle, pos);
