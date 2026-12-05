@@ -248,11 +248,14 @@ describe("realtime socket (server)", () => {
 
     test("25: an accepted external contact is visible; pending, blocked or deactivated ones are not", async () => {
       const me = await person(server, "member");
-      const accepted = await person(server, "member");
-      const pending = await person(server, "member");
-      const blocked = await person(server, "member");
-      const deactivated = await person(server, "member");
-      const row = (contact: Person, status: string) =>
+      // The four contacts only need a user row. Each `person` also signs in, and every user costs an
+      // argon2 hash, so creating them one signed-in person at a time took longer than the 5 s test
+      // timeout on a busy machine. Creating them concurrently, without signing in, keeps the test
+      // to the one sign-in it uses.
+      const [accepted, pending, blocked, deactivated] = await Promise.all(
+        [0, 1, 2, 3].map(() => server.fixtures.createUser({ role: "member" })),
+      );
+      const row = (contact: { userId: string; orgId: string; email: string }, status: string) =>
         exec(
           `INSERT INTO contact_connections
              (id, org_id, user_id, contact_user_id, contact_org_id, contact_email, contact_email_normalized, direction, status)
