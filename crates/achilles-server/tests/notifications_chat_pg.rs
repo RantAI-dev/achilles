@@ -3,8 +3,18 @@
 //! PostgreSQL integration tests for `ChatNotificationSource` (`--features pg-tests`), covering
 //! `message.created`, `message.mentioned`, `message.buzzed`, and `conversation.read`.
 
+#[path = "notifications_chat_pg/attachments.rs"]
+mod attachments;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "notifications_chat_pg/reactions.rs"]
+mod reactions;
+#[path = "notifications_chat_pg/reads.rs"]
+mod reads;
+#[path = "notifications_chat_pg/support.rs"]
+mod support;
+#[path = "notifications_chat_pg/threads.rs"]
+mod threads;
 
 use std::sync::{Arc, Mutex};
 
