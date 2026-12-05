@@ -31,7 +31,7 @@ import {
 import { defaultIdempotencyKey, isRetryableSendError, mainTimeline } from './messagePatches';
 import { createPendingBuzzReloadScope } from './pendingBuzzes';
 import { handOffPendingEnter } from './pendingEnter';
-import { catchUpLoadedConversations, executeResyncPlan, runAfterSeqCatchUp } from './resyncPlan';
+import { catchUpLoadedConversations, executeResyncPlan, readableSeq, runAfterSeqCatchUp } from './resyncPlan';
 import {
   applyThreadCreated,
   catchUpThreadReplies,
@@ -109,8 +109,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
   const convFetchLocks = new Map<string, Promise<Conversation | null>>();
   const loadLatestLocks = new Map<string, Promise<MessageLog>>();
   // Conversations whose in-flight initial load already missed a message.created event; loadLatest
-  // drains them through ensureCatchUp so the shared per-conversation lock keeps the event from
-  // being lost (decision 22).
+  // drains them through ensureCatchUp so the shared lock keeps the event (decision 22).
   const latestDirty = new Set<string>();
   const loadOlderLocks = new Map<string, Promise<MessageLog>>();
   const markReadTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -231,6 +230,7 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
               isStopped: () => stopped,
               getLog,
               updateLog,
+              lastSeqOf: (convId) => getConversations()?.find((c) => c.id === convId)?.lastSeq ?? 0,
             });
           } while (state.dirty && !stopped);
         } finally {
@@ -509,8 +509,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
   }
 
   function markRead(id: string): void {
-    const seq = getLog(id)?.loadedSeq ?? 0;
     const conv = getConversations()?.find((c) => c.id === id);
+    const seq = readableSeq(getLog(id), conv);
     if (seq <= 0 || (conv && seq <= conv.lastReadSeq)) return;
 
     const prevTimer = markReadTimers.get(id);
@@ -521,8 +521,8 @@ export function createChatSync(deps: ChatSyncDeps): ChatSync {
     const timer = setTimeout(() => {
       markReadTimers.delete(id);
       if (stopped) return;
-      const latestSeq = getLog(id)?.loadedSeq ?? 0;
       const latestConv = getConversations()?.find((c) => c.id === id);
+      const latestSeq = readableSeq(getLog(id), latestConv);
       if (latestSeq <= 0 || (latestConv && latestSeq <= latestConv.lastReadSeq)) return;
 
       void track(
