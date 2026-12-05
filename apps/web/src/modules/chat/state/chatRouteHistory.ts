@@ -30,7 +30,7 @@ export function historyStateFor(targetPath: string): ChatRoomHistoryState | null
 export function closeChatRoom(): void {
   const state = window.history.state as Partial<ChatRoomHistoryState> | null;
   if (state?.achillesChat === 'room' && state.fromList === true && window.history.length > 1) {
-    // The popstate handler in useChatRouteSync clears the room.
+    // history.back() lands on our /chat entry. The popstate handler in useChatRouteSync then clears the room.
     window.history.back();
     return;
   }

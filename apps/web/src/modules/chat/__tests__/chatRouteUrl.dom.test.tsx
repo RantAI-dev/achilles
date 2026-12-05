@@ -30,11 +30,22 @@ function conv(id: string, name: string): Conversation {
 
 const LIST = [conv(ROOM_A, 'Room Alpha'), conv(ROOM_B, 'Room Bravo')];
 
-function makeRuntime(convs: Conversation[]): RuntimeHandle {
+interface RuntimeOptions {
+  /** The conversations list fails with a server error. */
+  listError?: boolean;
+  /** The conversations list waits until this resolves, so the query stays pending. */
+  listGate?: Promise<void>;
+}
+
+function makeRuntime(convs: Conversation[], options: RuntimeOptions = {}): RuntimeHandle {
   const transport: Transport = {
     async request<T>(req: TransportRequest): Promise<T> {
       const path = req.path.split('?')[0];
-      if (path === '/v1/conversations') return { data: convs, nextCursor: null } as T;
+      if (path === '/v1/conversations') {
+        if (options.listGate) await options.listGate;
+        if (options.listError) throw Object.assign(new Error('boom'), { status: 500 });
+        return { data: convs, nextCursor: null } as T;
+      }
       const one = /^\/v1\/conversations\/([^/]+)$/.exec(path);
       if (one) {
         const found = convs.find((c) => c.id === one[1]);
@@ -62,14 +73,17 @@ function Probe() {
   return null;
 }
 
-/** Mounts the whole shell at `path`, with the conversations list served from `convs`. */
-async function mountApp(path: string, convs: Conversation[] = LIST) {
+/**
+ * Mounts the whole shell at `path`, with the conversations list served from `convs`.
+ * Waits for the list unless the options keep it pending or failing.
+ */
+async function mountApp(path: string, convs: Conversation[] = LIST, options: RuntimeOptions = {}) {
   window.history.replaceState(null, '', path);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <TooltipProvider>
-        <RuntimeProvider runtime={makeRuntime(convs)}>
+        <RuntimeProvider runtime={makeRuntime(convs, options)}>
           <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['chat']} migrated={['chat']}>
             <AchillesProvider dataSource={seedWorkspaceDataSource}>
               <Probe />
@@ -81,7 +95,7 @@ async function mountApp(path: string, convs: Conversation[] = LIST) {
     </QueryClientProvider>
   );
   // The list is the membership truth; wait for it before any room can resolve.
-  await screen.findAllByText('Room Alpha');
+  if (!options.listGate && !options.listError) await screen.findAllByText('Room Alpha');
 }
 
 function pathname(): string {
@@ -119,9 +133,27 @@ describe('chat room in the URL (W2-22)', () => {
   });
 
   it('a cold load keeps the URL while the list is still loading', async () => {
-    await mountApp(`/chat/${ROOM_A}`);
+    let release: () => void = () => {};
+    const listGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await mountApp(`/chat/${ROOM_A}`, LIST, { listGate });
+    // The list has not resolved: the room is still pending, and the URL must keep it.
+    expect(pathname()).toBe(`/chat/${ROOM_A}`);
+    expect(chatNav.getSnapshot().activeConversationId).toBeNull();
+    expect(hasChatNavigated()).toBe(false);
+
+    release();
+    await waitFor(() => expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_A));
     expect(pathname()).toBe(`/chat/${ROOM_A}`);
     expect(hasChatNavigated()).toBe(true);
+  });
+
+  it('a failed conversations query ends at /chat with the toast, not a pending URL', async () => {
+    await mountApp(`/chat/${ROOM_A}`, LIST, { listError: true });
+    await screen.findByText(UNAVAILABLE);
+    expect(pathname()).toBe('/chat');
+    expect(chatNav.getSnapshot().activeConversationId).toBeNull();
   });
 
   it('room A, room B, back opens room A again, one history entry per room', async () => {
@@ -166,6 +198,20 @@ describe('chat room in the URL (W2-22)', () => {
     await waitFor(() => expect(pathname()).toBe(`/chat/${ROOM_B}`));
     expect(window.history.length).toBe(before + 1);
     expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_B);
+  });
+
+  it('a notification click while chat is open pushes one entry, and back returns to room A', async () => {
+    await mountApp(`/chat/${ROOM_A}`);
+    await waitFor(() => expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_A));
+    const before = window.history.length;
+    act(() => openEntity?.('chat', ROOM_B));
+    await waitFor(() => expect(pathname()).toBe(`/chat/${ROOM_B}`));
+    expect(window.history.length).toBe(before + 1);
+    expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_B);
+
+    act(() => window.history.back());
+    await waitFor(() => expect(chatNav.getSnapshot().activeConversationId).toBe(ROOM_A));
+    expect(pathname()).toBe(`/chat/${ROOM_A}`);
   });
 
   it('a chat resync right after a cold load still sees the open room', async () => {
