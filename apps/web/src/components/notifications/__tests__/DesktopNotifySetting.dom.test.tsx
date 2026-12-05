@@ -130,7 +130,7 @@ describe('DesktopNotifySetting', () => {
     expect(isDesktopNotifyEnabled('u-2')).toBe(false);
   });
 
-  it('is always rendered in the notification panel, next to the DND menu', () => {
+  it('with permission granted and no opt-in yet, the panel shows the banner, not the setting row', () => {
     FakeNotification.permission = 'granted';
     render(
       <NotificationPanel
@@ -138,9 +138,10 @@ describe('DesktopNotifySetting', () => {
       />
     );
 
-    // The panel header holds the DND menu; the setting row sits right below it.
+    // The first-time banner is the only desktop control until the user opts in.
     expect(screen.getByText('Notifications')).toBeTruthy();
-    expect(screen.getByTestId('desktop-notify-setting')).toBeTruthy();
-    expect(screen.getByRole('switch', { name: 'Desktop notifications' })).toBeTruthy();
+    expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
+    expect(screen.queryByTestId('desktop-notify-setting')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 });
