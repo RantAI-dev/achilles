@@ -17,6 +17,8 @@ mod reads;
 mod support;
 #[path = "notifications_chat_pg/threads.rs"]
 mod threads;
+#[path = "notifications_chat_pg/wake.rs"]
+mod wake;
 
 use std::sync::{Arc, Mutex};
 

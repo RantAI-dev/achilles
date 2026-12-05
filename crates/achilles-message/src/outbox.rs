@@ -104,10 +104,12 @@ pub(crate) async fn insert_outbox_event(
 /// Runs the background outbox dispatcher until `shutdown` becomes `true`.
 ///
 /// Wakes on `notify` or every 1 second, draining batches of up to 100 rows per wake while
-/// pending rows remain.
+/// pending rows remain. Each claimed row also wakes `claimed`, which the notification consumer
+/// waits on: a row the dispatcher can claim is committed, so the consumer can read it too.
 pub async fn run_dispatcher(
     pool: PgPool,
     notify: Arc<Notify>,
+    claimed: Arc<Notify>,
     fanout: Arc<dyn Fanout>,
     mut shutdown: watch::Receiver<bool>,
 ) {
@@ -123,6 +125,7 @@ pub async fn run_dispatcher(
             }
             match process_one_outbox_row(&pool, fanout.as_ref()).await {
                 Ok(true) => {
+                    claimed.notify_one();
                     drained_full_batch = true;
                 }
                 Ok(false) => {
