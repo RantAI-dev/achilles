@@ -14,6 +14,7 @@ use super::{MessageService, conversation_object_ref, member_relation};
 use crate::archive::ensure_writable;
 use crate::caller::{Caller, subject_for};
 use crate::error::MessageError;
+use crate::history_visibility::join_cut;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::queries::{active_org_members_map, fetch_conversation, find_accepted_ext_contact_orgs};
 use crate::types::{Conversation, SystemMessageType};
@@ -198,6 +199,9 @@ impl MessageService {
         // An archived (W2-10) or dissolved (W2-11) group refuses new members, after the 400s and
         // the 404 above.
         ensure_writable(&mut tx, conversation_id).await?;
+        // The cut is read before the members_added message is written: the newcomer sees that
+        // message and nothing before it (docs/chat.md, W2-13).
+        let cut = join_cut(&mut tx, conversation_id).await?;
         // Resolution ran before the transaction; re-read each membership under it, as the
         // internal path does, so a user deactivated or made a guest in between is refused. A
         // member resolved through the contact path re-runs the whole contact resolution under the
@@ -234,8 +238,8 @@ impl MessageService {
         for member in resolved {
             let inserted = sqlx::query_scalar::<_, Uuid>(
                 "INSERT INTO conversation_members \
-                 (id, conversation_id, org_id, user_id, last_read_seq, role) \
-                 VALUES ($1, $2, $3, $4, 0, 'member') \
+                 (id, conversation_id, org_id, user_id, last_read_seq, hidden_through_seq, role) \
+                 VALUES ($1, $2, $3, $4, $5, $5, 'member') \
                  ON CONFLICT (conversation_id, user_id) DO NOTHING \
                  RETURNING user_id",
             )
@@ -243,6 +247,7 @@ impl MessageService {
             .bind(conversation_id)
             .bind(member.org_id)
             .bind(member.user_id)
+            .bind(cut)
             .fetch_optional(&mut *tx)
             .await?;
 

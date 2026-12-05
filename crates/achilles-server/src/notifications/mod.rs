@@ -26,8 +26,9 @@ pub(crate) use publisher::GatewayNotificationPublisher;
 #[must_use]
 pub fn chat_source_for_test(
     perm: Arc<dyn achilles_perm::PermissionService>,
+    pool: PgPool,
 ) -> Arc<dyn achilles_notify::NotificationSource> {
-    Arc::new(ChatNotificationSource::new(perm))
+    Arc::new(ChatNotificationSource::new(perm, pool))
 }
 
 use crate::auth::{AuthState, Session};

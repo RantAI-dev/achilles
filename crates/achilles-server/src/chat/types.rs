@@ -84,7 +84,13 @@ pub(crate) struct ConversationResponse {
     pub member_count: i64,
     pub last_seq: i64,
     pub last_read_seq: i64,
+    /// Unread messages the caller can see (hidden replies are not counted).
     pub unread_count: i64,
+    /// The group setting "new members can see chat history" (W2-13). Always `true` for dm and ext_dm.
+    pub history_visible_to_new_members: bool,
+    /// The caller's cut when the caller cannot see the history before it; `null` for full history.
+    #[schema(required = true)]
+    pub hidden_through_seq: Option<i64>,
     #[schema(required = true)]
     pub last_message_at: Option<String>,
     /// The latest message cut for a list row; `null` when the conversation has no messages.
@@ -147,6 +153,8 @@ impl From<Conversation> for ConversationResponse {
             last_seq: conv.last_seq,
             last_read_seq: conv.last_read_seq,
             unread_count: conv.unread_count,
+            history_visible_to_new_members: conv.history_visible_to_new_members,
+            hidden_through_seq: (conv.hidden_through_seq > 0).then_some(conv.hidden_through_seq),
             last_message_at: conv.last_message_at,
             last_message: conv.last_message.map(MessagePreviewResponse::from),
             created_at: conv.created_at,

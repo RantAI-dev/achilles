@@ -9,6 +9,7 @@ pub mod cards;
 mod cursor;
 mod cursor_w2;
 mod error;
+mod history_visibility;
 mod membership;
 mod outbox;
 mod ownership;

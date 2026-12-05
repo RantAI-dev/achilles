@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::MessageService;
 use crate::caller::Caller;
 use crate::error::MessageError;
+use crate::history_visibility::unread_count;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::types::ReadState;
 
@@ -47,8 +48,8 @@ impl MessageService {
         }
 
         let mut tx = self.pool.begin().await?;
-        let current = sqlx::query_scalar::<_, i64>(
-            "SELECT last_read_seq \
+        let (current, cut) = sqlx::query_as::<_, (i64, i64)>(
+            "SELECT last_read_seq, hidden_through_seq \
              FROM conversation_members \
              WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3 \
              FOR UPDATE",
@@ -73,7 +74,7 @@ impl MessageService {
 
         let target = last_read_seq.min(last_seq);
         let next_seq = current.max(target);
-        let unread_count = (last_seq - next_seq).max(0);
+        let unread_count = unread_count(&mut *tx, conversation_id, last_seq, next_seq, cut).await?;
         let moved = next_seq > current;
 
         if moved {

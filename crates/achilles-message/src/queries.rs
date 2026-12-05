@@ -52,6 +52,19 @@ macro_rules! select_conversation_sql {
                 ) AS member_count, \
                 COALESCE(ccc.last_seq, 0) AS last_seq, \
                 me.last_read_seq, \
+                me.hidden_through_seq, \
+                c.history_visible_to_new_members, \
+                ( \
+                    CASE WHEN me.hidden_through_seq = 0 THEN 0::bigint \
+                    ELSE ( \
+                        SELECT COUNT(*)::bigint \
+                        FROM messages hm \
+                        WHERE hm.conversation_id = c.id \
+                          AND hm.seq > me.last_read_seq \
+                          AND hm.seq <= COALESCE(ccc.last_seq, 0) \
+                          AND hm.thread_seq <= me.hidden_through_seq \
+                    ) END \
+                ) AS hidden_unread, \
                 to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_message_at, \
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
@@ -83,9 +96,16 @@ macro_rules! select_conversation_sql {
           AND pm.conversation_id = c.id \
           AND (pm.org_id, pm.user_id) <> ($1, $2) \
          LEFT JOIN users pu ON pu.id = pm.user_id \
-         LEFT JOIN messages lm \
-           ON lm.conversation_id = c.id \
-          AND lm.seq = ccc.last_seq \
+         LEFT JOIN LATERAL ( \
+             SELECT m.* \
+             FROM messages m \
+             WHERE m.conversation_id = c.id \
+               AND m.seq <= ccc.last_seq \
+               AND m.seq > me.hidden_through_seq \
+               AND m.thread_seq > me.hidden_through_seq \
+             ORDER BY m.seq DESC \
+             LIMIT 1 \
+         ) lm ON true \
          LEFT JOIN users lmu ON lmu.id = lm.sender_id "
     };
 }
@@ -111,6 +131,8 @@ fn parse_conversation_row(row: &sqlx::postgres::PgRow) -> Result<ConversationRow
     };
     let last_seq: i64 = row.try_get("last_seq")?;
     let last_read_seq: i64 = row.try_get("last_read_seq")?;
+    let hidden_through_seq: i64 = row.try_get("hidden_through_seq")?;
+    let hidden_unread: i64 = row.try_get("hidden_unread")?;
 
     Ok(ConversationRow {
         conversation: Conversation {
@@ -125,7 +147,9 @@ fn parse_conversation_row(row: &sqlx::postgres::PgRow) -> Result<ConversationRow
             member_count: row.try_get("member_count")?,
             last_seq,
             last_read_seq,
-            unread_count: (last_seq - last_read_seq).max(0),
+            unread_count: (last_seq - last_read_seq - hidden_unread).max(0),
+            history_visible_to_new_members: row.try_get("history_visible_to_new_members")?,
+            hidden_through_seq,
             last_message_at: row.try_get("last_message_at")?,
             last_message: parse_preview(row)?,
             created_at: row.try_get("created_at")?,
@@ -790,10 +814,13 @@ pub(crate) async fn hydrate_page_messages(
         .collect())
 }
 
+/// A message by id, or `None` when it is unknown or hidden by `cut` (the viewer's hidden-through
+/// seq, 0 for none). A hidden message reads as unknown everywhere (W2-13).
 pub(crate) async fn fetch_message_by_id<'e, E>(
     executor: E,
     conversation_id: Uuid,
     message_id: Uuid,
+    cut: i64,
 ) -> Result<Option<RawMessageRow>, MessageError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -801,10 +828,12 @@ where
     let maybe_row = sqlx::query(concat!(
         "SELECT ",
         message_select_cols!(),
-        " FROM messages WHERE conversation_id = $1 AND id = $2"
+        " FROM messages \
+          WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3"
     ))
     .bind(conversation_id)
     .bind(message_id)
+    .bind(cut)
     .fetch_optional(executor)
     .await?;
 
@@ -817,6 +846,7 @@ pub(crate) async fn fetch_message_rows<'e, E>(
     ascending: bool,
     cmp_seq: Option<i64>,
     fetch_limit: i64,
+    cut: i64,
 ) -> Result<Vec<RawMessageRow>, MessageError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -827,6 +857,7 @@ where
             message_select_cols!(),
             " FROM messages \
              WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq > $2) \
+               AND seq > $4 AND thread_seq > $4 \
              ORDER BY seq ASC \
              LIMIT $3"
         )
@@ -836,6 +867,7 @@ where
             message_select_cols!(),
             " FROM messages \
              WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) \
+               AND seq > $4 AND thread_seq > $4 \
              ORDER BY seq DESC \
              LIMIT $3"
         )
@@ -845,6 +877,7 @@ where
         .bind(conversation_id)
         .bind(cmp_seq)
         .bind(fetch_limit)
+        .bind(cut)
         .fetch_all(executor)
         .await?;
 
@@ -858,6 +891,7 @@ pub(crate) async fn fetch_reply_rows<'e, E>(
     ascending: bool,
     cmp_seq: Option<i64>,
     fetch_limit: i64,
+    cut: i64,
 ) -> Result<Vec<RawMessageRow>, MessageError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -868,6 +902,7 @@ where
             message_select_cols!(),
             " FROM messages \
              WHERE conversation_id = $1 AND thread_root_id = $4 AND ($2::bigint IS NULL OR seq > $2) \
+               AND seq > $5 AND thread_seq > $5 \
              ORDER BY seq ASC \
              LIMIT $3"
         )
@@ -877,6 +912,7 @@ where
             message_select_cols!(),
             " FROM messages \
              WHERE conversation_id = $1 AND thread_root_id = $4 AND ($2::bigint IS NULL OR seq < $2) \
+               AND seq > $5 AND thread_seq > $5 \
              ORDER BY seq DESC \
              LIMIT $3"
         )
@@ -887,6 +923,7 @@ where
         .bind(cmp_seq)
         .bind(fetch_limit)
         .bind(root_id)
+        .bind(cut)
         .fetch_all(executor)
         .await?;
 
@@ -898,6 +935,7 @@ pub(crate) async fn fetch_pin_rows<'e, E>(
     conversation_id: Uuid,
     cursor: Option<&PinCursor>,
     fetch_limit: i64,
+    cut: i64,
 ) -> Result<Vec<(RawMessageRow, String)>, MessageError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -912,6 +950,7 @@ where
          FROM messages \
          WHERE conversation_id = $1 \
            AND pinned_at IS NOT NULL \
+           AND seq > $5 AND thread_seq > $5 \
            AND ($2::timestamptz IS NULL OR (pinned_at, id) < ($2::timestamptz, $3::uuid)) \
          ORDER BY pinned_at DESC, id DESC \
          LIMIT $4"
@@ -920,6 +959,7 @@ where
     .bind(cursor_pa)
     .bind(cursor_id)
     .bind(fetch_limit)
+    .bind(cut)
     .fetch_all(executor)
     .await?;
 

@@ -111,9 +111,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         blobs.clone(),
     )
     .with_card_registry(cards);
-    let registry = Arc::new(
-        NotificationRegistry::new().register(Arc::new(ChatNotificationSource::new(perm)))?,
-    );
+    let registry = Arc::new(NotificationRegistry::new().register(Arc::new(
+        ChatNotificationSource::new(perm, db.pool().clone()),
+    ))?);
     let publisher: Arc<dyn NotificationPublisher> =
         Arc::new(GatewayNotificationPublisher::new(Arc::clone(&gateway)));
     let notifications = NotificationsState::new(

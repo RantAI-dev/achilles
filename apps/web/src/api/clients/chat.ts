@@ -19,7 +19,7 @@ export type MemberRole = components['schemas']['MemberRole'];
 export type ChangeMemberRoleRequest = components['schemas']['ChangeMemberRoleRequest'];
 export type TransferOwnershipRequest = components['schemas']['TransferOwnershipRequest'];
 export type LeaveConversationRequest = components['schemas']['LeaveConversationRequest'];
-export type UpdateConversationSettingsRequest = components['schemas']['UpdateConversationSettingsRequest'];
+export type UpdateConversationSettingsRequest = components['schemas']['HistorySettingRequest'];
 /** The roles a caller can set with `setMemberRole`; `owner` moves only by transfer, leave or deactivation. */
 export type MemberRoleChange = Exclude<MemberRole, 'owner'>;
 

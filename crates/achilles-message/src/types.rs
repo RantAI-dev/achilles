@@ -90,7 +90,12 @@ pub struct Conversation {
     pub member_count: i64,
     pub last_seq: i64,
     pub last_read_seq: i64,
+    /// Unread messages the caller can see: hidden replies are not counted (W2-13).
     pub unread_count: i64,
+    /// The group setting "new members can see chat history" (W2-13). Always `true` for dm/ext_dm.
+    pub history_visible_to_new_members: bool,
+    /// The caller's cut: messages at or below it are hidden from the caller. 0 means full history.
+    pub hidden_through_seq: i64,
     pub last_message_at: Option<String>,
     pub last_message: Option<MessagePreview>,
     pub created_at: String,
