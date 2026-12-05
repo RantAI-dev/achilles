@@ -66,6 +66,7 @@ export async function handleDissolveConversation(ctx: RequestContext): Promise<R
   ctx.store.audit(caller.orgId, 'conversation.dissolved', 'conversation', conv.id);
   for (const removedMember of removed) {
     publishDissolvedLeft(ctx.store, conv, removedMember);
+    ctx.store.notifications.publishRestricted(ctx.store, removedMember.orgId, removedMember.userId);
   }
   return noContentResponse(ctx.requestId);
 }

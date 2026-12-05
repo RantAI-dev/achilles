@@ -30,6 +30,7 @@ import {
   resolveVisibleMentionGroups,
   sameMentionsHash,
 } from './chatMentions';
+import { mentionedUserIdsForSend } from '../chatThreadNotifications';
 import {
   checkBodyLimit,
   decodeJsonCursor,
@@ -359,12 +360,19 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   conv.lastMessageOrder = ctx.store.chat.nextOrder();
   conv.updatedAt = now;
 
+  // The same message's mention targets: a reply does not also notify them (W2-14).
+  const mentionedIds = mentionedUserIdsForSend(
+    ctx.store, conv, caller.userId,
+    storedMentionUserIds, parsedMentions.hasMentionAll,
+    resolvedGroups.flatMap((g) => g.memberIds)
+  );
+
   publishMessageCreated(ctx.store, conv, wireMsg);
   if (rootMsg) {
     publishMessageUpdated(ctx.store, conv, ctx.store.chat.extras.toMessageResponse(rootMsg));
-    publishMessageReplied(ctx.store, conv, rootMsg, record, caller.userId);
+    publishMessageReplied(ctx.store, conv, rootMsg, record, caller.userId, mentionedIds);
   }
-  onDemoMessageCreated(ctx.store, conv, record);
+  onDemoMessageCreated(ctx.store, conv, record, mentionedIds);
   publishMessageMentioned(
     ctx.store,
     conv,
