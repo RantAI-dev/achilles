@@ -1,3 +1,4 @@
+import { isVisibleToMember } from './chatHistoryVisibility';
 import {
   activeEligibleMembers,
   type ConversationMemberRecord,
@@ -38,10 +39,12 @@ export function ingestThreadReplies(
   senderUserId: string,
   mentionedUserIds: ReadonlySet<string> = new Set()
 ): void {
-  const recipients: ConversationMemberRecord[] =
+  // W2-13: a member whose cut hides the reply gets no row, as the server's dispatcher drops them.
+  const recipients: ConversationMemberRecord[] = (
     conv.kind === 'channel'
       ? collectThreadRecipients(store, conv, rootMsg, senderUserId)
-      : activeEligibleMembers(store, conv).filter((m) => m.userId !== senderUserId);
+      : activeEligibleMembers(store, conv).filter((m) => m.userId !== senderUserId)
+  ).filter((m) => isVisibleToMember(m, replyMsg));
   if (recipients.length === 0) return;
   const preview = messageNotificationPreview(replyMsg.body, replyMsg.attachments);
   for (const member of recipients) {
