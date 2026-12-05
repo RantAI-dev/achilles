@@ -6,6 +6,8 @@ export interface ParsedAppRoute {
   appMode: AppMode;
   activeModule: ModuleId;
   docsTab: DocsRouteTab;
+  /** The open chat room from `/chat/<id>`, with its case kept; null for the bare list. */
+  chatConversationId: string | null;
 }
 
 export const VALID_MODULES: readonly ModuleId[] = [
@@ -24,41 +26,56 @@ export const VALID_MODULES: readonly ModuleId[] = [
 
 const MODULE_SET = new Set<string>(VALID_MODULES);
 
+function decodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    // A malformed escape such as "%E0%A4%A" is not an id: treat the room as absent.
+    return null;
+  }
+}
+
 export function parseAppRoute(pathname: string): ParsedAppRoute {
-  const cleaned = pathname.replace(/\/+$/, '').toLowerCase();
-  const segments = cleaned.split('/').filter(Boolean);
+  const segments = pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+  // Only the module and docs-tab segments are case-insensitive; a conversation id keeps its case.
+  const head = segments[0]?.toLowerCase();
+  const base = { chatConversationId: null, docsTab: 'requirements' as DocsRouteTab };
 
-  if (segments.length === 0) {
-    return { appMode: 'prototype', activeModule: 'home', docsTab: 'requirements' };
+  if (head === undefined) {
+    return { ...base, appMode: 'prototype', activeModule: 'home' };
   }
 
-  if (segments[0] === 'docs') {
-    const tab: DocsRouteTab =
-      segments[1] === 'architecture' ? 'architecture' : 'requirements';
-    return { appMode: 'docs', activeModule: 'home', docsTab: tab };
+  if (head === 'docs') {
+    const tab: DocsRouteTab = segments[1]?.toLowerCase() === 'architecture' ? 'architecture' : 'requirements';
+    return { ...base, appMode: 'docs', activeModule: 'home', docsTab: tab };
   }
 
-  if (MODULE_SET.has(segments[0])) {
-    return {
-      appMode: 'prototype',
-      activeModule: segments[0] as ModuleId,
-      docsTab: 'requirements',
-    };
+  if (MODULE_SET.has(head)) {
+    if (head === 'chat') {
+      // Extra segments after the id are ignored.
+      const id = segments[1] === undefined ? null : decodeSegment(segments[1]);
+      return { ...base, appMode: 'prototype', activeModule: 'chat', chatConversationId: id || null };
+    }
+    return { ...base, appMode: 'prototype', activeModule: head as ModuleId };
   }
 
-  return { appMode: 'prototype', activeModule: 'home', docsTab: 'requirements' };
+  return { ...base, appMode: 'prototype', activeModule: 'home' };
 }
 
 export function buildAppRoute(
   appMode: AppMode,
   activeModule: ModuleId,
-  docsTab: DocsRouteTab
+  docsTab: DocsRouteTab,
+  chatConversationId: string | null = null
 ): string {
   if (appMode === 'docs') {
     return `/docs/${docsTab}`;
   }
   if (activeModule === 'home') {
     return '/';
+  }
+  if (activeModule === 'chat' && chatConversationId) {
+    return `/chat/${encodeURIComponent(chatConversationId)}`;
   }
   return `/${activeModule}`;
 }

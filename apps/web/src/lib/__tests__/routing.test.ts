@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { AppMode, ModuleId } from '../../types/achilles';
 import { buildAppRoute, parseAppRoute, type DocsRouteTab } from '../routing';
 
-const HOME = { appMode: 'prototype', activeModule: 'home', docsTab: 'requirements' };
+const HOME = { appMode: 'prototype', activeModule: 'home', docsTab: 'requirements', chatConversationId: null };
 
 describe('parseAppRoute', () => {
   it('maps the root path to the prototype home', () => {
@@ -15,17 +15,20 @@ describe('parseAppRoute', () => {
       appMode: 'prototype',
       activeModule: 'calendar',
       docsTab: 'requirements',
-    });
+    chatConversationId: null,
+  });
     expect(parseAppRoute('/workspace')).toEqual({
       appMode: 'prototype',
       activeModule: 'workspace',
       docsTab: 'requirements',
-    });
+    chatConversationId: null,
+  });
     expect(parseAppRoute('/admin')).toEqual({
       appMode: 'prototype',
       activeModule: 'admin',
       docsTab: 'requirements',
-    });
+    chatConversationId: null,
+  });
   });
 
   it('recognises every module id', () => {
@@ -52,7 +55,8 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'requirements',
-    });
+    chatConversationId: null,
+  });
   });
 
   it('maps /docs/requirements to the requirements tab', () => {
@@ -60,7 +64,8 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'requirements',
-    });
+    chatConversationId: null,
+  });
   });
 
   it('maps /docs/architecture to the architecture tab', () => {
@@ -68,7 +73,8 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'architecture',
-    });
+    chatConversationId: null,
+  });
   });
 
   it('ignores trailing slashes', () => {
@@ -84,7 +90,8 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'architecture',
-    });
+    chatConversationId: null,
+  });
   });
 
   it('falls back to the prototype home for an unknown path', () => {
@@ -98,7 +105,8 @@ describe('parseAppRoute', () => {
       appMode: 'docs',
       activeModule: 'home',
       docsTab: 'requirements',
-    });
+    chatConversationId: null,
+  });
   });
 });
 
@@ -133,7 +141,70 @@ describe('buildAppRoute', () => {
     ];
     for (const [appMode, activeModule, docsTab] of cases) {
       const path = buildAppRoute(appMode, activeModule, docsTab);
-      expect(parseAppRoute(path)).toEqual({ appMode, activeModule, docsTab });
+      expect(parseAppRoute(path)).toEqual({ appMode, activeModule, docsTab, chatConversationId: null });
     }
+  });
+});
+
+describe('chat room in the path (W2-22)', () => {
+  it('parses /chat/<id> to the room id and keeps the id case', () => {
+    expect(parseAppRoute('/chat/0193b2c4-AbC')).toEqual({
+      appMode: 'prototype',
+      activeModule: 'chat',
+      docsTab: 'requirements',
+      chatConversationId: '0193b2c4-AbC',
+    });
+  });
+
+  it('lowercases the module segment but keeps the id as written', () => {
+    expect(parseAppRoute('/CHAT/Room-ID').chatConversationId).toBe('Room-ID');
+    expect(parseAppRoute('/CHAT/Room-ID').activeModule).toBe('chat');
+  });
+
+  it('decodes a percent-encoded id', () => {
+    expect(parseAppRoute('/chat/a%2Fb%20c').chatConversationId).toBe('a/b c');
+  });
+
+  it('treats a malformed escape as no room', () => {
+    expect(parseAppRoute('/chat/%E0%A4%A').chatConversationId).toBeNull();
+    expect(parseAppRoute('/chat/%E0%A4%A').activeModule).toBe('chat');
+  });
+
+  it('gives the bare list for /chat and for /chat with a trailing slash', () => {
+    expect(parseAppRoute('/chat').chatConversationId).toBeNull();
+    expect(parseAppRoute('/chat/').chatConversationId).toBeNull();
+    expect(parseAppRoute('/chat/').activeModule).toBe('chat');
+    expect(parseAppRoute('/chat/abc/').chatConversationId).toBe('abc');
+  });
+
+  it('ignores extra segments after the id', () => {
+    expect(parseAppRoute('/chat/abc/def/ghi').chatConversationId).toBe('abc');
+    expect(parseAppRoute('/chat/abc/def').activeModule).toBe('chat');
+  });
+
+  it('leaves the other modules unchanged, even with a second segment', () => {
+    expect(parseAppRoute('/mail/abc')).toEqual({
+      appMode: 'prototype',
+      activeModule: 'mail',
+      docsTab: 'requirements',
+      chatConversationId: null,
+    });
+    expect(parseAppRoute('/calendar/2026-12-05').activeModule).toBe('calendar');
+    expect(parseAppRoute('/calendar/2026-12-05').chatConversationId).toBeNull();
+  });
+
+  it('round-trips a room id through buildAppRoute and parseAppRoute', () => {
+    for (const id of ['abc', '0193b2c4-0000-7000-8000-00000000a001', 'a/b c', 'Mixed-Case']) {
+      const path = buildAppRoute('prototype', 'chat', 'requirements', id);
+      expect(path).toBe(`/chat/${encodeURIComponent(id)}`);
+      expect(parseAppRoute(path).chatConversationId).toBe(id);
+    }
+  });
+
+  it('builds /chat without an id and ignores the id for other modules', () => {
+    expect(buildAppRoute('prototype', 'chat', 'requirements')).toBe('/chat');
+    expect(buildAppRoute('prototype', 'chat', 'requirements', null)).toBe('/chat');
+    expect(buildAppRoute('prototype', 'mail', 'requirements', 'abc')).toBe('/mail');
+    expect(buildAppRoute('docs', 'chat', 'architecture', 'abc')).toBe('/docs/architecture');
   });
 });
