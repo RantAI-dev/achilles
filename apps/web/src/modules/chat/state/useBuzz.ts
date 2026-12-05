@@ -3,7 +3,6 @@ import { useCallback, useMemo } from 'react';
 import { toast } from 'sonner';
 import { useAccess } from '../../../api/AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../../../api/RuntimeProvider';
-import type { Member } from '../../../api/clients/chat';
 import {
   ackBuzz,
   buzzMessage,
@@ -13,7 +12,7 @@ import {
   type PendingBuzz,
 } from '../../../api/clients/chatBuzz';
 import { formatMutationError } from '../../../api/errors';
-import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
+import { useChatQueryClient } from '../../../api/queries/chatKeys';
 import { useSession } from '../../../auth/SessionContext';
 import { defaultIdempotencyKey } from './messagePatches';
 import {
@@ -23,7 +22,7 @@ import {
   pendingBuzzesQueryKey,
 } from './pendingBuzzes';
 import { refreshIfArchived } from './archivedRefresh';
-import { useChatSelfUserId } from './useChat';
+import { useChatSelfUserId, useMembers } from './useChat';
 
 export function usePendingBuzzes(): {
   pending: PendingBuzz[];
@@ -132,20 +131,12 @@ export function useBuzzReceipts(
 export function useMentionCandidates(
   conversationId: string
 ): { userId: string; displayName: string; isExternal: boolean }[] {
-  const epoch = useSessionEpoch();
-  const queryClient = useChatQueryClient();
   const { me } = useSession();
   const syncSelfUserId = useChatSelfUserId();
   const viewerId = syncSelfUserId || me?.user.id || '';
 
-  const membersQuery = useQuery<Member[]>(
-    {
-      queryKey: chatKeys.members(epoch, conversationId),
-      queryFn: () => [],
-      enabled: false,
-    },
-    queryClient
-  );
+  // Read through the key's one owner so a refetch never runs a stand-in queryFn (W2-21).
+  const membersQuery = useMembers(conversationId, { enabled: false });
 
   return useMemo(() => {
     const members = membersQuery.data ?? [];
