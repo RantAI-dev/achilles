@@ -4,6 +4,8 @@
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "postgres/w2_14.rs"]
+mod w2_14;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

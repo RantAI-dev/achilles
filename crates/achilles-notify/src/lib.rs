@@ -2,8 +2,10 @@
 //! source events into per-recipient notifications, DND settings, and the read path.
 
 mod consumer;
+mod count;
 mod cursor;
 mod error;
+mod fanout;
 mod registry;
 mod retry;
 mod service;

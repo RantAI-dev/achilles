@@ -124,6 +124,13 @@ pub(crate) struct NotificationReadEventData {
     pub unread_count: i64,
 }
 
+/// Payload for `notification.restricted`: the badge count only.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NotificationRestrictedEventData {
+    pub unread_count: i64,
+}
+
 /// Trims leading/trailing whitespace and truncates to at most 140 Unicode scalar values.
 /// Returns `None` when the trimmed string is empty.
 #[must_use]
