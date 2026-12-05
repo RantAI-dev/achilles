@@ -16,13 +16,19 @@ function isMentionEndBoundary(text: string, end: number): boolean {
   return end === text.length || !WORD_CHAR.test(text[end] ?? '');
 }
 
-/** `text.includes(token)` but only where the token ends on a mention boundary. */
-export function includesMentionToken(text: string, token: string): boolean {
+/**
+ * `text.includes(token)` but only where the token ends on a mention boundary.
+ * `caseInsensitive` is for group `@handle` tokens: the server restricts handles
+ * to lowercase ASCII, but an old message may carry `@Engineer`.
+ */
+export function includesMentionToken(text: string, token: string, caseInsensitive = false): boolean {
+  const haystack = caseInsensitive ? text.toLowerCase() : text;
+  const needle = caseInsensitive ? token.toLowerCase() : token;
   let pos = 0;
-  while (pos <= text.length - token.length) {
-    const idx = text.indexOf(token, pos);
+  while (pos <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, pos);
     if (idx === -1) return false;
-    if (isMentionEndBoundary(text, idx + token.length)) return true;
+    if (isMentionEndBoundary(text, idx + needle.length)) return true;
     pos = idx + 1;
   }
   return false;
@@ -57,7 +63,8 @@ export function pruneMentions(text: string, picked: readonly PickedMention[]): s
 /**
  * Finds sorted, non-overlapping `@Display Name` and `@all` ranges in `body`, matching longest names
  * first, requiring the token to end on a word boundary, and ignoring names not listed in
- * `mentionUserIds`.
+ * `mentionUserIds`. Group `@handle` tokens match case-insensitively, so an old `@Engineer`
+ * still resolves to the stored lowercase handle.
  */
 export function mentionRanges(
   body: string,
@@ -66,7 +73,12 @@ export function mentionRanges(
   nameOf: (userId: string) => string | null,
   groups: ReadonlyArray<{ groupId: string; handle: string }> = []
 ): MentionRange[] {
-  const candidates: Array<{ token: string; userId: string | null; groupId?: string }> = [];
+  const candidates: Array<{
+    token: string;
+    userId: string | null;
+    groupId?: string;
+    caseInsensitive?: boolean;
+  }> = [];
   const seenIds = new Set<string>();
   for (const userId of mentionUserIds) {
     if (seenIds.has(userId)) continue;
@@ -81,7 +93,12 @@ export function mentionRanges(
   }
   for (const group of groups) {
     if (group.handle.length > 0) {
-      candidates.push({ token: `@${group.handle}`, userId: null, groupId: group.groupId });
+      candidates.push({
+        token: `@${group.handle}`,
+        userId: null,
+        groupId: group.groupId,
+        caseInsensitive: true,
+      });
     }
   }
   if (candidates.length === 0 || !body.includes('@')) {
@@ -102,9 +119,17 @@ export function mentionRanges(
       i += 1;
       continue;
     }
-    let matched: { token: string; userId: string | null; groupId?: string } | null = null;
+    let matched: {
+      token: string;
+      userId: string | null;
+      groupId?: string;
+      caseInsensitive?: boolean;
+    } | null = null;
     for (const cand of candidates) {
-      if (body.startsWith(cand.token, i) && isMentionEndBoundary(body, i + cand.token.length)) {
+      const matchesAtI = cand.caseInsensitive
+        ? body.slice(i, i + cand.token.length).toLowerCase() === cand.token.toLowerCase()
+        : body.startsWith(cand.token, i);
+      if (matchesAtI && isMentionEndBoundary(body, i + cand.token.length)) {
         matched = cand;
         break;
       }
