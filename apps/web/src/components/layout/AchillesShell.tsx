@@ -17,6 +17,7 @@ import { ContextSidebar } from './ContextSidebar';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { TopBar } from './TopBar';
+import { TOASTER_PLACEMENT } from './toasterPlacement';
 import { useNotificationActors } from './useNotificationActors';
 import { useOpenNotification } from './useOpenNotification';
 import { useShellModules } from './useShellModules';
@@ -171,7 +172,7 @@ export const AchillesShell: React.FC = () => {
           {canAgents && <AgentDialog />}
           {canDlp && <WatermarkOverlay />}
           <Toaster
-            position="bottom-right"
+            {...TOASTER_PLACEMENT}
             theme={darkMode ? 'dark' : 'light'}
             richColors
             closeButton
