@@ -2,16 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, Image as ImageIcon, Loader2, Paperclip } from 'lucide-react';
 import type { Attachment } from '../../api/clients/chat';
 import { formatMutationError } from '../../api/errors';
-import { formatFileSize } from './chatHelpers';
+import { formatFileSize, isImageContentType } from './chatHelpers';
 import { useAttachmentDownload } from './state/useChat';
 
 interface BubbleAttachmentProps {
   conversationId: string;
   attachment: Attachment;
-}
-
-function isImageContentType(contentType: string): boolean {
-  return contentType.trim().toLowerCase().startsWith('image/');
 }
 
 function triggerBlobDownload(url: string, filename: string): void {
