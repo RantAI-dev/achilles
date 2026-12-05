@@ -21,8 +21,13 @@ type InviteRole = components['schemas']['InviteRole'];
 type InviteField = 'email' | 'displayName';
 type InviteFieldErrors = Partial<Record<InviteField, string>>;
 
-/** The same shape the browser's type="email" check accepts: text, "@", text, with no spaces. */
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
+/**
+ * The HTML specification's valid-email-address pattern, the same rule the browser's type="email"
+ * check uses: a local part from the address chars, then dot-separated domain labels that each start
+ * and end with an alphanumeric, so no empty label and no leading/trailing hyphen slips through.
+ */
+const EMAIL_SHAPE =
+  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
 /** Field checks for the invite form. The browser's bubbles are off, so these are the only checks. */
 export function validateInvite(email: string, displayName: string): InviteFieldErrors {
