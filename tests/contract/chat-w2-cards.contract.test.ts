@@ -12,6 +12,7 @@ import {
   type Message,
   MESSAGE_KEYS,
   openDm,
+  outboxSettled,
   say,
   send,
 } from "./chat-fixtures.ts";
@@ -139,6 +140,9 @@ describeContract("chat", (target) => {
     const room = await createChannel(target(), org.member, [org.admin.userId]);
     const card = await pollOk(target(), org.member, room.id, "Again", ["A", "B"]);
     const first = await json<Message>(await vote(target(), org.admin, room.id, card, "A"), 200);
+    // The first vote's own message.updated must be published before the watcher connects, or a
+    // slow dispatcher hands it to the watcher and it reads as the second vote's frame (W2-20).
+    await outboxSettled(room.id);
     const watcher = await connect(target(), org.member);
     try {
       const again = await json<Message>(await vote(target(), org.admin, room.id, card, "A"), 200);
