@@ -62,9 +62,9 @@ import {
 import { handleDownloadAttachment } from './handlers/chatAttachmentDownload';
 import {
   handleListMessages,
-  handleMarkRead,
   handleSendMessage,
 } from './handlers/chatMessages';
+import { handleMarkRead } from './handlers/chatRead';
 import { handleListPins, handlePinMessage, handleUnpinMessage } from './handlers/chatPins';
 import { handleDeleteReaction, handlePutReaction } from './handlers/chatReactions';
 import { handleGetMessage, handleListReplies } from './handlers/chatThreads';
