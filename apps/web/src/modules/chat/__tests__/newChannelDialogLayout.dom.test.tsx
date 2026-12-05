@@ -1,0 +1,105 @@
+// The New Group Chat dialog must not move under the pointer: a fixed height keeps the footer still
+// when members load or chips change, and a fixed minimum width keeps Cancel still when the Create
+// label switches to "Creating…". happy-dom has no layout, so these tests pin the classes that give it.
+import { afterEach, describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AccessProvider } from '../../../api/AccessProvider';
+import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { AchillesProvider } from '../../../store/AchillesContext';
+import { NewChannelDialog } from '../NewChannelDialog';
+
+type Req = { method: string; path: string; body?: unknown };
+
+function makeRuntime(handler: (req: Req) => unknown): RuntimeHandle {
+  const transport = {
+    async request<T>(req: Req): Promise<T> {
+      return handler(req) as T;
+    },
+  };
+  return {
+    router: {
+      auth: transport as never,
+      forFeature: () => transport as never,
+      external: () => async () => new Response(null, { status: 200 }),
+    },
+    setActingUser() {},
+    resetDemo() {},
+  } as RuntimeHandle;
+}
+
+function mountDialog(handler: (req: Req) => unknown) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <RuntimeProvider runtime={makeRuntime(handler)}>
+          <AccessProvider
+            config={{ mode: 'api', hybrid: false }}
+            capabilities={['chat', 'contacts']}
+            migrated={['chat', 'contacts']}
+          >
+            <AchillesProvider dataSource={seedWorkspaceDataSource}>
+              <NewChannelDialog open preselectedUserIds={[]} isGuest={false} onOpenChange={() => {}} />
+            </AchillesProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
+const FIXED_HEIGHT = 'h-[min(82vh,640px)]';
+const STABLE_WIDTH = 'min-w-[8.5rem]';
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('NewChannelDialog layout stays still', () => {
+  it('fixes the dialog height and the Create button width in the idle state', async () => {
+    mountDialog(() => ({ data: [], nextCursor: null }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.className.split(/\s+/)).toContain(FIXED_HEIGHT);
+
+    const create = screen.getByRole('button', { name: 'Create Group' });
+    expect(create.className.split(/\s+/)).toContain(STABLE_WIDTH);
+  });
+
+  it('keeps the Create button at the same stable width in the pending state', async () => {
+    const user = userEvent.setup();
+    // A request that never settles keeps the mutation pending, so the label reads "Creating…".
+    mountDialog((req) => (req.method === 'POST' ? new Promise(() => {}) : { data: [], nextCursor: null }));
+    await user.type(await screen.findByLabelText('Group Name'), 'Quiet room');
+    await user.click(screen.getByRole('button', { name: 'Create Group' }));
+
+    const pending = await screen.findByRole('button', { name: 'Creating…' });
+    expect(pending.className.split(/\s+/)).toContain(STABLE_WIDTH);
+    expect((pending as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByRole('dialog')).className.split(/\s+/)).toContain(FIXED_HEIGHT);
+  });
+
+  it('enables Create with a name and zero members, and sends an empty memberIds', async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    mountDialog((req) => {
+      if (req.method === 'POST' && req.path === '/v1/conversations') {
+        bodies.push(req.body);
+        return { id: 'new-1', name: 'Solo room' };
+      }
+      return { data: [], nextCursor: null };
+    });
+    await user.type(await screen.findByLabelText('Group Name'), 'Solo room');
+
+    const create = screen.getByRole('button', { name: 'Create Group' }) as HTMLButtonElement;
+    expect(create.disabled).toBe(false);
+    expect(screen.getByText(/0 selected/)).toBeTruthy();
+
+    await user.click(create);
+    await waitFor(() => expect(bodies.length).toBe(1));
+    expect(bodies[0]).toEqual(expect.objectContaining({ kind: 'channel', name: 'Solo room', memberIds: [] }));
+  });
+});

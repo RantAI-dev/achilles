@@ -91,6 +91,12 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
   const showArchiveItem = canArchive && conversation.kind === 'channel';
   const showDissolveItem = canDissolve && conversation.kind === 'channel';
   const showOptionsMenu = showLeaveMenu || showArchiveItem || showDissolveItem;
+  const avatar =
+    conversation.kind === 'channel' ? (
+      <GroupAvatar name={title} id={conversation.id} size="sm" />
+    ) : peerProfile ? (
+      <UserAvatar user={peerProfile} size="sm" showPresence />
+    ) : null;
 
   const successors = currentUserId ? eligibleSuccessors(members, currentUserId) : [];
   const callerIsOwner =
@@ -109,7 +115,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
 
   return (
     <header className="h-14 px-3 md:px-6 border-b border-border bg-card flex items-center justify-between gap-2 md:gap-3 shrink-0">
-      <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
+      <div className="flex flex-1 items-center gap-2 md:gap-2.5 min-w-0">
         <Tooltip content="Back to conversations">
           <Button
             variant="ghost"
@@ -122,12 +128,13 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
           </Button>
         </Tooltip>
 
-        {conversation.kind === 'channel' ? (
-          <GroupAvatar name={title} id={conversation.id} size="sm" />
-        ) : (
-          peerProfile && <UserAvatar user={peerProfile} size="sm" showPresence />
+        {/* Below sm the avatar goes, so the title gets the width a 390 px phone leaves. */}
+        {avatar && (
+          <div data-testid="room-header-avatar" className="max-sm:hidden shrink-0">
+            {avatar}
+          </div>
         )}
-        <h1 className="text-base md:text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
+        <h1 className="min-w-0 text-base md:text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
           {title}
         </h1>
         {conversation.kind === 'ext_dm' ? (
@@ -158,7 +165,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
         )}
       </div>
 
-      <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+      <div className="flex items-center gap-1 md:gap-2 shrink-0">
         {chatFeatures.pins && (
           <Tooltip content={pinsOpen ? 'Hide pinned messages' : 'Pinned messages'}>
             <Button
