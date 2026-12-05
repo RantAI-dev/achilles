@@ -131,4 +131,79 @@ describe('showNotificationToast', () => {
     ];
     expect(render('toast-id').props.name).toBe('Someone');
   });
+
+  it('titles a thread reply like the list, keyed by the thread root', () => {
+    showNotificationToast(
+      makeNotification({
+        id: 'reply-row-1',
+        kind: 'chat_thread_reply',
+        count: 1,
+        target: { type: 'message', id: 'root-1', parentId: 'conv-9' },
+        preview: 'an answer',
+      }),
+      { name: 'Bob', avatarUrl: null },
+      () => {},
+      { notify: toastMock }
+    );
+
+    expect(customMock).toHaveBeenCalledTimes(1);
+    const [render, options] = customMock.mock.calls[0] as unknown as [
+      (id: string) => { props: Record<string, unknown> },
+      { id: string; duration?: number },
+    ];
+    expect(options.id).toBe('thread:root-1');
+    const body = render('toast-id');
+    expect(body.props.name).toBe('Bob replied in a thread');
+    expect(body.props.snippet).toBe('an answer');
+    expect(body.props.count).toBe(1);
+  });
+
+  it('titles stacked thread replies by count, not by name', () => {
+    showNotificationToast(
+      makeNotification({
+        id: 'reply-row-1',
+        kind: 'chat_thread_reply',
+        count: 3,
+        target: { type: 'message', id: 'root-1', parentId: 'conv-9' },
+        preview: 'latest answer',
+      }),
+      { name: 'Bob', avatarUrl: null },
+      () => {},
+      { notify: toastMock }
+    );
+
+    const [render] = customMock.mock.calls[0] as unknown as [
+      (id: string) => { props: Record<string, unknown> },
+      unknown,
+    ];
+    const body = render('toast-id');
+    expect(body.props.name).toBe('3 new replies in a thread');
+    expect(body.props.snippet).toBe('latest answer');
+    expect(body.props.count).toBe(1);
+  });
+
+  it('titles a reaction toast and keys it by the notification id', () => {
+    showNotificationToast(
+      makeNotification({
+        id: 'reaction-row-1',
+        kind: 'chat_reaction',
+        target: { type: 'message', id: 'msg-5', parentId: 'conv-9' },
+        preview: '👍 Ship it',
+      }),
+      { name: 'Bob', avatarUrl: null },
+      () => {},
+      { notify: toastMock }
+    );
+
+    expect(customMock).toHaveBeenCalledTimes(1);
+    const [render, options] = customMock.mock.calls[0] as unknown as [
+      (id: string) => { props: Record<string, unknown> },
+      { id: string },
+    ];
+    expect(options.id).toBe('reaction-row-1');
+    const body = render('toast-id');
+    expect(body.props.name).toBe('Bob reacted to your message');
+    expect(body.props.snippet).toBe('👍 Ship it');
+    expect(body.props.count).toBe(1);
+  });
 });

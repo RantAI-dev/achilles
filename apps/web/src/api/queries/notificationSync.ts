@@ -1,5 +1,6 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import type { ActorView } from '../../components/notifications/types';
+import { desktopAlerts, watchLogout } from '../../lib/notifications/desktopAlerts';
 import { notifyIncoming } from '../../lib/notifications/incomingNotify';
 import { notificationStackKey } from '../../lib/notifications/notificationKeys';
 import { shouldToastNotification } from '../../lib/notifications/targetNav';
@@ -25,13 +26,6 @@ export type IncomingNotifier = (
   actor: ActorView | null,
   onOpen: () => void
 ) => Notification | null;
-
-/** An OS notification this tab still shows, kept so a read elsewhere can close it. */
-interface OsAlert {
-  notification: Notification;
-  notificationId: string;
-  occurredAt: string;
-}
 
 export interface NotificationSyncDeps {
   ws: WsTransport;
@@ -155,8 +149,6 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
   } = deps;
   let tabs: TabPresence | null = null;
   let leader: OsAlertLeader | null = null;
-  /** Keyed by the OS notification tag, so a newer alert for the same conversation replaces it. */
-  const osAlerts = new Map<string, OsAlert>();
   const showIncoming: IncomingNotifier =
     notify ??
     ((n, actor, onOpen) =>
@@ -165,6 +157,7 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
   let stopped = false;
   let unsubFrame: (() => void) | null = null;
   let unsubResync: (() => void) | null = null;
+  let unsubLogout: (() => void) | null = null;
 
   function refetchNotifications(): void {
     if (stopped) return;
@@ -190,7 +183,7 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
           : null;
       const shown = showIncoming(notification, actor, () => onOpenNotification(notification));
       if (shown) {
-        osAlerts.set(notificationStackKey(notification), {
+        desktopAlerts.track(notification.recipientId, notificationStackKey(notification), {
           notification: shown,
           notificationId: notification.id,
           occurredAt: notification.occurredAt,
@@ -222,12 +215,9 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
     }
 
     // A notification read in another tab or device should not keep alerting here.
-    for (const [tag, alert] of osAlerts) {
-      if (shouldMark({ id: alert.notificationId, occurredAt: alert.occurredAt })) {
-        alert.notification.close();
-        osAlerts.delete(tag);
-      }
-    }
+    desktopAlerts.closeWhere(userId, (alert) =>
+      shouldMark({ id: alert.notificationId, occurredAt: alert.occurredAt })
+    );
   }
 
   function handleFrame(frame: unknown): void {
@@ -249,6 +239,14 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
           break;
         }
         applyUpsert(parsed.notification, parsed.unreadCount);
+        break;
+      case 'notification.restricted':
+        // A conversation was lost: the badge follows the recounted number and the lists are
+        // refetched, where the rows of that conversation come back restricted.
+        queryClient.setQueryData<UnreadCountResponse>(notificationKeys.unreadCount(epoch), {
+          unreadCount: parsed.unreadCount,
+        });
+        void queryClient.invalidateQueries({ queryKey: notificationKeys.lists(epoch) });
         break;
       case 'notification.read':
         applyRead(parsed.ids, parsed.upToOccurredAt, parsed.unreadCount);
@@ -275,14 +273,15 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
         refetchNotifications();
       });
     }
+    if (unsubLogout === null) {
+      // A logout in another tab must close this user's OS alerts here too.
+      unsubLogout = watchLogout(userId, (loggedOut) => desktopAlerts.closeAllFor(loggedOut));
+    }
   }
 
   function stop(): void {
     stopped = true;
-    for (const alert of osAlerts.values()) {
-      alert.notification.close();
-    }
-    osAlerts.clear();
+    desktopAlerts.closeAllFor(userId);
     leader?.stop();
     leader = null;
     tabs?.stop();
@@ -291,6 +290,8 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
     unsubFrame = null;
     unsubResync?.();
     unsubResync = null;
+    unsubLogout?.();
+    unsubLogout = null;
   }
 
   return { start, stop };

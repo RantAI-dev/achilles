@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertCircle, Bell } from 'lucide-react';
 import { DesktopNotifyBanner } from './DesktopNotifyBanner';
+import { DesktopNotifySetting } from './DesktopNotifySetting';
 import { DndMenu } from './DndMenu';
 import { NotificationList } from './NotificationList';
 import type {
@@ -68,6 +69,10 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {currentUserId != null && currentUserId !== '' && (
+        <DesktopNotifySetting key={currentUserId} userId={currentUserId} />
+      )}
 
       {currentUserId != null && currentUserId !== '' && (
         <DesktopNotifyBanner key={currentUserId} userId={currentUserId} />

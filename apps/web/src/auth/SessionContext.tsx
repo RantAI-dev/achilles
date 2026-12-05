@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, type ReactNode } from 
 import { useQueryClient } from '@tanstack/react-query';
 import type { AppRuntime } from '../api/runtime';
 import type { components } from '../api/schema.gen';
+import { broadcastLogout, desktopAlerts } from '../lib/notifications/desktopAlerts';
 import { resetAllStores } from '../store/resetRegistry';
 import { logout } from './authApi';
 import { ME_QUERY_KEY } from './queryClient';
@@ -33,6 +34,10 @@ export function SessionProvider({
   const queryClient = useQueryClient();
 
   const signOut = useCallback(async () => {
+    // This tab's OS alerts go now, and every other tab closes its own through the presence bus,
+    // before any session state clears so the user id is still known.
+    desktopAlerts.closeAllFor(me.user.id);
+    broadcastLogout(me.user.id);
     try {
       await logout(runtime.router.auth);
     } catch {
@@ -42,7 +47,7 @@ export function SessionProvider({
       queryClient.removeQueries({ queryKey: ME_QUERY_KEY });
       navigate('/login');
     }
-  }, [runtime, queryClient, navigate]);
+  }, [me, runtime, queryClient, navigate]);
 
   const value = useMemo<Session>(() => ({ me, signOut }), [me, signOut]);
 

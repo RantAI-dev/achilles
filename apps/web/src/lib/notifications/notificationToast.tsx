@@ -44,14 +44,18 @@ export function showNotificationToast(
     isChat && conversationId !== null
       ? (opts.resolveConversationLabel?.(conversationId) ?? null)
       : null;
+  // Thread replies and reactions carry their own title ("... replied in a thread", "... reacted
+  // to your message"); the conversation-message kinds keep the messenger-style name plus count.
+  const isConversationChat =
+    isChat && n.kind !== 'chat_thread_reply' && n.kind !== 'chat_reaction';
 
   notify.custom(
     (id) => (
       <NotificationToastBody
-        name={isChat ? actorDisplayName(actor) : title}
+        name={isConversationChat ? actorDisplayName(actor) : title}
         channelLabel={channelLabel}
         snippet={snippet}
-        count={isChat ? n.count : 1}
+        count={isConversationChat ? n.count : 1}
         occurredAt={n.occurredAt}
         actorId={n.actorId}
         avatarUrl={actor?.avatarUrl ?? null}

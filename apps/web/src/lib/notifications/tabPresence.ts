@@ -81,7 +81,8 @@ function newTabId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
 }
 
-function defaultCreateChannel(name: string): BroadcastChannelLike | null {
+/** Opens a `BroadcastChannel`, or null when the browser has none. The bus's one channel helper. */
+export function defaultCreateChannel(name: string): BroadcastChannelLike | null {
   if (typeof BroadcastChannel === 'undefined') return null;
   return new BroadcastChannel(name);
 }
