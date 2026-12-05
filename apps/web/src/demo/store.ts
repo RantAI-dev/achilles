@@ -110,6 +110,8 @@ export interface AuditRecord {
   objectType: string;
   objectId: string;
   createdAt: string;
+  /** Set for audit rows that carry details, such as W2-13's from and to values. Never sent to clients. */
+  metadata?: Record<string, unknown>;
 }
 
 export interface ContractFixturesApi {
@@ -428,7 +430,13 @@ export class DemoStore {
     return { ok: true };
   }
 
-  audit(orgId: string, action: string, objectType: string, objectId: string): void {
+  audit(
+    orgId: string,
+    action: string,
+    objectType: string,
+    objectId: string,
+    metadata?: Record<string, unknown>
+  ): void {
     this.auditLogs.push({
       id: crypto.randomUUID(),
       seq: this.nextSeq(),
@@ -437,6 +445,7 @@ export class DemoStore {
       objectType,
       objectId,
       createdAt: this.nowIso(),
+      ...(metadata ? { metadata } : {}),
     });
   }
 

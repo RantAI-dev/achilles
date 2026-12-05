@@ -1,3 +1,4 @@
+import { isVisibleToMember } from './chatHistoryVisibility';
 import { NIL_UUID, requireConversationMember } from './handlers/chatShared';
 import type { NotificationRecord } from './notificationsStore';
 import type { DemoStore } from './store';
@@ -16,7 +17,12 @@ export function isTargetVisible(
   if (row.source === 'chat') {
     const convId = row.target.type === 'conversation' ? row.target.id : row.target.parentId;
     if (!convId || convId === NIL_UUID) return false;
-    return requireConversationMember(store, convId, orgId, userId) !== null;
+    const conv = requireConversationMember(store, convId, orgId, userId);
+    if (!conv) return false;
+    if (row.target.type !== 'message') return true;
+    // W2-13: a message row stays restricted while the viewer's current roster row cannot see the message.
+    const msg = store.chat.messagesByConversation.get(conv.id)?.find((m) => m.id === row.target.id);
+    return msg === undefined || isVisibleToMember(store.chat.findMember(conv, orgId, userId), msg);
   }
   return row.source === 'demo';
 }

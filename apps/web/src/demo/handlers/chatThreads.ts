@@ -1,5 +1,5 @@
 import type { MessageRecord } from '../chatStore';
-import { findMessageInConversation } from '../chatStoreMessages';
+import { findVisibleMessage, visibleMessages } from '../chatHistoryVisibility';
 import {
   errorResponse,
   type FieldError,
@@ -64,7 +64,7 @@ export function handleGetMessage(ctx: RequestContext): Response {
     });
   }
 
-  const msg = findMessageInConversation(ctx.store, convId, messageId);
+  const msg = findVisibleMessage(ctx.store, conv, ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId), messageId);
   if (!msg) return errorResponse('not_found', ctx.requestId);
 
   return jsonResponse(ctx.store.chat.extras.toMessageResponse(msg), 200, ctx.requestId);
@@ -91,7 +91,7 @@ export function handleListReplies(ctx: RequestContext): Response {
     });
   }
 
-  const rootMsg = findMessageInConversation(ctx.store, convId, messageId);
+  const rootMsg = findVisibleMessage(ctx.store, conv, ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId), messageId);
   if (!rootMsg || messageId === NIL_UUID) return errorResponse('not_found', ctx.requestId);
 
   if (ctx.store.chat.extras.threadRootId(rootMsg.id) !== null) {
@@ -158,7 +158,7 @@ export function handleListReplies(ctx: RequestContext): Response {
     seqAnchor = cursor.seq;
   }
 
-  const all = (ctx.store.chat.messagesByConversation.get(convId) ?? []).filter(
+  const all = visibleMessages(ctx.store, conv, ctx.store.chat.findMember(conv, auth.caller.orgId, auth.caller.userId)).filter(
     (m) => ctx.store.chat.extras.threadRootId(m.id) === rootMsg.id
   );
   let rows: MessageRecord[];

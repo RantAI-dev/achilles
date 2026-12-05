@@ -77,6 +77,7 @@ export function appendSystemMessage(
     id: crypto.randomUUID(),
     conversationId: conv.id,
     seq,
+    threadSeq: seq,
     senderId: info.actorId,
     kind: 'system',
     body,
