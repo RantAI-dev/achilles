@@ -9,6 +9,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::ext_group::{CONTACT_RESOLUTION_MESSAGE, GroupScope, RosterMember};
+use super::system_messages::lock_channel_counter;
 use super::{MessageService, conversation_object_ref, conversation_object_type, member_relation};
 use crate::archive::ensure_writable;
 use crate::caller::{Caller, subject_for};
@@ -16,6 +17,7 @@ use crate::cursor::{
     ConversationCursor, MemberCursor, encode_cursor, parse_conversation_page, parse_member_page,
 };
 use crate::error::MessageError;
+use crate::history_visibility::join_cut;
 use crate::outbox::{NewOutboxEvent, conversation_created_payload, insert_outbox_event};
 use crate::queries::{
     active_org_members_map, fetch_conversation, find_accepted_ext_contact_orgs,
@@ -359,7 +361,10 @@ impl MessageService {
         sorted_ids.dedup();
 
         let mut tx = self.pool.begin().await?;
-        // The caller's roster row first, FOR SHARE: a leave that removes it commits before or after
+        // The channel counter first (the lock order of every write, docs/chat.md): a send or a
+        // "history visible" change cannot interleave, and the cut below reads a stable last_seq.
+        lock_channel_counter(&mut tx, conversation_id).await?;
+        // The caller's roster row next, FOR SHARE: a leave that removes it commits before or after
         // this add, never in the middle. The archive check then sees the state the add would write to.
         let caller_on_roster = sqlx::query_scalar::<_, i32>(
             "SELECT 1 FROM conversation_members \
@@ -377,6 +382,7 @@ impl MessageService {
         ensure_writable(&mut tx, conversation_id).await?;
 
         let roles = active_org_members_map(&mut *tx, caller.org_id, &sorted_ids).await?;
+        let cut = join_cut(&mut tx, conversation_id).await?;
         let conv_ref = conversation_object_ref(conversation_id)?;
         let member_rel = member_relation()?;
         let mut added_ids = Vec::new();
@@ -392,8 +398,8 @@ impl MessageService {
             };
             let inserted = sqlx::query_scalar::<_, Uuid>(
                 "INSERT INTO conversation_members \
-                 (id, conversation_id, org_id, user_id, last_read_seq) \
-                 VALUES ($1, $2, $3, $4, 0) \
+                 (id, conversation_id, org_id, user_id, last_read_seq, hidden_through_seq) \
+                 VALUES ($1, $2, $3, $4, $5, $5) \
                  ON CONFLICT (conversation_id, user_id) DO NOTHING \
                  RETURNING user_id",
             )
@@ -401,6 +407,7 @@ impl MessageService {
             .bind(conversation_id)
             .bind(caller.org_id)
             .bind(uid)
+            .bind(cut)
             .fetch_optional(&mut *tx)
             .await?;
 

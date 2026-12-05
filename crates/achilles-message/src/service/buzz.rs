@@ -15,6 +15,7 @@ use crate::caller::Caller;
 use crate::cursor::encode_cursor;
 use crate::cursor_w2::{PendingBuzzCursor, parse_pending_buzz_page};
 use crate::error::MessageError;
+use crate::history_visibility::{caller_cut, hidden_members};
 use crate::outbox::{NewOutboxEvent, insert_message_updated_event, insert_outbox_event};
 use crate::queries::{
     active_direct_members, fetch_message_by_id, hydrate_one_message, is_ext_dm_send_allowed,
@@ -63,14 +64,16 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
+        let cut = caller_cut(&self.pool, conversation_id, caller).await?;
         let row = sqlx::query_as::<_, (String, Uuid, String)>(
             "SELECT c.kind, m.sender_id, m.kind \
              FROM messages m \
              JOIN conversations c ON c.id = m.conversation_id \
-             WHERE m.conversation_id = $1 AND m.id = $2",
+             WHERE m.conversation_id = $1 AND m.id = $2 AND m.seq > $3 AND m.thread_seq > $3",
         )
         .bind(conversation_id)
         .bind(message_id)
+        .bind(cut)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(MessageError::NotFound)?;
@@ -189,14 +192,17 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
         let msg_row = sqlx::query(
             "SELECT seq, sender_id, kind, body \
              FROM messages \
-             WHERE conversation_id = $1 AND id = $2 \
+             WHERE conversation_id = $1 AND id = $2 AND seq > $3 AND thread_seq > $3 \
              FOR UPDATE",
         )
         .bind(conversation_id)
         .bind(message_id)
+        .bind(cut)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(MessageError::NotFound)?;
@@ -274,11 +280,19 @@ impl MessageService {
         // Steps 11 and 12: resolve targets against active direct members inside the lock. A bad
         // recipient is a 400, which comes before the archive rule; the limits below come after it.
         let active = active_direct_members(&mut tx, conversation_id).await?;
-        let targets =
-            match resolve_buzz_targets(caller.user_id, is_all, &parsed_recipients, &active) {
-                Err(err @ MessageError::Invalid(_)) => return Err(err),
-                other => other,
-            };
+        // A member whose cut hides the message is no recipient: `@all` skips them and a named one
+        // is a 400 (docs/chat.md, W2-13).
+        let hidden = hidden_members(&mut *tx, conversation_id, message_id).await?;
+        let targets = match resolve_buzz_targets(
+            caller.user_id,
+            is_all,
+            &parsed_recipients,
+            &active,
+            &hidden,
+        ) {
+            Err(err @ MessageError::Invalid(_)) => return Err(err),
+            other => other,
+        };
         ensure_writable(&mut tx, conversation_id).await?;
         let targets = targets?;
 
@@ -336,7 +350,9 @@ impl MessageService {
         .execute(&mut *tx)
         .await?;
 
-        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id)
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+
+        let raw = fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
         let message = hydrate_one_message(&mut tx, raw).await?;
@@ -377,6 +393,10 @@ impl MessageService {
         if message_id.is_nil() {
             return Err(MessageError::NotFound);
         }
+        let cut = caller_cut(&self.pool, conversation_id, caller).await?;
+        fetch_message_by_id(&self.pool, conversation_id, message_id, cut)
+            .await?
+            .ok_or(MessageError::NotFound)?;
 
         let buzzes = list_message_buzzes(
             &self.pool,
@@ -425,6 +445,10 @@ impl MessageService {
         if !roster_present {
             return Err(MessageError::NotFound);
         }
+        let cut = caller_cut(&mut *tx, conversation_id, caller).await?;
+        fetch_message_by_id(&mut *tx, conversation_id, message_id, cut)
+            .await?
+            .ok_or(MessageError::NotFound)?;
 
         let rows = sqlx::query(
             "SELECT mbr.id, \
@@ -631,13 +655,14 @@ fn resolve_buzz_targets(
     is_all: bool,
     parsed_recipients: &[Uuid],
     active: &[(Uuid, Uuid)],
+    hidden: &HashSet<Uuid>,
 ) -> Result<Vec<(Uuid, Uuid)>, MessageError> {
     if is_all {
         let mut seen = HashSet::with_capacity(active.len());
         let targets: Vec<(Uuid, Uuid)> = active
             .iter()
             .copied()
-            .filter(|(_, uid)| *uid != caller_id && seen.insert(*uid))
+            .filter(|(_, uid)| *uid != caller_id && !hidden.contains(uid) && seen.insert(*uid))
             .collect();
         if targets.is_empty() {
             return Err(MessageError::Conflict(
@@ -665,6 +690,11 @@ fn resolve_buzz_targets(
             continue;
         }
         match org_by_user.get(&uid) {
+            Some(_) if hidden.contains(&uid) => errors.push(field_error(
+                &format!("/recipientIds/{idx}"),
+                "invalid",
+                "Recipient must be an active member of this conversation.",
+            )),
             Some(&org_id) => targets.push((org_id, uid)),
             None => errors.push(field_error(
                 &format!("/recipientIds/{idx}"),

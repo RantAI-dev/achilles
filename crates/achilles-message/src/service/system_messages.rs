@@ -121,7 +121,7 @@ pub(super) async fn insert_system_message(
     .execute(&mut *conn)
     .await?;
 
-    let raw = fetch_message_by_id(&mut *conn, input.conversation_id, message_id)
+    let raw = fetch_message_by_id(&mut *conn, input.conversation_id, message_id, 0)
         .await?
         .ok_or_else(|| MessageError::Internal("inserted system message missing".to_owned()))?;
     let message = hydrate_one_message(conn, raw).await?;

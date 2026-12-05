@@ -11,6 +11,7 @@ use crate::caller::Caller;
 use crate::cursor::{MessageDirection, encode_cursor};
 use crate::cursor_w2::{ReplyCursor, parse_reply_page};
 use crate::error::MessageError;
+use crate::history_visibility::caller_cut;
 use crate::outbox::{NewOutboxEvent, insert_message_updated_event, insert_outbox_event};
 use crate::queries::{
     active_direct_members, fetch_message_by_id, fetch_reply_rows, hydrate_one_message,
@@ -35,15 +36,18 @@ pub(crate) async fn lock_and_validate_root(
     conn: &mut PgConnection,
     conversation_id: Uuid,
     root_id: Uuid,
+    cut: i64,
 ) -> Result<(), MessageError> {
+    // A root the sender's cut hides reads as unknown, so a reply to it is refused (W2-13).
     let row = sqlx::query_as::<_, (Option<Uuid>, String)>(
         "SELECT thread_root_id, kind \
          FROM messages \
-         WHERE conversation_id = $1 AND id = $2 \
+         WHERE conversation_id = $1 AND id = $2 AND seq > $3 \
          FOR UPDATE",
     )
     .bind(conversation_id)
     .bind(root_id)
+    .bind(cut)
     .fetch_optional(&mut *conn)
     .await?;
 
@@ -199,7 +203,9 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
-        let row = fetch_message_by_id(&self.pool, conversation_id, message_id)
+        let cut = caller_cut(&self.pool, conversation_id, caller).await?;
+
+        let row = fetch_message_by_id(&self.pool, conversation_id, message_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
 
@@ -225,7 +231,9 @@ impl MessageService {
             return Err(MessageError::NotFound);
         }
 
-        let root = fetch_message_by_id(&self.pool, conversation_id, root_id)
+        let cut = caller_cut(&self.pool, conversation_id, caller).await?;
+
+        let root = fetch_message_by_id(&self.pool, conversation_id, root_id, cut)
             .await?
             .ok_or(MessageError::NotFound)?;
         if root.thread_root_id.is_some() {
@@ -247,6 +255,7 @@ impl MessageService {
             ascending,
             page.seq,
             fetch_limit,
+            cut,
         )
         .await?;
 
