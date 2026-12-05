@@ -2,7 +2,7 @@
 //! per-event savepoints, failure retries, lag warning, and post-commit live publishing.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row};
@@ -10,21 +10,20 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::error::NotifyError;
+use crate::fanout::{self, FrameBody, PendingFrame};
 use crate::registry::NotificationRegistry;
 use crate::retry;
 use crate::settings::is_dnd_active_in_tx;
-use crate::source::{Recipient, SourceAction, SourceError, SourceEvent, Viewer};
+use crate::source::{Recipient, SourceAction, SourceError, SourceEvent};
 use crate::store::{self, UpsertOutcome};
-use crate::types::{
-    NotificationEvent, NotificationPublisher, NotificationReadEventData,
-    NotificationUpsertEventData,
-};
+use crate::types::NotificationPublisher;
 use achilles_core::time::system_time_from_epoch_ms;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const BATCH_LIMIT: i64 = 500;
 const LAG_THRESHOLD_MS: i64 = 60_000;
 const LAG_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+const PRUNE_BATCH: i64 = 100;
 
 struct OutboxRow {
     id: Uuid,
@@ -38,8 +37,6 @@ struct OutboxRow {
     payload: Value,
     created_at_ms: i64,
 }
-
-type PendingPublish = (Uuid, Uuid, NotificationEvent);
 
 /// Runs the notification outbox consumer loop until `shutdown` becomes `true`.
 ///
@@ -120,7 +117,7 @@ async fn poll_once_with_lag(
 
     let mut last_tx_id: String = cursor_row.try_get("last_tx_id")?;
     let mut last_id: Uuid = cursor_row.try_get("last_id")?;
-    let mut post_commit: Vec<PendingPublish> = Vec::new();
+    let mut post_commit: Vec<PendingFrame> = Vec::new();
 
     process_due_retries(&mut tx, registry, &mut post_commit).await?;
 
@@ -172,17 +169,16 @@ async fn poll_once_with_lag(
         .await?;
     }
 
-    // The `pg_snapshot_xmin` probe runs at most once a minute, not on every 500 ms poll.
+    // The lag probe and the dead-failure prune run at most once a minute, not on every 500 ms poll.
     if last_lag_check.is_none_or(|t| t.elapsed() >= LAG_CHECK_INTERVAL) {
         *last_lag_check = Some(Instant::now());
+        retry::prune_dead_failures(&mut tx, PRUNE_BATCH).await?;
         check_lag(&mut tx, &last_tx_id, last_id).await?;
     }
 
     tx.commit().await?;
 
-    for (org_id, user_id, event) in post_commit {
-        publisher.publish_to_user(org_id, user_id, event);
-    }
+    fanout::publish_pending(pool, registry, publisher, post_commit).await;
 
     Ok(scanned_count)
 }
@@ -190,7 +186,7 @@ async fn poll_once_with_lag(
 async fn process_due_retries(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     registry: &NotificationRegistry,
-    post_commit: &mut Vec<PendingPublish>,
+    post_commit: &mut Vec<PendingFrame>,
 ) -> Result<(), NotifyError> {
     let failures = retry::fetch_due_failures(&mut *tx, BATCH_LIMIT).await?;
     for failure in failures {
@@ -244,7 +240,7 @@ async fn ingest_event(
     conn: &mut PgConnection,
     registry: &NotificationRegistry,
     row: &OutboxRow,
-) -> Result<Vec<PendingPublish>, SourceError> {
+) -> Result<Vec<PendingFrame>, SourceError> {
     let occurred_at = system_time_from_epoch_ms(row.created_at_ms);
     let source_event = SourceEvent {
         id: row.id,
@@ -260,7 +256,8 @@ async fn ingest_event(
         occurred_at,
     };
 
-    let mut publishes = Vec::new();
+    // Frames are queued without a count. The count is taken after commit (fanout::publish_pending).
+    let mut frames = Vec::new();
     for source in registry.sources_for(&row.event_type) {
         let actions = source.on_event(&mut *conn, &source_event).await?;
         for action in actions {
@@ -276,12 +273,7 @@ async fn ingest_event(
                         continue;
                     }
 
-                    let Some(role) = store::active_member_role(
-                        &mut *conn,
-                        draft.recipient.org_id,
-                        draft.recipient.user_id,
-                    )
-                    .await?
+                    let Some(viewer) = fanout::active_viewer(&mut *conn, draft.recipient).await?
                     else {
                         tracing::info!(
                             reason = "inactive_recipient",
@@ -292,11 +284,6 @@ async fn ingest_event(
                         continue;
                     };
 
-                    let viewer = Viewer {
-                        org_id: draft.recipient.org_id,
-                        user_id: draft.recipient.user_id,
-                        is_guest: role == "guest",
-                    };
                     let visible = source
                         .visible(&viewer, std::slice::from_ref(&draft.target))
                         .await?;
@@ -330,49 +317,29 @@ async fn ingest_event(
                         continue;
                     };
 
-                    let unread_count = store::count_unread(
-                        &mut *conn,
-                        draft.recipient.org_id,
-                        draft.recipient.user_id,
-                    )
-                    .await?;
-
-                    let (event_type, wire) = match outcome {
-                        UpsertOutcome::Created(r) => ("notification.created", r.into_wire(false)),
+                    let body = match outcome {
+                        UpsertOutcome::Created(stored) => FrameBody::Upsert {
+                            event_type: "notification.created",
+                            notification: Box::new(stored.into_wire(false)),
+                        },
                         UpsertOutcome::Updated {
-                            row,
+                            row: stored,
                             replaced_preview,
                         } => {
-                            let mut wire = row.into_wire(false);
+                            let mut notification = stored.into_wire(false);
                             if !replaced_preview {
                                 // The stored preview did not change, so a toast on this frame
                                 // would repeat stale text; the count still updates in place.
-                                wire.is_silent = true;
+                                notification.is_silent = true;
                             }
-                            ("notification.updated", wire)
+                            FrameBody::Upsert {
+                                event_type: "notification.updated",
+                                notification: Box::new(notification),
+                            }
                         }
                     };
-
-                    let data = serde_json::to_value(NotificationUpsertEventData {
-                        notification: wire,
-                        unread_count,
-                    })
-                    .map_err(|err| SourceError::Other(err.to_string()))?;
-
-                    publishes.push((
-                        draft.recipient.org_id,
-                        draft.recipient.user_id,
-                        NotificationEvent {
-                            id: Uuid::now_v7(),
-                            event_type: event_type.to_owned(),
-                            occurred_at: SystemTime::now(),
-                            tenant_id: draft.recipient.org_id,
-                            data,
-                        },
-                    ));
+                    frames.push(PendingFrame { viewer, body });
                 }
-                // W2-14 contract: slice A implements both (docs/notifications.md).
-                SourceAction::MarkReadByParent { .. } | SourceAction::Recount { .. } => {}
                 SourceAction::MarkRead {
                     recipient,
                     kind,
@@ -389,37 +356,39 @@ async fn ingest_event(
                         up_to_seq,
                     )
                     .await?;
-                    if closed.is_empty() {
-                        continue;
-                    }
-                    let unread_count =
-                        store::count_unread(&mut *conn, recipient.org_id, recipient.user_id)
-                            .await?;
-                    let ids: Vec<String> = closed.into_iter().map(|id| id.to_string()).collect();
-                    let data = serde_json::to_value(NotificationReadEventData {
-                        ids: Some(ids),
-                        up_to_occurred_at: None,
-                        unread_count,
-                    })
-                    .map_err(|err| SourceError::Other(err.to_string()))?;
-
-                    publishes.push((
+                    fanout::queue_read(&mut *conn, &mut frames, recipient, closed).await?;
+                }
+                SourceAction::MarkReadByParent {
+                    recipient,
+                    kind,
+                    parent_id,
+                    up_to_seq,
+                } => {
+                    let closed = store::close_thread_replies_read_in_tx(
+                        &mut *conn,
                         recipient.org_id,
                         recipient.user_id,
-                        NotificationEvent {
-                            id: Uuid::now_v7(),
-                            event_type: "notification.read".to_owned(),
-                            occurred_at: SystemTime::now(),
-                            tenant_id: recipient.org_id,
-                            data,
-                        },
-                    ));
+                        source.key(),
+                        kind,
+                        parent_id,
+                        up_to_seq,
+                    )
+                    .await?;
+                    fanout::queue_read(&mut *conn, &mut frames, recipient, closed).await?;
+                }
+                SourceAction::Recount { recipient } => {
+                    if let Some(viewer) = fanout::active_viewer(&mut *conn, recipient).await? {
+                        frames.push(PendingFrame {
+                            viewer,
+                            body: FrameBody::Restricted,
+                        });
+                    }
                 }
             }
         }
     }
 
-    Ok(publishes)
+    Ok(frames)
 }
 
 async fn fetch_outbox_batch(

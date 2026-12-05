@@ -121,6 +121,19 @@ fn parse_notification_row(row: &sqlx::postgres::PgRow) -> Result<NotificationRow
     })
 }
 
+/// The moved rows (bumped since the cursor's snapshot, above it) and the keyset rows of one page,
+/// read in one statement so they share a snapshot. `sx` is that snapshot's xmin.
+pub(crate) struct ListedRows {
+    pub moved: Vec<NotificationRow>,
+    pub keyset: Vec<NotificationRow>,
+    /// `None` only when the statement returned no rows, and then there is no keyset row to issue
+    /// a next cursor from.
+    pub sx: Option<String>,
+}
+
+/// More moved rows than this and the cursor is no longer worth following.
+const MAX_MOVED_ROWS: usize = 100;
+
 pub(crate) async fn list_page<'e, E>(
     executor: E,
     org_id: Uuid,
@@ -128,66 +141,97 @@ pub(crate) async fn list_page<'e, E>(
     unread_only: bool,
     cursor: Option<&NotificationCursor>,
     fetch_limit: i64,
-) -> Result<Vec<NotificationRow>, NotifyError>
+) -> Result<ListedRows, NotifyError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
+    let cursor_sx = cursor.and_then(|c| c.sx.as_deref());
     let cursor_oa = cursor.map(|c| c.oa.as_str());
     let cursor_id = cursor.map(|c| c.id);
+    let moved_limit = i64::try_from(MAX_MOVED_ROWS + 1).unwrap_or(i64::MAX);
 
     let sql = concat!(
-        "SELECT ",
+        "WITH snap AS ( \
+             SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS sx \
+         ), \
+         moved AS ( \
+             SELECT 0 AS grp, ",
         notification_returning_sql!(),
-        " FROM notifications \
-          WHERE org_id = $1 \
-            AND recipient_id = $2 \
-            AND ($3::boolean = false OR read_at IS NULL) \
-            AND ($4::timestamptz IS NULL OR (occurred_at, id) < ($4::timestamptz, $5::uuid)) \
-          ORDER BY occurred_at DESC, id DESC \
-          LIMIT $6"
+        ", occurred_at AS ord_at, id AS ord_id \
+             FROM notifications \
+             WHERE $1::text IS NOT NULL \
+               AND org_id = $2 \
+               AND recipient_id = $3 \
+               AND ($4::boolean = false OR read_at IS NULL) \
+               AND bump_xid IS NOT NULL \
+               AND bump_xid >= $1::text::xid8 \
+               AND (occurred_at, id) > ($5::timestamptz, $6::uuid) \
+             ORDER BY ord_at DESC, ord_id DESC \
+             LIMIT $8 \
+         ), \
+         keyset AS ( \
+             SELECT 1 AS grp, ",
+        notification_returning_sql!(),
+        ", occurred_at AS ord_at, id AS ord_id \
+             FROM notifications \
+             WHERE org_id = $2 \
+               AND recipient_id = $3 \
+               AND ($4::boolean = false OR read_at IS NULL) \
+               AND ($5::timestamptz IS NULL OR (occurred_at, id) < ($5::timestamptz, $6::uuid)) \
+             ORDER BY ord_at DESC, ord_id DESC \
+             LIMIT $7 \
+         ) \
+         SELECT u.*, snap.sx \
+         FROM (SELECT * FROM moved UNION ALL SELECT * FROM keyset) u \
+         CROSS JOIN snap \
+         ORDER BY u.grp, u.ord_at DESC, u.ord_id DESC"
     );
 
     let rows = sqlx::query(sql)
+        .bind(cursor_sx)
         .bind(org_id)
         .bind(recipient_id)
         .bind(unread_only)
         .bind(cursor_oa)
         .bind(cursor_id)
         .bind(fetch_limit)
+        .bind(moved_limit)
         .fetch_all(executor)
         .await?;
 
-    rows.iter()
-        .map(parse_notification_row)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(NotifyError::from)
+    let mut moved = Vec::new();
+    let mut keyset = Vec::new();
+    let mut sx: Option<String> = None;
+    for row in &rows {
+        let grp: i32 = row.try_get("grp")?;
+        sx = Some(row.try_get("sx")?);
+        let parsed = parse_notification_row(row)?;
+        if grp == 0 {
+            moved.push(parsed);
+        } else {
+            keyset.push(parsed);
+        }
+    }
+
+    if moved.len() > MAX_MOVED_ROWS {
+        return Err(NotifyError::field(
+            "cursor",
+            "invalid",
+            "Start again from the first page.",
+        ));
+    }
+
+    Ok(ListedRows { moved, keyset, sx })
 }
 
-pub(crate) async fn count_unread<'e, E>(
-    executor: E,
-    org_id: Uuid,
-    recipient_id: Uuid,
-) -> Result<i64, sqlx::Error>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
-{
-    sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint \
-         FROM notifications \
-         WHERE org_id = $1 AND recipient_id = $2 AND read_at IS NULL",
-    )
-    .bind(org_id)
-    .bind(recipient_id)
-    .fetch_one(executor)
-    .await
-}
-
+/// `Some(true)` when the row was unread and is now read, `Some(false)` when it already was, and
+/// `None` when no row of this recipient has the id.
 pub(crate) async fn mark_one_read_in_tx(
     conn: &mut PgConnection,
     org_id: Uuid,
     recipient_id: Uuid,
     notification_id: Uuid,
-) -> Result<Option<(bool, i64)>, NotifyError> {
+) -> Result<Option<bool>, NotifyError> {
     let maybe_is_read = sqlx::query_scalar::<_, bool>(
         "SELECT (read_at IS NOT NULL) \
          FROM notifications \
@@ -205,7 +249,7 @@ pub(crate) async fn mark_one_read_in_tx(
     };
 
     if was_read {
-        return Ok(Some((false, 0)));
+        return Ok(Some(false));
     }
 
     sqlx::query(
@@ -219,8 +263,7 @@ pub(crate) async fn mark_one_read_in_tx(
     .execute(&mut *conn)
     .await?;
 
-    let unread = count_unread(&mut *conn, org_id, recipient_id).await?;
-    Ok(Some((true, unread)))
+    Ok(Some(true))
 }
 
 pub(crate) async fn mark_all_read_in_tx(
@@ -228,7 +271,7 @@ pub(crate) async fn mark_all_read_in_tx(
     org_id: Uuid,
     recipient_id: Uuid,
     up_to: Option<&ParsedInstant>,
-) -> Result<i64, NotifyError> {
+) -> Result<(), NotifyError> {
     sqlx::query(
         "UPDATE notifications \
          SET read_at = now(), updated_at = now() \
@@ -243,8 +286,7 @@ pub(crate) async fn mark_all_read_in_tx(
     .execute(&mut *conn)
     .await?;
 
-    let unread = count_unread(&mut *conn, org_id, recipient_id).await?;
-    Ok(unread)
+    Ok(())
 }
 
 /// Returns `Some(role)` if `user_id` is an active member of `org_id` and `users.status = 'active'`.
@@ -335,6 +377,25 @@ pub(crate) async fn upsert_notification_in_tx(
         return Ok(None);
     }
 
+    if draft.once {
+        let group_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+                 SELECT 1 FROM notifications \
+                 WHERE org_id = $1 AND recipient_id = $2 AND source = $3 AND kind = $4 AND group_key = $5 \
+             )",
+        )
+        .bind(draft.recipient.org_id)
+        .bind(draft.recipient.user_id)
+        .bind(source)
+        .bind(draft.kind)
+        .bind(group_key)
+        .fetch_one(&mut *conn)
+        .await?;
+        if group_exists {
+            return Ok(None);
+        }
+    }
+
     let open_group = sqlx::query(
         "SELECT id, group_seq \
          FROM notifications \
@@ -373,6 +434,7 @@ pub(crate) async fn upsert_notification_in_tx(
                      occurred_at = $5::timestamptz, \
                      group_seq = $6, \
                      source_event_id = $7, \
+                     bump_xid = pg_current_xact_id(), \
                      updated_at = now() \
                  WHERE id = $1 \
                  RETURNING ",
@@ -470,6 +532,40 @@ pub(crate) async fn close_group_read_in_tx(
     .bind(source)
     .bind(kind)
     .bind(group_key)
+    .bind(up_to_seq)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+/// Marks the recipient's unread `kind` rows under `parent_id` read when their `group_seq` is at
+/// most `up_to_seq`. Rows without a `group_seq` stay unread.
+pub(crate) async fn close_thread_replies_read_in_tx(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    recipient_id: Uuid,
+    source: &str,
+    kind: &str,
+    parent_id: Uuid,
+    up_to_seq: i64,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "UPDATE notifications \
+         SET read_at = now(), updated_at = now() \
+         WHERE org_id = $1 \
+           AND recipient_id = $2 \
+           AND source = $3 \
+           AND kind = $4 \
+           AND target_parent_id = $5 \
+           AND read_at IS NULL \
+           AND group_seq IS NOT NULL \
+           AND group_seq <= $6 \
+         RETURNING id",
+    )
+    .bind(org_id)
+    .bind(recipient_id)
+    .bind(source)
+    .bind(kind)
+    .bind(parent_id)
     .bind(up_to_seq)
     .fetch_all(&mut *conn)
     .await

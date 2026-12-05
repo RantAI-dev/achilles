@@ -111,6 +111,27 @@ pub(crate) async fn delete_failure(
     Ok(())
 }
 
+/// Deletes up to `limit` failures the consumer gave up on (`attempts = 10`) that have not changed
+/// for 7 days, oldest first. The 7 days leave time to read the event after the error log line.
+pub(crate) async fn prune_dead_failures(
+    conn: &mut PgConnection,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "DELETE FROM notification_ingest_failures \
+         WHERE id IN ( \
+             SELECT id FROM notification_ingest_failures \
+             WHERE attempts = 10 AND updated_at < now() - interval '7 days' \
+             ORDER BY updated_at, id \
+             LIMIT $1 \
+         )",
+    )
+    .bind(limit)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 /// Whether the consumer is retrying this event after an earlier failed ingest. A source uses it to
 /// skip work that state changed since the first attempt has already made stale.
 pub async fn is_retry(conn: &mut PgConnection, event_id: Uuid) -> Result<bool, sqlx::Error> {

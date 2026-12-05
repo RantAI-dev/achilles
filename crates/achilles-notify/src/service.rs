@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::count::visible_unread_count;
 use crate::cursor::{NotificationCursor, encode_cursor, parse_list_page};
 use crate::error::NotifyError;
 use crate::registry::NotificationRegistry;
@@ -50,7 +51,7 @@ impl NotificationService {
         let req = parse_list_page(params)?;
         let fetch_limit = i64::from(req.limit) + 1;
 
-        let mut rows = store::list_page(
+        let listed = store::list_page(
             &self.pool,
             caller.org_id,
             caller.user_id,
@@ -60,24 +61,32 @@ impl NotificationService {
         )
         .await?;
 
-        let has_more = rows.len() > req.limit as usize;
-        if has_more {
-            rows.truncate(req.limit as usize);
-        }
+        let mut keyset = listed.keyset;
+        let has_more = keyset.len() > req.limit as usize;
+        keyset.truncate(req.limit as usize);
 
+        // Only keyset rows issue the next cursor; moved rows are extra and do not count toward limit.
         let next_cursor = if has_more {
-            rows.last()
+            let sx = listed.sx.ok_or_else(|| {
+                NotifyError::Internal("page statement returned no snapshot".to_owned())
+            })?;
+            keyset
+                .last()
                 .map(|last| {
                     encode_cursor(&NotificationCursor {
-                        v: 1,
+                        v: 2,
                         oa: last.cursor_oa.clone(),
                         id: last.id,
+                        sx: Some(sx),
                     })
                 })
                 .transpose()?
         } else {
             None
         };
+
+        let mut rows = listed.moved;
+        rows.append(&mut keyset);
 
         let visible_flags = self.evaluate_visibility(caller, &rows).await?;
         let data = rows
@@ -89,10 +98,16 @@ impl NotificationService {
         Ok(Page { data, next_cursor })
     }
 
-    /// Returns the total unread notification count for `caller`, restricted rows included.
+    /// Returns the unread count `caller` sees: rows whose source shows them, restricted rows left
+    /// out (docs/notifications.md, "Unread count follows visibility").
     pub async fn unread_count(&self, caller: &Caller) -> Result<i64, NotifyError> {
-        let count = store::count_unread(&self.pool, caller.org_id, caller.user_id).await?;
-        Ok(count)
+        self.visible_count(caller).await
+    }
+
+    async fn visible_count(&self, caller: &Caller) -> Result<i64, NotifyError> {
+        visible_unread_count(&self.pool, &self.registry, &caller.viewer())
+            .await
+            .map_err(|err| NotifyError::Internal(err.to_string()))
     }
 
     /// Marks one notification read (idempotent). Returns `NotFound` if missing or owned by
@@ -106,12 +121,13 @@ impl NotificationService {
         let outcome =
             store::mark_one_read_in_tx(&mut tx, caller.org_id, caller.user_id, notification_id)
                 .await?;
-        let Some((changed, unread_count)) = outcome else {
+        let Some(changed) = outcome else {
             return Err(NotifyError::NotFound);
         };
         tx.commit().await?;
 
         if changed {
+            let unread_count = self.visible_count(caller).await?;
             self.publish_read(
                 caller.org_id,
                 caller.user_id,
@@ -142,7 +158,7 @@ impl NotificationService {
         };
 
         let mut tx = self.pool.begin().await?;
-        let unread_count = store::mark_all_read_in_tx(
+        store::mark_all_read_in_tx(
             &mut tx,
             caller.org_id,
             caller.user_id,
@@ -150,6 +166,8 @@ impl NotificationService {
         )
         .await?;
         tx.commit().await?;
+
+        let unread_count = self.visible_count(caller).await?;
 
         self.publish_read(
             caller.org_id,
