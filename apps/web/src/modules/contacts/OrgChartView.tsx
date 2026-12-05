@@ -8,8 +8,9 @@ import { PersonAvatar } from '../../components/profile/PersonAvatar';
 import { formatWorkingHours } from '../../lib/workingHours';
 import { useAchilles } from '../../store/AchillesContext';
 import { ContactMemberRow } from './ContactMemberRow';
-import { buildDepartmentForest, type DepartmentNode } from './departmentTree';
+import type { DepartmentNode } from './departmentTree';
 import { useContactsStore } from './contactsStore';
+import { useDepartmentPeopleCounts } from './useDepartmentPeopleCounts';
 
 // Connectors are pseudo-elements: each child draws half a bar on each side of its top edge and a
 // stem down to its node. The first and last child drop the outer half, so the bar stops at the
@@ -34,43 +35,16 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({ search }) => {
   const setSelectedId = useContactsStore((s) => s.setSelectedDepartmentId);
   const { users } = useAchilles();
 
-  const forest = useMemo(() => buildDepartmentForest(departments), [departments]);
   const entryById = useMemo(() => new Map(directory.map((e) => [e.id, e] as const)), [directory]);
   // Presence comes from the shell's user list; the directory does not carry it.
   const statusById = useMemo(() => new Map(users.map((u) => [u.id, u.status] as const)), [users]);
+
+  const { forest, subtreeIdsById, peopleCountById } = useDepartmentPeopleCounts(departments, directory);
 
   const activeId =
     selectedId && departments.some((d) => d.id === selectedId) ? selectedId : (forest[0]?.department.id ?? null);
   const activeDept = departments.find((d) => d.id === activeId) ?? null;
 
-  // Each department id with the ids of itself and every department below it, walked from the forest.
-  const subtreeIdsById = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    const walk = (node: DepartmentNode) => {
-      const ids = new Set<string>([node.department.id]);
-      for (const child of node.children) {
-        walk(child);
-        for (const id of map.get(child.department.id)!) ids.add(id);
-      }
-      map.set(node.department.id, ids);
-    };
-    for (const root of forest) walk(root);
-    return map;
-  }, [forest]);
-
-  // A node counts the directory people in its department and all below it, and selecting it lists
-  // exactly those cards, so the count and the cards agree. Directory entries only: the server count
-  // also includes invited members, who have no directory entry and no card.
-  const peopleCountById = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const entry of directory) {
-      if (!entry.departmentId) continue;
-      for (const [deptId, subtree] of subtreeIdsById) {
-        if (subtree.has(entry.departmentId)) counts.set(deptId, (counts.get(deptId) ?? 0) + 1);
-      }
-    }
-    return counts;
-  }, [directory, subtreeIdsById]);
 
   const members = useMemo(() => {
     if (!activeId) return [];
