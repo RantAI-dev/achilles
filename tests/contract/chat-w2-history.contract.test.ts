@@ -259,6 +259,9 @@ describeContract("chat", (target) => {
     const { owner, member, room } = await cutRoom(target(), { oldCount: 2 });
     const key = `replay-${Bun.randomUUIDv7()}`;
     const mine = await json<Message>(await send(target(), member, room.id, { body: "my own words" }, key), 201);
+    const replyKey = `replay-reply-${Bun.randomUUIDv7()}`;
+    const replyBody = { body: "my own reply", threadRootId: mine.id };
+    await json<Message>(await send(target(), member, room.id, replyBody, replyKey), 201);
     expect((await leave(member, room.id)).status).toBe(204);
     await say(target(), owner, room.id, "newer");
     await addMembersOk(target(), owner, room.id, [member.userId]);
@@ -268,6 +271,8 @@ describeContract("chat", (target) => {
     const replay = await json<Message>(await send(target(), member, room.id, { body: "my own words" }, key), 201);
     expect(replay.id).toBe(mine.id);
     expect(replay.body).toBe("my own words");
+    // A reply replay checks threadRootId first, and the root now reads as unknown (PR2 order).
+    expect(new Set(await fields(await send(target(), member, room.id, replyBody, replyKey)))).toEqual(new Set(["/threadRootId"]));
   });
 
   test("S12: the pin and emoji limits stay per conversation and per message, not per viewer", async () => {
