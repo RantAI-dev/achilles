@@ -38,6 +38,30 @@ struct Scan {
     held: bool,
 }
 
+/// Next held re-poll delay after a `scan`, given the previous delay.
+///
+/// A scan that delivered rows made progress, so the backoff restarts at
+/// [`HELD_FIRST_RETRY`] instead of doubling. A held scan without progress
+/// doubles the previous delay, capped at `poll_interval`. A scan that is not
+/// held clears the backoff.
+fn next_held_retry(
+    previous: Option<Duration>,
+    scan: &Scan,
+    poll_interval: Duration,
+) -> Option<Duration> {
+    if !scan.held {
+        return None;
+    }
+    if scan.rows > 0 {
+        return Some(HELD_FIRST_RETRY.min(poll_interval));
+    }
+    Some(
+        previous
+            .map_or(HELD_FIRST_RETRY, |d| d * 2)
+            .min(poll_interval),
+    )
+}
+
 struct OutboxRow {
     id: Uuid,
     tx_id: String,
@@ -104,11 +128,7 @@ pub async fn run_consumer_every(
             continue;
         }
 
-        held_retry = scan.held.then(|| {
-            held_retry
-                .map_or(HELD_FIRST_RETRY, |d| d * 2)
-                .min(poll_interval)
-        });
+        held_retry = next_held_retry(held_retry, &scan, poll_interval);
 
         tokio::select! {
             () = wake.notified() => {}
@@ -539,4 +559,55 @@ async fn check_lag(
         tracing::warn!(lag_ms, "notification ingest lagging");
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    fn scan(rows: usize, held: bool) -> Scan {
+        Scan { rows, held }
+    }
+
+    #[test]
+    fn first_held_scan_waits_the_first_retry() {
+        assert_eq!(
+            next_held_retry(None, &scan(0, true), POLL_INTERVAL),
+            Some(HELD_FIRST_RETRY)
+        );
+    }
+
+    #[test]
+    fn held_scan_without_progress_doubles() {
+        let first = next_held_retry(None, &scan(0, true), POLL_INTERVAL);
+        assert_eq!(first, Some(HELD_FIRST_RETRY));
+        let second = next_held_retry(first, &scan(0, true), POLL_INTERVAL);
+        assert_eq!(second, Some(HELD_FIRST_RETRY * 2));
+        let third = next_held_retry(second, &scan(0, true), POLL_INTERVAL);
+        assert_eq!(third, Some(HELD_FIRST_RETRY * 4));
+    }
+
+    #[test]
+    fn held_scan_with_progress_restarts_at_first_retry() {
+        // Held scan without progress, then a held scan that delivered rows:
+        // the backoff resets instead of doubling further.
+        let first = next_held_retry(None, &scan(0, true), POLL_INTERVAL);
+        assert_eq!(first, Some(HELD_FIRST_RETRY));
+        let doubled = next_held_retry(first, &scan(0, true), POLL_INTERVAL);
+        assert_eq!(doubled, Some(HELD_FIRST_RETRY * 2));
+        let reset = next_held_retry(doubled, &scan(3, true), POLL_INTERVAL);
+        assert_eq!(reset, Some(HELD_FIRST_RETRY));
+    }
+
+    #[test]
+    fn unheld_scan_clears_the_backoff() {
+        let held = next_held_retry(None, &scan(0, true), POLL_INTERVAL);
+        assert_eq!(held, Some(HELD_FIRST_RETRY));
+        assert_eq!(next_held_retry(held, &scan(0, false), POLL_INTERVAL), None);
+        assert_eq!(
+            next_held_retry(Some(HELD_FIRST_RETRY * 2), &scan(5, false), POLL_INTERVAL),
+            None
+        );
+    }
 }
