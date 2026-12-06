@@ -25,7 +25,8 @@ const LAG_THRESHOLD_MS: i64 = 60_000;
 const LAG_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const PRUNE_BATCH: i64 = 100;
 /// First re-poll delay after a scan that left committed rows past the cursor, which are held back
-/// by `pg_snapshot_xmin`. It doubles on each such scan, up to the poll interval.
+/// by `pg_snapshot_xmin`. It doubles on each held scan that scanned no rows, up to the poll
+/// interval, and restarts at this delay after a held scan whose scanned rows advanced the cursor.
 const HELD_FIRST_RETRY: Duration = Duration::from_millis(25);
 
 /// What one consumer batch saw.
@@ -40,8 +41,8 @@ struct Scan {
 
 /// Next held re-poll delay after a `scan`, given the previous delay.
 ///
-/// A scan that delivered rows made progress, so the backoff restarts at
-/// [`HELD_FIRST_RETRY`] instead of doubling. A held scan without progress
+/// A held scan whose scanned rows advanced the cursor restarts the backoff at
+/// [`HELD_FIRST_RETRY`] instead of doubling. A held scan that scanned no rows
 /// doubles the previous delay, capped at `poll_interval`. A scan that is not
 /// held clears the backoff.
 fn next_held_retry(
@@ -53,13 +54,12 @@ fn next_held_retry(
         return None;
     }
     if scan.rows > 0 {
-        return Some(HELD_FIRST_RETRY.min(poll_interval));
+        return Some(HELD_FIRST_RETRY);
     }
-    Some(
-        previous
-            .map_or(HELD_FIRST_RETRY, |d| d * 2)
-            .min(poll_interval),
-    )
+    match previous {
+        None => Some(HELD_FIRST_RETRY),
+        Some(d) => Some((d * 2).min(poll_interval)),
+    }
 }
 
 struct OutboxRow {
@@ -79,8 +79,9 @@ struct OutboxRow {
 ///
 /// Polls when `wake` is notified (the dispatcher claimed a committed row), every 500 ms otherwise,
 /// and again immediately after a full 500-row batch. While committed rows are held back by an older
-/// open transaction, it re-polls after 25 ms, doubling up to 500 ms, so a row a wake announced is
-/// read soon after that transaction ends instead of on a later poll.
+/// open transaction, it re-polls after 25 ms, doubling up to 500 ms on each held scan that scanned
+/// no rows and restarting at 25 ms after a held scan whose scanned rows advanced the cursor, so
+/// a row a wake announced is read soon after that transaction ends instead of on a later poll.
 pub async fn run_consumer(
     pool: PgPool,
     registry: Arc<NotificationRegistry>,
@@ -124,11 +125,11 @@ pub async fn run_consumer_every(
             }
         };
 
+        held_retry = next_held_retry(held_retry, &scan, poll_interval);
+
         if i64::try_from(scan.rows).unwrap_or(i64::MAX) >= BATCH_LIMIT {
             continue;
         }
-
-        held_retry = next_held_retry(held_retry, &scan, poll_interval);
 
         tokio::select! {
             () = wake.notified() => {}
@@ -244,6 +245,7 @@ async fn poll_once_with_lag(
 
     fanout::publish_pending(pool, registry, publisher, post_commit).await;
 
+    // `rows` is the scanned count; a non-zero count advanced the cursor past those rows.
     Ok(Scan {
         rows: scanned_count,
         held,
@@ -579,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn held_scan_without_progress_doubles() {
+    fn held_scan_that_scans_no_rows_doubles() {
         let first = next_held_retry(None, &scan(0, true), POLL_INTERVAL);
         assert_eq!(first, Some(HELD_FIRST_RETRY));
         let second = next_held_retry(first, &scan(0, true), POLL_INTERVAL);
@@ -589,15 +591,37 @@ mod tests {
     }
 
     #[test]
-    fn held_scan_with_progress_restarts_at_first_retry() {
-        // Held scan without progress, then a held scan that delivered rows:
-        // the backoff resets instead of doubling further.
+    fn held_scan_that_advances_the_cursor_restarts_at_first_retry() {
+        // Held scan that scanned no rows, then a held scan whose scanned rows
+        // advanced the cursor: the backoff resets instead of doubling further.
         let first = next_held_retry(None, &scan(0, true), POLL_INTERVAL);
         assert_eq!(first, Some(HELD_FIRST_RETRY));
         let doubled = next_held_retry(first, &scan(0, true), POLL_INTERVAL);
         assert_eq!(doubled, Some(HELD_FIRST_RETRY * 2));
         let reset = next_held_retry(doubled, &scan(3, true), POLL_INTERVAL);
         assert_eq!(reset, Some(HELD_FIRST_RETRY));
+    }
+
+    #[test]
+    fn full_batch_clears_backoff_so_next_held_scan_starts_fresh() {
+        // A full batch is not held, so it clears a doubled backoff instead of
+        // leaving it to carry over into the next held scan.
+        let doubled = Some(HELD_FIRST_RETRY * 4);
+        let cleared = next_held_retry(doubled, &scan(BATCH_LIMIT as usize, false), POLL_INTERVAL);
+        assert_eq!(cleared, None);
+        let next = next_held_retry(cleared, &scan(0, true), POLL_INTERVAL);
+        assert_eq!(next, Some(HELD_FIRST_RETRY));
+    }
+
+    #[test]
+    fn first_retry_is_not_capped_by_poll_interval() {
+        // The first retry delay is always HELD_FIRST_RETRY, as before, even if
+        // the fallback poll interval is shorter.
+        let tiny_poll = Duration::from_millis(5);
+        let reset = next_held_retry(Some(HELD_FIRST_RETRY * 2), &scan(2, true), tiny_poll);
+        assert_eq!(reset, Some(HELD_FIRST_RETRY));
+        let first = next_held_retry(None, &scan(0, true), tiny_poll);
+        assert_eq!(first, Some(HELD_FIRST_RETRY));
     }
 
     #[test]
