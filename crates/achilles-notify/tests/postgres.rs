@@ -4,6 +4,8 @@
 
 #[path = "postgres/held_rows.rs"]
 mod held_rows;
+#[path = "postgres/long_transactions.rs"]
+mod long_transactions;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "postgres/w2_14.rs"]
@@ -190,10 +192,10 @@ impl Fixture {
             .unwrap()
     }
 
-    // Polls until `expected` rows have been scanned or a deadline passes. The consumer scans
-    // below a cluster-wide `pg_snapshot_xmin`, so a still-active transaction in any database (for
-    // example a parallel test's migrations) can hold the scan back; the production loop re-polls
-    // every 500 ms, and the tests mirror that instead of taking one instant snapshot.
+    // Polls until `expected` rows have been scanned or a deadline passes. An open outbox writer
+    // with an older xid holds the scan back until it ends, and a passed transaction's rows are read
+    // on the poll after it ends; the production loop re-polls every 500 ms, and the tests mirror
+    // that instead of taking one instant snapshot.
     async fn poll_until(&self, expected: usize) -> usize {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let mut total = 0;
