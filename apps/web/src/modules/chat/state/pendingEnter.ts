@@ -1,3 +1,4 @@
+import { registerStoreReset } from '../../../store/resetRegistry';
 import type { PendingMessage } from './messageLog';
 
 /**
@@ -15,6 +16,16 @@ const handedOffKeys = new Map<string, string>();
 
 /** Length of the bubble enter animation (MessageBubble's `animation-duration`). */
 export const BUBBLE_ENTER_MS = 180;
+
+/** Forgets every enter and handoff marker; runs between tests so one file's keys cannot replay in the next. */
+export function resetPendingEnter(): void {
+  enteredByConversation.clear();
+  startedAt.clear();
+  handedOff.clear();
+  handedOffKeys.clear();
+}
+
+registerStoreReset(resetPendingEnter);
 
 export function hasPendingEntered(conversationId: string, key: string): boolean {
   return enteredByConversation.get(conversationId)?.has(key) ?? false;
@@ -51,9 +62,10 @@ export function handOffPendingEnter(conversationId: string, key: string, message
 
 /** Milliseconds of the enter animation a sent bubble should skip, or null when it should not animate. */
 export function pendingEnterElapsed(messageId: string): number | null {
+  const now = performance.now();
   const at = handedOff.get(messageId);
   if (at === undefined) return null;
-  const elapsed = performance.now() - at;
+  const elapsed = now - at;
   return elapsed < BUBBLE_ENTER_MS ? elapsed : null;
 }
 

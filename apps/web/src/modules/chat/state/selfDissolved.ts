@@ -1,3 +1,5 @@
+import { registerStoreReset } from '../../../store/resetRegistry';
+
 /**
  * Groups this tab is dissolving. Their `conversation.left` (reason `dissolved`) skips its toast, because the
  * caller already got "Group dissolved" from the mutation; the event can arrive before or after that answer.
@@ -16,3 +18,10 @@ export function clearSelfDissolving(conversationId: string): void {
 export function takeSelfDissolved(conversationId: string): boolean {
   return dissolving.delete(conversationId);
 }
+
+/** Clears every dissolve mark; runs between tests so a dissolve in one file cannot mute the other's toast. */
+export function resetSelfDissolved(): void {
+  dissolving.clear();
+}
+
+registerStoreReset(resetSelfDissolved);
