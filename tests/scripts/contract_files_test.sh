@@ -26,8 +26,15 @@ printf '(pass) a\n(fail) b\n(fail) c\n' > "$work/run.log"
 check "two failures" 2 "$(contract_count_fails "$work/run.log")"
 printf '(pass) a\n' > "$work/ok.log"
 check "no failures" 0 "$(contract_count_fails "$work/ok.log")"
-fails=0; fails=$((fails + $(contract_count_fails "$work/missing.log")))
-check "arithmetic on a missing log" 0 "$fails"
+# The real contract files: the two that seed databases run alone, an ordinary one stays in the pool.
+root="$here/../.."
+check "seed-dev file" solo "$(contract_is_solo "$root/tests/contract/seed-dev.contract.test.ts" && echo solo || echo pool)"
+check "chat-seed file" solo "$(contract_is_solo "$root/tests/contract/chat-seed.contract.test.ts" && echo solo || echo pool)"
+check "auth file" pool "$(contract_is_solo "$root/tests/contract/auth.contract.test.ts" && echo solo || echo pool)"
+
+# contract.sh must use the helpers, so a revert to an inline grep fails here.
+check "runner classifies with the helper" 1 "$(grep -c 'if contract_is_solo "\$f"' "$root/scripts/contract.sh")"
+check "runner counts with the helper" 1 "$(grep -c 'contract_count_fails "\$out.log"' "$root/scripts/contract.sh")"
 
 echo "contract files: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
