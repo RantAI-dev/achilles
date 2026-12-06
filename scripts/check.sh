@@ -267,6 +267,10 @@ if [ -z "$only" ] || [ "$only" = repo ]; then
     if bash tests/hooks/commit_msg_test.sh >"$log" 2>&1; then echo "check: hooks ok"; else cat "$log"; failed+=("hooks"); fi
     ran+=("hooks")
   fi
+  if [ -f tests/scripts/contract_files_test.sh ]; then
+    if bash tests/scripts/contract_files_test.sh >"$log" 2>&1; then echo "check: scripts ok"; else cat "$log"; failed+=("scripts"); fi
+    ran+=("scripts")
+  fi
 
   # The ratchet: counts that may fall but never rise. Skipped in the fast pre-commit mode.
   if [ "$mode" != staged ] && [ -x scripts/ratchet.sh ] && grep -qEv '^[[:space:]]*(#|$)' .agents/ratchet.tsv 2>/dev/null; then
