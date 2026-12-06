@@ -255,10 +255,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
         <div
           ref={listRef}
         onScroll={threadScroll.onScroll}
-          data-show-jump-to-latest={threadScroll.showJumpToLatest}
-          className={`flex-1 min-h-0 overflow-y-auto px-3 md:px-4 pt-3 space-y-3 [overflow-anchor:none] ${
-            threadScroll.showJumpToLatest ? 'pb-16' : 'pb-3'
-          }`}
+          className="flex-1 min-h-0 overflow-y-auto px-3 md:px-4 py-3 space-y-3 [overflow-anchor:none]"
         >
           {loading && !root ? (
             <div className="py-12 flex items-center justify-center text-muted-foreground">
@@ -396,7 +393,11 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
             </>
           )}
         </div>
-        {threadScroll.showJumpToLatest && <JumpToLatestButton onClick={threadScroll.jumpToLatest} />}
+        {/* Permanently reserved strip: the button can never cover a message, and its appearance
+            never shifts the list. */}
+        <div className="flex h-10 shrink-0 items-center justify-center">
+          {threadScroll.showJumpToLatest && <JumpToLatestButton onClick={threadScroll.jumpToLatest} />}
+        </div>
       </div>
 
       {root && renderComposer && <div className="shrink-0">{renderComposer(root.id)}</div>}
