@@ -35,6 +35,7 @@ describe('W2-21 item 14: toast placement', () => {
     );
     expect(css).toContain('calc(var(--composer-height, 0px) + 16px)');
     expect(css).toContain('--lift-amount: calc(var(--lift) * var(--gap))');
+    expect(css).toContain('--y: translateY(100%)');
 
     render(<Toaster {...TOASTER_PLACEMENT} />);
     act(() => {
