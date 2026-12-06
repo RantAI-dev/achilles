@@ -311,6 +311,7 @@ describe('W2-21 item 2: the timeline follows the newest message', () => {
 
     expect(scroller(container).scrollTop).toBe(300);
     const jump = screen.getByRole('button', { name: 'Jump to latest' });
+    console.log('STEP-found-button');
 
     fireEvent.click(jump);
 
@@ -401,8 +402,9 @@ describe('W2-24: Jump to latest sits outside the messages', () => {
 
     const jump = screen.getByRole('button', { name: 'Jump to latest' });
     // It lives in its own row under the list, so it can never cover a message row.
-    expect(jump.closest('.overflow-y-auto')).toBeNull();
-    expect(jump.closest('.absolute')).toBeNull();
+    // bun's toBeNull passes on non-null happy-dom nodes, so compare booleans.
+    expect(jump.closest('.overflow-y-auto') === null).toBe(true);
+    expect(jump.closest('.absolute') === null).toBe(true);
     // Its appearance does not move the view.
     expect(scroller(container).scrollTop).toBe(300);
 

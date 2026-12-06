@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Conversation } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -344,5 +344,66 @@ describe('Composer attachments', () => {
     view.rerender(wrap(makeConv('c1')));
     expect((screen.getByLabelText('Message input') as HTMLInputElement).value).toBe('unsent draft');
     expect(screen.getByText('a.txt')).toBeTruthy();
+  });
+});
+
+describe('Composer height publishing for the toast dock (W2-24)', () => {
+  interface FakeObserver {
+    callback: ResizeObserverCallback;
+  }
+  const observers: FakeObserver[] = [];
+  const RealResizeObserver = globalThis.ResizeObserver;
+  let composerHeight = 138;
+
+  class FakeResizeObserver {
+    private readonly entry: FakeObserver;
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = { callback };
+      observers.push(this.entry);
+    }
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {
+      const at = observers.indexOf(this.entry);
+      if (at >= 0) observers.splice(at, 1);
+    }
+  }
+
+  function fireResize(): void {
+    for (const o of [...observers]) o.callback([], {} as ResizeObserver);
+  }
+
+  const realGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+
+  // happy-dom has no layout, so the composer's height is stubbed.
+  beforeEach(() => {
+    composerHeight = 138;
+    observers.length = 0;
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.tagName === 'FORM') {
+        return { height: composerHeight, width: 390, top: 0, left: 0, right: 390, bottom: composerHeight, x: 0, y: 0, toJSON: () => {} } as DOMRect;
+      }
+      return realGetBoundingClientRect.call(this);
+    };
+  });
+
+  afterEach(() => {
+    globalThis.ResizeObserver = RealResizeObserver;
+    HTMLElement.prototype.getBoundingClientRect = realGetBoundingClientRect;
+    document.documentElement.style.removeProperty('--composer-height');
+  });
+
+  it('publishes the height, follows a grow from a reply bar, and removes it on unmount', () => {
+    const handler = () => ({});
+    const { unmount } = mountComposer(handler);
+    expect(document.documentElement.style.getPropertyValue('--composer-height')).toBe('138px');
+
+    composerHeight = 200;
+    act(() => fireResize());
+    expect(document.documentElement.style.getPropertyValue('--composer-height')).toBe('200px');
+
+    unmount();
+    expect(document.documentElement.style.getPropertyValue('--composer-height')).toBe('');
   });
 });

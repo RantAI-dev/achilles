@@ -10,6 +10,7 @@ import { conversationDisplayName, formatFileSize } from './chatHelpers';
 import { hasMentionAllInText } from './mentionHelpers';
 import { MAX_MENTIONS_PER_MESSAGE, pruneMentions } from './state/mentions';
 import { filterMentionItems, MentionPicker, type MentionPickerItem } from './MentionPicker';
+import { useComposerHeight } from './useComposerHeight';
 import type { ComposerMentions, MentionCandidate, PickedMention } from './mentionBuzzTypes';
 import {
   groupMentionHintLines,
@@ -101,6 +102,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const [caretPos, setCaretPos] = useState<number | null>(null);
   const [dismissedAtStart, setDismissedAtStart] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const composerRef = useComposerHeight();
 
   useEffect(() => {
     setPickedMentions([]);
@@ -323,7 +325,7 @@ export const Composer: React.FC<ComposerProps> = ({
     mentionItems.length > 0 ? Math.max(0, Math.min(activeIndex, mentionItems.length - 1)) : -1;
 
   return (
-    <form onSubmit={handleSubmit} className="p-4 border-t border-border bg-card">
+    <form ref={composerRef} onSubmit={handleSubmit} className="p-4 border-t border-border bg-card">
       <div className="relative rounded-lg border border-input bg-background p-2.5 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
         <MentionPicker
           open={pickerOpen}

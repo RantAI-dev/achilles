@@ -2,10 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
-import {
-  MOBILE_TOAST_COMPOSER_CLEARANCE,
-  TOASTER_PLACEMENT,
-} from '../../../components/layout/toasterPlacement';
+import { TOASTER_PLACEMENT } from '../../../components/layout/toasterPlacement';
 
 afterEach(() => {
   cleanup();
@@ -25,28 +22,25 @@ describe('W2-21 item 14: toast placement', () => {
     expect(TOASTER_PLACEMENT.offset).toBeGreaterThanOrEqual(56);
   });
 
-  // W2-24: under 600px sonner would put a top toast over the open conversation's header, so the
-  // app stylesheet flips top-positioned toasts to the bottom, above the composer. The composer is
-  // 138px tall (measured in the demo browser at 390x844 and 390x664), so the bottom offset must
-  // clear it plus a 16px gap.
+  // W2-24: under 600px a top toast covers the open conversation's header, so the app stylesheet
+  // flips top-positioned toasts to the bottom, above the composer. The offset tracks the
+  // composer's live height (`--composer-height`, published by useComposerHeight and covered in
+  // Composer.dom.test.tsx), plus a 16px gap; pages without a composer get 16px.
   it('on small screens toasts sit at the bottom, above the composer', async () => {
-    expect(MOBILE_TOAST_COMPOSER_CLEARANCE).toBeGreaterThanOrEqual(138 + 16);
     const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
     expect(css).toContain('@media (max-width: 600px)');
     expect(css).toContain("[data-y-position='top'][data-x-position]");
-    expect(css).toContain('bottom: var(--mobile-offset-bottom)');
     expect(css).toContain(
       "[data-sonner-toaster] [data-sonner-toast][data-y-position='top']"
     );
+    expect(css).toContain('calc(var(--composer-height, 0px) + 16px)');
+    expect(css).toContain('--lift-amount: calc(var(--lift) * var(--gap))');
 
     render(<Toaster {...TOASTER_PLACEMENT} />);
     act(() => {
       toast.success('This conversation isn’t available.');
     });
     await waitFor(() => expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull());
-    const region = document.querySelector('[data-sonner-toaster]') as HTMLElement;
-    expect(region.style.getPropertyValue('--mobile-offset-bottom')).toBe(
-      `${MOBILE_TOAST_COMPOSER_CLEARANCE}px`
-    );
+    expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull();
   });
 });

@@ -393,11 +393,13 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
             </>
           )}
         </div>
-        {/* Permanently reserved strip: the button can never cover a message, and its appearance
-            never shifts the list. */}
-        <div className="flex h-10 shrink-0 items-center justify-center">
-          {threadScroll.showJumpToLatest && <JumpToLatestButton onClick={threadScroll.jumpToLatest} />}
-        </div>
+        {/* The button's own row under the list. It appears only when the reader is scrolled away
+            from the bottom, so shrinking the scroller from below never moves the content in view. */}
+        {threadScroll.showJumpToLatest && (
+          <div className="flex h-10 shrink-0 items-center justify-center">
+            <JumpToLatestButton onClick={threadScroll.jumpToLatest} />
+          </div>
+        )}
       </div>
 
       {root && renderComposer && <div className="shrink-0">{renderComposer(root.id)}</div>}
