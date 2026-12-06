@@ -17,7 +17,7 @@ const handedOffKeys = new Map<string, string>();
 /** Length of the bubble enter animation (MessageBubble's `animation-duration`). */
 export const BUBBLE_ENTER_MS = 180;
 
-/** Forgets every enter and handoff marker; resetAllStores also runs this on persona switch, demo reset and logout, so one viewer's marks cannot replay in the next. */
+/** Forgets every enter and handoff marker; resetAllStores also runs this on persona switch, demo reset, logout and a 401, so one viewer's marks cannot replay in the next. */
 export function resetPendingEnter(): void {
   enteredByConversation.clear();
   startedAt.clear();

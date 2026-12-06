@@ -19,7 +19,7 @@ export function takeSelfDissolved(conversationId: string): boolean {
   return dissolving.delete(conversationId);
 }
 
-/** Clears every dissolve mark; resetAllStores also runs this on persona switch, demo reset and logout, so a dissolve in one cannot mute the other's toast. */
+/** Clears every dissolve mark; resetAllStores also runs this on persona switch, demo reset, logout and a 401, so a dissolve in one cannot mute the other's toast. */
 export function resetSelfDissolved(): void {
   dissolving.clear();
 }
