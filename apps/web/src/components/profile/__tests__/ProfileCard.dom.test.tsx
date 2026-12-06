@@ -10,7 +10,11 @@ import { useProfileCardStore } from '../profileCardStore';
 const UNKNOWN_USER = '0193b2c4-0000-7000-8000-00000000dead';
 const PERSON = '0193b2c4-0000-7000-8000-00000000beef';
 
-function directoryWith(timeZone: string | null) {
+const HOURS = { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' };
+
+// Working hours are included so the hours strip would render if the card drew it with a fallback
+// clock; asserting its absence proves the strip only ever uses the stored zone.
+function directoryWith(timeZone: string | null, workingHours: unknown = HOURS) {
   return {
     'GET /v1/contacts/directory?limit=200': () =>
       Response.json({
@@ -25,7 +29,7 @@ function directoryWith(timeZone: string | null) {
             departmentId: null,
             managerId: null,
             timeZone,
-            workingHours: null,
+            workingHours,
           },
         ],
         nextCursor: null,
@@ -81,16 +85,36 @@ describe('ProfileCard for a person missing from the directory', () => {
 });
 
 describe('ProfileCard with a stored time zone the browser cannot use', () => {
-  it('names the zone actually used instead of hiding the local time', async () => {
+  it('names the zone actually used instead of hiding the local time, with no hours strip', async () => {
     mountProfileCard(directoryWith('WIB (GMT+7)'));
-    expect(await screen.findByText(`${browserZone()} (from this browser)`, {}, { timeout: 4000 })).toBeTruthy();
+    expect(
+      await screen.findByText(
+        `Time zone not set or not recognized. Showing this browser's zone (${browserZone()}).`,
+        {},
+        { timeout: 4000 }
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole('img')).toBeNull();
     act(() => useProfileCardStore.getState().close());
   });
 
-  it('shows no fallback hint for a usable IANA zone', async () => {
+  it('treats an unset time zone like an unusable one, matching chat', async () => {
+    mountProfileCard(directoryWith(null));
+    expect(
+      await screen.findByText(
+        `Time zone not set or not recognized. Showing this browser's zone (${browserZone()}).`,
+        {},
+        { timeout: 4000 }
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole('img')).toBeNull();
+    act(() => useProfileCardStore.getState().close());
+  });
+
+  it('shows the hours strip and no fallback hint for a usable IANA zone', async () => {
     mountProfileCard(directoryWith('Asia/Jakarta'));
-    await screen.findByText('Bad Zone Person', {}, { timeout: 4000 });
-    expect(screen.queryByText(/from this browser/)).toBeNull();
+    expect(await screen.findByRole('img', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByText(/not set or not recognized/)).toBeNull();
     act(() => useProfileCardStore.getState().close());
   });
 });

@@ -73,11 +73,12 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
   const manager = entry.managerId ? directory.find((e) => e.id === entry.managerId) : undefined;
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const storedLocal = entry.timeZone ? localTimeIn(entry.timeZone, now) : null;
-  // A stored zone the browser cannot use (legacy display strings like "WIB (GMT+7)") falls back to
-  // the browser zone, exactly like chat does. The card names the zone actually used so the two
-  // viewers never disagree silently.
-  const usesBrowserZone = entry.timeZone != null && !storedLocal;
-  const local = storedLocal ?? (usesBrowserZone ? localTimeIn(browserZone, now) : null);
+  // An unset stored zone, or one the browser cannot use (legacy display strings like "WIB (GMT+7)"),
+  // falls back to the browser zone, exactly like chat. The card names the zone actually used so the
+  // two viewers never disagree silently. The hours strip needs the stored zone, so it only renders
+  // when that zone works; the fallback only supplies the clock reading.
+  const usesBrowserZone = !storedLocal;
+  const local = storedLocal ?? localTimeIn(browserZone, now);
   const viewerZone = viewer?.timeZone || browserZone;
   const offset = entry.timeZone ? offsetFromViewer(entry.timeZone, viewerZone, now) : null;
   const workState = workingState(entry.workingHours, entry.timeZone, now);
@@ -130,14 +131,14 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
             </span>
             <span className="text-xs text-muted-foreground">{offsetLabel(offset)}</span>
           </div>
-          <ProfileHoursStrip hours={entry.workingHours} local={local} state={workState} />
+          {storedLocal && <ProfileHoursStrip hours={entry.workingHours} local={storedLocal} state={workState} />}
           <p className="text-xs text-muted-foreground">
             {hoursText}
             {state && <span className="text-foreground"> · {state}</span>}
           </p>
           {usesBrowserZone && (
             <p className="text-xs text-muted-foreground">
-              {browserZone} (from this browser)
+              Time zone not set or not recognized. Showing this browser's zone ({browserZone}).
             </p>
           )}
         </div>
