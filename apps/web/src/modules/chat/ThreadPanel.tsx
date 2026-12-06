@@ -255,7 +255,10 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
         <div
           ref={listRef}
         onScroll={threadScroll.onScroll}
-          className="flex-1 min-h-0 overflow-y-auto px-3 md:px-4 py-3 space-y-3 [overflow-anchor:none]"
+          data-show-jump-to-latest={threadScroll.showJumpToLatest}
+          className={`flex-1 min-h-0 overflow-y-auto px-3 md:px-4 pt-3 space-y-3 [overflow-anchor:none] ${
+            threadScroll.showJumpToLatest ? 'pb-16' : 'pb-3'
+          }`}
         >
           {loading && !root ? (
             <div className="py-12 flex items-center justify-center text-muted-foreground">
