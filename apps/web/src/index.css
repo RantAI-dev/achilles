@@ -329,3 +329,22 @@ input[type='number']::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
+
+/* Small screens place toasts at the bottom, above the composer (see
+   components/layout/toasterPlacement.ts): a top toast would cover the open conversation's header
+   and the list title. Sonner positions by its data attributes, so the flip lives here: the toaster
+   moves to the bottom edge, and each toast re-anchors its bottom edge to the toaster (with the
+   matching lift direction, like sonner's own bottom placement). The extra attributes keep this
+   above sonner's own (runtime-injected) rules at any stylesheet order. */
+@media (max-width: 600px) {
+  [data-sonner-toaster][data-y-position='top'][data-x-position] {
+    top: auto;
+    bottom: var(--mobile-offset-bottom);
+  }
+
+  [data-sonner-toaster] [data-sonner-toast][data-y-position='top'] {
+    top: auto;
+    bottom: 0;
+    --lift: -1;
+  }
+}

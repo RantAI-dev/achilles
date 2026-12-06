@@ -177,10 +177,7 @@ export const MessageList: React.FC<MessageListProps> = ({
       <div
         ref={scrollRef}
         onScroll={timelineScroll.onScroll}
-        data-show-jump-to-latest={timelineScroll.showJumpToLatest}
-        className={`flex-1 min-h-0 overflow-y-auto px-3 md:px-6 pt-4 [overflow-anchor:none] ${
-          timelineScroll.showJumpToLatest ? 'pb-16' : 'pb-4'
-        }`}
+        className="flex-1 min-h-0 overflow-y-auto px-3 md:px-6 py-4 [overflow-anchor:none]"
       >
         {log?.hasOlder && (
           <div className="flex justify-center pb-3">
@@ -261,7 +258,11 @@ export const MessageList: React.FC<MessageListProps> = ({
           </div>
         )}
       </div>
-      {timelineScroll.showJumpToLatest && <JumpToLatestButton onClick={timelineScroll.jumpToLatest} />}
+      {/* Permanently reserved strip: the button can never cover a message, and its appearance
+          never shifts the list. */}
+      <div className="flex h-10 shrink-0 items-center justify-center">
+        {timelineScroll.showJumpToLatest && <JumpToLatestButton onClick={timelineScroll.jumpToLatest} />}
+      </div>
     </div>
   );
 };
