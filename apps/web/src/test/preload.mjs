@@ -7,6 +7,11 @@ const domModulePath = path.resolve(
   'dom.ts'
 );
 
+const resetRegistryPath = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../store/resetRegistry.ts'
+);
+
 plugin({
   name: 'achilles-dom-test',
   setup(build) {
@@ -44,6 +49,22 @@ plugin({
       return {
         contents: `${source}\n${footer}`,
         loader: 'tsx',
+      };
+    });
+
+    // Plain (non-DOM) unit tests get the same store reset: module-level uiStore and chatNav state
+    // would otherwise leak across tests when Bun shuffles test and file order.
+    build.onLoad({ filter: /\.test\.ts$/ }, async (args) => {
+      const source = await Bun.file(args.path).text();
+      const footer = [
+        `import { afterEach as __afterEachStores } from 'bun:test';`,
+        `import { resetAllStores as __resetAllStores } from ${JSON.stringify(resetRegistryPath)};`,
+        `__afterEachStores(() => { __resetAllStores(); });`,
+      ].join('\n');
+
+      return {
+        contents: `${source}\n${footer}`,
+        loader: 'ts',
       };
     });
   },

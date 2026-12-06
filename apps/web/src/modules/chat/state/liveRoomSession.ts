@@ -1,3 +1,5 @@
+import { registerStoreReset } from '../../../store/resetRegistry';
+
 /**
  * A counter per conversation that moves each time the room opens. Live markers are keyed by it,
  * so the set from a previous visit is never read again, even on the first render after a switch.
@@ -13,3 +15,11 @@ export function startLiveRoomSession(conversationId: string): void {
 export function liveRoomSession(conversationId: string): number {
   return sessionByConversation.get(conversationId) ?? 0;
 }
+
+/** Resets the session counters; runs between tests so live markers start fresh in each one. */
+export function resetLiveRoomSessions(): void {
+  sessionByConversation.clear();
+  lastSession = 0;
+}
+
+registerStoreReset(resetLiveRoomSessions);
