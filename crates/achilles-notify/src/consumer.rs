@@ -169,7 +169,7 @@ async fn poll_once_with_lag(
     let mut tx = pool.begin().await?;
 
     let Some(cursor_row) = sqlx::query(
-        "SELECT last_tx_id::text AS last_tx_id, last_id \
+        "SELECT id AS consumer_id, last_tx_id::text AS last_tx_id, last_id \
          FROM outbox_consumers \
          WHERE name = 'notify' \
          FOR UPDATE",
@@ -180,6 +180,7 @@ async fn poll_once_with_lag(
         return Ok(Scan::default());
     };
 
+    let consumer_id: Uuid = cursor_row.try_get("consumer_id")?;
     let mut last_tx_id: String = cursor_row.try_get("last_tx_id")?;
     let mut last_id: Uuid = cursor_row.try_get("last_id")?;
     let mut post_commit: Vec<PendingFrame> = Vec::new();
@@ -190,30 +191,39 @@ async fn poll_once_with_lag(
     let mut remaining = BATCH_LIMIT;
 
     // Rows of transactions the cursor passed while they were open, now that they have ended.
-    for finished in pending::finished_xids(&mut tx, CONSUMER).await? {
+    for finished in pending::finished_xids(&mut tx, consumer_id).await? {
         let rows = fetch_rows_of_xid(&mut tx, &finished.tx_id, finished.last_id, remaining).await?;
         ingest_rows(&mut tx, registry, &rows, &mut post_commit).await?;
         read_count += rows.len();
         let got = i64::try_from(rows.len()).unwrap_or(i64::MAX);
         match rows.last() {
             Some(last) if got >= remaining => {
-                pending::record_progress(&mut tx, CONSUMER, &finished.tx_id, last.id).await?;
+                pending::record_progress(&mut tx, consumer_id, &finished.tx_id, last.id).await?;
                 remaining = 0;
                 break;
             }
             _ => {
-                pending::forget(&mut tx, CONSUMER, &finished.tx_id).await?;
+                pending::forget(&mut tx, consumer_id, &finished.tx_id).await?;
                 remaining -= got;
             }
         }
     }
 
     if remaining > 0 {
-        // The gate is read before the scan's snapshot, so a writer that ends in between still
-        // holds the scan back once; the next poll reads past it.
+        // The gate is read before the scan's snapshot. A writer that ends in between still holds
+        // the scan back for one poll; the next poll reads past it. A writer that writes its first
+        // outbox row in between does not hold back rows of later xids in this poll, and its own
+        // rows are still read later through the pending xids, so only their order can differ.
         let gate = pending::writer_gate(&mut tx).await?;
-        let rows =
-            fetch_outbox_batch(&mut tx, &last_tx_id, last_id, gate.as_deref(), remaining).await?;
+        let rows = fetch_outbox_batch(
+            &mut tx,
+            consumer_id,
+            &last_tx_id,
+            last_id,
+            gate.as_deref(),
+            remaining,
+        )
+        .await?;
         ingest_rows(&mut tx, registry, &rows, &mut post_commit).await?;
         read_count += rows.len();
 
@@ -236,13 +246,13 @@ async fn poll_once_with_lag(
 
     // A full batch re-polls at once anyway, so the held check runs only on a short one.
     let held = i64::try_from(scanned_count).unwrap_or(i64::MAX) < BATCH_LIMIT
-        && rows_held(&mut tx, &last_tx_id, last_id).await?;
+        && rows_held(&mut tx, consumer_id, &last_tx_id, last_id).await?;
 
     // The lag probe and the dead-failure prune run at most once a minute, not on every 500 ms poll.
     if last_lag_check.is_none_or(|t| t.elapsed() >= LAG_CHECK_INTERVAL) {
         *last_lag_check = Some(Instant::now());
         retry::prune_dead_failures(&mut tx, PRUNE_BATCH).await?;
-        check_lag(&mut tx, &last_tx_id, last_id).await?;
+        check_lag(&mut tx, consumer_id, &last_tx_id, last_id).await?;
     }
 
     tx.commit().await?;
@@ -517,6 +527,7 @@ const OUTBOX_COLUMNS: &str = "oe.id, oe.tx_id::text AS tx_id, oe.event_type, oe.
 /// here; nothing the cursor passes can be missed.
 async fn fetch_outbox_batch(
     conn: &mut PgConnection,
+    consumer_id: Uuid,
     last_tx_id: &str,
     last_id: Uuid,
     gate: Option<&str>,
@@ -533,7 +544,7 @@ async fn fetch_outbox_batch(
              ORDER BY oe.tx_id ASC, oe.id ASC \
              LIMIT $4), \
          passed AS ( \
-             INSERT INTO outbox_consumer_pending_xids (consumer_name, tx_id) \
+             INSERT INTO outbox_consumer_pending_xids (consumer_id, tx_id) \
              SELECT $5, x.x FROM snap CROSS JOIN pg_snapshot_xip(snap.s) AS x (x) \
              WHERE x.x > $1::text::xid8 \
                AND x.x < (SELECT max(b.tx_id::xid8) FROM batch b) \
@@ -545,7 +556,7 @@ async fn fetch_outbox_batch(
         .bind(last_id)
         .bind(gate)
         .bind(limit)
-        .bind(CONSUMER)
+        .bind(consumer_id)
         .fetch_all(&mut *conn)
         .await?;
 
@@ -582,6 +593,7 @@ async fn fetch_rows_of_xid(
 /// progress is invisible here, so it does not count.
 async fn rows_held(
     conn: &mut PgConnection,
+    consumer_id: Uuid,
     last_tx_id: &str,
     last_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
@@ -597,7 +609,7 @@ async fn rows_held(
     if past_cursor {
         return Ok(true);
     }
-    pending::any_finished(conn, CONSUMER).await
+    pending::any_finished(conn, consumer_id).await
 }
 
 async fn fetch_outbox_by_id(
@@ -636,6 +648,7 @@ fn parse_outbox_row(row: &sqlx::postgres::PgRow) -> Result<OutboxRow, sqlx::Erro
 
 async fn check_lag(
     conn: &mut PgConnection,
+    consumer_id: Uuid,
     last_tx_id: &str,
     last_id: Uuid,
 ) -> Result<(), sqlx::Error> {
@@ -649,11 +662,11 @@ async fn check_lag(
              SELECT min(oe.created_at) FROM outbox_consumer_pending_xids p \
              JOIN outbox_events oe \
                ON oe.tx_id = p.tx_id AND (p.last_id IS NULL OR oe.id > p.last_id) \
-             WHERE p.consumer_name = $3) AS q",
+             WHERE p.consumer_id = $3) AS q",
     )
     .bind(last_tx_id)
     .bind(last_id)
-    .bind(CONSUMER)
+    .bind(consumer_id)
     .fetch_one(&mut *conn)
     .await?;
 

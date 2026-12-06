@@ -3,12 +3,14 @@
 -- ends, and then the consumer reads whatever rows it wrote. One row per passed open transaction, so
 -- the table holds about as many rows as there are open transactions at once.
 CREATE TABLE outbox_consumer_pending_xids (
-    consumer_name text NOT NULL REFERENCES outbox_consumers (name) ON DELETE CASCADE,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    consumer_id uuid NOT NULL REFERENCES outbox_consumers (id) ON DELETE CASCADE,
     tx_id xid8 NOT NULL,
     -- The last row read from this transaction, when it wrote more rows than one batch.
     last_id uuid NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (consumer_name, tx_id)
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT uq_outbox_consumer_pending_xids_consumer_id_tx_id UNIQUE (consumer_id, tx_id)
 );
 
 -- A transaction that has written an outbox row holds this shared advisory lock until it ends, so the
@@ -30,8 +32,8 @@ CREATE TRIGGER trg_outbox_events_writer_lock
 
 -- The old gate kept every cursor below pg_snapshot_xmin, so no open transaction is below a cursor and
 -- this inserts nothing in practice. It states the table's rule for the rows that exist today.
-INSERT INTO outbox_consumer_pending_xids (consumer_name, tx_id)
-SELECT c.name, x.x
+INSERT INTO outbox_consumer_pending_xids (consumer_id, tx_id)
+SELECT c.id, x.x
 FROM outbox_consumers c
 CROSS JOIN pg_snapshot_xip(pg_current_snapshot()) AS x (x)
 WHERE x.x < c.last_tx_id
