@@ -390,3 +390,23 @@ describe('W2-21 item 2: the timeline follows the newest message', () => {
     expect(scroller(container).scrollTop).not.toBe(BOTTOM);
   });
 });
+
+describe('W2-24: Jump to latest leaves room for itself', () => {
+  it('the timeline reserves bottom space while the button floats over it', () => {
+    const messages = seq(1, N);
+    const { container, rerender } = render(timelineUi({ messages }));
+    expect(scroller(container).getAttribute('data-show-jump-to-latest')).toBe('false');
+
+    userScrollsTo(scroller(container), 300);
+    rerender(timelineUi({ messages: [...messages, makeMsg(N + 1)] }));
+
+    expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
+    const scrollerEl = scroller(container);
+    expect(scrollerEl.getAttribute('data-show-jump-to-latest')).toBe('true');
+    expect(scrollerEl.classList.contains('pb-16')).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
+    expect(scrollerEl.getAttribute('data-show-jump-to-latest')).toBe('false');
+    expect(scrollerEl.classList.contains('pb-16')).toBe(false);
+  });
+});

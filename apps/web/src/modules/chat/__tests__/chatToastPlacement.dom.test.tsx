@@ -20,4 +20,23 @@ describe('W2-21 item 14: toast placement', () => {
     expect(region?.getAttribute('data-y-position')).toBe('top');
     expect(TOASTER_PLACEMENT.offset).toBeGreaterThanOrEqual(56);
   });
+
+  // W2-24: sonner swaps to a separate mobile offset (16px by default) under 600px, so without an
+  // explicit mobileOffset a toast lands on top of the 56px top bar on a 390px phone.
+  it('on small screens the toast still clears the top bar', async () => {
+    expect(TOASTER_PLACEMENT.mobileOffset).toBeDefined();
+    expect(TOASTER_PLACEMENT.mobileOffset.top).toBeGreaterThanOrEqual(56);
+    render(<Toaster {...TOASTER_PLACEMENT} />);
+    act(() => {
+      toast.success('This conversation isn’t available.');
+    });
+    await waitFor(() => expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull());
+    const region = document.querySelector('[data-sonner-toaster]') as HTMLElement;
+    expect(region.style.getPropertyValue('--mobile-offset-top')).toBe(
+      `${TOASTER_PLACEMENT.mobileOffset.top}px`
+    );
+    expect(region.style.getPropertyValue('--mobile-offset-right')).toBe(
+      `${TOASTER_PLACEMENT.mobileOffset.right}px`
+    );
+  });
 });

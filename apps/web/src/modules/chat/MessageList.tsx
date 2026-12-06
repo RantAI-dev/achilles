@@ -177,7 +177,10 @@ export const MessageList: React.FC<MessageListProps> = ({
       <div
         ref={scrollRef}
         onScroll={timelineScroll.onScroll}
-        className="flex-1 min-h-0 overflow-y-auto px-3 md:px-6 py-4 [overflow-anchor:none]"
+        data-show-jump-to-latest={timelineScroll.showJumpToLatest}
+        className={`flex-1 min-h-0 overflow-y-auto px-3 md:px-6 pt-4 [overflow-anchor:none] ${
+          timelineScroll.showJumpToLatest ? 'pb-16' : 'pb-4'
+        }`}
       >
         {log?.hasOlder && (
           <div className="flex justify-center pb-3">
