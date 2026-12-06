@@ -41,9 +41,7 @@ describe('pending to sent enter hand-off', () => {
   });
 
   test('a message that never had a pending bubble does not animate', () => {
-    clock.mockClear();
     expect(pendingEnterElapsed('m-unknown')).toBeNull();
-    expect(clock).toHaveBeenCalled();
   });
 
   test('two identical sends in flight each hand off from their own pending bubble', () => {

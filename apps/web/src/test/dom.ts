@@ -8,6 +8,10 @@ let attached = false;
 const originalDescriptors: DescriptorMap = new Map();
 const domDescriptors: DescriptorMap = new Map();
 
+/**
+ * One shared window for the whole process: testing libraries capture `globalThis.document` when
+ * their modules first load, so each file must see the same window object.
+ */
 function ensureDomInitialized(): void {
   if (initialized) return;
 
@@ -92,7 +96,8 @@ export async function resetDom(): Promise<void> {
   // Some tests shadow `visibilityState` with an own property and only restore it when one existed, so a
   // stale 'hidden' would mark every later test's tab hidden; dropping the shadow returns to the default.
   if (typeof document !== 'undefined') {
-    delete (document as unknown as Record<string, unknown>).visibilityState;
+    const shadow = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    if (shadow?.configurable) delete (document as unknown as Record<string, unknown>).visibilityState;
   }
   // Stores reset last, after unmount and the URL reset, so the reset cannot re-render a torn-down tree and uiStore re-reads '/'.
   resetAllStores();
