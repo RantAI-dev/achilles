@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Combobox } from '@base-ui/react/combobox';
 import { INPUT_CLASS } from './adminFormStyles';
@@ -30,22 +30,12 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
   // The native keydown that Enter committed. Base UI reports its own selection for that key with this
   // same event, so matching the event ignores exactly that selection, whenever it arrives.
   const enterEvent = useRef<Event | null>(null);
-  // The value the last commit reported. A blur commit and the selection Base UI emits when the popup
-  // closes can both commit the same step, so a repeated report of the same value is dropped; when the
-  // parent has not taken the value, the effect below re-arms so typing it again still commits.
-  const lastCommitted = useRef<string | null>(null);
-  useEffect(() => {
-    if (value !== lastCommitted.current) lastCommitted.current = null;
-  }, [value]);
   const steps = useMemo(() => (allowMidnight ? [...TIME_STEPS, '24:00'] : [...TIME_STEPS]), [allowMidnight]);
   const items = useMemo(() => filterTimeSteps(query ?? '', steps, allowMidnight), [query, steps, allowMidnight]);
 
   const commit = (text: string) => {
     const parsed = parseTimeOfDay(text, allowMidnight);
-    const next = parsed ?? text.trim();
-    if (next === lastCommitted.current) return;
-    lastCommitted.current = next;
-    onChange(next);
+    onChange(parsed ?? text.trim());
     setQuery(null);
   };
 
