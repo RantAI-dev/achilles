@@ -24,6 +24,8 @@
 # CONTRACT_JOBS=1 runs the files one at a time.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=scripts/lib/contract-files.sh
+. scripts/lib/contract-files.sh
 
 phase=all
 case "${1:-}" in
@@ -161,7 +163,7 @@ export base runs
 # pg_snapshot_xmin, so every other file's notifications would wait that long (measured: 10.8 s).
 pool=(); solo=()
 for f in "${files[@]}"; do
-  if grep -Eq 'CREATE DATABASE|DROP DATABASE|freshDatabase' "$f"; then solo+=("$f"); else pool+=("$f"); fi
+  if contract_is_solo "$f"; then solo+=("$f"); else pool+=("$f"); fi
 done
 # Largest file first, so a long file does not start last while the other processes sit idle.
 for f in "${pool[@]}"; do printf '%s\t%s\n' "$(wc -c <"$f")" "$f"; done | sort -rn | cut -f2- \
@@ -174,7 +176,7 @@ for f in "${files[@]}"; do
   rc="$(cat "$out.rc" 2>/dev/null || echo missing)"
   ran="$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} across.*/\1/p' "$out.log" | tail -n 1)"
   tests=$((tests + ${ran:-0}))
-  fails=$((fails + $(grep -c '^(fail)' "$out.log")))
+  fails=$((fails + $(contract_count_fails "$out.log")))
   # A file that exits 0 without bun's summary line did not run its tests.
   if [ "$rc" != 0 ] || [ -z "$ran" ]; then failed+=("$f"); fi
 done
