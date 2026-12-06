@@ -206,10 +206,9 @@ async fn targeted_chat_mention_and_buzz_events_become_notifications_for_members(
         .unwrap();
     }
 
-    // Channel creation + 5 targeted events = 6 outbox rows. The consumer scans below a
-    // cluster-wide `pg_snapshot_xmin`, so a still-active transaction in any database (for example
-    // a parallel test's migrations) can hold the scan back; poll with a deadline like the
-    // production 500 ms loop does instead of taking one instant snapshot.
+    // Channel creation + 5 targeted events = 6 outbox rows. An open outbox writer with an older xid
+    // holds the scan back until it ends; poll with a deadline like the production 500 ms loop does
+    // instead of taking one instant snapshot.
     let mut scanned = poll_once(&db.pool, &registry, &publisher).await.unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while scanned < 6 {

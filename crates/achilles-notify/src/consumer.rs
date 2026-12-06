@@ -1,5 +1,6 @@
-//! Outbox consumer loop: cursor-ordered `(tx_id, id)` scanning below `pg_snapshot_xmin`,
-//! per-event savepoints, failure retries, lag warning, and post-commit live publishing.
+//! Outbox consumer loop: cursor-ordered `(tx_id, id)` scanning below the writer gate, reading
+//! passed transactions once they end (`pending`), per-event savepoints, failure retries, lag warning,
+//! and post-commit live publishing.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use uuid::Uuid;
 
 use crate::error::NotifyError;
 use crate::fanout::{self, FrameBody, PendingFrame};
+use crate::pending;
 use crate::registry::NotificationRegistry;
 use crate::retry;
 use crate::settings::is_dnd_active_in_tx;
@@ -19,23 +21,24 @@ use crate::store::{self, UpsertOutcome};
 use crate::types::NotificationPublisher;
 use achilles_core::time::system_time_from_epoch_ms;
 
+const CONSUMER: &str = "notify";
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const BATCH_LIMIT: i64 = 500;
 const LAG_THRESHOLD_MS: i64 = 60_000;
 const LAG_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const PRUNE_BATCH: i64 = 100;
-/// First re-poll delay after a scan that left committed rows past the cursor, which are held back
-/// by `pg_snapshot_xmin`. It doubles on each held scan that scanned no rows, up to the poll
-/// interval, and restarts at this delay after a held scan whose scanned rows advanced the cursor.
+/// First re-poll delay after a scan that left committed rows unread, held back by an open outbox
+/// writer with an older xid. It doubles on each held scan that read no rows, up to the poll
+/// interval, and restarts at this delay after a held scan that read rows.
 const HELD_FIRST_RETRY: Duration = Duration::from_millis(25);
 
 /// What one consumer batch saw.
 #[derive(Default)]
 struct Scan {
-    /// Outbox rows scanned past the cursor.
+    /// Outbox rows read: rows of passed transactions that ended, then rows past the cursor.
     rows: usize,
-    /// Whether committed rows past the cursor remain unread, nearly always because an older
-    /// transaction anywhere in the cluster has not ended (`tx_id` at or above `pg_snapshot_xmin`).
+    /// Whether committed rows remain unread, nearly always because an open transaction with an
+    /// older xid has written an outbox row (the writer gate), or a passed transaction just ended.
     held: bool,
 }
 
@@ -79,9 +82,9 @@ struct OutboxRow {
 ///
 /// Polls when `wake` is notified (the dispatcher claimed a committed row), every 500 ms otherwise,
 /// and again immediately after a full 500-row batch. While committed rows are held back by an older
-/// open transaction, it re-polls after 25 ms, doubling up to 500 ms on each held scan that scanned
-/// no rows and restarting at 25 ms after a held scan whose scanned rows advanced the cursor, so
-/// a row a wake announced is read soon after that transaction ends instead of on a later poll.
+/// open outbox writer, it re-polls after 25 ms, doubling up to 500 ms on each held scan that read
+/// no rows and restarting at 25 ms after a held scan that read rows, so a row a wake announced is
+/// read soon after that writer ends instead of on a later poll.
 pub async fn run_consumer(
     pool: PgPool,
     registry: Arc<NotificationRegistry>,
@@ -143,8 +146,9 @@ pub async fn run_consumer_every(
     }
 }
 
-/// Executes one consumer batch (retry pass + new outbox scan up to 500 rows) and publishes
-/// resulting events after commit. Returns the number of newly scanned outbox rows.
+/// Executes one consumer batch (retry pass, then up to 500 rows of passed transactions that ended
+/// and of the outbox past the cursor) and publishes resulting events after commit. Returns the
+/// number of outbox rows read.
 pub async fn poll_once(
     pool: &PgPool,
     registry: &NotificationRegistry,
@@ -182,53 +186,53 @@ async fn poll_once_with_lag(
 
     process_due_retries(&mut tx, registry, &mut post_commit).await?;
 
-    let rows = fetch_outbox_batch(&mut tx, &last_tx_id, last_id, BATCH_LIMIT).await?;
-    let scanned_count = rows.len();
+    let mut read_count = 0usize;
+    let mut remaining = BATCH_LIMIT;
 
-    for row in &rows {
-        if registry.sources_for(&row.event_type).next().is_some() {
-            sqlx::raw_sql("SAVEPOINT notify_event")
-                .execute(&mut *tx)
-                .await?;
-            match ingest_event(&mut tx, registry, row).await {
-                Ok(mut events) => {
-                    sqlx::raw_sql("RELEASE SAVEPOINT notify_event")
-                        .execute(&mut *tx)
-                        .await?;
-                    post_commit.append(&mut events);
-                }
-                Err(err) => {
-                    sqlx::raw_sql("ROLLBACK TO SAVEPOINT notify_event")
-                        .execute(&mut *tx)
-                        .await?;
-                    sqlx::raw_sql("RELEASE SAVEPOINT notify_event")
-                        .execute(&mut *tx)
-                        .await?;
-                    retry::record_initial_failure(&mut tx, row.id).await?;
-                    tracing::warn!(
-                        event_id = %row.id,
-                        event_type = %row.event_type,
-                        error = %err,
-                        "notification ingest failed; scheduled retry"
-                    );
-                }
+    // Rows of transactions the cursor passed while they were open, now that they have ended.
+    for finished in pending::finished_xids(&mut tx, CONSUMER).await? {
+        let rows = fetch_rows_of_xid(&mut tx, &finished.tx_id, finished.last_id, remaining).await?;
+        ingest_rows(&mut tx, registry, &rows, &mut post_commit).await?;
+        read_count += rows.len();
+        let got = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+        match rows.last() {
+            Some(last) if got >= remaining => {
+                pending::record_progress(&mut tx, CONSUMER, &finished.tx_id, last.id).await?;
+                remaining = 0;
+                break;
+            }
+            _ => {
+                pending::forget(&mut tx, CONSUMER, &finished.tx_id).await?;
+                remaining -= got;
             }
         }
     }
 
-    if let Some(last) = rows.last() {
-        last_tx_id.clone_from(&last.tx_id);
-        last_id = last.id;
-        sqlx::query(
-            "UPDATE outbox_consumers \
-             SET last_tx_id = $1::text::xid8, last_id = $2, updated_at = now() \
-             WHERE name = 'notify'",
-        )
-        .bind(&last_tx_id)
-        .bind(last_id)
-        .execute(&mut *tx)
-        .await?;
+    if remaining > 0 {
+        // The gate is read before the scan's snapshot, so a writer that ends in between still
+        // holds the scan back once; the next poll reads past it.
+        let gate = pending::writer_gate(&mut tx).await?;
+        let rows =
+            fetch_outbox_batch(&mut tx, &last_tx_id, last_id, gate.as_deref(), remaining).await?;
+        ingest_rows(&mut tx, registry, &rows, &mut post_commit).await?;
+        read_count += rows.len();
+
+        if let Some(last) = rows.last() {
+            last_tx_id.clone_from(&last.tx_id);
+            last_id = last.id;
+            sqlx::query(
+                "UPDATE outbox_consumers \
+                 SET last_tx_id = $1::text::xid8, last_id = $2, updated_at = now() \
+                 WHERE name = $3",
+            )
+            .bind(&last_tx_id)
+            .bind(last_id)
+            .bind(CONSUMER)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
+    let scanned_count = read_count;
 
     // A full batch re-polls at once anyway, so the held check runs only on a short one.
     let held = i64::try_from(scanned_count).unwrap_or(i64::MAX) < BATCH_LIMIT
@@ -250,6 +254,48 @@ async fn poll_once_with_lag(
         rows: scanned_count,
         held,
     })
+}
+
+/// Ingests each row whose event type has a source, each inside its own savepoint, so a failing row
+/// is recorded for retry without undoing the others.
+async fn ingest_rows(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    registry: &NotificationRegistry,
+    rows: &[OutboxRow],
+    post_commit: &mut Vec<PendingFrame>,
+) -> Result<(), NotifyError> {
+    for row in rows {
+        if registry.sources_for(&row.event_type).next().is_none() {
+            continue;
+        }
+        sqlx::raw_sql("SAVEPOINT notify_event")
+            .execute(&mut **tx)
+            .await?;
+        match ingest_event(&mut *tx, registry, row).await {
+            Ok(mut events) => {
+                sqlx::raw_sql("RELEASE SAVEPOINT notify_event")
+                    .execute(&mut **tx)
+                    .await?;
+                post_commit.append(&mut events);
+            }
+            Err(err) => {
+                sqlx::raw_sql("ROLLBACK TO SAVEPOINT notify_event")
+                    .execute(&mut **tx)
+                    .await?;
+                sqlx::raw_sql("RELEASE SAVEPOINT notify_event")
+                    .execute(&mut **tx)
+                    .await?;
+                retry::record_initial_failure(&mut *tx, row.id).await?;
+                tracing::warn!(
+                    event_id = %row.id,
+                    event_type = %row.event_type,
+                    error = %err,
+                    "notification ingest failed; scheduled retry"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn process_due_retries(
@@ -460,42 +506,86 @@ async fn ingest_event(
     Ok(frames)
 }
 
+const OUTBOX_COLUMNS: &str = "oe.id, oe.tx_id::text AS tx_id, oe.event_type, oe.org_id, \
+     oe.aggregate_type, oe.aggregate_id, oe.target_org_id, oe.target_user_id, oe.payload, \
+     trunc(extract(epoch FROM oe.created_at) * 1000)::bigint AS created_at_ms";
+
+/// Reads committed rows past the cursor and below `gate`, and in the same statement, so under the
+/// same snapshot, stores every transaction that is still open between the old cursor and the last
+/// row read: the cursor passes them now, and `pending` reads their rows once they end. Every xid
+/// below the snapshot's xmax that is not in its in-progress list has ended, so its rows are visible
+/// here; nothing the cursor passes can be missed.
 async fn fetch_outbox_batch(
     conn: &mut PgConnection,
     last_tx_id: &str,
     last_id: Uuid,
+    gate: Option<&str>,
     limit: i64,
 ) -> Result<Vec<OutboxRow>, sqlx::Error> {
-    let rows = sqlx::query(
-        "SELECT oe.id, oe.tx_id::text AS tx_id, oe.event_type, oe.org_id, \
-                oe.aggregate_type, oe.aggregate_id, oe.target_org_id, oe.target_user_id, \
-                oe.payload, \
-                trunc(extract(epoch FROM oe.created_at) * 1000)::bigint AS created_at_ms \
-         FROM outbox_events oe \
-         WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
-           AND oe.tx_id < pg_snapshot_xmin(pg_current_snapshot()) \
-         ORDER BY oe.tx_id ASC, oe.id ASC \
-         LIMIT $3",
-    )
-    .bind(last_tx_id)
-    .bind(last_id)
-    .bind(limit)
-    .fetch_all(&mut *conn)
-    .await?;
+    let sql = format!(
+        "WITH snap AS MATERIALIZED (SELECT pg_current_snapshot() AS s), \
+         batch AS MATERIALIZED ( \
+             SELECT {OUTBOX_COLUMNS} \
+             FROM outbox_events oe \
+             WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
+               AND ($3::text IS NULL OR oe.tx_id < $3::text::xid8) \
+               AND oe.tx_id IS DISTINCT FROM pg_current_xact_id_if_assigned() \
+             ORDER BY oe.tx_id ASC, oe.id ASC \
+             LIMIT $4), \
+         passed AS ( \
+             INSERT INTO outbox_consumer_pending_xids (consumer_name, tx_id) \
+             SELECT $5, x.x FROM snap CROSS JOIN pg_snapshot_xip(snap.s) AS x (x) \
+             WHERE x.x > $1::text::xid8 \
+               AND x.x < (SELECT max(b.tx_id::xid8) FROM batch b) \
+             ON CONFLICT DO NOTHING) \
+         SELECT * FROM batch ORDER BY tx_id::xid8 ASC, id ASC"
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(last_tx_id)
+        .bind(last_id)
+        .bind(gate)
+        .bind(limit)
+        .bind(CONSUMER)
+        .fetch_all(&mut *conn)
+        .await?;
 
     rows.iter().map(parse_outbox_row).collect()
 }
 
-/// Whether committed outbox rows past the cursor remain after the batch. Mostly these wait for
-/// `pg_snapshot_xmin` to pass them. There is deliberately no xmin test here: this statement takes a
-/// newer snapshot than the batch did, so a holder that ended in between would hide a row the batch
-/// skipped. A row of a transaction still in progress is invisible here, so it does not count.
+/// Reads the rows of one passed transaction after `after`, in id order.
+async fn fetch_rows_of_xid(
+    conn: &mut PgConnection,
+    tx_id: &str,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<OutboxRow>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {OUTBOX_COLUMNS} FROM outbox_events oe \
+         WHERE oe.tx_id = $1::text::xid8 AND ($2::uuid IS NULL OR oe.id > $2::uuid) \
+         ORDER BY oe.id ASC \
+         LIMIT $3"
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(tx_id)
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await?;
+
+    rows.iter().map(parse_outbox_row).collect()
+}
+
+/// Whether committed outbox rows remain unread after the batch: rows past the cursor, mostly waiting
+/// for an older open outbox writer to end, or a passed transaction that has ended. There is
+/// deliberately no gate test here: this statement takes a newer snapshot than the batch did, so a
+/// writer that ended in between would hide a row the batch skipped. A row of a transaction still in
+/// progress is invisible here, so it does not count.
 async fn rows_held(
     conn: &mut PgConnection,
     last_tx_id: &str,
     last_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
+    let past_cursor: bool = sqlx::query_scalar(
         "SELECT EXISTS ( \
              SELECT 1 FROM outbox_events oe \
              WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid))",
@@ -503,7 +593,11 @@ async fn rows_held(
     .bind(last_tx_id)
     .bind(last_id)
     .fetch_one(&mut *conn)
-    .await
+    .await?;
+    if past_cursor {
+        return Ok(true);
+    }
+    pending::any_finished(conn, CONSUMER).await
 }
 
 async fn fetch_outbox_by_id(
@@ -545,13 +639,21 @@ async fn check_lag(
     last_tx_id: &str,
     last_id: Uuid,
 ) -> Result<(), sqlx::Error> {
+    // Unread rows are past the cursor, or belong to a passed transaction that has ended.
     let lag_ms: Option<i64> = sqlx::query_scalar(
-        "SELECT trunc(extract(epoch FROM (now() - min(oe.created_at))) * 1000)::bigint \
-         FROM outbox_events oe \
-         WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid)",
+        "SELECT trunc(extract(epoch FROM (now() - min(q.created_at))) * 1000)::bigint \
+         FROM ( \
+             SELECT min(oe.created_at) AS created_at FROM outbox_events oe \
+             WHERE (oe.tx_id, oe.id) > ($1::text::xid8, $2::uuid) \
+             UNION ALL \
+             SELECT min(oe.created_at) FROM outbox_consumer_pending_xids p \
+             JOIN outbox_events oe \
+               ON oe.tx_id = p.tx_id AND (p.last_id IS NULL OR oe.id > p.last_id) \
+             WHERE p.consumer_name = $3) AS q",
     )
     .bind(last_tx_id)
     .bind(last_id)
+    .bind(CONSUMER)
     .fetch_one(&mut *conn)
     .await?;
 

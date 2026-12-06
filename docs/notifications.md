@@ -111,6 +111,27 @@ New rows above the cursor are not returned by later pages; they arrive through `
 
 The demo transport plays the snapshot with a store-wide bump counter.
 
+## Long transactions (W2-26)
+
+The consumer reads `outbox_events` in `(tx_id, id)` order. It does not wait for the oldest open
+transaction in the cluster (`pg_snapshot_xmin`), so a long transaction that never writes an outbox row
+(a migration, a report, an idle-in-transaction session) delays no notification.
+
+- Writer gate: every insert into `outbox_events` takes the shared advisory lock `(1313821766, 0)` in a
+  row trigger, held until the transaction ends. Rows of later xids wait while a transaction with an
+  older xid holds that lock in the same database, so one writer's rows are not read after rows a later
+  transaction committed meanwhile.
+- Passed transactions: the cursor may pass a transaction that is still open, for example one that took
+  its xid on another table and writes its outbox row later. The scan stores each such xid in
+  `outbox_consumer_pending_xids` in the same statement, under the same snapshot. Once the transaction
+  ends, the consumer reads its rows by `tx_id` (in batches of at most 500, keeping `last_id`) and
+  deletes the xid; a rolled-back or unrelated transaction has no rows and is just deleted.
+- No row is skipped: every xid the cursor passes either had ended (its rows were visible to the scan)
+  or is stored. No row is read twice: the cursor and the stored xids move in the transaction that
+  stores the notifications, under the `FOR UPDATE` lock on the cursor row.
+- The table holds about one row per transaction open at once. The lag warning counts unread rows of
+  passed transactions too.
+
 ## Pruning
 
 The consumer deletes ingest failures it gave up on (`attempts = 10`) once their `updated_at` is 7 days
