@@ -6,6 +6,7 @@ mod count;
 mod cursor;
 mod error;
 mod fanout;
+mod pending;
 mod registry;
 mod retry;
 mod service;

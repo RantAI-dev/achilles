@@ -24,12 +24,16 @@ async fn a_row_held_below_xmin_is_ingested_soon_after_the_holder_ends() {
     ));
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    // The holder takes an xid first, so the committed row's tx_id is above pg_snapshot_xmin.
+    // The holder writes an outbox row first, so it has the lower xid and holds back the row a later
+    // transaction commits. A holder that only takes an xid no longer holds rows back (W2-26).
     let mut holder = f.db.pool.begin().await.unwrap();
-    sqlx::query("SELECT pg_current_xact_id()")
-        .execute(&mut *holder)
-        .await
-        .unwrap();
+    f.insert_outbox(
+        &mut holder,
+        Uuid::now_v7(),
+        "test.notify",
+        json!({ "actorId": f.actor_id, "targetId": Uuid::now_v7(), "preview": "holder" }),
+    )
+    .await;
     let mut conn = f.db.pool.acquire().await.unwrap();
     f.insert_outbox(
         &mut conn,
