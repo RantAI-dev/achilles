@@ -56,14 +56,14 @@ pub(crate) struct FinishedXid {
 
 pub(crate) async fn finished_xids(
     conn: &mut PgConnection,
-    consumer: &str,
+    consumer_id: Uuid,
 ) -> Result<Vec<FinishedXid>, sqlx::Error> {
     let rows: Vec<(String, Option<Uuid>)> = sqlx::query_as(
         "SELECT tx_id::text, last_id FROM outbox_consumer_pending_xids \
-         WHERE consumer_name = $1 AND pg_visible_in_snapshot(tx_id, pg_current_snapshot()) \
+         WHERE consumer_id = $1 AND pg_visible_in_snapshot(tx_id, pg_current_snapshot()) \
          ORDER BY tx_id",
     )
-    .bind(consumer)
+    .bind(consumer_id)
     .fetch_all(&mut *conn)
     .await?;
     Ok(rows
@@ -75,14 +75,14 @@ pub(crate) async fn finished_xids(
 /// Forgets a passed transaction once all its rows are read.
 pub(crate) async fn forget(
     conn: &mut PgConnection,
-    consumer: &str,
+    consumer_id: Uuid,
     tx_id: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "DELETE FROM outbox_consumer_pending_xids \
-         WHERE consumer_name = $1 AND tx_id = $2::text::xid8",
+         WHERE consumer_id = $1 AND tx_id = $2::text::xid8",
     )
-    .bind(consumer)
+    .bind(consumer_id)
     .bind(tx_id)
     .execute(&mut *conn)
     .await
@@ -92,15 +92,15 @@ pub(crate) async fn forget(
 /// Records how far a passed transaction with more rows than one batch has been read.
 pub(crate) async fn record_progress(
     conn: &mut PgConnection,
-    consumer: &str,
+    consumer_id: Uuid,
     tx_id: &str,
     last_id: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE outbox_consumer_pending_xids SET last_id = $3 \
-         WHERE consumer_name = $1 AND tx_id = $2::text::xid8",
+        "UPDATE outbox_consumer_pending_xids SET last_id = $3, updated_at = now() \
+         WHERE consumer_id = $1 AND tx_id = $2::text::xid8",
     )
-    .bind(consumer)
+    .bind(consumer_id)
     .bind(tx_id)
     .bind(last_id)
     .execute(&mut *conn)
@@ -112,14 +112,14 @@ pub(crate) async fn record_progress(
 /// before reaching it, or one that ended after this poll's drain.
 pub(crate) async fn any_finished(
     conn: &mut PgConnection,
-    consumer: &str,
+    consumer_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS ( \
              SELECT 1 FROM outbox_consumer_pending_xids \
-             WHERE consumer_name = $1 AND pg_visible_in_snapshot(tx_id, pg_current_snapshot()))",
+             WHERE consumer_id = $1 AND pg_visible_in_snapshot(tx_id, pg_current_snapshot()))",
     )
-    .bind(consumer)
+    .bind(consumer_id)
     .fetch_one(&mut *conn)
     .await
 }
