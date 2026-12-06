@@ -16,7 +16,7 @@ export function liveRoomSession(conversationId: string): number {
   return sessionByConversation.get(conversationId) ?? 0;
 }
 
-/** Resets the session counters; resetAllStores also runs this on persona switch, demo reset and logout, so live markers start fresh in each one. */
+/** Resets the session counters; resetAllStores also runs this on persona switch, demo reset, logout and a 401, so live markers start fresh in each one. */
 export function resetLiveRoomSessions(): void {
   sessionByConversation.clear();
   lastSession = 0;
