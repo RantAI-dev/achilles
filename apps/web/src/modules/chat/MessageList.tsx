@@ -258,11 +258,13 @@ export const MessageList: React.FC<MessageListProps> = ({
           </div>
         )}
       </div>
-      {/* Permanently reserved strip: the button can never cover a message, and its appearance
-          never shifts the list. */}
-      <div className="flex h-10 shrink-0 items-center justify-center">
-        {timelineScroll.showJumpToLatest && <JumpToLatestButton onClick={timelineScroll.jumpToLatest} />}
-      </div>
+      {/* The button's own row under the list. It appears only when the reader is scrolled away
+          from the bottom, so shrinking the scroller from below never moves the content in view. */}
+      {timelineScroll.showJumpToLatest && (
+        <div className="flex h-10 shrink-0 items-center justify-center">
+          <JumpToLatestButton onClick={timelineScroll.jumpToLatest} />
+        </div>
+      )}
     </div>
   );
 };

@@ -1,0 +1,45 @@
+import { useEffect, useRef } from 'react';
+
+// Live composer heights, one entry per mounted composer. The docked mobile toast clears the tallest
+// one, so a reply bar, attachments or hints growing the composer move the toast with it.
+const composerHeights = new Map<object, number>();
+
+function publishComposerHeight(): void {
+  const root = document.documentElement;
+  if (composerHeights.size === 0) {
+    root.style.removeProperty('--composer-height');
+    return;
+  }
+  root.style.setProperty('--composer-height', `${Math.max(...composerHeights.values())}px`);
+}
+
+/**
+ * Returns a ref for the composer element and publishes its live height as `--composer-height` on
+ * the document root. The mobile toast dock (index.css) offsets by
+ * `calc(var(--composer-height, 0px) + 16px)`, so pages without a composer get 16px. Removed on
+ * unmount.
+ */
+export function useComposerHeight() {
+  const ref = useRef<HTMLFormElement>(null);
+  const token = useRef({});
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const key = token.current;
+    const publish = () => {
+      composerHeights.set(key, Math.round(el.getBoundingClientRect().height));
+      publishComposerHeight();
+    };
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      composerHeights.delete(key);
+      publishComposerHeight();
+    };
+  }, []);
+
+  return ref;
+}
