@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
-import { TOASTER_PLACEMENT } from '../../../components/layout/toasterPlacement';
+import {
+  MOBILE_TOAST_COMPOSER_CLEARANCE,
+  TOASTER_PLACEMENT,
+} from '../../../components/layout/toasterPlacement';
 
 afterEach(() => {
   cleanup();
@@ -21,22 +25,28 @@ describe('W2-21 item 14: toast placement', () => {
     expect(TOASTER_PLACEMENT.offset).toBeGreaterThanOrEqual(56);
   });
 
-  // W2-24: sonner swaps to a separate mobile offset (16px by default) under 600px, so without an
-  // explicit mobileOffset a toast lands on top of the 56px top bar on a 390px phone.
-  it('on small screens the toast still clears the top bar', async () => {
-    expect(TOASTER_PLACEMENT.mobileOffset).toBeDefined();
-    expect(TOASTER_PLACEMENT.mobileOffset.top).toBeGreaterThanOrEqual(56);
+  // W2-24: under 600px sonner would put a top toast over the open conversation's header, so the
+  // app stylesheet flips top-positioned toasts to the bottom, above the composer. The composer is
+  // 138px tall (measured in the demo browser at 390x844 and 390x664), so the bottom offset must
+  // clear it plus a 16px gap.
+  it('on small screens toasts sit at the bottom, above the composer', async () => {
+    expect(MOBILE_TOAST_COMPOSER_CLEARANCE).toBeGreaterThanOrEqual(138 + 16);
+    const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
+    expect(css).toContain('@media (max-width: 600px)');
+    expect(css).toContain("[data-y-position='top'][data-x-position]");
+    expect(css).toContain('bottom: var(--mobile-offset-bottom)');
+    expect(css).toContain(
+      "[data-sonner-toaster] [data-sonner-toast][data-y-position='top']"
+    );
+
     render(<Toaster {...TOASTER_PLACEMENT} />);
     act(() => {
       toast.success('This conversation isn’t available.');
     });
     await waitFor(() => expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull());
     const region = document.querySelector('[data-sonner-toaster]') as HTMLElement;
-    expect(region.style.getPropertyValue('--mobile-offset-top')).toBe(
-      `${TOASTER_PLACEMENT.mobileOffset.top}px`
-    );
-    expect(region.style.getPropertyValue('--mobile-offset-right')).toBe(
-      `${TOASTER_PLACEMENT.mobileOffset.right}px`
+    expect(region.style.getPropertyValue('--mobile-offset-bottom')).toBe(
+      `${MOBILE_TOAST_COMPOSER_CLEARANCE}px`
     );
   });
 });
