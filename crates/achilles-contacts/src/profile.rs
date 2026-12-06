@@ -629,4 +629,21 @@ mod tests {
             other => panic!("expected Invalid, got {other:?}"),
         }
     }
+
+    #[test]
+    fn patch_validation_rejects_display_strings_as_time_zones() {
+        let err = validate_profile_patch(UpdateMemberProfile {
+            time_zone: Some(Some("WIB (GMT+7)".to_owned())),
+            ..UpdateMemberProfile::default()
+        })
+        .err()
+        .unwrap();
+        match err {
+            ContactsError::Invalid(errors) => {
+                let fields: Vec<&str> = errors.iter().map(|e| e.field.as_str()).collect();
+                assert_eq!(fields, ["/timeZone"]);
+            }
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
 }
