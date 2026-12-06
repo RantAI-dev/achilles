@@ -1,4 +1,5 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { resetAllStores } from '../store/resetRegistry';
 
 type DescriptorMap = Map<string | symbol, PropertyDescriptor | undefined>;
 
@@ -88,4 +89,11 @@ export async function resetDom(): Promise<void> {
   if (typeof sessionStorage !== 'undefined') {
     sessionStorage.clear();
   }
+  // Some tests shadow `visibilityState` with an own property and only restore it when one existed, so a
+  // stale 'hidden' would mark every later test's tab hidden; dropping the shadow returns to the default.
+  if (typeof document !== 'undefined') {
+    delete (document as unknown as Record<string, unknown>).visibilityState;
+  }
+  // Stores reset last, after unmount and the URL reset, so the reset cannot re-render a torn-down tree and uiStore re-reads '/'.
+  resetAllStores();
 }
