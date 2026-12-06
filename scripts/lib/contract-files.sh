@@ -1,8 +1,9 @@
+# shellcheck shell=bash
 # Helpers for scripts/contract.sh, kept apart so tests/scripts/contract_files_test.sh can source them.
 
 # Names that create or drop a database in a contract test file. The helpers come from
 # tests/contract/seed-fixtures.ts (freshDatabase, dropCreatedDatabases); the SQL covers a file that
-# does it by hand.
+# does it by hand. A new helper that creates a database must be added here by name.
 contract_solo_pattern='CREATE DATABASE|DROP DATABASE|freshDatabase|dropCreatedDatabases'
 
 # contract_is_solo <file>: true when the file must run alone, after the others.
