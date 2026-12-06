@@ -30,6 +30,7 @@ check "no failures" 0 "$(contract_count_fails "$work/ok.log")"
 root="$here/../.."
 check "seed-dev file" solo "$(contract_is_solo "$root/tests/contract/seed-dev.contract.test.ts" && echo solo || echo pool)"
 check "chat-seed file" solo "$(contract_is_solo "$root/tests/contract/chat-seed.contract.test.ts" && echo solo || echo pool)"
+[ -f "$root/tests/contract/auth.contract.test.ts" ] || { echo "FAIL [auth file] missing"; failures=$((failures + 1)); }
 check "auth file" pool "$(contract_is_solo "$root/tests/contract/auth.contract.test.ts" && echo solo || echo pool)"
 
 # contract.sh must use the helpers, so a revert to an inline grep fails here.
