@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Acceptance tests for the staging updater, rollback, firewall and installer re-run (plan W1-10,
-# items E1-E3, F1; W3-0b). Runs the scripts against fake docker, git, curl, iptables, systemctl and
+# items E1-E3, F1; W3-0b; W3-0c). Runs the scripts against fake docker, git, curl, iptables, systemctl and
 # ufw (tests/fakebin/fake) in a temporary directory, and checks the state files and the order of
 # steps. No Docker and no root needed.
 #
@@ -559,6 +559,13 @@ run install.sh
 expect_rc_nonzero
 cmp -s "$T/env-before" "$T/etc/staging.env" || fail "staging.env changed although the install failed"
 [ ! -e "$T/etc/livekit.yaml" ] || fail "livekit.yaml was rendered with an empty secret"
+teardown
+
+install_setup "a failed env check installs no script, so new scripts never sit beside old units"
+printf 'ACHILLES_LIVEKIT_API_SECRET=\n' >>"$T/etc/staging.env"
+run install.sh
+expect_rc_nonzero
+dir_has "$T/home/bin" '\.sh$' && fail "scripts were installed although the install failed: $(ls "$T/home/bin")"
 teardown
 
 install_setup "livekit.yaml is rendered from staging.env, mode 600, owned by the LiveKit uid"

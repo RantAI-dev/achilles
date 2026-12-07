@@ -171,15 +171,7 @@ else
     git clone --filter=blob:none "$STG_REPO_URL" "$STG_REPO"
 fi
 
-# 3. Install scripts from current repo's deploy/staging/bin/
-for script in "$SRC_DIR"/bin/*.sh; do
-  [ -f "$script" ] || continue
-  base="$(basename "$script")"
-  run_action "install script $STG_HOME/bin/$base (755)" \
-    install -m 755 -o root -g root "$script" "$STG_HOME/bin/$base"
-done
-
-# 4. Write staging.env only if absent, then ensure new defaults exist
+# 3. Write staging.env only if absent, then ensure new defaults exist
 app_port="8443"
 s3_port="8444"
 s3_bucket="achilles-staging"
@@ -238,7 +230,7 @@ fi
 
 ensure_env_defaults
 
-# 5. Render seaweedfs-s3.json and livekit.yaml from staging.env
+# 4. Render seaweedfs-s3.json and livekit.yaml from staging.env
 s3_cfg_file="$STG_ETC/seaweedfs-s3.json"
 if [ "$dry_run" -eq 1 ]; then
   printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$s3_cfg_file" "$sw_uid" "$sw_uid" "$STG_ENV_FILE"
@@ -309,7 +301,7 @@ else
   stg_log "rendered $lk_cfg_file (600, owner ${lk_uid}:${lk_uid})"
 fi
 
-# 6. Pre-create SeaweedFS data volume and chown to ACHILLES_SEAWEEDFS_UID
+# 5. Pre-create SeaweedFS data volume and chown to ACHILLES_SEAWEEDFS_UID
 sw_vol="${STG_PROJECT}_seaweedfs-data"
 if [ "$dry_run" -eq 1 ]; then
   printf '[dry-run] ensure docker volume %s with labels com.docker.compose.project=%s com.docker.compose.volume=seaweedfs-data\n' \
@@ -330,6 +322,16 @@ else
     -c "chown -R ${sw_uid}:${sw_uid} /data && chmod 700 /data"
   stg_log "set ownership ${sw_uid}:${sw_uid} mode 700 on volume $sw_vol"
 fi
+
+# 6. Install scripts from current repo's deploy/staging/bin/, then the units that run them. Every
+# step that can fail on bad config (staging.env, the rendered files, the volume) has already run, so
+# a failed run never leaves new scripts beside old units.
+for script in "$SRC_DIR"/bin/*.sh; do
+  [ -f "$script" ] || continue
+  base="$(basename "$script")"
+  run_action "install script $STG_HOME/bin/$base (755)" \
+    install -m 755 -o root -g root "$script" "$STG_HOME/bin/$base"
+done
 
 # 7. Install systemd units
 run_action "ensure systemd directory $SYSTEMD_DIR" install -d -m 755 -o root -g root "$SYSTEMD_DIR"
