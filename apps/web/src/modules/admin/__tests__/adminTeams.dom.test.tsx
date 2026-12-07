@@ -150,7 +150,7 @@ describe('AdminModule Teams tab and CreateTeamDialog', () => {
     expect(screen.queryByText(/team-owned/) === null).toBe(true);
     view.unmount();
 
-    setupWithMigrated(['admin', 'admin.teams', 'contacts', 'workspace', 'tasks', 'calendar']);
+    setupWithMigrated(['admin', 'admin.teams', 'contacts', 'workspace', 'tasks', 'calendar.settings']);
     expect(await screen.findByRole('heading', { name: 'Teams & Spaces' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'New Space' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Workspace Spaces' })).toBeTruthy();
