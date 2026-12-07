@@ -7,6 +7,8 @@ the first owner account. The design is in W1-10's pull request.
 | What | Where |
 | :--- | :--- |
 | App and `/v1` | `https://192.168.18.171:8443` |
+| LiveKit signalling (`/rtc`, proxied by Caddy) | `wss://192.168.18.171:8443/rtc` |
+| LiveKit media | `192.168.18.171` TCP 7881 and UDP 7882 |
 | S3 for presigned uploads and downloads | `https://192.168.18.171:8444` (its own origin, see `ACHILLES_S3_PUBLIC_ENDPOINT` in `docs/cutover.md`) |
 | Scripts | `/opt/achilles-staging/bin/` |
 | Deployed checkout of this repository | `/opt/achilles-staging/repo/` |
@@ -213,8 +215,10 @@ pre-deploy dump after a rollback puts the schema back to what the older server e
 
 ## Network
 
-Only Caddy publishes ports, on `192.168.18.171`: 8443 and 8444. PostgreSQL, SeaweedFS and the
-server have no published port. Docker's published ports skip `ufw`, so
+Only Caddy and LiveKit publish ports, on `192.168.18.171`: Caddy 8443 and 8444, LiveKit TCP 7881 and
+UDP 7882. PostgreSQL, SeaweedFS and the server have no published port. LiveKit's signalling port
+7880 is not published either: Caddy proxies `/rtc` and `/rtc/*` to it. Its Twirp API and the
+server's `/internal/*` routes are not on the app origin. Docker's published ports skip `ufw`, so
 `achilles-staging-firewall.service` keeps a chain `ACHILLES-STAGING` and sends traffic to it from the
 first three rules of `DOCKER-USER`, one per target:
 
@@ -224,36 +228,59 @@ first three rules of `DOCKER-USER`, one per target:
 | LiveKit media over TCP, when UDP is blocked | `10.203.71.240` | TCP 7881 |
 | LiveKit media over UDP | `10.203.71.240` | UDP 7882 |
 
-The LiveKit rules match nothing until a LiveKit container runs at that address. The jumps match
-every interface, so traffic arriving on a future VPN or a second NIC is filtered too, and inside the
+The jumps match every interface, so traffic arriving on a future VPN or a second NIC is filtered too, and inside the
 chain only established or related traffic, `192.168.18.0/24`, and the compose network's own subnet
 `10.203.71.0/24` (containers reaching Caddy through the host, such as the server dialing the S3
-public endpoint) are allowed; everything else is dropped. `firewall.sh` adds the new rules before it
+public endpoint) are allowed; everything else is dropped. That subnet RETURN covers every target, so
+any container on the compose network also reaches LiveKit's 7881 and 7882: "LAN only" limits
+sources outside the host, not containers on that network. `firewall.sh` adds the new rules before it
 deletes old ones, so `DOCKER-USER` always has a jump while it reconciles, and `install.sh` applies a
-change with `systemctl reload-or-restart`: a plain `restart` would run `firewall.sh --remove` first and
-leave the ports open until the start finished. Print the rules without root with
+change with `systemctl reload-or-restart`. The unit has no `ExecStop`: stopping it, or
+`systemctl restart docker` (the unit is `PartOf=docker.service`), leaves the rules in place, and the
+unit applies them again once docker is back. Docker keeps `DOCKER-USER` across its own restart.
+`sudo /opt/achilles-staging/bin/firewall.sh --remove` takes the rules out by hand. After a reboot the
+rules exist again only once the unit has run after docker, so the published ports are unfiltered for
+the few seconds between docker starting its containers and the unit starting. Print the rules without root with
 `/opt/achilles-staging/bin/firewall.sh --print --cidr 192.168.18.0/24`. Ports 80
 and 443 stay free for another project's staging, and SSH never matches the jump. Check the rules
 with `sudo /opt/achilles-staging/bin/firewall.sh --check`.
 
+Caddy has the fixed address `10.203.71.10` and LiveKit `10.203.71.240`; every other container gets the
+lowest free address from `.2` up, so neither fixed address is handed out while the stack has fewer
+than eight other containers. The network does not pin an `ip_range`: Compose cannot change the
+IPAM settings of a network that has running containers, so a deploy that changed them would fail
+and leave PostgreSQL stopped. Pinning one needs a `down` and `up` of the whole stack by hand.
+
 Browsers send a cookie to every port of a host, so another project served from the same IP would
 receive `achilles_session`. Give a second project its own host name before it shares this VM.
 
-## LiveKit preparation (one manual step)
+## LiveKit
 
-Meetings need LiveKit keys, its config file and its firewall rules on the VM before LiveKit is added
-to `compose.yaml`. After the change that adds them merges to `main`, wait until `last-deploy` shows
-that commit (the deploy moves `repo/` to it), then run once:
+LiveKit (`livekit/livekit-server`, pinned in `compose.yaml`) runs as uid `ACHILLES_LIVEKIT_UID`
+(10003) at `10.203.71.240` and reads `/etc/achilles-staging/livekit.yaml` read-only. `install.sh`
+renders that file from `staging.env`: the API key and secret, `rtc.node_ip` set to the staging host
+address, media on TCP 7881 and UDP 7882, and the webhook `http://server:8080/internal/webhooks/livekit`.
+Only the LiveKit server runs: no egress, ingress, TURN or Redis. At idle it uses about 15 to 35 MiB.
+Until the server has LiveKit support, LiveKit's webhook calls get a 404 and LiveKit logs a warning.
+
+Check it end to end with:
 
 ```bash
-sudo cat /opt/achilles-staging/state/last-deploy
-sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh --start
-sudo /opt/achilles-staging/bin/firewall.sh --check                # exits 0
-sudo grep -c '^ACHILLES_LIVEKIT_' /etc/achilles-staging/staging.env # prints 3
+sudo /opt/achilles-staging/bin/smoke-livekit.sh
 ```
 
-The change that adds LiveKit to `compose.yaml` must not merge before this has run: its Compose file
-reads these variables and mounts `livekit.yaml`, and the deploy would fail without them.
+It pulls the pinned LiveKit CLI image (`livekit/livekit-cli`) and runs it on the host network. One
+publisher and one subscriber join a new room through `wss://192.168.18.171:8443/rtc`, trusting
+Caddy's CA, and exchange video for 10 seconds. The script passes when the subscriber received the
+publisher's track with at least one packet, and LiveKit's log shows both clients on the advertised
+address (`192.168.18.171:7881` or `:7882`). The key and secret reach the CLI through a root-only env
+file, never a command line. The clients run on the VM itself, so the smoke does not cross the
+`ACHILLES-STAGING` chain; `firewall.sh --check` covers the rules. LiveKit closes the room on its own
+about 20 seconds after the clients leave.
+
+To change a LiveKit setting, change `install.sh` and run it again (see below); `compose.yaml` only
+mounts the file. A changed `livekit.yaml` takes effect after
+`sudo docker restart achilles-staging-livekit-1`.
 
 ## Changing the stack
 
