@@ -3,6 +3,7 @@
 // PostgreSQL tests; this suite pins what a caller sees. Written by the lead before the build.
 import { expect, test } from "bun:test";
 
+import { freshIp, WEB_ORIGIN } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope, type ContractTarget } from "./harness.ts";
 import { connected, create, event, join, type MeetingDetail, participant, read, send } from "./meetings-fixtures.ts";
 import { api, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
@@ -104,6 +105,30 @@ describeContract("meetings.host", (target) => {
     for (const action of ["admit", "deny", "kick"]) {
       await expectErrorEnvelope(await call(target(), org.member, "POST", `/v1/meetings/${m.id}/participants/${org.member.userId}/${action}`, {}), "conflict");
     }
+  });
+
+  test("action routes take no body or {}, refuse unknown fields with 400 and non-JSON with 415", async () => {
+    const org = await orgWithRoles(target());
+    const m = await create(target(), org.member, { kind: "scheduled", title: "Pipeline review", participantIds: [org.admin.userId] });
+    await connect(target(), org.admin, m.id, "PA_admin");
+    const routes = [
+      `/v1/meetings/${m.id}/participants/${org.admin.userId}/admit`,
+      `/v1/meetings/${m.id}/participants/${org.admin.userId}/deny`,
+      `/v1/meetings/${m.id}/participants/${org.admin.userId}/kick`,
+      `/v1/meetings/${m.id}/participants/${org.admin.userId}/mute`,
+      `/v1/meetings/${m.id}/mute-all`,
+      `/v1/meetings/${m.id}/end`,
+    ];
+    for (const path of routes) {
+      await expectErrorEnvelope(await call(target(), org.member, "POST", path, { extra: 1 }), "invalid_request");
+      const headers = { "content-type": "text/plain", origin: WEB_ORIGIN, "x-forwarded-for": freshIp(), cookie: `achilles_session=${org.member.cookie}` };
+      await expectErrorEnvelope(await target().fetch(path, { method: "POST", headers, body: "admit" }), "unsupported_media_type");
+    }
+    const after = await read(target(), org.member, m.id);
+    expect(after.status).toBe("live");
+    expect(participant(after, org.admin.userId)).toMatchObject({ admissionState: "admitted", isConnected: true });
+    const noBody = await api(target(), "POST", `/v1/meetings/${m.id}/participants/${org.admin.userId}/mute`, { cookie: org.member.cookie });
+    expect(noBody.status, await noBody.text()).toBe(204);
   });
 
   test("settings need at least one known boolean field", async () => {
