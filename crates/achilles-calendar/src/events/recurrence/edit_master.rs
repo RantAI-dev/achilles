@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use super::super::error::CalendarError;
 use super::super::rrule::{
-    Occurrence, Rule, RuleError, SeriesStart, Window, expand, parse_rule, parse_stored_rule,
+    Occurrence, Rule, RuleError, SeriesStart, Window, expand, index_of_instance_key, parse_rule,
+    parse_stored_rule,
 };
 use super::super::service::EventService;
 use super::super::store::{
@@ -72,7 +73,10 @@ pub(super) async fn update_master_all(
 
     let next_rrule_str = new_rule_and_start.as_ref().map(|(r, _)| r.canonical());
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
-    if exceptions.is_empty()
+    // Tombstones (cancelled occurrences) do not count: an `all` that changes nothing and has no
+    // live exception is a no-op even when tombstones exist.
+    let has_live_exception = exceptions.iter().any(|e| e.cancelled_at.is_none());
+    if !has_live_exception
         && is_no_op(master, &valid, attendees_changed)
         && next_rrule_str == master.rrule
     {
@@ -96,9 +100,26 @@ pub(super) async fn update_master_all(
     let mut all_ids = vec![master.id];
     all_ids.extend(exceptions.iter().map(|e| e.id));
     let current_holds = fetch_series_holds(&mut *tx, caller.org_id, &all_ids).await?;
+    // Tombstones that are still occurrences of the updated series hide their instant: no hold is
+    // wanted for them (clearing the rule deletes every exception, tombstones included).
+    let mut hidden: HashSet<Timestamp> = HashSet::new();
+    let mut stale_tombstone_ids: Vec<Uuid> = Vec::new();
+    if let Some((rule, start)) = &new_rule_and_start {
+        for e in exceptions.iter().filter(|e| e.cancelled_at.is_some()) {
+            match parse_row_instance_key(e)? {
+                Some(t) if index_of_instance_key(rule, start, t).is_some() => {
+                    hidden.insert(t);
+                }
+                _ => stale_tombstone_ids.push(e.id),
+            }
+        }
+    }
     let (wanted_holds, next_rec_end) = match &new_rule_and_start {
         Some((rule, start)) => (
-            wanted_holds_for_series(master.id, rule, start, valid.room_id),
+            wanted_holds_for_series(master.id, rule, start, valid.room_id)
+                .into_iter()
+                .filter(|h| h.instance_key.is_none_or(|t| !hidden.contains(&t)))
+                .collect::<Vec<_>>(),
             format_opt_ts(compute_recurrence_end_at(rule, start)),
         ),
         None => (single_wanted_hold(master.id, None, &valid), None),
@@ -108,12 +129,25 @@ pub(super) async fn update_master_all(
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
 
-    if !exceptions.is_empty() {
-        sqlx::query("DELETE FROM calendar_events WHERE org_id = $1 AND series_id = $2")
-            .bind(caller.org_id)
-            .bind(master.id)
-            .execute(&mut **tx)
-            .await?;
+    if new_rule_and_start.is_none() {
+        // Clearing the rule turns the series into a single event: every exception goes,
+        // tombstones included.
+        if !exceptions.is_empty() {
+            sqlx::query("DELETE FROM calendar_events WHERE org_id = $1 AND series_id = $2")
+                .bind(caller.org_id)
+                .bind(master.id)
+                .execute(&mut **tx)
+                .await?;
+        }
+    } else if has_live_exception {
+        sqlx::query(
+            "DELETE FROM calendar_events \
+             WHERE org_id = $1 AND series_id = $2 AND cancelled_at IS NULL",
+        )
+        .bind(caller.org_id)
+        .bind(master.id)
+        .execute(&mut **tx)
+        .await?;
     }
 
     update_event_row(
@@ -125,6 +159,16 @@ pub(super) async fn update_master_all(
         next_rec_end.as_deref(),
     )
     .await?;
+
+    if !stale_tombstone_ids.is_empty() {
+        // The master's rule no longer reaches these instants: drop tombstones that no longer
+        // hide an occurrence of the updated series.
+        sqlx::query("DELETE FROM calendar_events WHERE org_id = $1 AND id = ANY($2)")
+            .bind(caller.org_id)
+            .bind(&stale_tombstone_ids)
+            .execute(&mut **tx)
+            .await?;
+    }
 
     if attendees_changed {
         sync_attendees(
