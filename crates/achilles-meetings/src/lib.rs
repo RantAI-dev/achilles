@@ -1,13 +1,16 @@
-//! Meetings (W3-5): the `MediaPlane` port and its LiveKit and noop adapters, 60 s join tokens, the
-//! signed LiveKit webhook, the meeting lifecycle and the reaper and eviction jobs.
+//! Meetings (W3-5, W3-6): the `MediaPlane` port and its LiveKit and noop adapters, 60 s join tokens, the
+//! signed LiveKit webhook, the meeting lifecycle, the reaper and eviction jobs, the lobby and host
+//! controls, and the calendar conference hook.
 //! docs/calendar-meetings.md "Meetings" is the spec.
 
 mod caller;
+mod conference;
 mod error;
 mod jobs;
 pub mod livekit;
 mod media;
 mod membership;
+mod presence;
 mod queries;
 mod service;
 mod types;
@@ -15,6 +18,7 @@ mod validation;
 mod webhook;
 
 pub use caller::Caller;
+pub use conference::{MeetingsConferenceProvisioner, PgLiveMeetingAvailability};
 pub use error::MeetingError;
 pub use jobs::{
     MeetingsDeleteRoomHandler, MeetingsReapHandler, MeetingsRemoveParticipantHandler,

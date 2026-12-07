@@ -5,7 +5,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::error::MeetingError;
-use crate::queries::{EMPTY_REAP_MS, MAX_DURATION_MS, schedule_reap, schedule_remove_participant};
+use crate::presence::{ReapClock, any_connected, restart_empty_timer};
+use crate::queries::schedule_remove_participant;
 
 /// Evicts connected participants from live meetings when their org membership is deactivated.
 #[derive(Clone, Copy, Debug, Default)]
@@ -106,43 +107,14 @@ async fn evict_deactivated_member(
             continue;
         }
 
-        let any_connected: bool = sqlx::query_scalar(
-            "SELECT EXISTS ( \
-                 SELECT 1 FROM meeting_participants \
-                 WHERE meeting_id = $1 AND connected_at IS NOT NULL \
-             )",
-        )
-        .bind(meeting_id)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        if !any_connected {
-            let new_epoch = old_epoch.saturating_add(1);
-            sqlx::query(
-                "UPDATE meetings \
-                 SET empty_since = now(), reap_epoch = $2, updated_at = now() \
-                 WHERE id = $1",
-            )
-            .bind(meeting_id)
-            .bind(new_epoch)
-            .execute(&mut *tx)
-            .await?;
-
-            let started_ms = started_at_ms.ok_or_else(|| {
-                MeetingError::Internal("live meeting missing started_at".to_owned())
-            })?;
-            let deadline_ms = now_ms
-                .saturating_add(EMPTY_REAP_MS)
-                .min(started_ms.saturating_add(MAX_DURATION_MS));
-            schedule_reap(
-                tx,
-                meeting_id,
+        if !any_connected(tx, meeting_id).await? {
+            let clock = ReapClock {
                 host_org_id,
-                old_epoch,
-                new_epoch,
-                deadline_ms,
-            )
-            .await?;
+                reap_epoch: old_epoch,
+                now_ms,
+                started_at_ms,
+            };
+            restart_empty_timer(tx, meeting_id, &clock).await?;
         }
 
         let identity = participant_id.hyphenated().to_string();

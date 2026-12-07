@@ -1,4 +1,4 @@
-//! The `MediaPlane` port (docs/ARCHITECTURE.md §4.7). Mute and recording join it in W3-6 and W3-9.
+//! The `MediaPlane` port (docs/ARCHITECTURE.md §4.7). Recording joins it in W3-9.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -80,6 +80,22 @@ pub trait MediaPlane: Send + Sync {
         &'a self,
         room: &'a str,
         identity: &'a str,
+    ) -> BoxFuture<'a, Result<(), MediaError>>;
+
+    /// Mutes every published microphone track of `identity` in `room`. `NotFound` when the participant
+    /// is not in the room; the caller treats that as done.
+    fn mute_participant<'a>(
+        &'a self,
+        room: &'a str,
+        identity: &'a str,
+    ) -> BoxFuture<'a, Result<(), MediaError>>;
+
+    /// Mutes every published microphone track in `room` except those of `keep_identity` (the host).
+    /// A room LiveKit no longer has counts as done.
+    fn mute_all<'a>(
+        &'a self,
+        room: &'a str,
+        keep_identity: &'a str,
     ) -> BoxFuture<'a, Result<(), MediaError>>;
 
     /// Signs a join token for `room` valid from `now_secs` for 60 s, with no admin grant.

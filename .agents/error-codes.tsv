@@ -34,3 +34,4 @@ conversation_archived	409	This group is archived. Unarchive it to make changes.
 meeting_ended	409	This meeting has ended. Start a new meeting to meet again.
 meeting_locked	409	The host has locked this meeting. Ask the host to unlock it.
 meeting_not_admitted	409	The host has not admitted you to this meeting yet. Wait for the host to admit you.
+meeting_rejected	409	The host has not let you into this meeting. Ask the host to admit you.
