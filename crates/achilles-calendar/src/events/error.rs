@@ -5,7 +5,7 @@ use std::fmt;
 use achilles_contacts::ContactsError;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
-use achilles_core::meetings::AvailabilityError;
+use achilles_core::meetings::{AvailabilityError, ConferenceError};
 
 /// Errors returned by calendar event, room-booking and availability services.
 #[derive(Debug)]
@@ -13,6 +13,8 @@ pub enum CalendarError {
     Contacts(ContactsError),
     RoomBookingConflict,
     Availability(AvailabilityError),
+    ConferenceUnavailable,
+    ConferenceInternal(String),
 }
 
 impl fmt::Display for CalendarError {
@@ -21,6 +23,8 @@ impl fmt::Display for CalendarError {
             Self::Contacts(err) => err.fmt(f),
             Self::RoomBookingConflict => f.write_str("room booking conflict"),
             Self::Availability(err) => err.fmt(f),
+            Self::ConferenceUnavailable => f.write_str("conferencing is unavailable"),
+            Self::ConferenceInternal(msg) => f.write_str(msg),
         }
     }
 }
@@ -29,7 +33,9 @@ impl std::error::Error for CalendarError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Contacts(err) => Some(err),
-            Self::RoomBookingConflict => None,
+            Self::RoomBookingConflict
+            | Self::ConferenceUnavailable
+            | Self::ConferenceInternal(_) => None,
             Self::Availability(err) => Some(err),
         }
     }
@@ -47,6 +53,18 @@ impl From<AvailabilityError> for CalendarError {
     }
 }
 
+impl From<ConferenceError> for CalendarError {
+    fn from(err: ConferenceError) -> Self {
+        match err {
+            ConferenceError::Unavailable => Self::ConferenceUnavailable,
+            ConferenceError::Invalid(_) => {
+                Self::Contacts(ContactsError::Conflict("Event cannot host a meeting."))
+            }
+            ConferenceError::Internal(msg) => Self::ConferenceInternal(msg),
+        }
+    }
+}
+
 impl From<sqlx::Error> for CalendarError {
     fn from(err: sqlx::Error) -> Self {
         Self::Contacts(ContactsError::Database(err))
@@ -59,6 +77,12 @@ impl From<CalendarError> for ApiError {
             CalendarError::Contacts(err) => Self::from(err),
             CalendarError::RoomBookingConflict => Self::new(ErrorCode::RoomBookingConflict),
             CalendarError::Availability(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            CalendarError::ConferenceUnavailable => Self::new(ErrorCode::Unavailable)
+                .with_retry_after(60)
+                .with_cause("conferencing is unavailable"),
+            CalendarError::ConferenceInternal(cause) => {
+                Self::new(ErrorCode::Internal).with_cause(cause)
+            }
         }
     }
 }

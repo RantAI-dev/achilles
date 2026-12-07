@@ -1,5 +1,6 @@
 //! Single calendar events, room bookings, free/busy masking and profile availability.
 
+pub mod conference;
 pub mod error;
 pub mod queries;
 pub mod recurrence;

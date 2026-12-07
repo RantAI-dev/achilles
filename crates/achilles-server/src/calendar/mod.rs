@@ -4,6 +4,7 @@
 //! through `ApiError::from`.
 
 mod availability;
+mod conference;
 mod events;
 mod free_busy;
 mod holidays;
@@ -30,6 +31,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(rooms::router())
         .merge(free_busy::router())
         .merge(availability::router())
+        .merge(conference::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES));
 
     let events_router = events::router().layer(axum::extract::DefaultBodyLimit::max(
@@ -49,6 +51,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(events::EventsDoc::openapi());
     doc.merge(free_busy::FreeBusyDoc::openapi());
     doc.merge(availability::AvailabilityDoc::openapi());
+    doc.merge(conference::ConferenceDoc::openapi());
     doc
 }
 

@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
+use super::super::conference::{achilles_meeting_id, cancel_quietly};
 use super::super::error::CalendarError;
 use super::super::rrule::{expand, index_of_instance_key};
 use super::super::service::EventService;
@@ -154,6 +155,9 @@ pub(crate) async fn cancel_scoped_once(
         crate::reminders::cancel_event_reminder(&mut tx, caller.org_id, row.id).await?;
 
         tx.commit().await?;
+        if let Some(meeting_id) = achilles_meeting_id(row.conference.as_ref()) {
+            cancel_quietly(&*svc.conference, caller.org_id, meeting_id).await;
+        }
         return Ok(());
     }
 
@@ -168,6 +172,9 @@ pub(crate) async fn cancel_scoped_once(
         )
         .await?;
         tx.commit().await?;
+        if let Some(meeting_id) = achilles_meeting_id(master_row.conference.as_ref()) {
+            cancel_quietly(&*svc.conference, caller.org_id, meeting_id).await;
+        }
         return Ok(());
     }
 
@@ -210,6 +217,9 @@ pub(crate) async fn cancel_scoped_once(
         )
         .await?;
         tx.commit().await?;
+        if let Some(meeting_id) = achilles_meeting_id(master_row.conference.as_ref()) {
+            cancel_quietly(&*svc.conference, caller.org_id, meeting_id).await;
+        }
         return Ok(());
     }
 
