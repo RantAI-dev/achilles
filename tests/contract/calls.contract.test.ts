@@ -188,6 +188,7 @@ describeContract("calls", (target) => {
     expect(await nextCallEvent(socket, "call.ring_stopped", call.id)).toMatchObject({ reason: "cancelled", answeredClientId: null });
     await waitForNotifications(target(), org.admin, (l) => l.some((n) => n.kind === "call_missed"));
     await expectErrorEnvelope(await action(target(), org.member, call.id, "cancel"), "call_ended");
+    socket.close();
   });
 
   test("a second caller joins the live call instead of starting another", async () => {
