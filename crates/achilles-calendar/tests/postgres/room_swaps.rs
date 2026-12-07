@@ -141,6 +141,15 @@ async fn concurrent_room_slot_swap_never_returns_500() {
     db.finish().await;
 }
 
+/// Every room the event holds, across all rooms, so a stale hold left behind shows up.
+async fn hold_rooms(pool: &PgPool, event_id: Uuid) -> Vec<Uuid> {
+    sqlx::query_scalar("SELECT room_id FROM room_bookings WHERE event_id = $1 ORDER BY room_id")
+        .bind(event_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
 fn move_room(room_id: Uuid) -> UpdateEvent {
     UpdateEvent {
         room_id: Some(Some(room_id.to_string())),
@@ -184,25 +193,23 @@ async fn concurrent_room_exchange_never_returns_500_and_keeps_one_hold_each() {
             }),
         );
         let (ra, rb) = (ra.unwrap(), rb.unwrap());
+        // Both target slots are taken, so whichever move locks first still sees the other hold and
+        // loses, and the second then sees the first hold unchanged: both lose, neither with a 500.
         for result in [&ra, &rb] {
             assert!(
-                matches!(result, Ok(_) | Err(CalendarError::RoomBookingConflict)),
+                matches!(result, Err(CalendarError::RoomBookingConflict)),
                 "round {round}: unexpected result {result:?}"
             );
         }
-        // Each event keeps exactly one hold, in the room its row names.
-        let mismatched: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM calendar_events e \
-             WHERE e.id = ANY($1) AND (SELECT count(*) FROM room_bookings b \
-                   WHERE b.event_id = e.id AND b.room_id = e.room_id) <> 1",
-        )
-        .bind([ev_a.id, ev_b.id])
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
         assert_eq!(
-            mismatched, 0,
-            "round {round}: a hold disagrees with its event"
+            hold_rooms(&db.pool, ev_a.id).await,
+            vec![first],
+            "round {round}"
+        );
+        assert_eq!(
+            hold_rooms(&db.pool, ev_b.id).await,
+            vec![second],
+            "round {round}"
         );
     }
 
@@ -238,22 +245,28 @@ async fn a_hold_leaves_an_archived_room_but_never_enters_one_or_an_unknown_room(
 
         rooms.archive(&owner, to).await.unwrap();
         rooms.unarchive(&owner, from).await.unwrap();
-        let refused = service
+        assert_eq!(hold_rooms(&db.pool, event.id).await, vec![to]);
+        let back = service
             .update(&organizer, event.id, move_room(from))
             .await
             .unwrap();
         assert_eq!(
-            refused.room_id,
+            back.room_id,
             Some(from),
             "an active room accepts the hold back"
         );
-        let refused = service.update(&organizer, event.id, move_room(to)).await;
+        let into_archived = service.update(&organizer, event.id, move_room(to)).await;
         assert!(
             matches!(
-                refused,
+                into_archived,
                 Err(CalendarError::Contacts(ContactsError::Conflict(_)))
             ),
-            "into an archived room: {refused:?}"
+            "into an archived room: {into_archived:?}"
+        );
+        assert_eq!(
+            hold_rooms(&db.pool, event.id).await,
+            vec![from],
+            "a refused move keeps the old hold"
         );
         rooms.unarchive(&owner, to).await.unwrap();
     }
@@ -271,15 +284,11 @@ async fn a_hold_leaves_an_archived_room_but_never_enters_one_or_an_unknown_room(
         }
         other => panic!("into an unknown room: {other:?}"),
     }
-    let holds: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM room_bookings WHERE event_id = $1 AND room_id = $2",
-    )
-    .bind(event.id)
-    .bind(low)
-    .fetch_one(&db.pool)
-    .await
-    .unwrap();
-    assert_eq!(holds, 1, "a refused move keeps the old hold");
+    assert_eq!(
+        hold_rooms(&db.pool, event.id).await,
+        vec![low],
+        "a refused move keeps the old hold"
+    );
 
     db.finish().await;
 }
