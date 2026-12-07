@@ -278,7 +278,7 @@ describeContract("calls", (target) => {
     const colleague = await person(target(), "member", a.orgId);
     const group = await json<Conversation>(await createExternalGroup(target(), a, [colleague.userId, b.userId]), 201);
     await expectErrorEnvelope(await startCall(target(), a, group.id), "call_cross_org_unsupported");
-    expect(await rows("SELECT id FROM calls WHERE conversation_id = ANY($1)", [extConv.id, group.id])).toEqual([]);
+    expect(await rows("SELECT id FROM calls WHERE conversation_id IN ($1, $2)", extConv.id, group.id)).toEqual([]);
   });
 
   test("guests, outsiders and bad bodies are answered before any call is read", async () => {
