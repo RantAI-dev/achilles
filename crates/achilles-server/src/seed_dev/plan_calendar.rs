@@ -1,9 +1,14 @@
 //! Read-only preflight classification for `calendar.json`: `Create`, `Skip` or conflict error.
 
+use std::collections::BTreeSet;
+
+use achilles_calendar::events::time::format_timestamp_ms;
 use sqlx::PgConnection;
 use sqlx::types::Uuid;
 
-use super::super::fixtures::{CalendarSettingsSpec, CalendarSpec, HolidaySpec, RoomSpec};
+use super::super::fixtures::{
+    CalendarSettingsSpec, CalendarSpec, EventSpec, HolidaySpec, RoomSpec,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CalendarAction {
@@ -16,6 +21,7 @@ pub(crate) struct CalendarPlan {
     pub settings: Option<CalendarAction>,
     pub holidays: Vec<CalendarAction>,
     pub rooms: Vec<CalendarAction>,
+    pub events: Vec<CalendarAction>,
 }
 
 impl CalendarPlan {
@@ -31,6 +37,11 @@ impl CalendarPlan {
                 .iter()
                 .filter(|a| matches!(a, CalendarAction::Create))
                 .count()
+            + self
+                .events
+                .iter()
+                .filter(|a| matches!(a, CalendarAction::Create))
+                .count()
     }
 
     pub(super) fn skipped_count(&self) -> usize {
@@ -42,6 +53,11 @@ impl CalendarPlan {
                 .count()
             + self
                 .rooms
+                .iter()
+                .filter(|a| matches!(a, CalendarAction::Skip))
+                .count()
+            + self
+                .events
                 .iter()
                 .filter(|a| matches!(a, CalendarAction::Skip))
                 .count()
@@ -68,10 +84,16 @@ pub(super) async fn plan_calendar(
         rooms.push(classify_room(conn, spec.org_id, room).await?);
     }
 
+    let mut events = Vec::with_capacity(spec.events.len());
+    for ev in &spec.events {
+        events.push(classify_event(conn, spec.org_id, ev).await?);
+    }
+
     Ok(CalendarPlan {
         settings,
         holidays,
         rooms,
+        events,
     })
 }
 
@@ -237,6 +259,153 @@ async fn classify_room(
             "conflict: active meeting room {:?} is already taken by {}",
             spec.validated.name, other_id
         ));
+    }
+
+    Ok(CalendarAction::Create)
+}
+
+#[derive(sqlx::FromRow)]
+struct ExistingEventRow {
+    org_id: Uuid,
+    organizer_id: Uuid,
+    layer: String,
+    team_id: Option<Uuid>,
+    kind: String,
+    show_as: String,
+    visibility: String,
+    title: String,
+    description: String,
+    location: String,
+    color: String,
+    room_id: Option<Uuid>,
+    conference: Option<serde_json::Value>,
+    agenda_doc_id: Option<Uuid>,
+    is_all_day: bool,
+    start_local: Option<String>,
+    time_zone: Option<String>,
+    duration_minutes: Option<i32>,
+    start_on: Option<String>,
+    end_on: Option<String>,
+    is_cancelled: bool,
+}
+
+async fn classify_event(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    spec: &EventSpec,
+) -> Result<CalendarAction, String> {
+    let existing: Option<ExistingEventRow> = sqlx::query_as(
+        "SELECT org_id, organizer_id, layer, team_id, kind, show_as, visibility, title, \
+                description, location, color, room_id, conference, agenda_doc_id, is_all_day, \
+                to_char(start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
+                time_zone, duration_minutes, \
+                to_char(start_on, 'YYYY-MM-DD') AS start_on, \
+                to_char(end_on, 'YYYY-MM-DD') AS end_on, \
+                (cancelled_at IS NOT NULL) AS is_cancelled \
+         FROM calendar_events WHERE id = $1",
+    )
+    .bind(spec.id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| err.to_string())?;
+
+    let v = &spec.validated;
+    if let Some(row) = existing {
+        let same_row = row.org_id == org_id
+            && !row.is_cancelled
+            && row.organizer_id == spec.organizer_id
+            && row.layer == v.layer
+            && row.team_id == v.team_id
+            && row.kind == v.kind
+            && row.show_as == v.show_as
+            && row.visibility == v.visibility
+            && row.title == v.title
+            && row.description == v.description
+            && row.location == v.location
+            && row.color == v.color
+            && row.room_id == v.room_id
+            && row.conference == v.conference
+            && row.agenda_doc_id == v.agenda_doc_id
+            && row.is_all_day == v.is_all_day
+            && row.start_local == v.start_local
+            && row.time_zone == v.time_zone
+            && row.duration_minutes == v.duration_minutes
+            && row.start_on == v.start_on
+            && row.end_on == v.end_on;
+
+        if !same_row {
+            return Err(format!(
+                "conflict: calendar event {} already exists with different values",
+                spec.id
+            ));
+        }
+
+        let db_attendees: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT user_id, rsvp FROM calendar_event_attendees WHERE event_id = $1",
+        )
+        .bind(spec.id)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|err| err.to_string())?;
+        let db_set: BTreeSet<(Uuid, String)> = db_attendees.into_iter().collect();
+
+        let mut expected_set = BTreeSet::new();
+        expected_set.insert((spec.organizer_id, "accepted".to_owned()));
+        for &uid in &v.attendee_ids {
+            expected_set.insert((uid, "needs_action".to_owned()));
+        }
+        if db_set != expected_set {
+            return Err(format!(
+                "conflict: calendar event {} attendees differ",
+                spec.id
+            ));
+        }
+
+        if let (Some(room_id), Some(start), Some(end)) = (v.room_id, v.start_at, v.end_at) {
+            let start_s = format_timestamp_ms(start);
+            let end_s = format_timestamp_ms(end);
+            let matching_hold: Option<(i32,)> = sqlx::query_as(
+                "SELECT 1 FROM room_bookings \
+                 WHERE event_id = $1 AND room_id = $2 \
+                   AND recurrence_instance_start IS NULL \
+                   AND slot = tstzrange($3::timestamptz, $4::timestamptz, '[)')",
+            )
+            .bind(spec.id)
+            .bind(room_id)
+            .bind(&start_s)
+            .bind(&end_s)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|err| err.to_string())?;
+            if matching_hold.is_none() {
+                return Err(format!(
+                    "conflict: calendar event {} room booking differs",
+                    spec.id
+                ));
+            }
+        }
+
+        return Ok(CalendarAction::Skip);
+    }
+
+    if let (Some(room_id), Some(start), Some(end)) = (v.room_id, v.start_at, v.end_at) {
+        let start_s = format_timestamp_ms(start);
+        let end_s = format_timestamp_ms(end);
+        let overlap: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT event_id FROM room_bookings \
+             WHERE room_id = $1 AND slot && tstzrange($2::timestamptz, $3::timestamptz, '[)')",
+        )
+        .bind(room_id)
+        .bind(&start_s)
+        .bind(&end_s)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|err| err.to_string())?;
+        if let Some((other_event_id,)) = overlap {
+            return Err(format!(
+                "conflict: room {room_id} already has booking for event {other_event_id}"
+            ));
+        }
     }
 
     Ok(CalendarAction::Create)
