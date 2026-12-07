@@ -56,13 +56,26 @@ export interface FixtureUser {
   password: string;
 }
 
+let hashed: Promise<string> | undefined;
+
+/**
+ * PASSWORD as an argon2id PHC string with the server's parameters (`Argon2::default()`: m=19456,
+ * t=2, p=1), hashed once per process. Every fixture user shares it: hashing it again for each of
+ * about 2,000 users cost ~200 ms apiece with Bun's heavier defaults, and the server's verify cost
+ * follows the parameters in the PHC string.
+ */
+function passwordHash(): Promise<string> {
+  hashed ??= Bun.password.hash(PASSWORD, { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 });
+  return hashed;
+}
+
 /** An `active` user with a password and a membership in `orgId` (a new org when omitted). */
 export async function createUser(opts: { orgId?: string; role?: string; status?: string } = {}): Promise<FixtureUser> {
   const orgId = opts.orgId ?? (await createOrg());
   const userId = Bun.randomUUIDv7();
   const email = uniqueEmail();
   const status = opts.status ?? "active";
-  const hash = status === "invited" ? null : await Bun.password.hash(PASSWORD, { algorithm: "argon2id" });
+  const hash = status === "invited" ? null : await passwordHash();
   await exec(
     "INSERT INTO users (id, display_name, password_hash, status) VALUES ($1, $2, $3, $4)",
     userId,
