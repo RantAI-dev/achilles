@@ -282,6 +282,7 @@ pub(super) fn validate_calendar(
             duration_minutes: ev.duration_minutes,
             start_on: ev.start_on.clone(),
             end_on: ev.end_on.clone(),
+            rrule: None,
         };
         let validated = validate_create_event(organizer_id, &input)
             .map_err(|err| FixtureError(format!("calendar.json /events/{idx}: {err}")))?;

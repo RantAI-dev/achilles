@@ -2,8 +2,8 @@
 
 use achilles_calendar::events::validate::validate_create_event;
 use achilles_calendar::{
-    CalendarEvent, Caller, ContactsError, CreateEvent, EventService, ListEventsQuery, RoomService,
-    UpdateEvent,
+    CalendarEvent, Caller, ContactsError, CreateEvent, EditTarget, EventService, ListEventsQuery,
+    RoomService, UpdateEvent,
 };
 use achilles_contacts::teams::parse_path_uuid;
 use achilles_core::error::{ApiError, FieldError};
@@ -121,6 +121,12 @@ pub(crate) struct EventResponse {
     pub cancelled_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    #[schema(required = true)]
+    pub rrule: Option<String>,
+    #[schema(required = true)]
+    pub series_id: Option<String>,
+    #[schema(required = true)]
+    pub recurrence_instance_start: Option<String>,
 }
 
 impl From<CalendarEvent> for EventResponse {
@@ -161,6 +167,9 @@ impl From<CalendarEvent> for EventResponse {
             cancelled_at: e.cancelled_at,
             created_at: e.created_at,
             updated_at: e.updated_at,
+            rrule: e.rrule,
+            series_id: e.series_id.map(|id| id.to_string()),
+            recurrence_instance_start: e.recurrence_instance_start,
         }
     }
 }
@@ -226,6 +235,8 @@ pub(crate) struct CreateEventRequest {
     pub start_on: Option<String>,
     #[serde(default)]
     pub end_on: Option<String>,
+    #[serde(default)]
+    pub rrule: Option<String>,
 }
 
 /// Partial update to a calendar event.
@@ -289,6 +300,17 @@ pub(crate) struct PatchEventRequest {
     #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub end_on: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub rrule: Option<Option<String>>,
+    /// Which part of a recurring series to edit: "this", "following", or "all".
+    #[serde(default)]
+    pub edit_scope: Option<String>,
+    /// RFC 3339 instant equal to the occurrence's instance key (the occurrence start instant for
+    /// timed series, or its startOn date at 00:00:00.000Z for all-day series, never a
+    /// zone-projected time).
+    #[serde(default)]
+    pub instance_start: Option<String>,
 }
 
 /// Inspects raw JSON for guest restrictions before typed deserialization, validation or path
@@ -535,10 +557,14 @@ pub(crate) async fn patch_event(
 #[utoipa::path(
     delete,
     path = "/v1/calendar/events/{eventId}",
-    params(("eventId" = String, Path, description = "Calendar event id")),
+    params(
+        ("eventId" = String, Path, description = "Calendar event id"),
+        ("editScope" = Option<String>, Query, description = "Which part of a recurring series to cancel: \"this\", \"following\", or \"all\""),
+        ("instanceStart" = Option<String>, Query, description = "RFC 3339 instant equal to the occurrence's instance key (start instant for timed series, or startOn at 00:00:00.000Z for all-day series, never zone-projected)"),
+    ),
     responses(
         (status = 204, description = "Calendar event cancelled"),
-        (status = 400, description = "Invalid event id", body = ErrorEnvelope),
+        (status = 400, description = "Invalid event id or recurrence scope", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Only the organizer can cancel", body = ErrorEnvelope),
         (status = 404, description = "Calendar event not found", body = ErrorEnvelope),
@@ -555,8 +581,13 @@ pub(crate) async fn delete_event(
         Err(err) => return ApiError::from(err).into_response(),
     };
 
+    let target = EditTarget {
+        edit_scope: query_param(&uri, "editScope"),
+        instance_start: query_param(&uri, "instanceStart"),
+    };
+
     let service = EventService::new(state.pool().clone());
-    match service.cancel(&caller, event_id).await {
+    match service.cancel_scoped(&caller, event_id, target).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
@@ -636,6 +667,7 @@ fn normalize_create_request(req: CreateEventRequest) -> (CreateEvent, Vec<FieldE
         duration_minutes: req.duration_minutes,
         start_on: req.start_on,
         end_on: req.end_on,
+        rrule: req.rrule,
     };
     (input, errors)
 }
@@ -678,6 +710,9 @@ impl From<PatchEventRequest> for UpdateEvent {
             duration_minutes: r.duration_minutes,
             start_on: r.start_on,
             end_on: r.end_on,
+            rrule: r.rrule,
+            edit_scope: r.edit_scope,
+            instance_start: r.instance_start,
         }
     }
 }

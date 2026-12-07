@@ -424,6 +424,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'admin.departments',
     'admin.groups',
     'calendar.events',
+    'calendar.recurrence',
     'calendar.settings',
     // W3-7: in-org calls, listed exactly when meetings is.
     'calls',
