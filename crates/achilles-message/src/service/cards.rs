@@ -105,7 +105,7 @@ impl MessageService {
         Ok(message)
     }
 
-    /// Creates a card message inside the caller's transaction, for server modules (W4). Unlike
+    /// Creates a card message inside the caller's transaction, for server modules (W6). Unlike
     /// route 26 it does not require `is_client_creatable`.
     pub async fn post_card_in_tx(
         &self,

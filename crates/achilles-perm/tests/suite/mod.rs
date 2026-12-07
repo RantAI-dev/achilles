@@ -1,6 +1,6 @@
 //! The flat-evaluator and guest-isolation contract, run against every `PermissionService`.
 //! `tests/memory.rs` runs it on `MemoryPermissionService`, `tests/postgres.rs` on
-//! `PgPermissionService`. W3's evaluator must pass the same suite, except where W3 deliberately
+//! `PgPermissionService`. W5's evaluator must pass the same suite, except where W5 deliberately
 //! widens the flat rules (two hops, parent tuples), which the owner decides then.
 //! Written by the lead before the build; do not edit to make a test pass.
 
@@ -87,7 +87,7 @@ pub fn grant_set(object: &ObjectRef, relation: &str, set: &ObjectRef, set_relati
     }
 }
 
-/// `object#relation@other` with an object subject, as W3 `parent` tuples are.
+/// `object#relation@other` with an object subject, as W5 `parent` tuples are.
 pub fn link(object: &ObjectRef, relation: &str, other: &ObjectRef) -> Tuple {
     Tuple {
         object: object.clone(),

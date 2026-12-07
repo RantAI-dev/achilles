@@ -2,7 +2,7 @@
 //!
 //! Callers ask [`PermissionService::check`] and [`PermissionService::list_objects`]; they never
 //! query `permission_tuples` themselves. W1 ships the flat evaluator (direct tuples plus one
-//! userset hop); W3 replaces the evaluator behind the same trait.
+//! userset hop); W5 replaces the evaluator behind the same trait.
 //!
 //! Guest isolation, locked from W1: a guest subject never gains access through a userset and never
 //! reaches an `org` or `team` object.
