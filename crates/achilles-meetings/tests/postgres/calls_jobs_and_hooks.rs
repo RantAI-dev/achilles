@@ -305,3 +305,96 @@ async fn reaper_ends_live_call_meeting_through_shared_call_end() {
     assert_eq!(row.try_get::<String, _>("state").unwrap(), "ended");
     assert_eq!(row.try_get::<String, _>("end_reason").unwrap(), "empty");
 }
+
+#[tokio::test]
+async fn member_left_locks_meetings_before_participants_no_deadlock() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org, "Bob", OrgRole::Member).await;
+    let dm = insert_dm(&db.pool, org, alice, bob).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org, alice, OrgRole::Member);
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let meeting_id = started.call.snapshot.meeting_id;
+
+    // One connection holds the `meetings` row lock (the webhook/membership order of
+    // `meetings` then `meeting_participants`), while the hook removes Bob elsewhere.
+    let mut conn_a = sqlx::Acquire::acquire(&db.pool).await.unwrap();
+    let mut tx_a = sqlx::Acquire::begin(&mut conn_a).await.unwrap();
+    sqlx::query("SELECT id FROM meetings WHERE id = $1 FOR UPDATE")
+        .bind(meeting_id)
+        .fetch_optional(&mut *tx_a)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let pool_b = db.pool.clone();
+    let hook_task = tokio::spawn(async move {
+        let mut conn_b = sqlx::Acquire::acquire(&pool_b).await.unwrap();
+        let mut tx_b = sqlx::Acquire::begin(&mut conn_b).await.unwrap();
+        sqlx::query("SET LOCAL lock_timeout = '2s'")
+            .execute(&mut *tx_b)
+            .await
+            .unwrap();
+        let audit = AuditContext {
+            actor: Actor::system(),
+            request_id: None,
+        };
+        let hook = CallsLifecycleHook;
+        let res = hook.member_left(&mut tx_b, &audit, dm, org, bob).await;
+        let commit = match res {
+            Ok(()) => tx_b.commit().await,
+            Err(_) => Err(sqlx::Error::Protocol("hook failed".to_owned())),
+        };
+        commit
+    });
+
+    // Let the hook start: it takes its pre-check locks (or blocks on `meetings`).
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    // Now lock the participant row for Bob, in the `meetings` then `meeting_participants`
+    // order. On the old participants-then-meetings order this closes a deadlock cycle.
+    let lock_a = sqlx::query(
+        "SELECT id FROM meeting_participants \
+         WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3 FOR UPDATE",
+    )
+    .bind(meeting_id)
+    .bind(org)
+    .bind(bob)
+    .fetch_optional(&mut *tx_a)
+    .await;
+    tx_a.commit().await.unwrap();
+
+    let hook_res = hook_task.await.unwrap();
+    assert!(
+        lock_a.is_ok(),
+        "deadlock or timeout locking participant after meetings: {:?}",
+        lock_a.err()
+    );
+    assert!(
+        hook_res.is_ok(),
+        "member removal must commit: {:?}",
+        hook_res.err()
+    );
+
+    let bob_state: String =
+        sqlx::query_scalar("SELECT state FROM call_participants WHERE call_id = (SELECT id FROM calls WHERE meeting_id = $1) AND user_id = $2")
+            .bind(meeting_id)
+            .bind(bob)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(bob_state, "revoked");
+}
