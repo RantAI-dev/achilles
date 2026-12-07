@@ -19,22 +19,7 @@ const DISPATCH_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_OUTBOX_ATTEMPTS: i32 = 10;
 const MAX_BACKOFF_SECS: i64 = 60;
 
-/// Domain event emitted to a user over the realtime gateway.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RealtimeEvent {
-    pub id: Uuid,
-    pub event_type: String,
-    pub occurred_at: SystemTime,
-    pub tenant_id: Uuid,
-    pub data: Value,
-}
-
-/// Sink for delivering domain events to a single `(org_id, user_id)` without coupling
-/// `achilles-message` to `achilles-realtime`.
-pub trait Fanout: Send + Sync {
-    /// Publishes `event` to every ready socket of `(org_id, user_id)`.
-    fn publish_to_user(&self, org_id: Uuid, user_id: Uuid, event: RealtimeEvent);
-}
+pub use achilles_db::outbox::{Fanout, RealtimeEvent};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
