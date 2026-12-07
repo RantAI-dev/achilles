@@ -16,8 +16,9 @@ use uuid::Uuid;
 use super::error::CalendarError;
 use super::service::{DEFAULT_LIMIT, EventService, MAX_LIMIT};
 use super::time::{
-    MAX_DURATION_MINUTES, effective_time_zone, format_timestamp_ms, parse_event_date,
-    parse_wall_clock, parse_window, project_all_day, resolve_allowlisted_tz, resolve_timed,
+    MAX_DURATION_MINUTES, effective_time_zone, format_timestamp_ms, instant_in_window_range,
+    parse_event_date, parse_wall_clock, parse_window, project_all_day, resolve_allowlisted_tz,
+    resolve_timed,
 };
 use super::types::{
     AvailabilityStatus, BusyRow, FreeBusyEntry, FreeBusyRequest, RoomAvailability,
@@ -773,7 +774,10 @@ fn decode_timeline_cursor(cursor: &str) -> Option<(String, Uuid)> {
     let raw = String::from_utf8(bytes).ok()?;
     let (start_at, id_str) = raw.split_once('|')?;
     let id = Uuid::parse_str(id_str).ok()?;
-    Timestamp::from_str(start_at).ok()?;
+    let ts = Timestamp::from_str(start_at).ok()?;
+    if !instant_in_window_range(ts) {
+        return None;
+    }
     Some((start_at.to_owned(), id))
 }
 
@@ -799,5 +803,27 @@ mod tests {
             Some(("2026-12-14T02:00:00.000Z".to_owned(), booking_id))
         );
         assert!(decode_timeline_cursor("garbage").is_none());
+        let booking_id = Uuid::now_v7();
+        assert!(
+            decode_timeline_cursor(&encode_timeline_cursor(
+                "0000-01-01T00:00:00.000Z",
+                booking_id
+            ))
+            .is_none()
+        );
+        assert!(
+            decode_timeline_cursor(&encode_timeline_cursor(
+                "2200-01-02T00:00:00.000Z",
+                booking_id
+            ))
+            .is_none()
+        );
+        assert!(
+            decode_timeline_cursor(&encode_timeline_cursor(
+                "2200-01-01T00:00:00.000Z",
+                booking_id
+            ))
+            .is_some()
+        );
     }
 }

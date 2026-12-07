@@ -13,8 +13,8 @@ use super::error::CalendarError;
 use super::store::{
     EventRow, decode_event_cursor, encode_event_cursor, ensure_attendees_exist, ensure_team_access,
     fetch_attendees_batch, fetch_event_attendees, fetch_event_row, insert_attendees,
-    insert_room_booking, is_booking_conflict, is_no_op, is_team_member, load_caller_tz,
-    load_event_by_id, lock_active_room_for_share, row_to_domain, sync_attendees,
+    insert_room_booking, is_booking_conflict, is_no_op, is_retryable_tx_error, is_team_member,
+    load_caller_tz, load_event_by_id, lock_active_room_for_share, row_to_domain, sync_attendees,
 };
 use super::time::{all_day_overlap_date_bounds, format_timestamp_ms, parse_window};
 use super::types::{CalendarEvent, CreateEvent, ListEventsQuery, UpdateEvent};
@@ -118,6 +118,28 @@ impl EventService {
         self.enforce_guest_event_rules(caller, &valid, "event_create")
             .await?;
 
+        // A swap of two room holders can deadlock; rerun the whole transaction on a fresh
+        // one (at most 3 attempts), then surface the last error.
+        let mut attempt = 0;
+        loop {
+            match self.create_once(caller, id, &valid).await {
+                Ok(event) => return Ok(event),
+                Err(err) => {
+                    attempt += 1;
+                    if attempt >= 3 || !is_retryable_tx_error(&err) {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn create_once(
+        &self,
+        caller: &Caller,
+        id: Uuid,
+        valid: &ValidatedEvent,
+    ) -> Result<CalendarEvent, CalendarError> {
         let mut tx = self.pool.begin().await?;
         caller.recheck(&mut tx).await?;
 
@@ -364,6 +386,28 @@ impl EventService {
         event_id: Uuid,
         patch: UpdateEvent,
     ) -> Result<CalendarEvent, CalendarError> {
+        // A swap of two room holders can deadlock; rerun the whole transaction on a fresh
+        // one (at most 3 attempts), then surface the last error.
+        let mut attempt = 0;
+        loop {
+            match self.update_once(caller, event_id, &patch).await {
+                Ok(event) => return Ok(event),
+                Err(err) => {
+                    attempt += 1;
+                    if attempt >= 3 || !is_retryable_tx_error(&err) {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn update_once(
+        &self,
+        caller: &Caller,
+        event_id: Uuid,
+        patch: &UpdateEvent,
+    ) -> Result<CalendarEvent, CalendarError> {
         let mut tx = self.pool.begin().await?;
         caller.recheck(&mut tx).await?;
 
@@ -424,7 +468,7 @@ impl EventService {
             end_on: row.end_on.clone(),
         };
 
-        let valid = validate_patch_event(caller.user_id, &existing_values, &patch)?;
+        let valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
         if let Err(err) = self
             .enforce_guest_event_rules(caller, &valid, "event_update")
             .await
@@ -700,5 +744,20 @@ mod tests {
             Some(("2026-12-14T02:30:00.000Z".to_owned(), id))
         );
         assert!(decode_event_cursor("not-valid").is_none());
+        let id = Uuid::now_v7();
+        assert!(
+            decode_event_cursor(&encode_event_cursor("0000-01-01T00:00:00.000Z", id)).is_none()
+        );
+        assert!(
+            decode_event_cursor(&encode_event_cursor("2200-01-02T00:00:00.000Z", id)).is_none()
+        );
+        assert!(
+            decode_event_cursor(&encode_event_cursor("1900-01-01T00:00:00.000Z", id))
+                .is_some_and(|(s, i)| s == "1900-01-01T00:00:00.000Z" && i == id)
+        );
+        assert!(
+            decode_event_cursor(&encode_event_cursor("2200-01-01T00:00:00.000Z", id))
+                .is_some_and(|(s, i)| s == "2200-01-01T00:00:00.000Z" && i == id)
+        );
     }
 }

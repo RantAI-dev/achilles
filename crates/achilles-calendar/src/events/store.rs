@@ -12,7 +12,10 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::error::CalendarError;
-use super::time::{effective_time_zone, format_timestamp_ms, parse_event_date, project_all_day};
+use super::time::{
+    effective_time_zone, format_timestamp_ms, instant_in_window_range, parse_event_date,
+    project_all_day,
+};
 use super::types::{CalendarEvent, EventAttendee};
 use super::validate::ValidatedEvent;
 
@@ -268,6 +271,17 @@ pub(super) async fn insert_room_booking(
     Ok(())
 }
 
+/// Whether a failed create/update transaction hit a deadlock (`40P01`) or a serialization
+/// failure (`40001`) and may safely run again on a fresh transaction. A room exclusion
+/// violation (`23P01`) is never retryable: it maps to `RoomBookingConflict`.
+pub(super) fn is_retryable_tx_error(err: &CalendarError) -> bool {
+    matches!(
+        err,
+        CalendarError::Contacts(ContactsError::Database(sqlx::Error::Database(db)))
+            if matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
+    )
+}
+
 pub(super) fn is_booking_conflict(err: &sqlx::Error) -> bool {
     matches!(
         err,
@@ -487,6 +501,9 @@ pub(super) fn decode_event_cursor(cursor: &str) -> Option<(String, Uuid)> {
     let raw = String::from_utf8(bytes).ok()?;
     let (sort_at, id_str) = raw.split_once('|')?;
     let id = Uuid::parse_str(id_str).ok()?;
-    Timestamp::from_str(sort_at).ok()?;
+    let ts = Timestamp::from_str(sort_at).ok()?;
+    if !instant_in_window_range(ts) {
+        return None;
+    }
     Some((sort_at.to_owned(), id))
 }

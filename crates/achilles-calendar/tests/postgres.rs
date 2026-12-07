@@ -8,6 +8,9 @@ mod pg;
 #[path = "postgres/events.rs"]
 mod events;
 
+#[path = "postgres/fixes.rs"]
+mod fixes;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
