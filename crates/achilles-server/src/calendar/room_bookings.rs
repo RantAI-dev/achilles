@@ -38,8 +38,6 @@ pub(crate) struct RoomAvailabilityRequestBody {
     pub time_zone: String,
     pub duration_minutes: i64,
     #[serde(default)]
-    pub is_all_day: Option<bool>,
-    #[serde(default)]
     pub exclude_event_id: Option<String>,
     #[serde(default)]
     pub rrule: Option<String>,
@@ -161,15 +159,6 @@ pub(crate) async fn room_availability(
         Ok(r) => r,
         Err(err) => return err.into_response(),
     };
-
-    if req.is_all_day == Some(true) {
-        return ApiError::invalid(vec![achilles_core::error::FieldError {
-            field: "/isAllDay".to_owned(),
-            code: "invalid".to_owned(),
-            message: "All-day events cannot book a meeting room.".to_owned(),
-        }])
-        .into_response();
-    }
 
     let service = EventService::new(state.pool().clone());
     match service
