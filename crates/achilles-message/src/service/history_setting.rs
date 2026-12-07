@@ -137,6 +137,6 @@ impl MessageService {
         if current != value {
             self.notify.notify_one();
         }
-        self.attach_active_call(caller, conv).await
+        Ok(self.attach_active_call_after_write(caller, conv).await)
     }
 }

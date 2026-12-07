@@ -72,9 +72,9 @@ impl MessageService {
         }
         let outcome = match outcome {
             ConversationOutcome::Created(conv) => ConversationOutcome::Created(conv),
-            ConversationOutcome::Existing(conv) => {
-                ConversationOutcome::Existing(self.attach_active_call(caller, conv).await?)
-            }
+            ConversationOutcome::Existing(conv) => ConversationOutcome::Existing(
+                self.attach_active_call_after_write(caller, conv).await,
+            ),
         };
         Ok(outcome)
     }
@@ -216,9 +216,9 @@ impl MessageService {
         }
         let outcome = match outcome {
             ConversationOutcome::Created(conv) => ConversationOutcome::Created(conv),
-            ConversationOutcome::Existing(conv) => {
-                ConversationOutcome::Existing(self.attach_active_call(caller, conv).await?)
-            }
+            ConversationOutcome::Existing(conv) => ConversationOutcome::Existing(
+                self.attach_active_call_after_write(caller, conv).await,
+            ),
         };
         Ok(outcome)
     }
