@@ -34,6 +34,9 @@ enum Act {
     Hang,
     /// Runs a 10 s statement and returns its error. Its handler has a 1 s time limit.
     HangInSql,
+    /// Waits 1.5 s, then starts a 5 s statement, so the run is dropped at 2 s while the statement
+    /// runs, and the database cancels it at 2.5 s. Its handler has a 1 s time limit.
+    DroppedInSql,
     Permanent,
     /// Records an effect and schedules the same dedupe key again, 60 s after `ctx.now_ms`.
     Reschedule,
@@ -62,7 +65,7 @@ impl ScheduledJobHandler for TestHandler {
 
     fn timeout(&self) -> Duration {
         match self.act {
-            Act::Hang | Act::HangInSql => Duration::from_secs(1),
+            Act::Hang | Act::HangInSql | Act::DroppedInSql => Duration::from_secs(1),
             _ => Duration::from_secs(30),
         }
     }
@@ -95,6 +98,14 @@ impl ScheduledJobHandler for TestHandler {
                 }
                 Act::Retry => return Err(JobError::Retry("try later".to_owned())),
                 Act::Hang => std::future::pending::<()>().await,
+                Act::DroppedInSql => {
+                    tokio::time::sleep(Duration::from_millis(1_500)).await;
+                    sqlx::query("SELECT pg_sleep(5)")
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(|e| JobError::Retry(e.to_string()))?;
+                    return Ok(());
+                }
                 Act::HangInSql => {
                     sqlx::query("SELECT pg_sleep(10)")
                         .execute(&mut *conn)
@@ -407,12 +418,14 @@ async fn a_handler_past_its_time_limit_is_retried_with_backoff() {
     let org_id = org(&db.pool).await;
     let outside = schedule(&db.pool, org_id, "test.hang", -2_000, None).await;
     let inside = schedule(&db.pool, org_id, "test.hang_sql", -1_000, None).await;
+    let dropped = schedule(&db.pool, org_id, "test.dropped_sql", -500, None).await;
     let reg = registry(vec![
         ("test.hang", Act::Hang),
         ("test.hang_sql", Act::HangInSql),
+        ("test.dropped_sql", Act::DroppedInSql),
     ]);
 
-    for job in [outside, inside] {
+    for job in [outside, inside, dropped] {
         let started = std::time::Instant::now();
         assert_eq!(
             run_due_job(&db.pool, &reg).await.unwrap(),
@@ -428,6 +441,8 @@ async fn a_handler_past_its_time_limit_is_retried_with_backoff() {
     assert!(error.contains("did not finish within 1s"), "{error}");
     let error = last_error(&db.pool, inside).await;
     assert!(error.contains("statement timeout"), "{error}");
+    let error = last_error(&db.pool, dropped).await;
+    assert!(error.contains("did not finish within 1s"), "{error}");
     db.finish().await;
 }
 

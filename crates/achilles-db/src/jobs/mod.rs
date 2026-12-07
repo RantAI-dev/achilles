@@ -13,6 +13,7 @@ mod sweeper;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -55,10 +56,19 @@ pub enum JobError {
     Permanent(String),
 }
 
+/// How long a handler may run unless it sets its own [`ScheduledJobHandler::timeout`].
+pub const DEFAULT_JOB_HANDLER_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Handler for one `scheduled_jobs.kind`.
 pub trait ScheduledJobHandler: Send + Sync {
     /// The unique job kind this handler owns (for example, `contract.ping`).
     fn kind(&self) -> &'static str;
+
+    /// How long one run may take. A statement that runs longer is cancelled by the database, and a
+    /// run still going a second after the limit is dropped. Either way the job is retried.
+    fn timeout(&self) -> Duration {
+        DEFAULT_JOB_HANDLER_TIMEOUT
+    }
 
     /// Executes `job` on `conn` inside the claiming transaction.
     fn run<'a>(
