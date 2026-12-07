@@ -55,6 +55,13 @@ pub(super) fn router() -> Router<OrgState> {
             "/v1/calendar/rooms/{roomId}/unarchive",
             axum::routing::post(unarchive_room).fallback(rooms_method_not_allowed),
         )
+        // The router does not strip trailing slashes, so `rooms/` and `rooms/{roomId}/` need
+        // their own entries; the catch-all covers everything deeper.
+        .route("/v1/calendar/rooms/", axum::routing::any(rooms_unrouted))
+        .route(
+            "/v1/calendar/rooms/{roomId}/",
+            axum::routing::any(rooms_unrouted),
+        )
         .route(
             "/v1/calendar/rooms/{roomId}/{*rest}",
             axum::routing::any(rooms_unrouted),
@@ -76,7 +83,7 @@ async fn rooms_method_not_allowed(
     ApiError::new(ErrorCode::MethodNotAllowed).into_response()
 }
 
-/// A sub-path under a room id with no route: guests are blocked and audited exactly as on
+/// A path under the rooms prefix with no route: guests are blocked and audited exactly as on
 /// routed endpoints, everyone else gets the standard 404 envelope.
 async fn rooms_unrouted(
     State(state): State<OrgState>,
