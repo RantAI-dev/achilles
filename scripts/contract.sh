@@ -58,10 +58,11 @@ if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
   # seed-dev's chat atomicity tests drive the server's seed code, so they live in their own target.
   cargo test --quiet --locked "${pg_args[@]}" --features "$features" --test seed_dev_chat_pg \
     || { echo "contract: the seed-dev chat PostgreSQL tests failed"; exit 1; }
-  # The chat notification source's tests drive achilles-message and achilles-notify together.
+  # The chat notification source's tests drive achilles-message and achilles-notify together; the
+  # meetings seed test drives seed-dev and achilles-meetings together.
   cargo test --quiet --locked -p achilles-server --features achilles-server/pg-tests \
-    --test notifications_chat_pg --test notifications_history_pg \
-    || { echo "contract: the chat notification PostgreSQL tests failed"; exit 1; }
+    --test notifications_chat_pg --test notifications_history_pg --test meetings_pg \
+    || { echo "contract: the server's cross-crate PostgreSQL tests failed"; exit 1; }
   pg_ran=1
 fi
 

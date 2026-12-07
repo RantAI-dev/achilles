@@ -16,6 +16,7 @@ achilles-blobs = { path = "crates/achilles-blobs" }
 achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-db = { path = "crates/achilles-db" }
+achilles-meetings = { path = "crates/achilles-meetings" }
 achilles-message = { path = "crates/achilles-message" }
 achilles-notify = { path = "crates/achilles-notify" }
 achilles-perm = { path = "crates/achilles-perm" }
