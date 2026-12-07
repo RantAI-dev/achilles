@@ -3,13 +3,14 @@
 use achilles_calendar::{CreateHoliday, Holiday, HolidayService, ListHolidaysQuery, UpdateHoliday};
 use achilles_contacts::teams::parse_path_uuid;
 use achilles_core::error::ApiError;
-use axum::extract::{Path, State};
-use axum::http::{StatusCode, Uri};
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::chat::query_param;
+use crate::chat::{deserialize_value, parse_json_value, query_param};
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
 
@@ -164,8 +165,25 @@ pub(crate) async fn list_holidays(
 pub(crate) async fn create_holiday(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
-    Json(request): Json<CreateHolidayRequest>,
+    headers: HeaderMap,
+    body: Body,
 ) -> Response {
+    if let Err(err) = caller.require_org_admin() {
+        return ApiError::from(err).into_response();
+    }
+    let bytes = match super::read_body(body).await {
+        Ok(bytes) => bytes,
+        Err(err) => return err.into_response(),
+    };
+    let value = match parse_json_value(&headers, &bytes) {
+        Ok(v) => v,
+        Err(err) => return err.into_response(),
+    };
+    let request: CreateHolidayRequest = match deserialize_value(value) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
+
     let service = HolidayService::new(state.pool().clone());
     match service
         .create(
@@ -201,12 +219,31 @@ pub(crate) async fn create_holiday(
 pub(crate) async fn patch_holiday(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
-    Path(raw_id): Path<String>,
-    Json(request): Json<PatchHolidayRequest>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Body,
 ) -> Response {
-    let holiday_id = match parse_path_uuid("holidayId", &raw_id) {
+    if let Err(err) = caller.require_org_admin() {
+        return ApiError::from(err).into_response();
+    }
+    let holiday_id = match parse_path_uuid(
+        "holidayId",
+        super::raw_segment(&uri, "/v1/calendar/holidays/"),
+    ) {
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
+    };
+    let bytes = match super::read_body(body).await {
+        Ok(bytes) => bytes,
+        Err(err) => return err.into_response(),
+    };
+    let value = match parse_json_value(&headers, &bytes) {
+        Ok(v) => v,
+        Err(err) => return err.into_response(),
+    };
+    let request: PatchHolidayRequest = match deserialize_value(value) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
     };
     let service = HolidayService::new(state.pool().clone());
     match service
@@ -242,9 +279,15 @@ pub(crate) async fn patch_holiday(
 pub(crate) async fn delete_holiday(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
-    Path(raw_id): Path<String>,
+    uri: Uri,
 ) -> Response {
-    let holiday_id = match parse_path_uuid("holidayId", &raw_id) {
+    if let Err(err) = caller.require_org_admin() {
+        return ApiError::from(err).into_response();
+    }
+    let holiday_id = match parse_path_uuid(
+        "holidayId",
+        super::raw_segment(&uri, "/v1/calendar/holidays/"),
+    ) {
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
