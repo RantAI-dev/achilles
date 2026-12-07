@@ -34,6 +34,8 @@ pub const CAPABILITIES: &[&str] = &[
     "calendar.settings",
     "calendar.events",
     "calendar.recurrence",
+    "calendar.rsvp",
+    "calendar.notifications",
 ];
 
 /// Everything the auth endpoints and their middleware need.

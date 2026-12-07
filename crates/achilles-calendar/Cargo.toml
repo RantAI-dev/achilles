@@ -15,15 +15,16 @@ pg-tests = []
 achilles-audit.workspace = true
 achilles-contacts.workspace = true
 achilles-core.workspace = true
+achilles-db.workspace = true
 base64ct.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 achilles-auth.workspace = true
-tokio.workspace = true
 
 [[test]]
 name = "postgres"

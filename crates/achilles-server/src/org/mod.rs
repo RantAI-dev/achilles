@@ -16,9 +16,13 @@ mod user_groups;
 use std::sync::Arc;
 
 use achilles_auth::{AuthService, MembershipHook, NoopMembershipHook};
+use achilles_calendar::EventService;
 use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
-use achilles_core::meetings::{LiveMeetingAvailability, NoopLiveMeetingAvailability};
+use achilles_core::meetings::{
+    ConferenceProvisioner, LiveMeetingAvailability, NoopConferenceProvisioner,
+    NoopLiveMeetingAvailability,
+};
 use achilles_core::request_id::RequestId;
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
@@ -26,6 +30,7 @@ use axum::Router;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use sqlx::PgPool;
+use tokio::sync::Notify;
 
 use crate::auth::{AuthState, Session};
 
@@ -39,6 +44,10 @@ pub struct OrgState {
     gateway: Option<Arc<Gateway>>,
     membership_hook: Arc<dyn MembershipHook>,
     live_meetings: Arc<dyn LiveMeetingAvailability>,
+    conference: Arc<dyn ConferenceProvisioner>,
+    /// Whether a media plane exists, so the conference routes can answer 503 before reading a path id.
+    conference_available: bool,
+    outbox_wake: Option<Arc<Notify>>,
 }
 
 impl OrgState {
@@ -51,6 +60,9 @@ impl OrgState {
             gateway: None,
             membership_hook: Arc::new(NoopMembershipHook),
             live_meetings: Arc::new(NoopLiveMeetingAvailability),
+            conference: Arc::new(NoopConferenceProvisioner),
+            conference_available: false,
+            outbox_wake: None,
         }
     }
 
@@ -73,6 +85,40 @@ impl OrgState {
     pub fn with_live_meetings(mut self, live: Arc<dyn LiveMeetingAvailability>) -> Self {
         self.live_meetings = live;
         self
+    }
+
+    /// Binds the calendar conference provisioner and whether a media plane backs it.
+    #[must_use]
+    pub fn with_conference(
+        mut self,
+        conference: Arc<dyn ConferenceProvisioner>,
+        available: bool,
+    ) -> Self {
+        self.conference = conference;
+        self.conference_available = available;
+        self
+    }
+
+    /// Attaches the shared outbox dispatcher wake.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
+    }
+
+    /// The calendar event service with this state's conference provisioner and outbox wake.
+    pub(crate) fn event_service(&self) -> EventService {
+        let service =
+            EventService::new(self.pool.clone()).with_conference(Arc::clone(&self.conference));
+        match &self.outbox_wake {
+            Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
+            None => service,
+        }
+    }
+
+    #[must_use]
+    pub fn conference_available(&self) -> bool {
+        self.conference_available
     }
 
     #[must_use]

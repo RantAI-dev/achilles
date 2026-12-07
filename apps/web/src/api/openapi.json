@@ -11185,6 +11185,14 @@
               "null"
             ]
           },
+          "reminderMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minutes before each occurrence that its reminder fires (0 to 40320); null or absent for none."
+          },
           "roomId": {
             "type": [
               "string",
@@ -11670,11 +11678,26 @@
         "required": [
           "userId",
           "displayName",
-          "rsvp"
+          "rsvp",
+          "proposedStartAt",
+          "proposedEndAt"
         ],
         "properties": {
           "displayName": {
             "type": "string"
+          },
+          "proposedEndAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proposedStartAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The time this attendee proposed instead, as RFC 3339 instants; both null or both set."
           },
           "rsvp": {
             "type": "string"
@@ -11739,7 +11762,8 @@
           "updatedAt",
           "rrule",
           "seriesId",
-          "recurrenceInstanceStart"
+          "recurrenceInstanceStart",
+          "reminderMinutes"
         ],
         "properties": {
           "agendaDocId": {
@@ -11812,6 +11836,14 @@
               "string",
               "null"
             ]
+          },
+          "reminderMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes before each occurrence that its reminder fires; null for no reminder. Occurrences and\nexception rows carry their series master's value."
           },
           "roomId": {
             "type": [
@@ -13217,6 +13249,14 @@
               "string",
               "null"
             ]
+          },
+          "reminderMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minutes before each occurrence that its reminder fires (0 to 40320), or null for none. A whole\nseries setting: rejected with `editScope: \"this\"` and on an exception id."
           },
           "roomId": {
             "type": [

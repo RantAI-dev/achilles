@@ -652,6 +652,7 @@ fn shifted_occurrence_view(
             rrule: master.rrule.clone(),
             series_id: Some(master.id),
             recurrence_instance_start: Some(key_str),
+            reminder_minutes: None,
         }),
         Occurrence::AllDay { start_on, end_on } => {
             let (s_ts, e_ts) = project_all_day(*start_on, *end_on, caller_tz).map_err(|_| {
@@ -688,6 +689,7 @@ fn shifted_occurrence_view(
                 rrule: master.rrule.clone(),
                 series_id: Some(master.id),
                 recurrence_instance_start: Some(key_str),
+                reminder_minutes: None,
             })
         }
     }

@@ -5,6 +5,7 @@ pub mod queries;
 pub mod recurrence;
 pub mod retry;
 pub mod rrule;
+pub mod rsvp_state;
 pub mod service;
 pub mod store;
 pub mod time;

@@ -1,6 +1,6 @@
 //! Free/busy endpoint under `/v1/calendar/free-busy`.
 
-use achilles_calendar::{BusyRow, EventService, FreeBusyEntry, FreeBusyRequest};
+use achilles_calendar::{BusyRow, FreeBusyEntry, FreeBusyRequest};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use axum::body::Body;
@@ -145,7 +145,7 @@ pub(crate) async fn free_busy(
         Err(err) => return err.into_response(),
     };
 
-    let service = EventService::new(state.pool().clone());
+    let service = state.event_service();
     match service
         .free_busy(
             &caller,

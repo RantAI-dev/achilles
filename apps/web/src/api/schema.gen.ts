@@ -2086,6 +2086,11 @@ export interface components {
             kind?: string | null;
             layer?: string | null;
             location?: string | null;
+            /**
+             * Format: int64
+             * @description Minutes before each occurrence that its reminder fires (0 to 40320); null or absent for none.
+             */
+            reminderMinutes?: number | null;
             roomId?: string | null;
             rrule?: string | null;
             showAs?: string | null;
@@ -2213,6 +2218,9 @@ export interface components {
         /** @description An attendee on a calendar event. */
         EventAttendeeResponse: {
             displayName: string;
+            proposedEndAt: string | null;
+            /** @description The time this attendee proposed instead, as RFC 3339 instants; both null or both set. */
+            proposedStartAt: string | null;
             rsvp: string;
             userId: string;
         };
@@ -2242,6 +2250,12 @@ export interface components {
             organizerDisplayName: string;
             organizerId: string;
             recurrenceInstanceStart: string | null;
+            /**
+             * Format: int32
+             * @description Minutes before each occurrence that its reminder fires; null for no reminder. Occurrences and
+             *     exception rows carry their series master's value.
+             */
+            reminderMinutes: number | null;
             roomId: string | null;
             rrule: string | null;
             seriesId: string | null;
@@ -2636,6 +2650,12 @@ export interface components {
             kind?: string | null;
             layer?: string | null;
             location?: string | null;
+            /**
+             * Format: int64
+             * @description Minutes before each occurrence that its reminder fires (0 to 40320), or null for none. A whole
+             *     series setting: rejected with `editScope: "this"` and on an exception id.
+             */
+            reminderMinutes?: number | null;
             roomId?: string | null;
             rrule?: string | null;
             showAs?: string | null;

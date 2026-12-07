@@ -1,8 +1,7 @@
 //! Room availability and rooms timeline handlers mounted inside `calendar::rooms`.
 
 use achilles_calendar::{
-    EventService, RoomAvailability, RoomAvailabilityRequest, RoomConflict, RoomTimelineEntry,
-    RoomTimelineQuery,
+    RoomAvailability, RoomAvailabilityRequest, RoomConflict, RoomTimelineEntry, RoomTimelineQuery,
 };
 use achilles_core::error::ApiError;
 use axum::Json;
@@ -160,7 +159,7 @@ pub(crate) async fn room_availability(
         Err(err) => return err.into_response(),
     };
 
-    let service = EventService::new(state.pool().clone());
+    let service = state.event_service();
     match service
         .room_availability(
             &caller,
@@ -227,7 +226,7 @@ pub(crate) async fn room_timeline(
         Err(err) => return ApiError::from(err).into_response(),
     };
 
-    let service = EventService::new(state.pool().clone());
+    let service = state.event_service();
     match service.room_timeline(&caller, query).await {
         Ok(page) => (
             StatusCode::OK,

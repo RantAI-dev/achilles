@@ -435,6 +435,7 @@ fn occurrence_to_domain(
                 rrule: master.rrule.clone(),
                 series_id: Some(master.id),
                 recurrence_instance_start: Some(key_str),
+                reminder_minutes: None,
             },
         )),
         Occurrence::AllDay { start_on, end_on } => {
@@ -476,6 +477,7 @@ fn occurrence_to_domain(
                     rrule: master.rrule.clone(),
                     series_id: Some(master.id),
                     recurrence_instance_start: Some(key_str),
+                    reminder_minutes: None,
                 },
             ))
         }
@@ -677,6 +679,7 @@ mod tests {
             rrule: None,
             series_id: None,
             recurrence_instance_start: None,
+            reminder_minutes: None,
         };
         (ts, ev)
     }
