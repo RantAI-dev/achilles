@@ -23,7 +23,7 @@ impl MeetingService {
 
         let mut tx = self.pool.begin().await?;
         let m_row = sqlx::query(
-            "SELECT status, is_locked, is_lobby_enabled \
+            "SELECT kind, status, is_locked, is_lobby_enabled \
              FROM meetings \
              WHERE id = $1 AND org_id = $2 \
              FOR UPDATE",
@@ -36,6 +36,12 @@ impl MeetingService {
         let Some(m_row) = m_row else {
             return Err(MeetingError::NotFound);
         };
+        let kind: String = m_row.try_get("kind")?;
+        if kind == crate::types::MeetingKind::Call.as_str() {
+            return Err(MeetingError::Conflict(
+                "Call meetings cannot be controlled through meetings host controls.",
+            ));
+        }
         let status: String = m_row.try_get("status")?;
         if status == MeetingStatus::Ended.as_str() {
             return Err(MeetingError::MeetingEnded);
@@ -103,17 +109,24 @@ impl MeetingService {
         self.require_host(caller, meeting_id).await?;
 
         let mut tx = self.pool.begin().await?;
-        let status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM meetings WHERE id = $1 AND org_id = $2 FOR UPDATE",
+        let m_row = sqlx::query(
+            "SELECT kind, status FROM meetings WHERE id = $1 AND org_id = $2 FOR UPDATE",
         )
         .bind(meeting_id)
         .bind(caller.org_id)
         .fetch_optional(&mut *tx)
         .await?;
 
-        let Some(status) = status else {
+        let Some(m_row) = m_row else {
             return Err(MeetingError::NotFound);
         };
+        let kind: String = m_row.try_get("kind")?;
+        if kind == crate::types::MeetingKind::Call.as_str() {
+            return Err(MeetingError::Conflict(
+                "Call meetings cannot be controlled through meetings host controls.",
+            ));
+        }
+        let status: String = m_row.try_get("status")?;
         if status == MeetingStatus::Ended.as_str() {
             return Err(MeetingError::MeetingEnded);
         }
@@ -170,17 +183,24 @@ impl MeetingService {
         self.require_host(caller, meeting_id).await?;
 
         let mut tx = self.pool.begin().await?;
-        let status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM meetings WHERE id = $1 AND org_id = $2 FOR UPDATE",
+        let m_row = sqlx::query(
+            "SELECT kind, status FROM meetings WHERE id = $1 AND org_id = $2 FOR UPDATE",
         )
         .bind(meeting_id)
         .bind(caller.org_id)
         .fetch_optional(&mut *tx)
         .await?;
 
-        let Some(status) = status else {
+        let Some(m_row) = m_row else {
             return Err(MeetingError::NotFound);
         };
+        let kind: String = m_row.try_get("kind")?;
+        if kind == crate::types::MeetingKind::Call.as_str() {
+            return Err(MeetingError::Conflict(
+                "Call meetings cannot be controlled through meetings host controls.",
+            ));
+        }
+        let status: String = m_row.try_get("status")?;
         if status == MeetingStatus::Ended.as_str() {
             return Err(MeetingError::MeetingEnded);
         }

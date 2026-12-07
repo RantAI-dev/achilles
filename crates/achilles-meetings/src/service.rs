@@ -222,9 +222,25 @@ impl MeetingService {
         self.require_participant(caller, meeting_id).await?;
 
         let mut conn = self.pool.acquire().await?;
-        fetch_meeting_detail(&mut conn, meeting_id, caller.org_id)
+        let detail = fetch_meeting_detail(&mut conn, meeting_id, caller.org_id)
             .await?
-            .ok_or(MeetingError::NotFound)
+            .ok_or(MeetingError::NotFound)?;
+        if detail.meeting.kind == MeetingKind::Call {
+            let Some(conv_id) = detail.meeting.conversation_id else {
+                return Err(MeetingError::NotFound);
+            };
+            if !crate::calls::queries::is_conversation_member(
+                &mut *conn,
+                conv_id,
+                caller.org_id,
+                caller.user_id,
+            )
+            .await?
+            {
+                return Err(MeetingError::NotFound);
+            }
+        }
+        Ok(detail)
     }
 
     /// Joins a meeting, transitioning `idle -> live` (or resetting empty timer) and minting a 60 s token.
@@ -236,41 +252,86 @@ impl MeetingService {
         let media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
         self.require_participant(caller, meeting_id).await?;
 
-        // Pre-lock check in the exact order: ended -> locked -> rejected -> not_admitted.
-        // Only enter the transaction for a pending non-host when lobby is enabled so it moves to waiting.
-        let pre_row = sqlx::query(
-            "SELECT m.status, m.is_locked, m.is_lobby_enabled, mp.role, mp.admission_state \
-             FROM meetings m \
-             JOIN meeting_participants mp ON mp.meeting_id = m.id \
-             WHERE m.id = $1 AND m.org_id = $2 \
-               AND mp.participant_org_id = $2 AND mp.user_id = $3",
-        )
-        .bind(meeting_id)
-        .bind(caller.org_id)
-        .bind(caller.user_id)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        let Some(pre) = pre_row else {
+        let meta_row =
+            sqlx::query("SELECT kind, conversation_id FROM meetings WHERE id = $1 AND org_id = $2")
+                .bind(meeting_id)
+                .bind(caller.org_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let Some(meta_row) = meta_row else {
             return Err(MeetingError::NotFound);
         };
-        let pre_status: String = pre.try_get("status")?;
-        let pre_locked: bool = pre.try_get("is_locked")?;
-        let pre_lobby: bool = pre.try_get("is_lobby_enabled")?;
-        let pre_role: String = pre.try_get("role")?;
-        let pre_adm: String = pre.try_get("admission_state")?;
-        if !(pre_lobby
-            && pre_role != ParticipantRole::Host.as_str()
-            && pre_adm == AdmissionState::Pending.as_str()
-            && pre_status != MeetingStatus::Ended.as_str()
-            && !pre_locked)
-        {
-            check_join_eligible(&pre_status, pre_locked, &pre_role, &pre_adm)?;
+        let pre_kind_str: String = meta_row.try_get("kind")?;
+        let pre_kind = MeetingKind::parse(&pre_kind_str)
+            .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {pre_kind_str}")))?;
+        let pre_conversation_id: Option<Uuid> = meta_row.try_get("conversation_id")?;
+
+        if pre_kind == MeetingKind::Call {
+            if pre_conversation_id.is_none() {
+                return Err(MeetingError::NotFound);
+            }
+        } else {
+            // Pre-lock check in the exact order: ended -> locked -> rejected -> not_admitted.
+            // Only enter the transaction for a pending non-host when lobby is enabled so it moves to waiting.
+            let pre_row = sqlx::query(
+                "SELECT m.status, m.is_locked, m.is_lobby_enabled, mp.role, mp.admission_state \
+                 FROM meetings m \
+                 JOIN meeting_participants mp ON mp.meeting_id = m.id \
+                 WHERE m.id = $1 AND m.org_id = $2 \
+                   AND mp.participant_org_id = $2 AND mp.user_id = $3",
+            )
+            .bind(meeting_id)
+            .bind(caller.org_id)
+            .bind(caller.user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+
+            let Some(pre) = pre_row else {
+                return Err(MeetingError::NotFound);
+            };
+            let pre_status: String = pre.try_get("status")?;
+            let pre_locked: bool = pre.try_get("is_locked")?;
+            let pre_lobby: bool = pre.try_get("is_lobby_enabled")?;
+            let pre_role: String = pre.try_get("role")?;
+            let pre_adm: String = pre.try_get("admission_state")?;
+            if !(pre_lobby
+                && pre_role != ParticipantRole::Host.as_str()
+                && pre_adm == AdmissionState::Pending.as_str()
+                && pre_status != MeetingStatus::Ended.as_str()
+                && !pre_locked)
+            {
+                check_join_eligible(&pre_status, pre_locked, &pre_role, &pre_adm, pre_kind)?;
+            }
         }
 
         let mut tx = self.pool.begin().await?;
+        if pre_kind == MeetingKind::Call {
+            let conv_id = pre_conversation_id.ok_or(MeetingError::NotFound)?;
+            crate::calls::queries::lock_counter(&mut tx, conv_id).await?;
+            let call_state: Option<String> =
+                sqlx::query_scalar("SELECT state FROM calls WHERE meeting_id = $1 FOR UPDATE")
+                    .bind(meeting_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if !crate::calls::queries::is_conversation_member(
+                &mut *tx,
+                conv_id,
+                caller.org_id,
+                caller.user_id,
+            )
+            .await?
+            {
+                return Err(MeetingError::NotFound);
+            }
+            match call_state.as_deref() {
+                None => return Err(MeetingError::NotFound),
+                Some("ended") => return Err(MeetingError::MeetingEnded),
+                Some(_) => {}
+            }
+        }
+
         let meeting_row = sqlx::query(
-            "SELECT host_org_id, status, is_locked, is_lobby_enabled, livekit_room_name, reap_epoch, \
+            "SELECT kind, host_org_id, status, is_locked, is_lobby_enabled, livekit_room_name, reap_epoch, \
                     trunc(extract(epoch FROM now()))::bigint AS now_secs, \
                     trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
                     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
@@ -286,6 +347,9 @@ impl MeetingService {
         let Some(m_row) = meeting_row else {
             return Err(MeetingError::NotFound);
         };
+        let kind_str: String = m_row.try_get("kind")?;
+        let kind = MeetingKind::parse(&kind_str)
+            .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {kind_str}")))?;
         let host_org_id: Uuid = m_row.try_get("host_org_id")?;
         let status_str: String = m_row.try_get("status")?;
         let is_locked: bool = m_row.try_get("is_locked")?;
@@ -335,7 +399,7 @@ impl MeetingService {
             return Err(MeetingError::MeetingNotAdmitted);
         }
 
-        check_join_eligible(&status_str, is_locked, &role_str, &adm_str)?;
+        check_join_eligible(&status_str, is_locked, &role_str, &adm_str, kind)?;
 
         let has_connected: bool = sqlx::query_scalar(
             "SELECT EXISTS ( \
@@ -529,6 +593,7 @@ fn check_join_eligible(
     is_locked: bool,
     role: &str,
     admission_state: &str,
+    kind: MeetingKind,
 ) -> Result<(), MeetingError> {
     if status == MeetingStatus::Ended.as_str() {
         return Err(MeetingError::MeetingEnded);
@@ -537,7 +602,7 @@ fn check_join_eligible(
     if is_locked && !is_host {
         return Err(MeetingError::MeetingLocked);
     }
-    if !is_host {
+    if !is_host || kind == MeetingKind::Call {
         if admission_state == AdmissionState::Rejected.as_str() {
             return Err(MeetingError::MeetingRejected);
         }
@@ -553,8 +618,37 @@ async fn revert_idle_after_create_failure(
     meeting_id: Uuid,
     host_org_id: Uuid,
     written_epoch: i32,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), MeetingError> {
+    let pre = sqlx::query("SELECT kind, conversation_id FROM meetings WHERE id = $1")
+        .bind(meeting_id)
+        .fetch_optional(pool)
+        .await?;
+
+    let Some(pre_row) = pre else {
+        return Ok(());
+    };
+    let kind_str: String = pre_row.try_get("kind")?;
+    let conversation_id: Option<Uuid> = pre_row.try_get("conversation_id")?;
+
     let mut tx = pool.begin().await?;
+    let mut active_call: Option<(Uuid, Uuid, i32, i64)> = None;
+    if kind_str == MeetingKind::Call.as_str()
+        && let Some(conv_id) = conversation_id
+    {
+        crate::calls::queries::lock_counter(&mut tx, conv_id).await?;
+        if let Some(call_row) =
+            crate::calls::queries::lock_call_by_meeting(&mut tx, meeting_id).await?
+            && call_row.state == crate::calls::CallState::Active
+        {
+            active_call = Some((
+                call_row.id,
+                call_row.org_id,
+                call_row.idle_epoch,
+                call_row.now_ms,
+            ));
+        }
+    }
+
     let maybe = sqlx::query("SELECT status, reap_epoch FROM meetings WHERE id = $1 FOR UPDATE")
         .bind(meeting_id)
         .fetch_optional(&mut *tx)
@@ -597,7 +691,19 @@ async fn revert_idle_after_create_failure(
     )
     .await?;
 
-    tx.commit().await
+    if let Some((call_id, call_org_id, old_idle_epoch, now_ms)) = active_call {
+        crate::calls::queries::bump_idle_epoch_and_schedule(
+            &mut tx,
+            call_id,
+            call_org_id,
+            old_idle_epoch,
+            now_ms,
+        )
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments, reason = "internal helper")]

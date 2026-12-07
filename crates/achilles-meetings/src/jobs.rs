@@ -82,6 +82,39 @@ async fn run_reap(conn: &mut PgConnection, job: &DueJob, ctx: &JobContext) -> Re
     let payload: ReapPayload = serde_json::from_value(job.payload.clone())
         .map_err(|err| JobError::Permanent(format!("invalid reap payload: {err}")))?;
 
+    let pre = sqlx::query("SELECT kind, conversation_id FROM meetings WHERE id = $1")
+        .bind(payload.meeting_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+
+    let Some(pre_row) = pre else {
+        return Ok(());
+    };
+    let pre_kind: String = pre_row
+        .try_get("kind")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    let pre_conv_id: Option<Uuid> = pre_row
+        .try_get("conversation_id")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+
+    let mut live_call_id: Option<Uuid> = None;
+    if pre_kind == MeetingKind::Call.as_str()
+        && let Some(conv_id) = pre_conv_id
+    {
+        crate::calls::queries::lock_counter(conn, conv_id)
+            .await
+            .map_err(|err| JobError::Retry(err.to_string()))?;
+        if let Some(call_row) =
+            crate::calls::queries::lock_call_by_meeting(conn, payload.meeting_id)
+                .await
+                .map_err(|err| JobError::Retry(err.to_string()))?
+            && call_row.state != crate::calls::CallState::Ended
+        {
+            live_call_id = Some(call_row.id);
+        }
+    }
+
     let m_row = sqlx::query(
         "SELECT host_org_id, kind, status, livekit_room_name, reap_epoch, \
                 trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
@@ -142,24 +175,16 @@ async fn run_reap(conn: &mut PgConnection, job: &DueJob, ctx: &JobContext) -> Re
     .map_err(|err| JobError::Retry(err.to_string()))?;
 
     if ctx.now_ms >= max_deadline_ms {
-        close_meeting_in_tx(
-            conn,
-            payload.meeting_id,
-            host_org_id,
-            kind,
-            &room_name,
-            reap_epoch,
-            EndReason::MaxDuration,
-        )
-        .await
-        .map_err(|err| JobError::Retry(err.to_string()))?;
-        return Ok(());
-    }
-
-    if !has_connected {
-        let empty_ms = empty_since_ms.unwrap_or(ctx.now_ms);
-        let empty_deadline_ms = empty_ms.saturating_add(EMPTY_REAP_MS);
-        if ctx.now_ms >= empty_deadline_ms {
+        if let Some(call_id) = live_call_id {
+            crate::calls::end::end_call_in_tx(
+                conn,
+                call_id,
+                crate::calls::CallEndReason::MaxDuration,
+                true,
+            )
+            .await
+            .map_err(|err| JobError::Retry(err.to_string()))?;
+        } else {
             close_meeting_in_tx(
                 conn,
                 payload.meeting_id,
@@ -167,10 +192,40 @@ async fn run_reap(conn: &mut PgConnection, job: &DueJob, ctx: &JobContext) -> Re
                 kind,
                 &room_name,
                 reap_epoch,
-                EndReason::Empty,
+                EndReason::MaxDuration,
             )
             .await
             .map_err(|err| JobError::Retry(err.to_string()))?;
+        }
+        return Ok(());
+    }
+
+    if !has_connected {
+        let empty_ms = empty_since_ms.unwrap_or(ctx.now_ms);
+        let empty_deadline_ms = empty_ms.saturating_add(EMPTY_REAP_MS);
+        if ctx.now_ms >= empty_deadline_ms {
+            if let Some(call_id) = live_call_id {
+                crate::calls::end::end_call_in_tx(
+                    conn,
+                    call_id,
+                    crate::calls::CallEndReason::Empty,
+                    true,
+                )
+                .await
+                .map_err(|err| JobError::Retry(err.to_string()))?;
+            } else {
+                close_meeting_in_tx(
+                    conn,
+                    payload.meeting_id,
+                    host_org_id,
+                    kind,
+                    &room_name,
+                    reap_epoch,
+                    EndReason::Empty,
+                )
+                .await
+                .map_err(|err| JobError::Retry(err.to_string()))?;
+            }
             return Ok(());
         }
 
