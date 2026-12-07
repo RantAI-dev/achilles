@@ -21,7 +21,58 @@ use crate::error::MeetingError;
 pub(crate) const RING_TIMEOUT_MS: i64 = 30_000;
 pub(crate) const IDLE_TIMEOUT_MS: i64 = 60_000;
 
-/// Checks D20 conversation membership on the caller's open transaction or pool.
+/// The `FROM ... WHERE ...` half of the conversation-membership predicate: an active
+/// `conversation_members` row whose org member and user are active and which holds the
+/// direct `conversation#member` permission tuple. `conversation_expr` is an SQL expression
+/// for the conversation id (`$1`, `cl.conversation_id`, ...); `org_param` is a placeholder
+/// for the org id. `user_param` pins the member to one user; `None` ranges over every
+/// member of the conversation. Compose as `SELECT 1 {this}` under `EXISTS`, or as the
+/// driving `FROM` of a member-listing select.
+pub(crate) fn conversation_membership_from(
+    conversation_expr: &str,
+    org_param: &str,
+    user_param: Option<&str>,
+) -> String {
+    let user = user_param
+        .map(|param| format!("AND cm.user_id = {param} "))
+        .unwrap_or_default();
+    format!(
+        "FROM conversations c \
+         JOIN conversation_members cm ON cm.conversation_id = c.id \
+         JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
+         JOIN users u ON u.id = cm.user_id \
+         WHERE c.id = {conversation_expr} \
+           AND c.dissolved_at IS NULL \
+           AND cm.org_id = {org_param} \
+           {user}\
+           AND om.deactivated_at IS NULL \
+           AND u.status = 'active' \
+           AND EXISTS ( \
+               SELECT 1 FROM permission_tuples pt \
+               WHERE pt.org_id = cm.org_id \
+                 AND pt.object_type = 'conversation' \
+                 AND pt.object_id = cm.conversation_id \
+                 AND pt.relation = 'member' \
+                 AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
+                 AND pt.subject_id = cm.user_id \
+                 AND pt.subject_relation IS NULL \
+           )"
+    )
+}
+
+/// Column list shared by every `calls` row select.
+pub(crate) const CALL_ROW_COLUMNS: &str = "id, org_id, conversation_id, meeting_id, \
+        initiator_user_id, media_kind, scope, is_ringing_group, state, end_reason, \
+        card_message_id, \
+        to_char(ring_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ring_expires_at, \
+        to_char(answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS answered_at, \
+        to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
+        idle_epoch, \
+        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+        trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms";
+
+/// Checks conversation membership on the caller's open transaction or pool.
 pub(crate) async fn is_conversation_member<'e, E>(
     executor: E,
     conversation_id: Uuid,
@@ -31,40 +82,20 @@ pub(crate) async fn is_conversation_member<'e, E>(
 where
     E: Executor<'e, Database = Postgres>,
 {
-    let allowed: bool = sqlx::query_scalar(
-        "SELECT EXISTS ( \
-             SELECT 1 \
-             FROM conversations c \
-             JOIN conversation_members cm ON cm.conversation_id = c.id \
-             JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
-             JOIN users u ON u.id = cm.user_id \
-             WHERE c.id = $1 \
-               AND c.dissolved_at IS NULL \
-               AND cm.org_id = $2 \
-               AND cm.user_id = $3 \
-               AND om.deactivated_at IS NULL \
-               AND u.status = 'active' \
-               AND EXISTS ( \
-                   SELECT 1 FROM permission_tuples pt \
-                   WHERE pt.org_id = cm.org_id \
-                     AND pt.object_type = 'conversation' \
-                     AND pt.object_id = cm.conversation_id \
-                     AND pt.relation = 'member' \
-                     AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
-                     AND pt.subject_id = cm.user_id \
-                     AND pt.subject_relation IS NULL \
-               ) \
-         )",
-    )
-    .bind(conversation_id)
-    .bind(org_id)
-    .bind(user_id)
-    .fetch_one(executor)
-    .await?;
+    let query = format!(
+        "SELECT EXISTS (SELECT 1 {})",
+        conversation_membership_from("$1", "$2", Some("$3"))
+    );
+    let allowed: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+        .bind(conversation_id)
+        .bind(org_id)
+        .bind(user_id)
+        .fetch_one(executor)
+        .await?;
     Ok(allowed)
 }
 
-/// Locks `chat_channel_counters` for `conversation_id` (`FOR UPDATE`), first in the D8 lock order.
+/// Locks `chat_channel_counters` for `conversation_id` (`FOR UPDATE`), first in the call lock order.
 pub(crate) async fn lock_counter(
     conn: &mut PgConnection,
     conversation_id: Uuid,
@@ -144,18 +175,9 @@ pub(crate) async fn lock_call_by_id(
     conn: &mut PgConnection,
     call_id: Uuid,
 ) -> Result<Option<CallRow>, MeetingError> {
-    let row = sqlx::query(
-        "SELECT id, org_id, conversation_id, meeting_id, initiator_user_id, media_kind, scope, \
-                is_ringing_group, state, end_reason, \
-                to_char(ring_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ring_expires_at, \
-                to_char(answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS answered_at, \
-                to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
-                idle_epoch, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
-         FROM calls WHERE id = $1 FOR UPDATE",
-    )
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_ROW_COLUMNS} FROM calls WHERE id = $1 FOR UPDATE"
+    )))
     .bind(call_id)
     .fetch_optional(&mut *conn)
     .await?;
@@ -166,18 +188,10 @@ pub(crate) async fn lock_live_call_by_conversation(
     conn: &mut PgConnection,
     conversation_id: Uuid,
 ) -> Result<Option<CallRow>, MeetingError> {
-    let row = sqlx::query(
-        "SELECT id, org_id, conversation_id, meeting_id, initiator_user_id, media_kind, scope, \
-                is_ringing_group, state, end_reason, card_message_id, \
-                to_char(ring_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ring_expires_at, \
-                to_char(answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS answered_at, \
-                to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
-                idle_epoch, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
-         FROM calls WHERE conversation_id = $1 AND state <> 'ended' FOR UPDATE",
-    )
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_ROW_COLUMNS} \
+         FROM calls WHERE conversation_id = $1 AND state <> 'ended' FOR UPDATE"
+    )))
     .bind(conversation_id)
     .fetch_optional(&mut *conn)
     .await?;
@@ -188,18 +202,9 @@ pub(crate) async fn lock_call_by_meeting(
     conn: &mut PgConnection,
     meeting_id: Uuid,
 ) -> Result<Option<CallRow>, MeetingError> {
-    let row = sqlx::query(
-        "SELECT id, org_id, conversation_id, meeting_id, initiator_user_id, media_kind, scope, \
-                is_ringing_group, state, end_reason, card_message_id, \
-                to_char(ring_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ring_expires_at, \
-                to_char(answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS answered_at, \
-                to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
-                idle_epoch, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
-         FROM calls WHERE meeting_id = $1 FOR UPDATE",
-    )
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_ROW_COLUMNS} FROM calls WHERE meeting_id = $1 FOR UPDATE"
+    )))
     .bind(meeting_id)
     .fetch_optional(&mut *conn)
     .await?;
@@ -213,18 +218,9 @@ pub(crate) async fn fetch_call_row<'e, E>(
 where
     E: Executor<'e, Database = Postgres>,
 {
-    let row = sqlx::query(
-        "SELECT id, org_id, conversation_id, meeting_id, initiator_user_id, media_kind, scope, \
-                is_ringing_group, state, end_reason, card_message_id, \
-                to_char(ring_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ring_expires_at, \
-                to_char(answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS answered_at, \
-                to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
-                idle_epoch, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms \
-         FROM calls WHERE id = $1",
-    )
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_ROW_COLUMNS} FROM calls WHERE id = $1"
+    )))
     .bind(call_id)
     .fetch_optional(executor)
     .await?;

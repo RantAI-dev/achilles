@@ -1,4 +1,4 @@
-//! `POST /v1/calls`: starts a call or joins the conversation's live call (plan behaviours 1-4, D12, D15, D16, D18).
+//! `POST /v1/calls`: starts a call or joins the conversation's live call (docs/calendar-meetings.md "Calls").
 
 use achilles_audit::AuditContext;
 use achilles_auth::OrgRole;
@@ -12,8 +12,9 @@ use uuid::Uuid;
 use super::answer::accept_in_tx;
 use super::events::{emit_call_ringing, emit_call_updated_aggregate};
 use super::queries::{
-    bump_idle_epoch_and_schedule, fetch_call_for_viewer, is_conversation_member, lock_counter,
-    lock_live_call_by_conversation, schedule_ring_timeout, subject_for_role,
+    bump_idle_epoch_and_schedule, conversation_membership_from, fetch_call_for_viewer,
+    is_conversation_member, lock_counter, lock_live_call_by_conversation, schedule_ring_timeout,
+    subject_for_role,
 };
 use super::types::{CallMediaKind, CallScope, StartCallInput, StartedCall};
 use super::{CALL_CARD_TYPE, CallService, MAX_RINGING_GROUP_MEMBERS};
@@ -118,27 +119,11 @@ impl CallService {
             }
         };
 
-        let member_rows = sqlx::query(
-            "SELECT cm.user_id, om.role, u.display_name \
-             FROM conversation_members cm \
-             JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
-             JOIN users u ON u.id = cm.user_id \
-             WHERE cm.conversation_id = $1 \
-               AND cm.org_id = $2 \
-               AND om.deactivated_at IS NULL \
-               AND u.status = 'active' \
-               AND EXISTS ( \
-                   SELECT 1 FROM permission_tuples pt \
-                   WHERE pt.org_id = cm.org_id \
-                     AND pt.object_type = 'conversation' \
-                     AND pt.object_id = cm.conversation_id \
-                     AND pt.relation = 'member' \
-                     AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
-                     AND pt.subject_id = cm.user_id \
-                     AND pt.subject_relation IS NULL \
-               ) \
+        let member_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT cm.user_id, om.role, u.display_name {} \
              ORDER BY cm.user_id ASC",
-        )
+            conversation_membership_from("$1", "$2", None)
+        )))
         .bind(input.conversation_id)
         .bind(caller.org_id)
         .fetch_all(&mut *tx)

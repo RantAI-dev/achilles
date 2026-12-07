@@ -1,4 +1,4 @@
-//! Read endpoints (`get_call`, `list_active`) and [`PgActiveCallReader`] (plan D7, D19, D20).
+//! Read endpoints (`get_call`, `list_active`) and [`PgActiveCallReader`] (docs/calendar-meetings.md "Calls").
 
 use std::collections::HashMap;
 
@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use super::CallService;
 use super::queries::{
-    build_call_for_viewer, fetch_call_row, fetch_participants, is_conversation_member,
+    build_call_for_viewer, conversation_membership_from, fetch_call_row, fetch_participants,
+    is_conversation_member,
 };
 use super::types::{Call, CallMediaKind, CallParticipantState, CallScope, CallState};
 use crate::caller::Caller;
@@ -42,36 +43,15 @@ impl CallService {
     pub async fn list_active(&self, caller: &Caller) -> Result<Vec<Call>, MeetingError> {
         let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
 
-        let call_ids: Vec<Uuid> = sqlx::query_scalar(
+        let call_ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT cl.id \
              FROM calls cl \
              WHERE cl.org_id = $1 \
                AND cl.state <> 'ended' \
-               AND EXISTS ( \
-                   SELECT 1 \
-                   FROM conversations c \
-                   JOIN conversation_members cm ON cm.conversation_id = c.id \
-                   JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
-                   JOIN users u ON u.id = cm.user_id \
-                   WHERE c.id = cl.conversation_id \
-                     AND c.dissolved_at IS NULL \
-                     AND cm.org_id = $1 \
-                     AND cm.user_id = $2 \
-                     AND om.deactivated_at IS NULL \
-                     AND u.status = 'active' \
-                     AND EXISTS ( \
-                         SELECT 1 FROM permission_tuples pt \
-                         WHERE pt.org_id = cm.org_id \
-                           AND pt.object_type = 'conversation' \
-                           AND pt.object_id = cm.conversation_id \
-                           AND pt.relation = 'member' \
-                           AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
-                           AND pt.subject_id = cm.user_id \
-                           AND pt.subject_relation IS NULL \
-                     ) \
-               ) \
+               AND EXISTS (SELECT 1 {}) \
              ORDER BY cl.created_at DESC, cl.id DESC",
-        )
+            conversation_membership_from("cl.conversation_id", "$1", Some("$2"))
+        )))
         .bind(caller.org_id)
         .bind(caller.user_id)
         .fetch_all(&self.pool)
@@ -114,7 +94,7 @@ impl ActiveCallReader for PgActiveCallReader {
                 return Ok(HashMap::new());
             }
 
-            let rows = sqlx::query(
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "SELECT cl.id, cl.conversation_id, cl.meeting_id, cl.media_kind, cl.scope, \
                         cl.state, cl.is_ringing_group, cl.initiator_user_id, \
                         to_char(cl.ring_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ring_expires_at, \
@@ -127,30 +107,9 @@ impl ActiveCallReader for PgActiveCallReader {
                  WHERE cl.conversation_id = ANY($1) \
                    AND cl.org_id = $2 \
                    AND cl.state <> 'ended' \
-                   AND EXISTS ( \
-                       SELECT 1 \
-                       FROM conversations c \
-                       JOIN conversation_members cm ON cm.conversation_id = c.id \
-                       JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
-                       JOIN users u ON u.id = cm.user_id \
-                       WHERE c.id = cl.conversation_id \
-                         AND c.dissolved_at IS NULL \
-                         AND cm.org_id = $2 \
-                         AND cm.user_id = $3 \
-                         AND om.deactivated_at IS NULL \
-                         AND u.status = 'active' \
-                         AND EXISTS ( \
-                             SELECT 1 FROM permission_tuples pt \
-                             WHERE pt.org_id = cm.org_id \
-                               AND pt.object_type = 'conversation' \
-                               AND pt.object_id = cm.conversation_id \
-                               AND pt.relation = 'member' \
-                               AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
-                               AND pt.subject_id = cm.user_id \
-                               AND pt.subject_relation IS NULL \
-                         ) \
-                   )",
-            )
+                   AND EXISTS (SELECT 1 {})",
+                conversation_membership_from("cl.conversation_id", "$2", Some("$3"))
+            )))
             .bind(conversation_ids)
             .bind(org_id)
             .bind(user_id)
