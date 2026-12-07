@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{AuthState, CAPABILITIES, Session, SessionCookie, cookie};
+use crate::auth::{AuthState, Session, SessionCookie, cookie};
 use crate::middleware::ErrorEnvelope;
 use crate::web_guard::Client;
 
@@ -123,8 +123,8 @@ pub(crate) struct MeResponse {
     pub capabilities: Vec<String>,
 }
 
-impl From<Me> for MeResponse {
-    fn from(me: Me) -> Self {
+impl MeResponse {
+    pub(crate) fn from_me(me: Me, capabilities: &[String]) -> Self {
         Self {
             user: MeUser {
                 id: me.user.id.to_string(),
@@ -136,7 +136,7 @@ impl From<Me> for MeResponse {
                 name: me.organization.name,
                 role: OrgRole::from(me.organization.role),
             },
-            capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
+            capabilities: capabilities.to_vec(),
         }
     }
 }
@@ -183,7 +183,11 @@ pub(crate) async fn login(
 )]
 pub(crate) async fn me(State(auth): State<AuthState>, session: Session) -> Response {
     match auth.service.me(&session.ctx).await {
-        Ok(me) => (StatusCode::OK, Json(MeResponse::from(me))).into_response(),
+        Ok(me) => (
+            StatusCode::OK,
+            Json(MeResponse::from_me(me, &auth.capabilities)),
+        )
+            .into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -296,7 +300,11 @@ pub(crate) async fn confirm_password_reset(
 
 /// The `200 Me` plus `Set-Cookie` shape shared by sign-in and invite acceptance.
 fn signed_in(auth: &AuthState, token: &str, me: Me) -> Response {
-    let mut response = (StatusCode::OK, Json(MeResponse::from(me))).into_response();
+    let mut response = (
+        StatusCode::OK,
+        Json(MeResponse::from_me(me, &auth.capabilities)),
+    )
+        .into_response();
     cookie::set_session(
         response.headers_mut(),
         token,

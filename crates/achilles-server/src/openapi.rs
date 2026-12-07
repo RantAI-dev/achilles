@@ -64,6 +64,7 @@ pub fn spec_json() -> Result<String, serde_json::Error> {
     doc.merge(crate::org::openapi());
     doc.merge(crate::chat::openapi());
     doc.merge(crate::notifications::openapi());
+    doc.merge(crate::meetings::openapi());
     let mut json = serde_json::to_string_pretty(&doc)?;
     json.push('\n');
     Ok(json)

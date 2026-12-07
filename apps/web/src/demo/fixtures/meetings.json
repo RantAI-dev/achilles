@@ -1,0 +1,12 @@
+[
+  {
+    "id": "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01",
+    "kind": "scheduled",
+    "title": "Weekly product sync",
+    "hostId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+    "participantIds": [
+      "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e"
+    ]
+  }
+]

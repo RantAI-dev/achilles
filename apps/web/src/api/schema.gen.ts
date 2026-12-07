@@ -940,6 +940,58 @@ export interface paths {
         patch: operations["update_department"];
         trace?: never;
     };
+    "/v1/meetings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the caller's meetings in their organization, newest first. */
+        get: operations["list_meetings"];
+        put?: never;
+        /** Creates an instant or scheduled meeting in `idle` status. */
+        post: operations["create_meeting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/meetings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns one meeting and its participants when the caller is a participant. */
+        get: operations["get_meeting"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/meetings/{id}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Joins a meeting and mints a 60 s LiveKit join token. */
+        post: operations["join_meeting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notification-settings": {
         parameters: {
             query?: never;
@@ -1256,6 +1308,11 @@ export interface components {
         };
         /** @enum {string} */
         AdminUserStatus: "invited" | "active" | "deactivated";
+        /**
+         * @description Lobby admission state of a participant.
+         * @enum {string}
+         */
+        AdmissionStateResponse: "admitted" | "waiting" | "rejected";
         /** @description Body of `POST /v1/admin/conversations/{id}/assign-owner`. Unknown fields are refused. */
         AssignOwnerRequest: {
             /** @description The active internal member who becomes the owner. The admin may name themselves. */
@@ -1466,6 +1523,12 @@ export interface components {
         CreateExternalContactRequest: {
             email: string;
         };
+        /** @description Request body for `POST /v1/meetings`. */
+        CreateMeetingRequest: {
+            kind: string;
+            participantIds: string[];
+            title: string;
+        };
         /** @description Request body to create a team. */
         CreateTeamRequest: {
             autoSpace?: boolean | null;
@@ -1534,6 +1597,11 @@ export interface components {
             method: string;
             url: string;
         };
+        /**
+         * @description Reason a meeting session ended.
+         * @enum {string}
+         */
+        EndReasonResponse: "empty" | "max_duration" | "host_ended";
         ErrorBody: {
             code: string;
             errors?: components["schemas"]["FieldError"][];
@@ -1608,6 +1676,16 @@ export interface components {
             email: string;
             role: components["schemas"]["InviteRole"];
         };
+        /** @description Request body for `POST /v1/meetings/{id}/join`. */
+        JoinMeetingRequest: Record<string, never>;
+        /** @description Response returned by `POST /v1/meetings/{id}/join`. */
+        JoinMeetingResponseSchema: {
+            expiresAt: string;
+            identity: string;
+            roomName: string;
+            serverUrl: string;
+            token: string;
+        };
         /** @description Optional request body for `POST /v1/conversations/{id}/leave`. An owner names the successor here. */
         LeaveConversationRequest: {
             /** @description The member who becomes the owner. Only the owner may send it. */
@@ -1652,6 +1730,63 @@ export interface components {
             email: string;
             id: string;
         };
+        /** @description Full meeting representation including its participants (host first, then by `userId`). */
+        MeetingDetailResponse: {
+            calendarEventId: string | null;
+            conversationId: string | null;
+            createdAt: string;
+            endReason: null | components["schemas"]["EndReasonResponse"];
+            endedAt: string | null;
+            hostId: string;
+            id: string;
+            isLobbyEnabled: boolean;
+            isLocked: boolean;
+            kind: components["schemas"]["MeetingKindResponse"];
+            participants: components["schemas"]["MeetingParticipantResponse"][];
+            startedAt: string | null;
+            status: components["schemas"]["MeetingStatusResponse"];
+            title: string;
+            updatedAt: string;
+        };
+        /**
+         * @description Kind of meeting.
+         * @enum {string}
+         */
+        MeetingKindResponse: "scheduled" | "instant" | "call";
+        /** @description Keyset-paginated list of meetings. */
+        MeetingPageResponse: {
+            data: components["schemas"]["MeetingResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description One participant on a meeting detail response. */
+        MeetingParticipantResponse: {
+            admissionState: components["schemas"]["AdmissionStateResponse"];
+            isConnected: boolean;
+            role: components["schemas"]["ParticipantRoleResponse"];
+            userId: string;
+        };
+        /** @description Summary of a meeting returned by list endpoints. */
+        MeetingResponse: {
+            calendarEventId: string | null;
+            conversationId: string | null;
+            createdAt: string;
+            endReason: null | components["schemas"]["EndReasonResponse"];
+            endedAt: string | null;
+            hostId: string;
+            id: string;
+            isLobbyEnabled: boolean;
+            isLocked: boolean;
+            kind: components["schemas"]["MeetingKindResponse"];
+            startedAt: string | null;
+            status: components["schemas"]["MeetingStatusResponse"];
+            title: string;
+            updatedAt: string;
+        };
+        /**
+         * @description Lifecycle status of a meeting.
+         * @enum {string}
+         */
+        MeetingStatusResponse: "idle" | "live" | "ended";
         /** @description Page of conversation roster members. */
         MemberPageResponse: {
             data: components["schemas"]["MemberResponse"][];
@@ -1786,6 +1921,11 @@ export interface components {
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member" | "guest";
+        /**
+         * @description Role of a participant in a meeting.
+         * @enum {string}
+         */
+        ParticipantRoleResponse: "host" | "participant";
         /**
          * @description Request body to update a department. An absent key leaves the field unchanged; `null` makes the
          *     department a root (`parentId`) or clears its head (`headId`); `null` on `name` is a `400`.
@@ -5975,6 +6115,276 @@ export interface operations {
             };
             /** @description A sibling has this name */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_meetings: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=100, default 50) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of meetings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingPageResponse"];
+                };
+            };
+            /** @description Invalid limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMeetingRequest"];
+            };
+        };
+        responses: {
+            /** @description Meeting created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingDetailResponse"];
+                };
+            };
+            /** @description Invalid request body or fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is a guest or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Meeting detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingDetailResponse"];
+                };
+            };
+            /** @description Malformed meeting id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    join_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["JoinMeetingRequest"];
+            };
+        };
+        responses: {
+            /** @description Join token issued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinMeetingResponseSchema"];
+                };
+            };
+            /** @description Malformed meeting id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting ended, locked, or caller not admitted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane upstream error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane timeout */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

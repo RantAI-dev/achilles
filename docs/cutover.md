@@ -80,6 +80,11 @@ Subcommands log to stderr.
 | `ACHILLES_BLOB_UPLOAD_TTL_SECONDS` | server | Lifetime in seconds of a presigned upload URL. Default 900. Range 60 to 3600. |
 | `ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS` | server | Lifetime in seconds of a presigned download URL. Default 300. Range 30 to 3600. |
 | `ACHILLES_BLOB_MAX_SIZE_BYTES` | server | Maximum blob size in bytes. Default 26214400. Range 1 to 104857600. |
+| `ACHILLES_MEDIA_PLANE` | server | `livekit` (the default) or `noop` (allowed only when `ACHILLES_ENV` is `development` or `test`). |
+| `ACHILLES_LIVEKIT_URL` | server | LiveKit server origin (`http` or `https`) the server calls. Set with key and secret to enable meetings. |
+| `ACHILLES_LIVEKIT_API_KEY` | server | LiveKit API key for signing join and Twirp JWTs and verifying webhooks. |
+| `ACHILLES_LIVEKIT_API_SECRET` | server | LiveKit API secret (at least 32 bytes) paired with `ACHILLES_LIVEKIT_API_KEY`. |
+| `ACHILLES_LIVEKIT_PUBLIC_URL` | server | WebSocket origin (`ws` or `wss`) returned to browsers for LiveKit. Defaults to `ACHILLES_WEB_ORIGIN` with `ws`/`wss`. |
 | `ACHILLES_S3_PUBLISH_PORT` | compose | Host port published on `127.0.0.1` for local SeaweedFS S3 port 8333. Default 8333. |
 
 ## Local trial
@@ -95,6 +100,15 @@ ACHILLES_ENV=development achilles-server seed-dev apps/web/src/demo/fixtures
 
 Vite proxies `/v1` to `localhost:8080`. The trial runs over plain `http`, so start the server with
 `ACHILLES_COOKIE_SECURE=false`; with the default the browser drops the session cookie.
+
+To enable meetings against the local LiveKit container from `docker-compose.yml` (whose key and secret
+live in `deploy/local/livekit.yaml`), start the server with:
+
+```bash
+ACHILLES_LIVEKIT_URL=http://127.0.0.1:7880 \
+ACHILLES_LIVEKIT_API_KEY=achilles-local-livekit-key \
+ACHILLES_LIVEKIT_API_SECRET=achilles-local-livekit-secret-not-for-staging
+```
 
 Every seeded fixture user signs in with the development password `achilles-dev-password`:
 

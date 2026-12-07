@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use achilles_auth::{AuthService, AuthSettings, CompositeMembershipHook, LogOnly};
 use achilles_blobs::{BlobError, BlobService, S3ObjectStore};
-use achilles_core::config::{AppEnv, Config};
+use achilles_core::config::{AppEnv, Config, MediaPlaneMode};
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
 use achilles_db::{Db, DbError};
+use achilles_meetings::livekit::{LiveKitMediaPlane, NoopMediaPlane, WebhookVerifier};
+use achilles_meetings::{MediaError, MediaPlane, MeetingsMembershipHook};
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
 use achilles_perm::PgPermissionService;
 use achilles_realtime::bus::BroadcastBus;
@@ -17,14 +19,15 @@ use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
-use crate::auth::AuthState;
+use crate::auth::{AuthState, CAPABILITIES};
 use crate::chat::{ChatState, GatewayFanout};
+use crate::meetings::{LiveKitWebhookState, MeetingsState};
 use crate::notifications::{
     ChatNotificationSource, GatewayNotificationPublisher, NotificationsState,
 };
 use crate::org::OrgState;
 use crate::ready::AppState;
-use crate::router::build_app_for_env;
+use crate::router::build_app_with_meetings;
 use crate::test_jobs::{ContractPingJob, TestJobsState};
 use crate::ws::WsState;
 use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
@@ -41,6 +44,8 @@ pub enum ServerError {
     Db(#[from] DbError),
     #[error("blob storage initialization failed: {0}")]
     Blob(#[from] BlobError),
+    #[error("media plane initialization failed: {0}")]
+    Media(#[from] MediaError),
     #[error("notification registry error: {0}")]
     NotifyRegistry(#[from] RegistryError),
     #[error("outbox router error: {0}")]
@@ -83,13 +88,44 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         visibility,
         bus,
     );
+    if !config.media_incomplete.is_empty() {
+        tracing::warn!(
+            missing = ?config.media_incomplete,
+            "LiveKit media plane configuration is incomplete; meetings disabled"
+        );
+    }
+    let (media, public_url, webhook_verifier) = match &config.media {
+        Some(media_cfg) => {
+            let plane: Arc<dyn MediaPlane> = match media_cfg.mode {
+                MediaPlaneMode::LiveKit => {
+                    let url = media_cfg.url.as_deref().ok_or_else(|| {
+                        ServerError::Media(MediaError::Transport("missing LiveKit URL".to_owned()))
+                    })?;
+                    let keys = media_cfg.keys.clone().ok_or_else(|| {
+                        ServerError::Media(MediaError::Transport("missing LiveKit keys".to_owned()))
+                    })?;
+                    Arc::new(LiveKitMediaPlane::new(url, keys)?)
+                }
+                MediaPlaneMode::Noop => Arc::new(NoopMediaPlane::new(media_cfg.keys.clone())),
+            };
+            let verifier = media_cfg.keys.clone().map(WebhookVerifier::new);
+            (Some(plane), media_cfg.public_url.clone(), verifier)
+        }
+        None => (None, String::new(), None),
+    };
+    let mut capabilities: Vec<String> =
+        CAPABILITIES.iter().map(|name| (*name).to_owned()).collect();
+    if config.media.is_some() {
+        capabilities.push("meetings".to_owned());
+    }
     let auth = AuthState::new(
         auth_service,
         config.web.clone(),
         config.auth.cookie_secure,
         config.auth.session_ttl,
     )
-    .with_gateway(Arc::clone(&gateway));
+    .with_gateway(Arc::clone(&gateway))
+    .with_capabilities(capabilities);
     let blobs = match config.s3 {
         Some(s3_config) => {
             let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
@@ -111,9 +147,13 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let consumer_wake = Arc::new(Notify::new());
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_gateway(Arc::clone(&gateway))
-        .with_membership_hook(Arc::new(CompositeMembershipHook::new().with(Arc::new(
-            achilles_message::ChatMembershipHook::with_wake(Arc::clone(&notify)),
-        ))));
+        .with_membership_hook(Arc::new(
+            CompositeMembershipHook::new()
+                .with(Arc::new(achilles_message::ChatMembershipHook::with_wake(
+                    Arc::clone(&notify),
+                )))
+                .with(Arc::new(MeetingsMembershipHook)),
+        ));
     // Routes `aggregate` outbox rows; a row of an aggregate type with no handler fails closed.
     let outbox_router = Arc::new(achilles_message::register_outbox_handlers(
         OutboxRouter::new(),
@@ -128,7 +168,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     )
     .with_card_registry(cards);
     let registry = Arc::new(NotificationRegistry::new().register(Arc::new(
-        ChatNotificationSource::new(perm, db.pool().clone()),
+        ChatNotificationSource::new(Arc::clone(&perm), db.pool().clone()),
     ))?);
     let publisher: Arc<dyn NotificationPublisher> =
         Arc::new(GatewayNotificationPublisher::new(Arc::clone(&gateway)));
@@ -138,6 +178,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         Arc::clone(&registry),
         Arc::clone(&publisher),
     );
+    let meetings = MeetingsState::new(
+        auth.clone(),
+        db.pool().clone(),
+        perm,
+        media.clone(),
+        public_url,
+    );
+    let webhook = LiveKitWebhookState::new(db.pool().clone(), webhook_verifier);
     let ws = WsState::new(
         auth,
         Arc::clone(&gateway),
@@ -148,6 +196,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     if config.env == AppEnv::Test {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;
     }
+    let job_registry = achilles_meetings::register_job_handlers(job_registry, media)?;
     let job_registry = Arc::new(job_registry);
     let test_jobs = (config.env == AppEnv::Test).then(|| {
         TestJobsState::new(
@@ -156,13 +205,15 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             Arc::clone(&notify),
         )
     });
-    let router = build_app_for_env(
+    let router = build_app_with_meetings(
         state,
         org,
         blobs,
         ws,
         chat,
         notifications,
+        meetings,
+        webhook,
         config.env,
         test_jobs,
     );

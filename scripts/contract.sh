@@ -36,7 +36,7 @@ esac
 case "$phase" in all|rust|suite) ;; *) echo "contract: --phase must be rust or suite" >&2; exit 2 ;; esac
 
 # A crate joins this list when it gains a `pg-tests` feature and a `tests/postgres.rs` target.
-PG_TEST_CRATES=(achilles-audit achilles-auth achilles-blobs achilles-db achilles-message achilles-notify achilles-perm achilles-server)
+PG_TEST_CRATES=(achilles-audit achilles-auth achilles-blobs achilles-db achilles-meetings achilles-message achilles-notify achilles-perm achilles-server)
 
 required=(TEST_DATABASE_URL TEST_S3_ENDPOINT TEST_S3_BUCKET TEST_S3_ACCESS_KEY_ID TEST_S3_SECRET_ACCESS_KEY)
 missing=()
@@ -110,6 +110,7 @@ trap 'exit 1' INT TERM
 # its own X-Forwarded-For, so rate-limit buckets never collide between tests. The S3 variables point the
 # blob routes at the test bucket; presigned URLs name the same endpoint the tests reach (W1-5).
 # ACHILLES_ENV=test mounts the test-only scheduled-job endpoint (W3-0a).
+# The meetings contract test signs webhooks with these LiveKit noop keys.
 env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
   DATABASE_URL="$TEST_DATABASE_URL" ACHILLES_HOST=127.0.0.1 PORT="$port" ACHILLES_ENV=test \
   ACHILLES_WEB_ORIGIN=http://web.allowed.test \
@@ -118,6 +119,9 @@ env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
   ACHILLES_S3_ENDPOINT="$TEST_S3_ENDPOINT" ACHILLES_S3_PUBLIC_ENDPOINT="$TEST_S3_ENDPOINT" \
   ACHILLES_S3_BUCKET="$TEST_S3_BUCKET" ACHILLES_S3_ACCESS_KEY_ID="$TEST_S3_ACCESS_KEY_ID" \
   ACHILLES_S3_SECRET_ACCESS_KEY="$TEST_S3_SECRET_ACCESS_KEY" \
+  ACHILLES_MEDIA_PLANE=noop \
+  ACHILLES_LIVEKIT_API_KEY=contract-livekit-key \
+  ACHILLES_LIVEKIT_API_SECRET=contract-livekit-secret-0123456789abcdef \
   "$bin" >"$log" 2>&1 &
 pid=$!
 
