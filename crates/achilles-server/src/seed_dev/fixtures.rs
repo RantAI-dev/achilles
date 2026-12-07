@@ -10,6 +10,8 @@ use achilles_contacts::profile::WorkingHours;
 use serde::Deserialize;
 use sqlx::types::Uuid;
 
+#[path = "fixtures_calendar.rs"]
+mod calendar;
 #[path = "fixtures_chat.rs"]
 mod chat;
 #[path = "fixtures_meetings.rs"]
@@ -17,6 +19,8 @@ mod meetings;
 #[path = "fixtures_validate.rs"]
 mod validate;
 
+pub(super) use calendar::{CalendarSettingsSpec, CalendarSpec, HolidaySpec, RoomSpec};
+use calendar::{RawCalendar, validate_calendar};
 pub(super) use chat::{ChatMessageSpec, ConversationSpec};
 use chat::{RawChat, validate_chat};
 pub(super) use meetings::MeetingSpec;
@@ -142,6 +146,7 @@ pub(super) struct ValidatedFixtures {
     pub conversations: Vec<ConversationSpec>,
     pub messages: Vec<ChatMessageSpec>,
     pub meetings: Vec<MeetingSpec>,
+    pub calendar: Option<CalendarSpec>,
 }
 
 #[derive(Deserialize)]
@@ -267,7 +272,8 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
     let raw_groups: Vec<RawGroup> = read_json(dir, "user-groups.json")?;
     let raw_meetings: Vec<RawMeeting> =
         read_json_optional(dir, "meetings.json")?.unwrap_or_default();
-    validate_all(
+    let raw_calendar: Option<RawCalendar> = read_json_optional(dir, "calendar.json")?;
+    validate_all_with_calendar(
         raw_org,
         raw_users,
         raw_teams,
@@ -276,6 +282,7 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
         raw_departments,
         raw_groups,
         raw_meetings,
+        raw_calendar,
     )
 }
 
@@ -326,6 +333,7 @@ fn validate_raw(
     )
 }
 
+#[cfg(test)]
 #[allow(
     clippy::too_many_arguments,
     reason = "validates all fixture files together"
@@ -339,6 +347,31 @@ fn validate_all(
     raw_departments: Vec<RawDepartment>,
     raw_groups: Vec<RawGroup>,
     raw_meetings: Vec<RawMeeting>,
+) -> Result<ValidatedFixtures, FixtureError> {
+    validate_all_with_calendar(
+        raw_org,
+        raw_users,
+        raw_teams,
+        raw_external,
+        raw_chat,
+        raw_departments,
+        raw_groups,
+        raw_meetings,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments, reason = "fixture loader")]
+fn validate_all_with_calendar(
+    raw_org: RawOrg,
+    raw_users: Vec<RawUser>,
+    raw_teams: Vec<RawTeam>,
+    raw_external: RawExternal,
+    raw_chat: RawChat,
+    raw_departments: Vec<RawDepartment>,
+    raw_groups: Vec<RawGroup>,
+    raw_meetings: Vec<RawMeeting>,
+    raw_calendar: Option<RawCalendar>,
 ) -> Result<ValidatedFixtures, FixtureError> {
     let mut seen_ids = HashSet::new();
     let orgs = validate_orgs(&raw_org, &raw_external.organizations, &mut seen_ids)?;
@@ -367,6 +400,10 @@ fn validate_all(
     resolve_profile_departments(&users, &sources, &departments)?;
     let groups = validate_groups(primary_org_id, &raw_groups, &user_map, &mut seen_ids)?;
     let meetings = validate_meetings(&raw_meetings, &user_map, &mut seen_ids)?;
+    let calendar = raw_calendar
+        .as_ref()
+        .map(|raw| validate_calendar(primary_org_id, raw, &mut seen_ids))
+        .transpose()?;
 
     Ok(ValidatedFixtures {
         orgs,
@@ -378,6 +415,7 @@ fn validate_all(
         conversations,
         messages,
         meetings,
+        calendar,
     })
 }
 

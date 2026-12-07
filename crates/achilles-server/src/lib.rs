@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod blobs;
 pub mod bootstrap;
+pub mod calendar;
 pub mod chat;
 pub mod logging;
 pub mod meetings;

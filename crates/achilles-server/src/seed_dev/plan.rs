@@ -1,5 +1,7 @@
 //! Read-only preflight classification for `seed-dev`: `Create`, `Skip` or `Conflict`.
 
+#[path = "plan_calendar.rs"]
+mod calendar;
 #[path = "plan_chat.rs"]
 mod chat;
 #[path = "plan_meetings.rs"]
@@ -11,6 +13,8 @@ use achilles_contacts::profile::{EncodedWorkingHours, validate_working_hours};
 use sqlx::PgPool;
 use sqlx::types::Uuid;
 
+use calendar::plan_calendar;
+pub(super) use calendar::{CalendarAction, CalendarPlan};
 pub(super) use chat::{ConversationAction, MessageAction};
 use chat::{check_chat_consistency, classify_conversation, classify_message};
 pub(super) use meetings::MeetingAction;
@@ -76,6 +80,7 @@ pub(super) struct SeedPlan {
     pub conversations: Vec<ConversationAction>,
     pub messages: Vec<MessageAction>,
     pub meetings: Vec<MeetingAction>,
+    pub calendar: CalendarPlan,
 }
 
 impl SeedPlan {
@@ -129,6 +134,7 @@ impl SeedPlan {
                 .iter()
                 .filter(|a| matches!(a, MeetingAction::Create))
                 .count()
+            + self.calendar.created_count()
     }
 
     pub(super) fn skipped_count(&self) -> usize {
@@ -181,6 +187,7 @@ impl SeedPlan {
                 .iter()
                 .filter(|a| matches!(a, MeetingAction::Skip))
                 .count()
+            + self.calendar.skipped_count()
     }
 
     pub(super) fn has_writes(&self) -> bool {
@@ -244,6 +251,7 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
     for meeting in &fixtures.meetings {
         meeting_actions.push(classify_meeting(&mut conn, meeting).await?);
     }
+    let calendar = plan_calendar(&mut conn, fixtures.calendar.as_ref()).await?;
 
     Ok(SeedPlan {
         orgs: org_actions,
@@ -256,6 +264,7 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
         conversations: conv_actions,
         messages: msg_actions,
         meetings: meeting_actions,
+        calendar,
     })
 }
 

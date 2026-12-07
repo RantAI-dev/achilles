@@ -1,5 +1,8 @@
 //! Executes the `Create`, `SetManager`, and `Accept` steps through the domain services.
 
+#[path = "apply_calendar.rs"]
+mod calendar;
+
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -66,6 +69,7 @@ pub(super) async fn execute(
     apply_chat(pool, fixtures, plan).await?;
     apply_meetings(pool, fixtures, plan).await?;
     apply_directory(pool, fixtures, plan, &owners_by_org).await?;
+    calendar::apply_calendar(pool, fixtures, plan, &owners_by_org).await?;
 
     Ok(())
 }

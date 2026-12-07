@@ -187,6 +187,7 @@ mod tests {
             contacts: Vec::new(),
             departments: Vec::new(),
             groups: Vec::new(),
+            calendar: None,
             conversations: vec![ConversationSpec {
                 id: conv_id,
                 org_id: Some(org_id),

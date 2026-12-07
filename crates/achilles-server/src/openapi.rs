@@ -62,6 +62,7 @@ struct ApiDoc;
 pub fn spec_json() -> Result<String, serde_json::Error> {
     let mut doc = ApiDoc::openapi();
     doc.merge(crate::org::openapi());
+    doc.merge(crate::calendar::openapi());
     doc.merge(crate::chat::openapi());
     doc.merge(crate::notifications::openapi());
     doc.merge(crate::meetings::openapi());
