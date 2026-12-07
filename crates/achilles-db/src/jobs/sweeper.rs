@@ -3,17 +3,20 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
-use super::{DueJob, JobContext, JobError, JobRegistry, prune_finished_jobs};
+use super::{DueJob, JobContext, JobError, JobRegistry, ScheduledJobHandler, prune_finished_jobs};
+use crate::retry::retry_backoff_secs;
 
 const SWEEPER_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SWEEPER_BATCH_LIMIT: usize = 100;
 const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_JOB_ATTEMPTS: i32 = 10;
-const MAX_BACKOFF_SECS: i64 = 60;
+/// How long a handler may run before its attempt counts as a retryable failure. The same value is
+/// the job transaction's `statement_timeout`, so a statement stuck on a lock cannot outlast it.
+const JOB_HANDLER_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_ERROR_CHARS: usize = 500;
 
 /// Outcome of claiming and running one due job.
@@ -134,7 +137,7 @@ pub async fn run_due_job(
     };
 
     let (job, ctx) = parse_claimed_row(&row)?;
-    let outcome = execute_claimed_job(tx, registry, job, ctx, 0).await?;
+    let outcome = run_claimed_job(pool, tx, registry, job, ctx, 0).await?;
     Ok(Some(outcome))
 }
 
@@ -205,7 +208,7 @@ pub async fn run_due_jobs_for_org(
 
         let (job, ctx) = parse_claimed_row(&row)?;
         let job_id = job.id;
-        let outcome = execute_claimed_job(tx, registry, job, ctx, advance_secs).await?;
+        let outcome = run_claimed_job(pool, tx, registry, job, ctx, advance_secs).await?;
         report.record(outcome);
         if matches!(outcome, JobOutcome::Retried | JobOutcome::Failed) {
             excluded_ids.push(job_id);
@@ -231,14 +234,105 @@ fn parse_claimed_row(row: &sqlx::postgres::PgRow) -> Result<(DueJob, JobContext)
     Ok((job, ctx))
 }
 
-async fn execute_claimed_job(
-    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+/// Runs a claimed job in its own task. If that task panics or its transaction fails (a failed
+/// commit, a dropped connection), the claim is rolled back with no attempt recorded, so the job
+/// would be claimed first again on every sweep and hold up every other org's due jobs. Record the
+/// attempt here instead, in a new transaction.
+async fn run_claimed_job(
+    pool: &PgPool,
+    tx: Transaction<'static, Postgres>,
     registry: &JobRegistry,
     job: DueJob,
     ctx: JobContext,
     advance_secs: i64,
 ) -> Result<JobOutcome, sqlx::Error> {
-    let Some(handler) = registry.handler(&job.kind) else {
+    let handler = registry.handler(&job.kind).cloned();
+    let lost = LostAttempt {
+        job_id: job.id,
+        org_id: job.org_id,
+        kind: job.kind.clone(),
+        attempts: job.attempts,
+    };
+    let error = match tokio::spawn(execute_claimed_job(tx, handler, job, ctx, advance_secs)).await {
+        Ok(Ok(outcome)) => return Ok(outcome),
+        Ok(Err(err)) => format!("the job transaction failed: {err}"),
+        Err(err) if err.is_panic() => "the job handler panicked".to_owned(),
+        Err(err) => format!("the job task ended: {err}"),
+    };
+    record_lost_attempt(pool, &lost, advance_secs, &error).await
+}
+
+struct LostAttempt {
+    job_id: Uuid,
+    org_id: Uuid,
+    kind: String,
+    attempts: i32,
+}
+
+async fn record_lost_attempt(
+    pool: &PgPool,
+    lost: &LostAttempt,
+    advance_secs: i64,
+    error: &str,
+) -> Result<JobOutcome, sqlx::Error> {
+    let next_attempts = lost.attempts.saturating_add(1);
+    let give_up = next_attempts >= MAX_JOB_ATTEMPTS;
+    let delay_secs = advance_secs.saturating_add(retry_backoff_secs(lost.attempts));
+    let msg = truncate_error(error);
+    if give_up {
+        tracing::error!(
+            job_id = %lost.job_id,
+            org_id = %lost.org_id,
+            kind = %lost.kind,
+            attempts = next_attempts,
+            error = %msg,
+            "scheduled job attempt lost; failed after max attempts"
+        );
+    } else {
+        tracing::warn!(
+            job_id = %lost.job_id,
+            org_id = %lost.org_id,
+            kind = %lost.kind,
+            attempts = next_attempts,
+            delay_secs,
+            error = %msg,
+            "scheduled job attempt lost; scheduling retry"
+        );
+    }
+    // The claim's lock is gone, so another runner may have taken the job in between. The status
+    // and attempts guard skips the update then; that runner records its own outcome.
+    sqlx::query(
+        "UPDATE scheduled_jobs \
+         SET attempts = $3, \
+             status = CASE WHEN $4 THEN 'failed' ELSE status END, \
+             run_at = CASE WHEN $4 THEN run_at ELSE now() + ($5 * interval '1 second') END, \
+             last_error = $6, \
+             updated_at = now() \
+         WHERE id = $1 AND status = 'pending' AND attempts = $2",
+    )
+    .bind(lost.job_id)
+    .bind(lost.attempts)
+    .bind(next_attempts)
+    .bind(give_up)
+    .bind(delay_secs)
+    .bind(&msg)
+    .execute(pool)
+    .await?;
+    Ok(if give_up {
+        JobOutcome::Failed
+    } else {
+        JobOutcome::Retried
+    })
+}
+
+async fn execute_claimed_job(
+    mut tx: Transaction<'static, Postgres>,
+    handler: Option<Arc<dyn ScheduledJobHandler>>,
+    job: DueJob,
+    ctx: JobContext,
+    advance_secs: i64,
+) -> Result<JobOutcome, sqlx::Error> {
+    let Some(handler) = handler else {
         let next_attempts = job.attempts.saturating_add(1);
         let msg = truncate_error(&format!("unknown job kind: {}", job.kind));
         tracing::error!(
@@ -253,6 +347,10 @@ async fn execute_claimed_job(
         return Ok(JobOutcome::Failed);
     };
 
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+        .bind(format!("{}s", JOB_HANDLER_TIMEOUT.as_secs()))
+        .execute(&mut *tx)
+        .await?;
     sqlx::raw_sql("SAVEPOINT scheduled_job_run")
         .execute(&mut *tx)
         .await?;
@@ -269,7 +367,14 @@ async fn execute_claimed_job(
     // A handler that returns Ok after swallowing an SQL error leaves the transaction aborted, so the
     // release fails. That counts as a retryable failure: left pending with no attempt recorded, the
     // job would be claimed first again on every sweep and hold up every other org's due jobs.
-    let result = match handler.run(&mut tx, &job, &ctx).await {
+    let run = tokio::time::timeout(JOB_HANDLER_TIMEOUT, handler.run(&mut tx, &job, &ctx)).await;
+    let run = run.unwrap_or_else(|_| {
+        Err(JobError::Retry(format!(
+            "the handler did not finish within {} s",
+            JOB_HANDLER_TIMEOUT.as_secs()
+        )))
+    });
+    let result = match run {
         Ok(()) => sqlx::raw_sql("RELEASE SAVEPOINT scheduled_job_run")
             .execute(&mut *tx)
             .await
@@ -282,7 +387,7 @@ async fn execute_claimed_job(
 
     match result {
         Ok(()) => {
-            // A failed commit rolls the claim back like a crash: the job is pending again.
+            // A failed commit returns Err, and run_claimed_job records the lost attempt.
             tx.commit().await?;
             Ok(JobOutcome::Succeeded)
         }
@@ -380,14 +485,6 @@ async fn mark_failed(
     Ok(())
 }
 
-fn retry_backoff_secs(attempts: i32) -> i64 {
-    let exp = u32::try_from(attempts.max(0)).unwrap_or(6).min(6);
-    1_i64
-        .checked_shl(exp)
-        .unwrap_or(MAX_BACKOFF_SECS)
-        .min(MAX_BACKOFF_SECS)
-}
-
 fn truncate_error(raw: &str) -> String {
     raw.chars().take(MAX_ERROR_CHARS).collect()
 }
@@ -395,17 +492,6 @@ fn truncate_error(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backoff_scales_exponentially_and_caps_at_60_seconds() {
-        assert_eq!(retry_backoff_secs(-1), 1);
-        assert_eq!(retry_backoff_secs(0), 1);
-        assert_eq!(retry_backoff_secs(1), 2);
-        assert_eq!(retry_backoff_secs(2), 4);
-        assert_eq!(retry_backoff_secs(5), 32);
-        assert_eq!(retry_backoff_secs(6), 60);
-        assert_eq!(retry_backoff_secs(9), 60);
-    }
 
     #[test]
     fn truncate_error_caps_at_500_chars_on_utf8_boundaries() {

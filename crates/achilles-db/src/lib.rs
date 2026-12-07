@@ -2,6 +2,7 @@
 
 pub mod jobs;
 pub mod outbox;
+mod retry;
 
 use std::future::Future;
 use std::pin::Pin;
