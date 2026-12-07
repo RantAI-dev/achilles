@@ -10,11 +10,12 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::error::CalendarError;
+use super::retry::with_tx_retry;
 use super::store::{
     EventRow, decode_event_cursor, encode_event_cursor, ensure_attendees_exist, ensure_team_access,
     fetch_attendees_batch, fetch_event_attendees, fetch_event_row, insert_attendees,
-    insert_room_booking, is_booking_conflict, is_no_op, is_retryable_tx_error, is_team_member,
-    load_caller_tz, load_event_by_id, lock_active_room_for_share, row_to_domain, sync_attendees,
+    insert_room_booking, is_booking_conflict, is_no_op, is_team_member, load_caller_tz,
+    load_event_by_id, lock_active_room_for_share, row_to_domain, sync_attendees,
 };
 use super::time::{all_day_overlap_date_bounds, format_timestamp_ms, parse_window};
 use super::types::{CalendarEvent, CreateEvent, ListEventsQuery, UpdateEvent};
@@ -120,18 +121,7 @@ impl EventService {
 
         // A swap of two room holders can deadlock; rerun the whole transaction on a fresh
         // one (at most 3 attempts), then surface the last error.
-        let mut attempt = 0;
-        loop {
-            match self.create_once(caller, id, &valid).await {
-                Ok(event) => return Ok(event),
-                Err(err) => {
-                    attempt += 1;
-                    if attempt >= 3 || !is_retryable_tx_error(&err) {
-                        return Err(err);
-                    }
-                }
-            }
-        }
+        with_tx_retry(|| self.create_once(caller, id, &valid)).await
     }
 
     async fn create_once(
@@ -388,18 +378,7 @@ impl EventService {
     ) -> Result<CalendarEvent, CalendarError> {
         // A swap of two room holders can deadlock; rerun the whole transaction on a fresh
         // one (at most 3 attempts), then surface the last error.
-        let mut attempt = 0;
-        loop {
-            match self.update_once(caller, event_id, &patch).await {
-                Ok(event) => return Ok(event),
-                Err(err) => {
-                    attempt += 1;
-                    if attempt >= 3 || !is_retryable_tx_error(&err) {
-                        return Err(err);
-                    }
-                }
-            }
-        }
+        with_tx_retry(|| self.update_once(caller, event_id, &patch)).await
     }
 
     async fn update_once(

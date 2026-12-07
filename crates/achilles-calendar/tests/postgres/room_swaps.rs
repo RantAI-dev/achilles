@@ -1,5 +1,7 @@
-//! Regression tests for the reviewer fixes (extreme windows, DST all-day bounds, slot-swap
-//! deadlock retry). Unit-level cases live in each source file's `#[cfg(test)]` module.
+//! Concurrent room slot-swap: two holders exchanging slots must never surface a 500
+//! (deadlock or serialization failure is retried onto a fresh transaction; a genuine
+//! overlap maps to `RoomBookingConflict`). The retry cap itself is covered by unit
+//! tests in `src/events/retry.rs`; this test only proves the swap never returns 500.
 
 use std::sync::Arc;
 

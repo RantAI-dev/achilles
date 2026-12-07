@@ -2,6 +2,7 @@
 
 pub mod error;
 pub mod queries;
+pub mod retry;
 pub mod service;
 pub mod store;
 pub mod time;
