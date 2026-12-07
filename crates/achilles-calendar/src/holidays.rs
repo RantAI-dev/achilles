@@ -151,7 +151,7 @@ impl HolidayService {
         };
 
         let rows: Vec<HolidayRow> = sqlx::query_as(
-            "SELECT id, occurs_on::text AS occurs_on, name, kind, \
+            "SELECT id, to_char(occurs_on, 'YYYY-MM-DD') AS occurs_on, name, kind, \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
              FROM org_holidays \
@@ -209,7 +209,7 @@ impl HolidayService {
         let row: HolidayRow = sqlx::query_as(
             "INSERT INTO org_holidays (id, org_id, occurs_on, name, kind) \
              VALUES ($1, $2, $3::date, $4, $5) \
-             RETURNING id, occurs_on::text AS occurs_on, name, kind, \
+             RETURNING id, to_char(occurs_on, 'YYYY-MM-DD') AS occurs_on, name, kind, \
                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at",
         )
@@ -279,7 +279,7 @@ impl HolidayService {
             "UPDATE org_holidays \
              SET occurs_on = $3::date, name = $4, kind = $5, updated_at = now() \
              WHERE org_id = $1 AND id = $2 \
-             RETURNING id, occurs_on::text AS occurs_on, name, kind, \
+             RETURNING id, to_char(occurs_on, 'YYYY-MM-DD') AS occurs_on, name, kind, \
                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at",
         )
@@ -495,7 +495,7 @@ async fn lock_holiday(
     holiday_id: Uuid,
 ) -> Result<Option<HolidayRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, occurs_on::text AS occurs_on, name, kind, \
+        "SELECT id, to_char(occurs_on, 'YYYY-MM-DD') AS occurs_on, name, kind, \
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
          FROM org_holidays \
