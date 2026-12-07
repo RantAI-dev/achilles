@@ -187,7 +187,7 @@ pub enum TupleSubject {
     /// A userset, for example `team:T#member`.
     Userset(Userset),
     /// An object, for example `space:S` in a `parent` tuple. The W1 evaluator grants nothing
-    /// through it; W3's hierarchical evaluator reads it.
+    /// through it; W5's hierarchical evaluator reads it.
     Object(ObjectRef),
 }
 
