@@ -11,7 +11,7 @@ the first owner account. The design is in W1-10's pull request.
 | Scripts | `/opt/achilles-staging/bin/` |
 | Deployed checkout of this repository | `/opt/achilles-staging/repo/` |
 | Deploy state (`current-sha`, `previous-sha`, `failed-sha`, `pinned`, `release.env`, `last-deploy`, `last-backup`, `mail-links.log`) | `/opt/achilles-staging/state/` |
-| Secrets (`staging.env`, `seaweedfs-s3.json`) | `/etc/achilles-staging/`, root only |
+| Secrets (`staging.env`, `seaweedfs-s3.json`, `livekit.yaml`) | `/etc/achilles-staging/`, root only |
 | Database dumps | `/var/backups/achilles-staging/`, root only |
 | Compose project | `achilles-staging` |
 
@@ -48,6 +48,13 @@ sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh
 `/etc/achilles-staging/staging.env` (mode 600) when that file does not exist, installs the scripts
 and the systemd units, starts the firewall unit and the backup timer, and allows TCP 8443 and 8444
 from the LAN. It does not start the deploy timer.
+
+Every run, first or not, also appends any missing LiveKit line to `staging.env`
+(`ACHILLES_LIVEKIT_API_KEY`, `ACHILLES_LIVEKIT_API_SECRET`, `ACHILLES_LIVEKIT_UID`) without touching
+the lines already there, renders `/etc/achilles-staging/livekit.yaml` (mode 600, owned by the LiveKit
+uid) from it, allows TCP 7881 and UDP 7882 from the LAN, and reloads the firewall unit so new rules
+apply on a host where it already runs. `install.sh --dry-run` prints each step without changing
+anything and never prints a secret.
 
 Log in to the registry once, as root, with the read-only token. The token is read from the
 terminal, so it stays out of the shell history:
@@ -208,16 +215,45 @@ pre-deploy dump after a rollback puts the schema back to what the older server e
 
 Only Caddy publishes ports, on `192.168.18.171`: 8443 and 8444. PostgreSQL, SeaweedFS and the
 server have no published port. Docker's published ports skip `ufw`, so
-`achilles-staging-firewall.service` keeps a chain `ACHILLES-STAGING` in `DOCKER-USER` for traffic to
-those two ports. The jump matches every interface, so traffic arriving on a future VPN or a second
-NIC is filtered too, and inside the chain only established or related traffic, `192.168.18.0/24`,
-and the compose network's own subnet `10.203.71.0/24` (containers reaching Caddy through the host,
-such as the server dialing the S3 public endpoint) are allowed; everything else is dropped. Ports 80
+`achilles-staging-firewall.service` keeps a chain `ACHILLES-STAGING` and sends traffic to it from the
+first three rules of `DOCKER-USER`, one per target:
+
+| Target | Address | Ports |
+| :--- | :--- | :--- |
+| Caddy | `10.203.71.10` | TCP 8443, 8444 |
+| LiveKit media over TCP, when UDP is blocked | `10.203.71.240` | TCP 7881 |
+| LiveKit media over UDP | `10.203.71.240` | UDP 7882 |
+
+The LiveKit rules match nothing until a LiveKit container runs at that address. The jumps match
+every interface, so traffic arriving on a future VPN or a second NIC is filtered too, and inside the
+chain only established or related traffic, `192.168.18.0/24`, and the compose network's own subnet
+`10.203.71.0/24` (containers reaching Caddy through the host, such as the server dialing the S3
+public endpoint) are allowed; everything else is dropped. `firewall.sh` adds the new rules before it
+deletes old ones, so `DOCKER-USER` always has a jump while it reconciles, and `install.sh` applies a
+change with `systemctl reload-or-restart`: a plain `restart` would run `firewall.sh --remove` first and
+leave the ports open until the start finished. Print the rules without root with
+`/opt/achilles-staging/bin/firewall.sh --print --cidr 192.168.18.0/24`. Ports 80
 and 443 stay free for another project's staging, and SSH never matches the jump. Check the rules
 with `sudo /opt/achilles-staging/bin/firewall.sh --check`.
 
 Browsers send a cookie to every port of a host, so another project served from the same IP would
 receive `achilles_session`. Give a second project its own host name before it shares this VM.
+
+## LiveKit preparation (one manual step)
+
+Meetings need LiveKit keys, its config file and its firewall rules on the VM before LiveKit is added
+to `compose.yaml`. After the change that adds them merges to `main`, wait until `last-deploy` shows
+that commit (the deploy moves `repo/` to it), then run once:
+
+```bash
+sudo cat /opt/achilles-staging/state/last-deploy
+sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh --start
+sudo /opt/achilles-staging/bin/firewall.sh --check                # exits 0
+sudo grep -c '^ACHILLES_LIVEKIT_' /etc/achilles-staging/staging.env # prints 3
+```
+
+The change that adds LiveKit to `compose.yaml` must not merge before this has run: its Compose file
+reads these variables and mounts `livekit.yaml`, and the deploy would fail without them.
 
 ## Changing the stack
 
