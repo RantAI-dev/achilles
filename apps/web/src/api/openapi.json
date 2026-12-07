@@ -2348,6 +2348,206 @@
         }
       }
     },
+    "/v1/calendar/events/{eventId}/propose-time": {
+      "post": {
+        "tags": [],
+        "summary": "Proposes an alternative time for an event, series, occurrence, or exception row.",
+        "operationId": "post_propose_time",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "description": "Event UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeTimeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated proposal state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RsvpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not an attendee",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Event not found or not visible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Organizer cannot propose time, or event/occurrence is cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body exceeds 16 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/events/{eventId}/rsvp": {
+      "post": {
+        "tags": [],
+        "summary": "Sets an attendee's RSVP answer for an event, series, occurrence, or exception row.",
+        "operationId": "post_rsvp",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "description": "Event UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RsvpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated RSVP state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RsvpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not an attendee",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Event not found or not visible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Organizer cannot RSVP, or event/occurrence is cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body exceeds 16 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/calendar/free-busy": {
       "post": {
         "tags": [],
@@ -13723,6 +13923,29 @@
           }
         }
       },
+      "ProposeTimeRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/calendar/events/{eventId}/propose-time`.",
+        "required": [
+          "startAt",
+          "endAt"
+        ],
+        "properties": {
+          "endAt": {
+            "type": "string"
+          },
+          "instanceStart": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startAt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "QuotedAttachmentKind": {
         "type": "string",
         "description": "Whether a quoted message's attachments are all images (W2-17).",
@@ -14152,6 +14375,66 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "RsvpRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/calendar/events/{eventId}/rsvp`.",
+        "required": [
+          "rsvp"
+        ],
+        "properties": {
+          "instanceStart": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rsvp": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RsvpResponse": {
+        "type": "object",
+        "description": "Response for `POST /v1/calendar/events/{eventId}/rsvp` and `.../propose-time`.",
+        "required": [
+          "eventId",
+          "instanceStart",
+          "userId",
+          "rsvp",
+          "proposedStartAt",
+          "proposedEndAt"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "instanceStart": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proposedEndAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proposedStartAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rsvp": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
           }
         }
       },
