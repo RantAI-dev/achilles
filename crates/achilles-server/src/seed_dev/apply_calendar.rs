@@ -35,7 +35,7 @@ pub(super) async fn apply_calendar(
         settings
             .seed_with_id(
                 &caller,
-                Uuid::now_v7(),
+                spec.settings.id,
                 spec.settings.raw_working_hours.clone(),
                 spec.settings.validated.week_starts_on.clone(),
                 spec.settings.validated.default_time_zone.clone(),
