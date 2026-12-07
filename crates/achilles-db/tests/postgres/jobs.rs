@@ -31,6 +31,8 @@ enum Act {
     Permanent,
     /// Records an effect and schedules the same dedupe key again, 60 s after `ctx.now_ms`.
     Reschedule,
+    /// Runs a failing statement, ignores its error and returns Ok (a buggy handler).
+    SwallowError,
 }
 
 struct TestHandler {
@@ -51,6 +53,10 @@ impl ScheduledJobHandler for TestHandler {
     ) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(async move {
             match &self.act {
+                Act::SwallowError => {
+                    let _ = sqlx::query("SELECT 1 / 0").execute(&mut *conn).await;
+                    return Ok(());
+                }
                 Act::Retry => return Err(JobError::Retry("try later".to_owned())),
                 Act::Permanent => return Err(JobError::Permanent("never".to_owned())),
                 _ => {}
@@ -315,6 +321,36 @@ async fn a_retryable_error_backs_off_and_fails_at_ten_attempts() {
     );
     let (status, attempts, _, _) = job_state(&db.pool, id).await;
     assert_eq!((status.as_str(), attempts), ("failed", 10));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_handler_that_swallows_an_sql_error_is_retried_and_does_not_block_other_orgs() {
+    let db = setup().await;
+    let (a, b) = (org(&db.pool).await, org(&db.pool).await);
+    let poison = schedule(&db.pool, a, "test.poison", -2_000, None).await;
+    let fine = schedule(&db.pool, b, "test.record", -1_000, None).await;
+    let reg = registry(vec![
+        ("test.poison", Act::SwallowError),
+        ("test.record", Act::Record),
+    ]);
+
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Retried)
+    );
+    let (status, attempts, has_error, wait) = job_state(&db.pool, poison).await;
+    assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
+    assert!(
+        wait > 0.0,
+        "the retry waits, so the next claim is another job"
+    );
+
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Succeeded)
+    );
+    assert_eq!(effects(&db.pool, fine).await, 1);
     db.finish().await;
 }
 

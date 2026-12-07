@@ -3,12 +3,14 @@
 -- aggregate: the handler registered for aggregate_type picks the recipients (chat: "conversation").
 -- targeted: the stored payload goes to target_org_id/target_user_id only, with no handler.
 -- consumer_only: no socket delivery; only outbox consumers (notifications, search) read the row.
+-- The constant default adds the column without a rewrite. NOT VALID skips scanning the existing
+-- rows under this lock (all of them are 'aggregate', so they pass); every new or updated row is checked.
 ALTER TABLE outbox_events
     ADD COLUMN delivery_mode text NOT NULL DEFAULT 'aggregate',
     ADD CONSTRAINT ck_outbox_events_delivery_mode
-        CHECK (delivery_mode IN ('aggregate', 'targeted', 'consumer_only')),
+        CHECK (delivery_mode IN ('aggregate', 'targeted', 'consumer_only')) NOT VALID,
     ADD CONSTRAINT ck_outbox_events_targeted_has_target
-        CHECK (delivery_mode <> 'targeted' OR target_user_id IS NOT NULL);
+        CHECK (delivery_mode <> 'targeted' OR target_user_id IS NOT NULL) NOT VALID;
 
 -- One row per job. The sweeper claims a due pending row with FOR UPDATE SKIP LOCKED, sets it
 -- completed and runs its handler in the same transaction, so the handler's writes and the completion
