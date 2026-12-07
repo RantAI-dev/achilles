@@ -312,7 +312,7 @@ impl MessageService {
         if !added.is_empty() {
             self.notify.notify_one();
         }
-        self.attach_active_call(caller, conv).await
+        Ok(self.attach_active_call_after_write(caller, conv).await)
     }
 }
 

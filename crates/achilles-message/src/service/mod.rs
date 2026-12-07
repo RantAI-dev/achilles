@@ -133,6 +133,27 @@ impl MessageService {
         Ok(conversation)
     }
 
+    /// After a committed write: a reader failure must not turn the saved write into a
+    /// 500. Warns with the conversation id and leaves `active_call: None`.
+    pub(super) async fn attach_active_call_after_write(
+        &self,
+        caller: &Caller,
+        mut conversation: Conversation,
+    ) -> Conversation {
+        if let Err(err) = self
+            .attach_active_calls(caller, std::slice::from_mut(&mut conversation))
+            .await
+        {
+            tracing::warn!(
+                conversation_id = %conversation.id,
+                error = %err,
+                "active call read failed after write; returning without active_call"
+            );
+            conversation.active_call = None;
+        }
+        conversation
+    }
+
     /// Verifies caller access, non-guest role, and channel kind before body validation on
     /// `POST /v1/conversations/{id}/members`.
     pub async fn check_add_members_access(

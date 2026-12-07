@@ -666,3 +666,108 @@ async fn active_call_reader_populates_list_get_and_existing_dm() {
 
     f.finish().await;
 }
+
+struct FailingActiveCalls;
+
+impl ActiveCallReader for FailingActiveCalls {
+    fn active_calls<'a>(
+        &'a self,
+        _org_id: Uuid,
+        _user_id: Uuid,
+        _conversation_ids: &'a [Uuid],
+    ) -> achilles_core::calls::BoxFuture<
+        'a,
+        Result<HashMap<Uuid, ActiveCallSummary>, ActiveCallError>,
+    > {
+        Box::pin(async { Err(ActiveCallError("injected reader failure".to_owned())) })
+    }
+}
+
+#[tokio::test]
+async fn failing_active_call_reader_does_not_turn_committed_write_into_error() {
+    let f = Fixture::new().await;
+    let perm = Arc::new(PgPermissionService::new(f.db.pool.clone()));
+    let notify = Arc::new(Notify::new());
+    let svc = MessageService::new(f.db.pool.clone(), perm, notify)
+        .with_active_call_reader(Arc::new(FailingActiveCalls));
+
+    let org_id = f.create_org("Failing Reader Org").await;
+    let alice = f.create_user(org_id, "owner", "Alice").await;
+    let bob = f.create_user(org_id, "member", "Bob").await;
+    let c_alice = caller(org_id, alice, OrgRole::Owner);
+
+    let ch = svc
+        .create_channel(
+            &c_alice,
+            CreateChannelInput {
+                is_external: false,
+                name: "failing-reader".to_owned(),
+                description: String::new(),
+                member_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // The write commits; the reader failure leaves `active_call` unset instead of erroring.
+    let updated = svc
+        .add_members(&c_alice, ch.id, &[bob.to_string()])
+        .await
+        .unwrap();
+    assert!(updated.active_call.is_none());
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn mark_call_card_ended_with_broken_payload_returns_false() {
+    let f = Fixture::new().await;
+    let mut registry = CardRegistry::with_builtins();
+    registry.register(Arc::new(TestCallCardHandler)).unwrap();
+    let perm = Arc::new(PgPermissionService::new(f.db.pool.clone()));
+    let notify = Arc::new(Notify::new());
+    let svc =
+        MessageService::new(f.db.pool.clone(), perm, notify).with_card_registry(Arc::new(registry));
+
+    let org_id = f.create_org("Broken Card Org").await;
+    let alice = f.create_user(org_id, "owner", "Alice").await;
+    let c_alice = caller(org_id, alice, OrgRole::Owner);
+
+    let ch = svc
+        .create_channel(
+            &c_alice,
+            CreateChannelInput {
+                is_external: false,
+                name: "broken-cards".to_owned(),
+                description: String::new(),
+                member_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let card_msg = svc
+        .post_card_in_tx(
+            &mut tx,
+            &c_alice,
+            ch.id,
+            "calls.call",
+            json!({ "callId": "c1", "text": "Alice started an audio call." }),
+            Some("call.c1".to_owned()),
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE messages SET payload = '{\"broken\": true}'::jsonb WHERE id = $1")
+        .bind(card_msg.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    assert!(!mark_call_card_ended(&mut tx, card_msg.id).await.unwrap());
+    tx.commit().await.unwrap();
+
+    f.finish().await;
+}
