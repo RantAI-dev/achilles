@@ -418,6 +418,59 @@ describeContract("calendar.settings", (target) => {
     expect(await json<Room>(await call(org.member, "GET", `/v1/calendar/rooms/${room.id}`), 200)).toEqual(room);
   });
 
+  test("guests: a method or sub-path under rooms with no route is still 403 and audited; an admin keeps 404 and 405", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    const attempts: [string, string, unknown?][] = [
+      ["DELETE", `/v1/calendar/rooms/${room.id}`],
+      ["PUT", "/v1/calendar/rooms", { name: unique("Room"), capacity: 2 }],
+      ["DELETE", "/v1/calendar/rooms"],
+      ["GET", `/v1/calendar/rooms/${room.id}/x`],
+      ["GET", `/v1/calendar/rooms/${room.id}/archive`],
+      ["POST", `/v1/calendar/rooms/${room.id}/archive/x`],
+      ["GET", "/v1/calendar/rooms/%FF/x"],
+    ];
+    for (const [method, path, body] of attempts) {
+      await expectErrorEnvelope(await call(org.guest, method, path, body), "permission_denied");
+    }
+    expect(count(await auditActions(target(), org.orgId), BLOCKED)).toBe(attempts.length);
+
+    await expectErrorEnvelope(await call(org.admin, "DELETE", `/v1/calendar/rooms/${room.id}`), "method_not_allowed");
+    await expectErrorEnvelope(await call(org.admin, "PUT", "/v1/calendar/rooms", { name: unique("Room"), capacity: 2 }), "method_not_allowed");
+    await expectErrorEnvelope(await call(org.admin, "GET", `/v1/calendar/rooms/${room.id}/archive`), "method_not_allowed");
+    await expectErrorEnvelope(await call(org.admin, "GET", `/v1/calendar/rooms/${room.id}/x`), "not_found");
+    await expectErrorEnvelope(await call(org.member, "POST", `/v1/calendar/rooms/${room.id}/archive/x`), "not_found");
+    expect(count(await auditActions(target(), org.orgId), BLOCKED)).toBe(attempts.length);
+  });
+
+  test("members and guests: settings and holiday writes are 403 before the path id or the body is read", async () => {
+    const org = await orgWithRoles(target());
+    const h = await createHoliday(org.admin, "2027-08-01");
+    const big = "x".repeat(20_000);
+    for (const who of [org.member, org.guest]) {
+      for (const [method, path, body] of [
+        ["PATCH", "/v1/calendar/settings", { defaultTimeZone: big }],
+        ["PATCH", "/v1/calendar/settings", { unknownField: true }],
+        ["POST", "/v1/calendar/holidays", { occursOn: "2027-08-02", name: big, kind: "company" }],
+        ["POST", "/v1/calendar/holidays", { unknownField: true }],
+        ["PATCH", `/v1/calendar/holidays/${h.id}`, { name: big }],
+        ["PATCH", `/v1/calendar/holidays/${h.id}`, { unknownField: true }],
+        ["PATCH", "/v1/calendar/holidays/%FF", { name: "Nope" }],
+        ["DELETE", "/v1/calendar/holidays/%FF"],
+        ["DELETE", "/v1/calendar/holidays/not-a-uuid"],
+      ] as [string, string, unknown?][]) {
+        const res = await call(who, method, path, body);
+        await expectErrorEnvelope(res, "permission_denied");
+      }
+    }
+    expect(count(await auditActions(target(), org.orgId), BLOCKED)).toBe(0);
+
+    await expectErrorEnvelope(await call(org.admin, "PATCH", "/v1/calendar/settings", { defaultTimeZone: big }), "payload_too_large");
+    await expectErrorEnvelope(await call(org.admin, "PATCH", `/v1/calendar/holidays/${h.id}`, { name: big }), "payload_too_large");
+    expect(await fieldsOf(await call(org.admin, "DELETE", "/v1/calendar/holidays/%FF"))).toEqual(["holidayId"]);
+    expect(await fieldsOf(await call(org.admin, "PATCH", "/v1/calendar/holidays/%FF", { name: "Fine" }))).toEqual(["holidayId"]);
+  });
+
   // Tenancy
 
   test("tenancy: another org's room or holiday is 404 for its owner and member, and lists stay apart", async () => {
