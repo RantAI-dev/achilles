@@ -35,7 +35,8 @@ function formatCallDuration(durationSeconds: number): string {
  * The body sentence both doors build the same way (docs/chat.md PR3b "system messages (producers)"):
  * the actor's display name, the verb, then up to three target names sorted by lower-case display
  * name and then user id, then "and N others". `member_left` names nobody: "Sam Rivera left.".
- * Call system messages follow D13.
+ * Call system messages use the same bodies as the server: "Missed audio call from Sam Rivera." and
+ * "Audio call ended (1:05)." (h:mm:ss from one hour).
  */
 export function buildSystemMessageBody(
   store: DemoStore,

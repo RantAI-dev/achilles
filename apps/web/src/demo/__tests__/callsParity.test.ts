@@ -41,7 +41,7 @@ describe('demo calls parity', () => {
     expect(rendered?.activeCall).toBeNull();
   });
 
-  it('buildSystemMessageBody formats call_missed and call_ended per D13', async () => {
+  it('buildSystemMessageBody formats call_missed and call_ended like the server', async () => {
     const store = new DemoStore();
     const orgId = await store.contractFixtures().createOrg();
     const alice = await store.contractFixtures().createUser({ orgId, role: 'member' });

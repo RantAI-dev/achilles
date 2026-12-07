@@ -1,4 +1,4 @@
-//! PostgreSQL tests for `CallService`, `PgActiveCallReader`, and meetings D3/D4/D5/b16 integration.
+//! PostgreSQL tests for `CallService`, `PgActiveCallReader`, and the call-meeting rules in meetings (host admission, join, host controls, reads).
 
 use std::sync::Arc;
 
@@ -466,7 +466,7 @@ async fn meetings_join_and_d5_host_controls_for_call_meetings() {
     let call_id = started.call.snapshot.id;
     let meeting_id = started.call.snapshot.meeting_id;
 
-    // D5: host-control `end_meeting` on a call meeting answers Conflict.
+    // Host controls refuse a call meeting: `end_meeting` on a call meeting answers Conflict.
     let end_err = meet_svc
         .end_meeting(&alice_c, meeting_id)
         .await
