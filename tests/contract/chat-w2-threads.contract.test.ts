@@ -179,6 +179,10 @@ describeContract("chat", (target) => {
     await replyOk(target(), org.guest, room.id, root.id, "guest was here");
     await replyOk(target(), org.owner, room.id, root.id, "owner was here");
     expect((await api(target(), "POST", `/v1/conversations/${room.id}/leave`, { cookie: org.owner.cookie })).status).toBe(204);
+    // The owner's reply also sends the root's message.updated (replyCount 2, rev 2). When the
+    // dispatcher lags, that frame reaches a socket opened here first and nextEvent reads it in place
+    // of the rev 3 one, so the sockets open only after every earlier row is fanned out.
+    await outboxSettled(room.id);
 
     const author = await connect(target(), org.member);
     const guest = await connect(target(), org.guest);
