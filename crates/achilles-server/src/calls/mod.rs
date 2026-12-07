@@ -204,6 +204,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn without_media_plane_the_active_list_is_empty() {
+        let res =
+            handlers::list_active_calls(State(test_state(false)), caller(OrgRole::Member)).await;
+        let (status, _, json) = read_json(res).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json, serde_json::json!({ "data": [], "nextCursor": null }));
+    }
+
+    #[tokio::test]
     async fn guest_start_returns_403_before_reading_body() {
         let state = test_state(true);
         let res = handlers::start_call(

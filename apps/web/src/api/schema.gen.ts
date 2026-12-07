@@ -664,7 +664,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lists all live calls in the caller's organization on conversations they are a member of. */
+        /**
+         * Lists all live calls in the caller's organization on conversations they are a member of.
+         *     Without a media plane no call can be live, so the list is empty rather than 503: clients poll it
+         *     after a reload whether or not calls are enabled.
+         */
         get: operations["list_active_calls"];
         put?: never;
         post?: never;
@@ -5667,7 +5671,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Active calls */
+            /** @description Active calls; empty without a media plane */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5678,15 +5682,6 @@ export interface operations {
             };
             /** @description No live session */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Media plane not configured */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };
