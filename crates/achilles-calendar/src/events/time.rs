@@ -337,7 +337,7 @@ mod tests {
             .is_none()
         );
         assert_eq!(bad_err.len(), 1);
-        assert_eq!(bad_err[0].field, "toAt");
+        assert_eq!(bad_err.first().map(|e| e.field.as_str()), Some("toAt"));
     }
 
     #[test]
