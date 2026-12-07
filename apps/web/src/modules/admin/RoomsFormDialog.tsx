@@ -29,6 +29,8 @@ const ROOM_FIELDS = [
 
 type RoomField = (typeof ROOM_FIELDS)[number];
 const DUPLICATE_ROOM_TEXT = 'A room with that name already exists.';
+// The server also answers `conflict` when someone archived the room while this form was open.
+const ARCHIVED_ROOM_TEXT = 'This room was archived. Unarchive it before editing.';
 
 function parseEquipment(raw: string): string[] {
   return raw
@@ -117,7 +119,7 @@ export const RoomsFormDialog: React.FC<RoomsFormDialogProps> = ({ room, onOpenCh
       onOpenChange(false);
     } catch (err) {
       if (isApiError(err, 'conflict')) {
-        setFormError(DUPLICATE_ROOM_TEXT);
+        setFormError(room && name.trim() === room.name ? ARCHIVED_ROOM_TEXT : DUPLICATE_ROOM_TEXT);
         return;
       }
       if (isApiError(err, 'invalid_request') && err.fieldErrors.length > 0) {
