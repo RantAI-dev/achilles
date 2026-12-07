@@ -11,6 +11,7 @@ use super::MessageService;
 use crate::archive::has_eligible_member;
 use crate::caller::Caller;
 use crate::error::MessageError;
+use crate::lifecycle::ConversationCloseReason;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::role_queries::{fetch_roster_entry, lock_roster};
 use crate::roles::GroupRole;
@@ -126,6 +127,17 @@ impl MessageService {
         if archive {
             self.write_archive(&mut tx, caller, conversation_id, conv_org_id)
                 .await?;
+            let audit = caller.audit_context()?;
+            self.lifecycle
+                .conversation_closed(
+                    &mut tx,
+                    &audit,
+                    conversation_id,
+                    ConversationCloseReason::Archived,
+                    None,
+                )
+                .await
+                .map_err(|err| MessageError::Internal(err.to_string()))?;
         } else {
             if !has_eligible_member(&mut tx, conversation_id).await? {
                 return Err(MessageError::Conflict(

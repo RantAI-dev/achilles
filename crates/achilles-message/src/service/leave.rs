@@ -1,7 +1,7 @@
 //! Leaving a channel conversation (`POST /v1/conversations/{id}/leave`), including the owner's
 //! handover to a named successor.
 
-use achilles_audit::{AuditEvent, Outcome};
+use achilles_audit::{Actor, AuditContext, AuditEvent, Outcome};
 use achilles_perm::{PgTupleWriter, Subject, SubjectType, Tuple, TupleSubject};
 use serde::Serialize;
 use serde_json::json;
@@ -13,6 +13,7 @@ use super::{MessageService, conversation_object_ref, member_relation};
 use crate::archive::archive_when_roster_empty;
 use crate::caller::Caller;
 use crate::error::MessageError;
+use crate::lifecycle::ConversationCloseReason;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::ownership::{HandoverReason, OwnerHandover, record_owner_handover};
 use crate::role_queries::{
@@ -199,7 +200,7 @@ impl MessageService {
         }
 
         // The last member out archives the group as the system (docs/chat.md, "W2-10 additions").
-        archive_when_roster_empty(
+        let archived_now = archive_when_roster_empty(
             &mut tx,
             conversation_id,
             conv_org_id,
@@ -207,6 +208,35 @@ impl MessageService {
             caller.request_id.clone(),
         )
         .await?;
+
+        if archived_now {
+            let system_audit = AuditContext {
+                actor: Actor::system(),
+                request_id: caller.request_id.clone(),
+            };
+            self.lifecycle
+                .conversation_closed(
+                    &mut tx,
+                    &system_audit,
+                    conversation_id,
+                    ConversationCloseReason::Archived,
+                    Some((caller.org_id, caller.user_id)),
+                )
+                .await
+                .map_err(|err| MessageError::Internal(err.to_string()))?;
+        } else {
+            let audit = caller.audit_context()?;
+            self.lifecycle
+                .member_left(
+                    &mut tx,
+                    &audit,
+                    conversation_id,
+                    caller.org_id,
+                    caller.user_id,
+                )
+                .await
+                .map_err(|err| MessageError::Internal(err.to_string()))?;
+        }
 
         tx.commit().await?;
         self.notify.notify_one();

@@ -56,18 +56,6 @@ pub(super) async fn insert_system_message(
     let actor_name = display_name(conn, input.actor_id).await?;
     let target_names = sorted_display_names(conn, input.user_ids).await?;
     let body = system_body(input.kind, &actor_name, &target_names);
-
-    let seq = sqlx::query_scalar::<_, i64>(
-        "UPDATE chat_channel_counters \
-         SET last_seq = last_seq + 1, updated_at = clock_timestamp() \
-         WHERE conversation_id = $1 \
-         RETURNING last_seq",
-    )
-    .bind(input.conversation_id)
-    .fetch_one(&mut *conn)
-    .await?;
-
-    let message_id = Uuid::now_v7();
     let info = SystemInfo {
         r#type: input.kind,
         actor_id: input.actor_id,
@@ -75,6 +63,47 @@ pub(super) async fn insert_system_message(
         media_kind: None,
         duration_seconds: None,
     };
+    write_system_message_in_tx(
+        conn,
+        input.conv_org_id,
+        input.conversation_id,
+        input.actor_org_id,
+        input.actor_id,
+        &body,
+        info,
+        true,
+    )
+    .await
+}
+
+/// Shared system-message writer used by both roster system messages and call system messages.
+/// Call system messages pass `update_actor_read_cursor = false` so `conversation_members` is
+/// never touched.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal helper sharing all 8 write inputs"
+)]
+pub(crate) async fn write_system_message_in_tx(
+    conn: &mut PgConnection,
+    conv_org_id: Option<Uuid>,
+    conversation_id: Uuid,
+    actor_org_id: Uuid,
+    actor_id: Uuid,
+    body: &str,
+    info: SystemInfo,
+    update_actor_read_cursor: bool,
+) -> Result<Message, MessageError> {
+    let seq = sqlx::query_scalar::<_, i64>(
+        "UPDATE chat_channel_counters \
+         SET last_seq = last_seq + 1, updated_at = clock_timestamp() \
+         WHERE conversation_id = $1 \
+         RETURNING last_seq",
+    )
+    .bind(conversation_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let message_id = Uuid::now_v7();
     let mut stored_payload = serde_json::to_value(info)
         .map_err(|err| MessageError::Internal(format!("serialize system payload: {err}")))?;
     stored_payload
@@ -91,28 +120,30 @@ pub(super) async fn insert_system_message(
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'system', $8, $9, clock_timestamp(), clock_timestamp())",
     )
     .bind(message_id)
-    .bind(input.conversation_id)
+    .bind(conversation_id)
     .bind(seq)
-    .bind(input.actor_org_id)
-    .bind(input.actor_id)
+    .bind(actor_org_id)
+    .bind(actor_id)
     .bind(format!("sys.{message_id}"))
     .bind(vec![0_u8; 32])
-    .bind(&body)
+    .bind(body)
     .bind(&stored_payload)
     .execute(&mut *conn)
     .await?;
 
-    sqlx::query(
-        "UPDATE conversation_members \
-         SET last_read_seq = GREATEST(last_read_seq, $4), updated_at = clock_timestamp() \
-         WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
-    )
-    .bind(input.conversation_id)
-    .bind(input.actor_org_id)
-    .bind(input.actor_id)
-    .bind(seq)
-    .execute(&mut *conn)
-    .await?;
+    if update_actor_read_cursor {
+        sqlx::query(
+            "UPDATE conversation_members \
+             SET last_read_seq = GREATEST(last_read_seq, $4), updated_at = clock_timestamp() \
+             WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
+        )
+        .bind(conversation_id)
+        .bind(actor_org_id)
+        .bind(actor_id)
+        .bind(seq)
+        .execute(&mut *conn)
+        .await?;
+    }
 
     sqlx::query(
         "UPDATE conversations \
@@ -120,17 +151,17 @@ pub(super) async fn insert_system_message(
              updated_at = clock_timestamp() \
          WHERE id = $1",
     )
-    .bind(input.conversation_id)
+    .bind(conversation_id)
     .execute(&mut *conn)
     .await?;
 
-    let raw = fetch_message_by_id(&mut *conn, input.conversation_id, message_id, 0)
+    let raw = fetch_message_by_id(&mut *conn, conversation_id, message_id, 0)
         .await?
         .ok_or_else(|| MessageError::Internal("inserted system message missing".to_owned()))?;
     let message = hydrate_one_message(conn, raw, 0).await?;
 
     let event_payload = serde_json::to_value(MessageCreatedPayload {
-        conversation_id: input.conversation_id.hyphenated().to_string(),
+        conversation_id: conversation_id.hyphenated().to_string(),
         message: &message,
     })
     .map_err(|err| MessageError::Internal(format!("serialize message.created: {err}")))?;
@@ -138,9 +169,9 @@ pub(super) async fn insert_system_message(
         conn,
         NewOutboxEvent {
             id: Uuid::now_v7(),
-            org_id: input.conv_org_id,
+            org_id: conv_org_id,
             event_type: "message.created",
-            conversation_id: input.conversation_id,
+            conversation_id,
             target: None,
             payload: event_payload,
             timestamp_from_send_lock: true,
@@ -151,7 +182,10 @@ pub(super) async fn insert_system_message(
     Ok(message)
 }
 
-async fn display_name(conn: &mut PgConnection, user_id: Uuid) -> Result<String, MessageError> {
+pub(crate) async fn display_name(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<String, MessageError> {
     sqlx::query_scalar::<_, String>("SELECT display_name FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&mut *conn)

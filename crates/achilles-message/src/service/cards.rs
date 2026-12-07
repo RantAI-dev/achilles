@@ -423,7 +423,7 @@ impl MessageService {
 
 /// Builds the stored payload and checks the view and payload limits. A breach is `Internal` and
 /// nothing is written.
-fn check_card_limits(
+pub(crate) fn check_card_limits(
     card_type: &str,
     state: &Value,
     view: &CardView,
@@ -443,7 +443,9 @@ fn check_card_limits(
 }
 
 /// Reads `cardType`, `state` and `view` from a stored card payload.
-fn stored_card(payload: Option<Value>) -> Result<(String, Value, CardView), MessageError> {
+pub(crate) fn stored_card(
+    payload: Option<Value>,
+) -> Result<(String, Value, CardView), MessageError> {
     let payload =
         payload.ok_or_else(|| MessageError::Internal("card message has no payload".to_owned()))?;
     let card_type = payload

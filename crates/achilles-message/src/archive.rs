@@ -84,7 +84,7 @@ pub(crate) async fn archive_when_roster_empty(
     conversation_org_id: Option<Uuid>,
     departed_user_id: Uuid,
     request_id: Option<RequestId>,
-) -> Result<(), MessageError> {
+) -> Result<bool, MessageError> {
     let remaining = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = $1)",
     )
@@ -92,7 +92,7 @@ pub(crate) async fn archive_when_roster_empty(
     .fetch_one(&mut *conn)
     .await?;
     if remaining {
-        return Ok(());
+        return Ok(false);
     }
 
     let archived_now = sqlx::query_scalar::<_, i32>(
@@ -105,7 +105,7 @@ pub(crate) async fn archive_when_roster_empty(
     .fetch_optional(&mut *conn)
     .await?;
     if archived_now.is_none() {
-        return Ok(());
+        return Ok(false);
     }
 
     let org_id = conversation_org_id
@@ -128,5 +128,5 @@ pub(crate) async fn archive_when_roster_empty(
         },
     )
     .await?;
-    Ok(())
+    Ok(true)
 }

@@ -101,10 +101,9 @@ impl MessageService {
             None
         };
 
-        Ok(Page {
-            data: rows.into_iter().map(|r| r.conversation).collect(),
-            next_cursor,
-        })
+        let mut data: Vec<Conversation> = rows.into_iter().map(|r| r.conversation).collect();
+        self.attach_active_calls(caller, &mut data).await?;
+        Ok(Page { data, next_cursor })
     }
 
     /// Creates a channel in the caller's org. Guests are refused with `403 permission_denied`.
@@ -256,9 +255,10 @@ impl MessageService {
         conversation_id: Uuid,
     ) -> Result<Conversation, MessageError> {
         self.require_member(caller, conversation_id).await?;
-        fetch_conversation(&self.pool, conversation_id, caller.org_id, caller.user_id)
+        let conv = fetch_conversation(&self.pool, conversation_id, caller.org_id, caller.user_id)
             .await?
-            .ok_or(MessageError::NotFound)
+            .ok_or(MessageError::NotFound)?;
+        self.attach_active_call(caller, conv).await
     }
 
     /// Lists every roster member of a conversation (including deactivated members), sorted by
@@ -456,7 +456,7 @@ impl MessageService {
         if wrote_outbox {
             self.notify.notify_one();
         }
-        Ok(conv)
+        self.attach_active_call(caller, conv).await
     }
 }
 
