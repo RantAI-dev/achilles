@@ -27,6 +27,7 @@ import { useExternalContacts } from '../../../api/queries/useContacts';
 import { noopWs } from '../../../api/ws';
 import type { Transport } from '../../../api/http';
 import { useSession } from '../../../auth/SessionContext';
+import { registerStoreReset } from '../../../store/resetRegistry';
 import { useUiStore } from '../../../store/uiStore';
 import { useChatNav } from './chatNav';
 import { setDraftUploadDeps } from './composerDrafts';
@@ -419,6 +420,14 @@ export function useUploadAttachment() {
 }
 
 const objectUrlRefCounts = new Map<string, number>();
+
+/** Revokes every held object URL and forgets its counts; resetAllStores also runs this on persona switch, demo reset, logout and a 401, so no URL leaks into the next session. */
+export function resetObjectUrlRefCounts(): void {
+  for (const url of objectUrlRefCounts.keys()) URL.revokeObjectURL(url);
+  objectUrlRefCounts.clear();
+}
+
+registerStoreReset(resetObjectUrlRefCounts);
 
 export function useAttachmentDownload(
   conversationId: string | null | undefined,

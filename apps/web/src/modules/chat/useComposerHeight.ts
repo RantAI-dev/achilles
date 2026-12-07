@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
+import { registerStoreReset } from '../../store/resetRegistry';
 
 // Live composer heights, one entry per mounted composer. The docked mobile toast clears the tallest
 // one, so a reply bar, attachments or hints growing the composer move the toast with it.
 const composerHeights = new Map<object, number>();
 
 function publishComposerHeight(): void {
+  if (typeof document === 'undefined') return;
   const root = document.documentElement;
   if (composerHeights.size === 0) {
     root.style.removeProperty('--composer-height');
@@ -12,6 +14,14 @@ function publishComposerHeight(): void {
   }
   root.style.setProperty('--composer-height', `${Math.max(...composerHeights.values())}px`);
 }
+
+/** Forgets every published composer height; resetAllStores also runs this on persona switch, demo reset, logout and a 401, so a stale height cannot offset the next session's toast dock. */
+export function resetComposerHeights(): void {
+  composerHeights.clear();
+  publishComposerHeight();
+}
+
+registerStoreReset(resetComposerHeights);
 
 /**
  * Returns a ref for the composer element and publishes its live height as `--composer-height` on
