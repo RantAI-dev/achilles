@@ -140,7 +140,7 @@ describeContract("calendar.events", (target) => {
     expect(await fieldsOf(await call(org.member, "POST", "/v1/calendar/events", { title: "a\u0000b", location: "x\ny", description: "ok\n\tline", conference: { k: "\u0000" }, ...timed("2026-12-14T09:00:00") }))).toEqual(["/conference", "/location", "/title"]);
     expect(await fieldsOf(await call(org.member, "POST", "/v1/calendar/events", { title: "x", ...timed("1999-12-31T09:00:00") }))).toEqual(["/startLocal"]);
     expect(await fieldsOf(await call(org.member, "POST", "/v1/calendar/events", { title: "x", conference: { notes: "n".repeat(2100) }, ...timed("2026-12-14T09:00:00") }))).toEqual(["/conference"]);
-    await expectErrorEnvelope(await call(org.member, "POST", "/v1/calendar/events", { title: "x", rrule: "FREQ=DAILY", ...timed("2026-12-14T09:00:00") }), "invalid_request");
+    expect(await fieldsOf(await call(org.member, "POST", "/v1/calendar/events", { title: "x", rrule: "FREQ=HOURLY", ...timed("2026-12-14T09:00:00") }))).toEqual(["/rrule"]);
     await expectErrorEnvelope(await call(org.member, "POST", "/v1/calendar/events", { title: "x", id: Bun.randomUUIDv7(), ...timed("2026-12-14T09:00:00") }), "invalid_request");
     await expectErrorEnvelope(await raw(org.member, "POST", "/v1/calendar/events", "{"), "invalid_request");
     await expectErrorEnvelope(await call(org.member, "POST", "/v1/calendar/events", { title: "x", description: "d".repeat(40_000), ...timed("2026-12-14T09:00:00") }), "payload_too_large");

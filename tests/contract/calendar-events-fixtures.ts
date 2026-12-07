@@ -39,6 +39,9 @@ export interface CalendarEvent {
   cancelledAt: string | null;
   createdAt: string;
   updatedAt: string;
+  rrule: string | null;
+  seriesId: string | null;
+  recurrenceInstanceStart: string | null;
 }
 
 export interface BusyRow {
@@ -73,8 +76,9 @@ export interface RoomAvailability {
 
 export const EVENT_KEYS = [
   "agendaDocId", "attendees", "cancelledAt", "color", "conference", "createdAt", "description", "durationMinutes",
-  "endAt", "endOn", "id", "isAllDay", "kind", "layer", "location", "organizerDisplayName", "organizerId", "roomId",
-  "showAs", "startAt", "startLocal", "startOn", "teamId", "timeZone", "title", "updatedAt", "visibility",
+  "endAt", "endOn", "id", "isAllDay", "kind", "layer", "location", "organizerDisplayName", "organizerId",
+  "recurrenceInstanceStart", "roomId", "rrule", "seriesId", "showAs", "startAt", "startLocal", "startOn", "teamId", "timeZone",
+  "title", "updatedAt", "visibility",
 ];
 export const ATTENDEE_KEYS = ["displayName", "rsvp", "userId"];
 export const BUSY_KEYS = ["endAt", "ownerDisplayName", "ownerId", "showAs", "startAt"];

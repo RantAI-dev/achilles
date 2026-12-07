@@ -404,6 +404,7 @@ describeContract("admin", (target) => {
     // calendar.settings: settings, holidays and rooms (calendar.contract.test.ts).
     // W3-6 added meetings.host (lobby and host controls), listed exactly when meetings is.
     // calendar.events: events, bookings and free/busy (calendar-events*.contract.test.ts).
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.settings", "chat", "contacts", "contacts.departments", "contacts.groups", "meetings", "meetings.host", "notifications"]);
+    // calendar.recurrence: recurring events (calendar-recurrence.contract.test.ts).
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.recurrence", "calendar.settings", "chat", "contacts", "contacts.departments", "contacts.groups", "meetings", "meetings.host", "notifications"]);
   });
 });
