@@ -7,7 +7,7 @@ use std::time::Duration;
 use achilles_db::jobs::{
     DueJob, JobContext, JobError, JobRegistry, JobRegistryError, ScheduledJobHandler,
 };
-use achilles_message::{MessageError, mark_call_card_ended};
+use achilles_message::mark_call_card_ended;
 use serde::Deserialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -22,7 +22,6 @@ use super::{KIND_CARD_ENDED, KIND_IDLE_TIMEOUT, KIND_RING_TIMEOUT};
 use crate::media::MediaPlane;
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(10);
-const STUB_CARD_MSG: &str = "call cards are not implemented yet";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -295,10 +294,6 @@ async fn run_card_ended(conn: &mut PgConnection, job: &DueJob) -> Result<(), Job
 
     match mark_call_card_ended(conn, payload.message_id).await {
         Ok(_) => Ok(()),
-        Err(MessageError::Internal(ref msg)) if msg == STUB_CARD_MSG => {
-            tracing::debug!("skipping stubbed mark_call_card_ended");
-            Ok(())
-        }
         Err(err) => Err(JobError::Retry(err.to_string())),
     }
 }

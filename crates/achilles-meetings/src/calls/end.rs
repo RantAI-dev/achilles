@@ -1,6 +1,6 @@
 //! The single shared call-end transition (plan behaviour 12, D13, D16, D17, D21).
 
-use achilles_message::{CallSystemMessage, MessageError, insert_call_system_message};
+use achilles_message::{CallSystemMessage, insert_call_system_message};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -14,8 +14,6 @@ use super::types::{CallEndReason, CallMediaKind, CallSnapshot};
 use crate::error::MeetingError;
 use crate::queries::close_meeting_in_tx;
 use crate::types::{EndReason, MeetingKind};
-
-const STUB_SYSTEM_MSG: &str = "call system messages are not implemented yet";
 
 /// Ends a live call inside the caller's transaction.
 ///
@@ -107,7 +105,7 @@ pub(crate) async fn end_call_in_tx(
     cancel_idle_timeout(conn, call_id, org_id, idle_epoch).await?;
 
     if reason != CallEndReason::ConversationClosed {
-        let sys_res = insert_call_system_message(
+        insert_call_system_message(
             conn,
             CallSystemMessage {
                 conversation_id,
@@ -117,14 +115,8 @@ pub(crate) async fn end_call_in_tx(
                 duration_seconds,
             },
         )
-        .await;
-        match sys_res {
-            Ok(_) => {}
-            Err(MessageError::Internal(ref msg)) if msg == STUB_SYSTEM_MSG => {
-                tracing::debug!("skipping stubbed insert_call_system_message");
-            }
-            Err(err) => return Err(MeetingError::Internal(err.to_string())),
-        }
+        .await
+        .map_err(|err| MeetingError::Internal(err.to_string()))?;
     }
 
     if let Some(msg_id) = card_message_id {
