@@ -102,6 +102,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-meetings"
+version = "0.1.0"
+dependencies = [
+ "achilles-core",
+ "thiserror",
+]
+
+[[package]]
 name = "achilles-message"
 version = "0.1.0"
 dependencies = [

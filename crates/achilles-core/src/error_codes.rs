@@ -21,6 +21,9 @@ pub enum ErrorCode {
     InviteNotPending,
     OwnerTransferRequired,
     ConversationArchived,
+    MeetingEnded,
+    MeetingLocked,
+    MeetingNotAdmitted,
 }
 
 #[rustfmt::skip]
@@ -43,6 +46,9 @@ impl ErrorCode {
         ErrorCode::InviteNotPending,
         ErrorCode::OwnerTransferRequired,
         ErrorCode::ConversationArchived,
+        ErrorCode::MeetingEnded,
+        ErrorCode::MeetingLocked,
+        ErrorCode::MeetingNotAdmitted,
     ];
 
     /// The string sent to clients.
@@ -65,6 +71,9 @@ impl ErrorCode {
             Self::InviteNotPending => "invite_not_pending",
             Self::OwnerTransferRequired => "owner_transfer_required",
             Self::ConversationArchived => "conversation_archived",
+            Self::MeetingEnded => "meeting_ended",
+            Self::MeetingLocked => "meeting_locked",
+            Self::MeetingNotAdmitted => "meeting_not_admitted",
         }
     }
 
@@ -89,6 +98,9 @@ impl ErrorCode {
             Self::InviteNotPending => 409,
             Self::OwnerTransferRequired => 409,
             Self::ConversationArchived => 409,
+            Self::MeetingEnded => 409,
+            Self::MeetingLocked => 409,
+            Self::MeetingNotAdmitted => 409,
         }
     }
 
@@ -113,6 +125,9 @@ impl ErrorCode {
             Self::InviteNotPending => "This member has no pending invite.",
             Self::OwnerTransferRequired => "Transfer ownership to another member before you leave.",
             Self::ConversationArchived => "This group is archived. Unarchive it to make changes.",
+            Self::MeetingEnded => "This meeting has ended. Start a new meeting to meet again.",
+            Self::MeetingLocked => "The host has locked this meeting. Ask the host to unlock it.",
+            Self::MeetingNotAdmitted => "The host has not admitted you to this meeting yet. Wait for the host to admit you.",
         }
     }
 }

@@ -19,6 +19,9 @@ export const ERROR_CODES = {
   invite_not_pending: { status: 409, message: "This member has no pending invite." },
   owner_transfer_required: { status: 409, message: "Transfer ownership to another member before you leave." },
   conversation_archived: { status: 409, message: "This group is archived. Unarchive it to make changes." },
+  meeting_ended: { status: 409, message: "This meeting has ended. Start a new meeting to meet again." },
+  meeting_locked: { status: 409, message: "The host has locked this meeting. Ask the host to unlock it." },
+  meeting_not_admitted: { status: 409, message: "The host has not admitted you to this meeting yet. Wait for the host to admit you." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
