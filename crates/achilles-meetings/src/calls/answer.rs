@@ -1,4 +1,4 @@
-//! `accept`, `decline`, `cancel`, and `leave` transitions (plan behaviours 5-9, 11, D19).
+//! `accept`, `decline`, `cancel`, and `leave` transitions (docs/calendar-meetings.md "Calls").
 
 use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;

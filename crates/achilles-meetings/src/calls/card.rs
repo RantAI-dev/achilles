@@ -1,5 +1,6 @@
-//! The `calls.call` card a non-ringing group call posts (plan D16): "Call in progress" with one
-//! "Join call" action. Clients join with `POST /v1/calls/{id}/accept`, so `act` changes nothing.
+//! The `calls.call` card a non-ringing group call posts: "Call in progress" with one
+//! "Join call" action (docs/calendar-meetings.md "Calls"). Clients join with
+//! `POST /v1/calls/{id}/accept`, so `act` changes nothing.
 
 use achilles_auth::BoxFuture;
 use achilles_core::error::FieldError;
