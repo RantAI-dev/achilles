@@ -12,7 +12,7 @@
 #
 # It also runs the Rust PostgreSQL tests: the `postgres` test target of every crate in
 # PG_TEST_CRATES, built with that crate's `pg-tests` feature, plus clippy over them. Those need
-# only TEST_DATABASE_URL. The test binaries run CONTRACT_PG_JOBS at a time (default 4).
+# only TEST_DATABASE_URL. The test binaries run CONTRACT_PG_JOBS at a time (default 2).
 #
 # Needs TEST_DATABASE_URL and the TEST_S3_* variables. Without them it prints
 # "check: contract skipped" and passes, except under CI=true, where it fails: CI must run it.
@@ -57,11 +57,13 @@ if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
     || { echo "contract: clippy failed on the PostgreSQL tests"; exit 1; }
   # One build of every PostgreSQL target with one feature set, so nothing is compiled twice. Each
   # test makes its own database, so the binaries run side by side, CONTRACT_PG_JOBS at a time.
+  # attachment_download is a blobs PostgreSQL target that no gate step ran before.
   command -v jq >/dev/null || { echo "contract: jq is needed to list the PostgreSQL test binaries"; exit 1; }
   pg_tmp="$(mktemp -d)"
   trap 'rm -rf "$pg_tmp"' EXIT
   nice -n 10 cargo test --quiet --locked "${pg_args[@]}" --features "$features" --no-run --message-format=json \
     --test postgres --test seed_dev_chat_pg --test notifications_chat_pg --test notifications_history_pg \
+    --test attachment_download \
     >"$pg_tmp/build.json" || {
       jq -r 'select(.reason == "compiler-message") | .message.rendered' "$pg_tmp/build.json" | tail -n 40
       echo "contract: the Rust PostgreSQL tests did not build"; exit 1
@@ -69,11 +71,13 @@ if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
   contract_pg_binaries "$pg_tmp/build.json" >"$pg_tmp/bins.tsv" \
     || { echo "contract: could not read cargo's list of test binaries"; exit 1; }
   mapfile -t pg_bins <"$pg_tmp/bins.tsv"
-  # One `postgres` target per crate, plus the server's three other PostgreSQL targets above.
-  pg_want=$(( ${#PG_TEST_CRATES[@]} + 3 ))
+  # One `postgres` target per crate, plus the four other PostgreSQL targets above.
+  pg_want=$(( ${#PG_TEST_CRATES[@]} + 4 ))
   [ "${#pg_bins[@]}" -eq "$pg_want" ] \
     || { echo "contract: cargo built ${#pg_bins[@]} PostgreSQL test binaries, expected $pg_want"; exit 1; }
-  pg_jobs="${CONTRACT_PG_JOBS:-4}"
+  # Two at a time: the phase runs beside the web tests and is the shorter of the two, and more at
+  # once pushed a 1 s notification latency test over its budget at load average 31.
+  pg_jobs="${CONTRACT_PG_JOBS:-2}"
   [[ "$pg_jobs" =~ ^[1-9][0-9]*$ ]] || { echo "contract: CONTRACT_PG_JOBS must be a positive integer, got '$pg_jobs'"; exit 2; }
   # cargo test runs a test binary from its package directory; so does this. The slot name keeps the
   # binary's hash, so two targets with one name (every crate's `postgres`) never share a log.

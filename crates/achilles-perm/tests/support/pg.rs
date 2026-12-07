@@ -68,7 +68,9 @@ impl TestDb {
 /// contents, built once and copied by every test: applying the migrations took about 5 s per test,
 /// a copy takes under 1 s. Test processes start at once, so an advisory lock lets one build it under
 /// a temporary name and rename it when done; nobody ever copies a half-built template. The lock is
-/// per database, so every process must reach the server through the same TEST_DATABASE_URL database. A template
+/// per database, so every process must reach the server through the same TEST_DATABASE_URL database.
+/// A migration that stores `pg_current_xact_id()` (the notify consumer's cursor) keeps the xid of the
+/// template build; a copy starts with no outbox rows, so every row a test writes is still above it. A template
 /// left by older migrations stays until someone drops it, like a database a panicking test leaves.
 async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String {
     let files = migrations();
