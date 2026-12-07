@@ -33,6 +33,20 @@ check "chat-seed file" solo "$(contract_is_solo "$root/tests/contract/chat-seed.
 [ -f "$root/tests/contract/auth.contract.test.ts" ] || { echo "FAIL [auth file] missing"; failures=$((failures + 1)); }
 check "auth file" pool "$(contract_is_solo "$root/tests/contract/auth.contract.test.ts" && echo solo || echo pool)"
 
+# The PostgreSQL test binaries come from cargo's JSON lines: test targets only, with their package
+# directory, and never a build script or a library.
+cat > "$work/build.json" <<'JSON'
+{"reason":"compiler-artifact","manifest_path":"/r/crates/a/Cargo.toml","profile":{"test":false},"executable":null}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/a/Cargo.toml","profile":{"test":true},"executable":"/t/debug/deps/postgres-11"}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/s/Cargo.toml","profile":{"test":false},"executable":"/t/debug/s"}
+{"reason":"compiler-message","message":{"rendered":"warning"}}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/s/Cargo.toml","profile":{"test":true},"executable":"/t/debug/deps/seed_pg-22"}
+{"reason":"build-finished","success":true}
+JSON
+check "pg binaries" "$(printf '/r/crates/a\t/t/debug/deps/postgres-11\n/r/crates/s\t/t/debug/deps/seed_pg-22')" \
+  "$(contract_pg_binaries "$work/build.json")"
+check "runner lists binaries with the helper" 1 "$(grep -c 'contract_pg_binaries "\$pg_tmp/build.json"' "$root/scripts/contract.sh")"
+
 # contract.sh must use the helpers, so a revert to an inline grep fails here.
 check "runner classifies with the helper" 1 "$(grep -c 'if contract_is_solo "\$f"' "$root/scripts/contract.sh")"
 check "runner counts with the helper" 1 "$(grep -c 'contract_count_fails "\$out.log"' "$root/scripts/contract.sh")"
