@@ -109,6 +109,20 @@ export async function createResetToken(userId: string): Promise<string> {
   return createToken(userId, "password_reset", "1 hour");
 }
 
+/** The test-only job endpoint (W3-0a), mounted when scripts/contract.sh starts the server with ACHILLES_ENV=test. */
+export const ADVANCE_JOBS_PATH = "/internal/test/scheduled-jobs/advance";
+
+/** Posts `body` to the job endpoint as is, so a test can also send a bad body. */
+export function postAdvanceJobs(body: unknown): Promise<Response> {
+  const base = process.env.CONTRACT_BASE_URL;
+  if (!base) throw new Error("CONTRACT_BASE_URL is unset. Run the suite with scripts/check.sh --part contract.");
+  return fetch(new URL(ADVANCE_JOBS_PATH, base), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": freshIp() },
+    body: JSON.stringify(body),
+  });
+}
+
 /** The server target's `ContractFixtures` (harness.ts): the same rows the W1-4 suites used to write by hand. */
 export const serverFixtures = {
   createOrg,
@@ -172,5 +186,14 @@ export const serverFixtures = {
       dissolved_by: string | null;
     }[];
     return { dissolvedAt: row.dissolved_at === null ? null : row.dissolved_at.toISOString(), dissolvedBy: row.dissolved_by };
+  },
+  async advanceScheduledJobs(body: {
+    orgId: string;
+    advanceSeconds?: number;
+    kind?: string;
+  }): Promise<{ processed: number; succeeded: number; failed: number; retried: number }> {
+    const res = await postAdvanceJobs(body);
+    if (res.status !== 200) throw new Error(`${ADVANCE_JOBS_PATH} answered ${res.status}: ${await res.text()}`);
+    return (await res.json()) as { processed: number; succeeded: number; failed: number; retried: number };
   },
 };

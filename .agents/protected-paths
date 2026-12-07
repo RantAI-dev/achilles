@@ -94,3 +94,6 @@
 
 # W2-1 PR3b acceptance tests, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-message/tests/postgres/ext_groups_cards\.rs$
+
+# W3-0a acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
+^crates/achilles-db/tests/postgres(\.rs|/)
