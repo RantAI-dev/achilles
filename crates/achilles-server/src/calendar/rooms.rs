@@ -37,20 +37,58 @@ pub(super) fn router() -> Router<OrgState> {
     Router::new()
         .route(
             "/v1/calendar/rooms",
-            axum::routing::get(list_rooms).post(create_room),
+            axum::routing::get(list_rooms)
+                .post(create_room)
+                .fallback(rooms_method_not_allowed),
         )
         .route(
             "/v1/calendar/rooms/{roomId}",
-            axum::routing::get(get_room).patch(patch_room),
+            axum::routing::get(get_room)
+                .patch(patch_room)
+                .fallback(rooms_method_not_allowed),
         )
         .route(
             "/v1/calendar/rooms/{roomId}/archive",
-            axum::routing::post(archive_room),
+            axum::routing::post(archive_room).fallback(rooms_method_not_allowed),
         )
         .route(
             "/v1/calendar/rooms/{roomId}/unarchive",
-            axum::routing::post(unarchive_room),
+            axum::routing::post(unarchive_room).fallback(rooms_method_not_allowed),
         )
+        .route(
+            "/v1/calendar/rooms/{roomId}/{*rest}",
+            axum::routing::any(rooms_unrouted),
+        )
+}
+
+/// A rooms method with no route: guests are blocked and audited exactly as on routed
+/// endpoints, everyone else gets the standard 405 envelope.
+async fn rooms_method_not_allowed(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    uri: Uri,
+) -> Response {
+    let raw_id = raw_room_id(&uri);
+    let parsed_for_audit = Uuid::parse_str(raw_id).ok();
+    if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unrouted").await {
+        return resp;
+    }
+    ApiError::new(ErrorCode::MethodNotAllowed).into_response()
+}
+
+/// A sub-path under a room id with no route: guests are blocked and audited exactly as on
+/// routed endpoints, everyone else gets the standard 404 envelope.
+async fn rooms_unrouted(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    uri: Uri,
+) -> Response {
+    let raw_id = raw_room_id(&uri);
+    let parsed_for_audit = Uuid::parse_str(raw_id).ok();
+    if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unrouted").await {
+        return resp;
+    }
+    ApiError::new(ErrorCode::NotFound).into_response()
 }
 
 /// A meeting room.
@@ -491,5 +529,15 @@ pub(crate) async fn unarchive_room(
     match service.unarchive(&caller, room_id).await {
         Ok(room) => (StatusCode::OK, Json(RoomResponse::from(room))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // axum panics on a route conflict when the router is built, and `{roomId}/{*rest}` sits beside
+    // the static `archive` and `unarchive` routes.
+    #[test]
+    fn router_builds_without_conflicts() {
+        let _router = super::router();
     }
 }
