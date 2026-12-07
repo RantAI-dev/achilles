@@ -284,8 +284,8 @@ async fn following_splits_the_series_and_moves_later_holds_in_one_transaction() 
         .await
         .unwrap();
 
-    // Rina holds room B on 2027-02-01 10:30-11:00, which the new series would need again: the
-    // tombstone at K[4] belongs to the old series and goes away with the split.
+    // Rina holds room B on 2027-02-08 10:30-11:00, inside K[5], which the new series needs. K[4]
+    // needs no hold in room B: its tombstone moves to the new series and keeps it cancelled.
     let clash = service
         .create(
             &rina,
@@ -293,7 +293,7 @@ async fn following_splits_the_series_and_moves_later_holds_in_one_transaction() 
                 title: "Vendor call".to_owned(),
                 room_id: Some(room_b.to_string()),
                 is_all_day: Some(false),
-                start_local: Some("2027-02-01T10:30:00".to_owned()),
+                start_local: Some("2027-02-08T10:30:00".to_owned()),
                 time_zone: Some("Asia/Jakarta".to_owned()),
                 duration_minutes: Some(30),
                 ..Default::default()
@@ -339,16 +339,27 @@ async fn following_splits_the_series_and_moves_later_holds_in_one_transaction() 
             (master.id, Some(K[2].to_owned()), room_a),
         ]
     );
-    // New series: K[3], K[4] and K[5] in room B; the old tombstone at K[4] is gone.
+    // New series: K[3] and K[5] in room B. K[4] stays cancelled: its tombstone now belongs to the
+    // new series, so the split does not bring a cancelled occurrence back.
     let new_holds = holds_of(&db.pool, &[new_master.id]).await;
     assert_eq!(
         new_holds,
         vec![
             (new_master.id, Some(K[3].to_owned()), room_b),
-            (new_master.id, Some(K[4].to_owned()), room_b),
             (new_master.id, Some(K[5].to_owned()), room_b),
         ]
     );
+    let (moved_tombstones,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM calendar_events \
+         WHERE series_id = $1 AND cancelled_at IS NOT NULL \
+           AND recurrence_instance_start = $2::timestamptz",
+    )
+    .bind(new_master.id)
+    .bind(K[4])
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(moved_tombstones, 1);
     let (old_after_split,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM calendar_events \
          WHERE series_id = $1 AND recurrence_instance_start >= $2::timestamptz",
