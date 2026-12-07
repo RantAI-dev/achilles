@@ -13737,12 +13737,6 @@
             ],
             "description": "RFC 3339 instant equal to the occurrence's instance key (start instant for timed series,\nnever zone-projected)."
           },
-          "isAllDay": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "roomId": {
             "type": "string"
           },

@@ -2779,7 +2779,6 @@ export interface components {
              *     never zone-projected).
              */
             instanceStart?: string | null;
-            isAllDay?: boolean | null;
             roomId: string;
             rrule?: string | null;
             startLocal: string;
