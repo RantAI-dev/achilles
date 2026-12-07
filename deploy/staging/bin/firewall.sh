@@ -56,11 +56,11 @@ print_commands() {
   local i=0 target ip proto ports
   cat <<EOF
 iptables -w -N ${CHAIN} || true
-iptables -w -F ${CHAIN}
-iptables -w -A ${CHAIN} -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-iptables -w -A ${CHAIN} -s ${lan_cidr} -j RETURN
-iptables -w -A ${CHAIN} -s ${BRIDGE_CIDR} -j RETURN
-iptables -w -A ${CHAIN} -j DROP
+iptables -w -I ${CHAIN} 1 -j DROP
+# Delete every older rule behind that DROP (iptables -w -D ${CHAIN} 2, repeated), then:
+iptables -w -I ${CHAIN} 1 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+iptables -w -I ${CHAIN} 2 -s ${lan_cidr} -j RETURN
+iptables -w -I ${CHAIN} 3 -s ${BRIDGE_CIDR} -j RETURN
 # Insert the target jumps at positions 1..N, then remove any older -j ${CHAIN} jumps above N:
 EOF
   for target in "${TARGETS[@]}"; do
@@ -151,11 +151,18 @@ case "$mode" in
       if ! iptables -w -nL "$CHAIN" >/dev/null 2>&1; then
         iptables -w -N "$CHAIN"
       fi
-      iptables -w -F "$CHAIN"
-      iptables -w -A "$CHAIN" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-      iptables -w -A "$CHAIN" -s "$lan_cidr" -j RETURN
-      iptables -w -A "$CHAIN" -s "$BRIDGE_CIDR" -j RETURN
-      iptables -w -A "$CHAIN" -j DROP
+      # No flush: the jumps already point here, and an empty chain (or one whose DROP comes last)
+      # lets every source through. DROP goes first, the old rules go from behind it, then the
+      # RETURNs go in front, so a failure at any step leaves the chain closed, never open.
+      iptables -w -I "$CHAIN" 1 -j DROP
+      old_rules="$(iptables -w -S "$CHAIN" | grep -c '^-A ' || true)"
+      while [ "$old_rules" -gt 1 ]; do
+        iptables -w -D "$CHAIN" 2
+        old_rules=$((old_rules - 1))
+      done
+      iptables -w -I "$CHAIN" 1 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+      iptables -w -I "$CHAIN" 2 -s "$lan_cidr" -j RETURN
+      iptables -w -I "$CHAIN" 3 -s "$BRIDGE_CIDR" -j RETURN
     fi
     if ! docker_user_jump_ok; then
       i=0

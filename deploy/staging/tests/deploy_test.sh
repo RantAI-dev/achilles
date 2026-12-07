@@ -418,6 +418,23 @@ fi
 fw_expect_jumps
 teardown
 
+setup "a chain rewrite keeps a final DROP in the chain at every step"
+# An old chain without the compose-subnet RETURN, already jumped to from DOCKER-USER: a flush, or a
+# DROP appended last, would let every source through until the rewrite finished (or for good, if a
+# later command failed).
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -d 10.203.71.10/32 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING\n-A DOCKER-USER -j RETURN\n-N ACHILLES-STAGING\n-A ACHILLES-STAGING -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n-A ACHILLES-STAGING -s 192.168.18.0/24 -j RETURN\n-A ACHILLES-STAGING -j DROP\n' >"$FAKE_DIR/iptables"
+fw_env; run firewall.sh
+expect_rc 0
+lacks '^iptables -F ACHILLES-STAGING'
+first_chain_step="$(grep -E -- '^iptables -[AIDF] ACHILLES-STAGING' "$FAKE_DIR/log" | head -1)"
+[ "$first_chain_step" = "iptables -I ACHILLES-STAGING 1 -j DROP" ] \
+  || fail "the rewrite does not start by putting DROP first: $(tr '\n' '|' <"$FAKE_DIR/log")"
+printf -- '-A ACHILLES-STAGING %s\n' '-m conntrack --ctstate RELATED,ESTABLISHED -j RETURN' \
+  '-s 192.168.18.0/24 -j RETURN' '-s 10.203.71.0/24 -j RETURN' '-j DROP' >"$T/want-chain"
+grep -E -- '^-A ACHILLES-STAGING ' "$FAKE_DIR/iptables" | diff -u "$T/want-chain" - \
+  || fail "the rewritten chain is not the four expected rules in order"
+teardown
+
 setup "a second apply on a reconciled host changes no rule"
 printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
 fw_env; run firewall.sh; expect_rc 0
