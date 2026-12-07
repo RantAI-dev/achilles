@@ -9,7 +9,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::super::conference::{
-    PostCommitConference, prepare_in_place_conference, prepare_split_conference,
+    PostCommitConference, achilles_meeting_id, prepare_in_place_conference,
+    prepare_split_conference,
 };
 use super::super::error::CalendarError;
 use super::super::rrule::{
@@ -648,16 +649,32 @@ pub(super) async fn update_master_following(
 
     // The new master row exists now, so the foreign key accepts the re-parented tombstones.
     if !reparented_ids.is_empty() {
-        sqlx::query(
-            "UPDATE calendar_events \
-             SET series_id = $3, updated_at = now() \
-             WHERE org_id = $1 AND id = ANY($2)",
-        )
-        .bind(caller.org_id)
-        .bind(&reparented_ids)
-        .bind(new_master_id)
-        .execute(&mut **tx)
-        .await?;
+        // Two series never share a meeting (item 27): when the old master is Achilles-linked,
+        // the re-parented tombstones take the new series' stored conference, not the old link.
+        if achilles_meeting_id(master.conference.as_ref()).is_some() {
+            sqlx::query(
+                "UPDATE calendar_events \
+                 SET series_id = $3, conference = $4::jsonb, updated_at = now() \
+                 WHERE org_id = $1 AND id = ANY($2)",
+            )
+            .bind(caller.org_id)
+            .bind(&reparented_ids)
+            .bind(new_master_id)
+            .bind(valid.conference.as_ref())
+            .execute(&mut **tx)
+            .await?;
+        } else {
+            sqlx::query(
+                "UPDATE calendar_events \
+                 SET series_id = $3, updated_at = now() \
+                 WHERE org_id = $1 AND id = ANY($2)",
+            )
+            .bind(caller.org_id)
+            .bind(&reparented_ids)
+            .bind(new_master_id)
+            .execute(&mut **tx)
+            .await?;
+        }
     }
 
     if let Some(conflict_room) = insert_holds(&mut *tx, caller.org_id, &diff.to_insert).await? {

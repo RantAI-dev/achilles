@@ -564,3 +564,78 @@ async fn forgery_guard_rejects_client_meeting_id() {
             if fields.iter().any(|f| f.field == "/conference" && f.code == "invalid")
     ));
 }
+
+#[tokio::test]
+async fn following_split_into_ooo_does_not_leave_old_meeting_on_reparented_tombstones() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let att = member(&db.pool, org_id).await;
+    let fake = Arc::new(FakeProvisioner::new());
+    let svc = EventService::new(db.pool.clone()).with_conference(fake.clone());
+
+    let mut series_in = timed("Series", vec![att.user_id.to_string()]);
+    series_in.rrule = Some("FREQ=WEEKLY;COUNT=5".to_owned());
+    let master = svc.create(&owner, series_in).await.unwrap();
+    let linked = svc.add_conference(&owner, master.id).await.unwrap();
+    let m_master = meeting_id_of(&linked.conference);
+
+    // Cancel occurrence index 3, leaving a tombstone after index 2.
+    svc.cancel_scoped(
+        &owner,
+        master.id,
+        EditTarget {
+            edit_scope: Some("this".to_owned()),
+            instance_start: Some("2027-01-27T14:00:00.000Z".to_owned()),
+        },
+    )
+    .await
+    .unwrap();
+
+    // Split `following` at index 2 into a kind `ooo` series.
+    let new_master = svc
+        .update(
+            &owner,
+            master.id,
+            UpdateEvent {
+                edit_scope: Some("following".to_owned()),
+                instance_start: Some("2027-01-20T14:00:00.000Z".to_owned()),
+                kind: Some(Some("ooo".to_owned())),
+                show_as: Some(Some("ooo".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(new_master.conference, None);
+
+    // No row of the new series carries the old meetingId.
+    let rows: Vec<Option<Value>> = sqlx::query_scalar(
+        "SELECT conference FROM calendar_events WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
+    )
+    .bind(org_id)
+    .bind(new_master.id)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    for conf in rows {
+        assert_ne!(
+            conf.as_ref()
+                .and_then(|c| c.get("meetingId"))
+                .and_then(Value::as_str),
+            Some(m_master.to_string().as_str()),
+            "a row of the new series still carries the old meetingId: {conf:?}"
+        );
+    }
+
+    // The tombstone at index 3 was re-parented onto the new series.
+    let tombstones: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM calendar_events \
+         WHERE org_id = $1 AND series_id = $2 AND cancelled_at IS NOT NULL",
+    )
+    .bind(org_id)
+    .bind(new_master.id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(tombstones, 1);
+}
