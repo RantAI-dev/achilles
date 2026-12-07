@@ -236,8 +236,9 @@ fn parse_claimed_row(row: &sqlx::postgres::PgRow) -> Result<(DueJob, JobContext)
 
 /// Runs a claimed job in its own task. If that task panics or its transaction fails (a failed
 /// commit, a dropped connection), the claim is rolled back with no attempt recorded, so the job
-/// would be claimed first again on every sweep and hold up every other org's due jobs. Record the
-/// attempt here instead, in a new transaction.
+/// would be claimed first again on every sweep and hold up every other org's due jobs. A detached
+/// task records the attempt in a new transaction instead, so it is recorded even when the caller
+/// (the sweeper, an advance request) is dropped while the job runs.
 async fn run_claimed_job(
     pool: &PgPool,
     tx: Transaction<'static, Postgres>,
@@ -247,39 +248,62 @@ async fn run_claimed_job(
     advance_secs: i64,
 ) -> Result<JobOutcome, sqlx::Error> {
     let handler = registry.handler(&job.kind).cloned();
+    let pool = pool.clone();
     let lost = LostAttempt {
         job_id: job.id,
         org_id: job.org_id,
         kind: job.kind.clone(),
-        attempts: job.attempts,
     };
-    let error = match tokio::spawn(execute_claimed_job(tx, handler, job, ctx, advance_secs)).await {
-        Ok(Ok(outcome)) => return Ok(outcome),
-        Ok(Err(err)) => format!("the job transaction failed: {err}"),
-        Err(err) if err.is_panic() => "the job handler panicked".to_owned(),
-        Err(err) => format!("the job task ended: {err}"),
-    };
-    record_lost_attempt(pool, &lost, advance_secs, &error).await
+    let task = tokio::spawn(async move {
+        let error =
+            match tokio::spawn(execute_claimed_job(tx, handler, job, ctx, advance_secs)).await {
+                Ok(Ok(outcome)) => return Ok(outcome),
+                Ok(Err(err)) => format!("the job transaction failed: {err}"),
+                Err(err) if err.is_panic() => "the job handler panicked".to_owned(),
+                Err(err) => format!("the job task ended: {err}"),
+            };
+        record_lost_attempt(&pool, &lost, advance_secs, &error).await
+    });
+    task.await
+        .map_err(|err| sqlx::Error::Protocol(format!("the scheduled job task ended: {err}")))?
 }
 
 struct LostAttempt {
     job_id: Uuid,
     org_id: Uuid,
     kind: String,
-    attempts: i32,
 }
 
+/// Counts one more attempt on a job whose run was rolled back, with backoff, or fails it at the
+/// last attempt. The claim's lock is gone, so another runner may have claimed the job in between:
+/// the row is read again under a lock and the count is added to, never overwritten, so each failed
+/// run counts once. A job another runner already finished is left alone.
 async fn record_lost_attempt(
     pool: &PgPool,
     lost: &LostAttempt,
     advance_secs: i64,
     error: &str,
 ) -> Result<JobOutcome, sqlx::Error> {
-    let next_attempts = lost.attempts.saturating_add(1);
-    let give_up = next_attempts >= MAX_JOB_ATTEMPTS;
-    let delay_secs = advance_secs.saturating_add(retry_backoff_secs(lost.attempts));
+    let mut tx = pool.begin().await?;
+    let attempts: Option<i32> = sqlx::query_scalar(
+        "SELECT attempts FROM scheduled_jobs WHERE id = $1 AND status = 'pending' FOR UPDATE",
+    )
+    .bind(lost.job_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let msg = truncate_error(error);
-    if give_up {
+    let Some(attempts) = attempts else {
+        tracing::warn!(
+            job_id = %lost.job_id,
+            org_id = %lost.org_id,
+            kind = %lost.kind,
+            error = %msg,
+            "scheduled job attempt lost; the job is no longer pending"
+        );
+        return Ok(JobOutcome::Retried);
+    };
+    let next_attempts = attempts.saturating_add(1);
+    if next_attempts >= MAX_JOB_ATTEMPTS {
         tracing::error!(
             job_id = %lost.job_id,
             org_id = %lost.org_id,
@@ -288,41 +312,23 @@ async fn record_lost_attempt(
             error = %msg,
             "scheduled job attempt lost; failed after max attempts"
         );
-    } else {
-        tracing::warn!(
-            job_id = %lost.job_id,
-            org_id = %lost.org_id,
-            kind = %lost.kind,
-            attempts = next_attempts,
-            delay_secs,
-            error = %msg,
-            "scheduled job attempt lost; scheduling retry"
-        );
+        mark_failed(&mut tx, lost.job_id, next_attempts, &msg).await?;
+        tx.commit().await?;
+        return Ok(JobOutcome::Failed);
     }
-    // The claim's lock is gone, so another runner may have taken the job in between. The status
-    // and attempts guard skips the update then; that runner records its own outcome.
-    sqlx::query(
-        "UPDATE scheduled_jobs \
-         SET attempts = $3, \
-             status = CASE WHEN $4 THEN 'failed' ELSE status END, \
-             run_at = CASE WHEN $4 THEN run_at ELSE now() + ($5 * interval '1 second') END, \
-             last_error = $6, \
-             updated_at = now() \
-         WHERE id = $1 AND status = 'pending' AND attempts = $2",
-    )
-    .bind(lost.job_id)
-    .bind(lost.attempts)
-    .bind(next_attempts)
-    .bind(give_up)
-    .bind(delay_secs)
-    .bind(&msg)
-    .execute(pool)
-    .await?;
-    Ok(if give_up {
-        JobOutcome::Failed
-    } else {
-        JobOutcome::Retried
-    })
+    let delay_secs = advance_secs.saturating_add(retry_backoff_secs(attempts));
+    tracing::warn!(
+        job_id = %lost.job_id,
+        org_id = %lost.org_id,
+        kind = %lost.kind,
+        attempts = next_attempts,
+        delay_secs,
+        error = %msg,
+        "scheduled job attempt lost; scheduling retry"
+    );
+    schedule_retry(&mut tx, lost.job_id, next_attempts, delay_secs, &msg).await?;
+    tx.commit().await?;
+    Ok(JobOutcome::Retried)
 }
 
 async fn execute_claimed_job(
@@ -424,20 +430,7 @@ async fn execute_claimed_job(
                     error = %msg,
                     "scheduled job failed; scheduling retry"
                 );
-                sqlx::query(
-                    "UPDATE scheduled_jobs \
-                     SET attempts = $2, \
-                         run_at = now() + ($3 * interval '1 second'), \
-                         last_error = $4, \
-                         updated_at = now() \
-                     WHERE id = $1",
-                )
-                .bind(job.id)
-                .bind(next_attempts)
-                .bind(delay_secs)
-                .bind(&msg)
-                .execute(&mut *tx)
-                .await?;
+                schedule_retry(&mut tx, job.id, next_attempts, delay_secs, &msg).await?;
                 tx.commit().await?;
                 Ok(JobOutcome::Retried)
             }
@@ -464,6 +457,30 @@ async fn execute_claimed_job(
             Ok(JobOutcome::Failed)
         }
     }
+}
+
+async fn schedule_retry(
+    conn: &mut sqlx::PgConnection,
+    job_id: Uuid,
+    attempts: i32,
+    delay_secs: i64,
+    last_error: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE scheduled_jobs \
+         SET attempts = $2, \
+             run_at = now() + ($3 * interval '1 second'), \
+             last_error = $4, \
+             updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(job_id)
+    .bind(attempts)
+    .bind(delay_secs)
+    .bind(last_error)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 async fn mark_failed(
