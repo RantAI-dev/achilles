@@ -12,6 +12,7 @@ import {
   deleteHoliday,
   freeBusy,
   getCalendarSettings,
+  getEvent,
   listEvents,
   listHolidays,
   listRooms,
@@ -108,6 +109,22 @@ export function useCalendarEvents(window: CalendarWindow, options?: { enabled?: 
       queryKey: calKeys.events(epoch, window.fromAt, window.toAt),
       queryFn: ({ signal }) => listEvents(transport, window, signal),
       enabled: (options?.enabled ?? true) && canAccess('calendar'),
+    },
+    queryClient
+  );
+}
+
+/** One event by id, for a room booking the caller may open but is not invited to. */
+export function useCalendarEvent(eventId: string | null, options?: { enabled?: boolean }) {
+  const transport = useFeatureTransport('calendar');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useCalendarQueryClient();
+  return useQuery<EventResponse>(
+    {
+      queryKey: calKeys.event(epoch, eventId ?? ''),
+      queryFn: ({ signal }) => getEvent(transport, eventId ?? '', signal),
+      enabled: (options?.enabled ?? true) && eventId !== null && canAccess('calendar'),
     },
     queryClient
   );
@@ -231,6 +248,19 @@ export function useCancelEvent() {
   const transport = useFeatureTransport('calendar');
   const invalidate = useInvalidate(EVENT_READS);
   return useMutation({ mutationFn: (id: string) => cancelEvent(transport, id), onSuccess: () => invalidate() }, useCalendarQueryClient());
+}
+
+/** The `conference` object the calendar writes for an Achilles meeting; null means none. */
+export interface AchillesConference {
+  provider: 'achilles';
+  meetingId: string;
+}
+
+/** Reads `EventResponse.conference` back as an Achilles meeting, or null for anything else. */
+export function achillesConferenceOf(conference: unknown): AchillesConference | null {
+  if (typeof conference !== 'object' || conference === null) return null;
+  const c = conference as Record<string, unknown>;
+  return c.provider === 'achilles' && typeof c.meetingId === 'string' ? { provider: 'achilles', meetingId: c.meetingId } : null;
 }
 
 /** Not cached: the form calls it on every slot change and again after a 409. */
