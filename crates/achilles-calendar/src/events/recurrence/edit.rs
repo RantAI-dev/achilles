@@ -14,8 +14,9 @@ use super::super::error::CalendarError;
 use super::super::rrule::{index_of_instance_key, parse_rule};
 use super::super::service::EventService;
 use super::super::store::{
-    EventRow, ensure_attendees_exist, ensure_team_access, fetch_event_attendees, fetch_event_row,
-    is_no_op, is_team_member, load_caller_tz, load_event_by_id, row_to_domain, sync_attendees,
+    EventRow, clear_attendee_proposals, ensure_attendees_exist, ensure_team_access,
+    fetch_event_attendees, fetch_event_row, is_no_op, is_team_member, load_caller_tz,
+    load_event_by_id, row_to_domain, sync_attendees,
 };
 use super::super::time::{format_timestamp_ms, parse_rfc3339_instant};
 use super::super::types::{CalendarEvent, EventAttendee, UpdateEvent};
@@ -250,6 +251,10 @@ async fn update_single_event(
     )
     .await?;
 
+    if timing_changed(row, &valid) {
+        clear_attendee_proposals(&mut *tx, caller.org_id, row.id).await?;
+    }
+
     if attendees_changed {
         sync_attendees(
             &mut *tx,
@@ -373,6 +378,9 @@ async fn update_exception_in_place(
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
 
     update_event_row(&mut *tx, caller.org_id, row.id, &valid, None, None).await?;
+    if timing_changed(row, &valid) {
+        clear_attendee_proposals(&mut *tx, caller.org_id, row.id).await?;
+    }
     if attendees_changed {
         sync_attendees(
             &mut *tx,
@@ -713,6 +721,15 @@ pub(super) async fn insert_event_row(
     .execute(&mut *tx)
     .await?;
     Ok(())
+}
+
+pub(super) fn timing_changed(row: &EventRow, valid: &ValidatedEvent) -> bool {
+    row.is_all_day != valid.is_all_day
+        || row.start_local != valid.start_local
+        || row.time_zone != valid.time_zone
+        || row.duration_minutes != valid.duration_minutes
+        || row.start_on != valid.start_on
+        || row.end_on != valid.end_on
 }
 
 pub(super) fn single_wanted_hold(

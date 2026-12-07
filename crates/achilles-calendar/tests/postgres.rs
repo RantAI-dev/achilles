@@ -26,6 +26,9 @@ mod conference;
 #[path = "postgres/reminders.rs"]
 mod reminders;
 
+#[path = "postgres/rsvp.rs"]
+mod rsvp;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,

@@ -306,6 +306,16 @@ pub(crate) async fn cancel_scoped_once(
             .await?;
         }
 
+        sqlx::query(
+            "DELETE FROM calendar_event_instance_rsvps \
+             WHERE org_id = $1 AND event_id = $2 AND instance_start = $3::timestamptz",
+        )
+        .bind(caller.org_id)
+        .bind(master_row.id)
+        .bind(&key_str)
+        .execute(&mut *tx)
+        .await?;
+
         caller
             .audit(
                 &mut tx,
@@ -348,6 +358,16 @@ pub(crate) async fn cancel_scoped_once(
     sqlx::query(
         "DELETE FROM calendar_events \
          WHERE org_id = $1 AND series_id = $2 AND recurrence_instance_start >= $3::timestamptz",
+    )
+    .bind(caller.org_id)
+    .bind(master_row.id)
+    .bind(&key_str)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "DELETE FROM calendar_event_instance_rsvps \
+         WHERE org_id = $1 AND event_id = $2 AND instance_start >= $3::timestamptz",
     )
     .bind(caller.org_id)
     .bind(master_row.id)
