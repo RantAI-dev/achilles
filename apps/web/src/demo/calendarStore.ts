@@ -454,8 +454,14 @@ export class CalendarStore {
       return;
     }
     const existing = this.roomBookings.get(event.id);
+    // The server deletes and re-inserts a hold whose room or slot moved, so it gets a new id.
+    const unchanged =
+      existing !== undefined &&
+      existing.roomId === event.roomId &&
+      existing.startAtMs === event.startAtMs &&
+      existing.endAtMs === event.endAtMs;
     this.roomBookings.set(event.id, {
-      bookingId: existing?.bookingId ?? newCalendarId(),
+      bookingId: unchanged ? existing.bookingId : newCalendarId(),
       orgId: event.orgId,
       roomId: event.roomId,
       eventId: event.id,

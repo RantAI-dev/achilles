@@ -251,4 +251,25 @@ describe('calendar demo parity with the Rust server', () => {
     const probe = body.data.filter((b) => titles.includes(b.title ?? ''));
     expect(probe.map((b) => b.title)).toEqual(titles);
   });
+
+  test('a moved room hold sorts after an older hold at the same start, as a new server row does', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const alexCookie = await login(fetch, ALEX.email);
+    const [roomOne, roomTwo] = [...store.calendar.rooms.values()];
+    const slot = { isAllDay: false, timeZone: 'Asia/Jakarta', durationMinutes: 30 };
+    const moved = (await (
+      await createEvent(fetch, alexCookie, { title: 'Vendor sync', roomId: roomOne.id, startLocal: '2026-12-18T09:00:00', ...slot })
+    ).json()) as EventBody;
+    await createEvent(fetch, alexCookie, { title: 'Design review', roomId: roomTwo.id, startLocal: '2026-12-18T10:00:00', ...slot });
+    const patched = await fetch(`/v1/calendar/events/${moved.id}`, {
+      method: 'PATCH',
+      headers: { cookie: alexCookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ startLocal: '2026-12-18T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 30 }),
+    });
+    expect(patched.status).toBe(200);
+    const res = await get(fetch, alexCookie, '/v1/calendar/rooms/timeline?fromAt=2026-12-18T02:30:00.000Z&toAt=2026-12-18T04:00:00.000Z&limit=200');
+    const body = (await res.json()) as { data: { title: string | null }[] };
+    expect(body.data.map((b) => b.title)).toEqual(['Design review', 'Vendor sync']);
+  });
 });
