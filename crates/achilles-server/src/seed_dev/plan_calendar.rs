@@ -425,9 +425,10 @@ mod tests {
                 CalendarAction::Skip,
                 CalendarAction::Create,
             ],
+            events: vec![CalendarAction::Create, CalendarAction::Skip],
         };
-        assert_eq!(plan.created_count(), 3);
-        assert_eq!(plan.skipped_count(), 3);
+        assert_eq!(plan.created_count(), 4);
+        assert_eq!(plan.skipped_count(), 4);
         assert_eq!(CalendarPlan::default().created_count(), 0);
         assert_eq!(CalendarPlan::default().skipped_count(), 0);
     }
