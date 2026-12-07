@@ -135,7 +135,7 @@ fn utc_wall_clock(minutes: i64) -> String {
     )
 }
 
-async fn count(pool: &PgPool, sql: &str, id: Uuid) -> i64 {
+async fn count(pool: &PgPool, sql: &'static str, id: Uuid) -> i64 {
     sqlx::query_scalar(sql)
         .bind(id)
         .fetch_one(pool)
