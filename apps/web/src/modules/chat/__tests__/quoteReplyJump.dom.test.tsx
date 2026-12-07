@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Toaster, toast } from 'sonner';
+import { Toaster } from 'sonner';
 import { useState, useRef } from 'react';
 import type { Message, QuotedMessage } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -152,7 +152,6 @@ async function clickJump(): Promise<void> {
 afterEach(() => {
   cleanup();
   resetAllStores();
-  toast.dismiss();
 });
 
 describe('useJumpToQuoted in the main timeline', () => {

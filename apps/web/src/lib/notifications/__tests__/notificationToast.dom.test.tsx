@@ -1,7 +1,7 @@
-import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { toast, Toaster } from 'sonner';
+import { Toaster } from 'sonner';
 import type { NotificationView } from '../../../components/notifications/types';
 import { notifyIncoming } from '../incomingNotify';
 import { showNotificationToast } from '../notificationToast';
@@ -48,21 +48,8 @@ async function waitForToastCount(count: number): Promise<void> {
   }, { timeout: 5000 });
 }
 
-beforeEach(async () => {
-  // Sonner's ToastState is module-global and outlives the per-test DOM: drop leftover toasts
-  // so a dismissed id from one test cannot bleed into the next.
-  toast.dismiss();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  document.body.innerHTML = '';
-});
-
-// Several tests above end with live toasts (they only assert the toast is on screen). The
-// per-test DOM reset cannot see sonner's module-global state, so those toasts would be
-// replayed as live toasts into the next file's Toaster. Dismissing marks them inactive,
-// which keeps them out of getActiveToasts without needing a mounted Toaster.
-afterAll(() => {
-  toast.dismiss();
-});
+// Leftover toasts need no per-file dismissal: the shared DOM reset (src/test/dom.ts) dismisses
+// them after every test, so a toast one test shows cannot bleed into the next.
 
 describe('the live chat notification toast', () => {
   it('shows the sender name, the snippet, and clicking it opens the conversation', async () => {

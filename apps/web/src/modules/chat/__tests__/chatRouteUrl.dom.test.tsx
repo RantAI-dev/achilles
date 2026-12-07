@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { toast } from 'sonner';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { Conversation } from '../../../api/clients/chat';
 import type { Transport, TransportRequest } from '../../../api/http';
@@ -103,8 +102,6 @@ function pathname(): string {
 }
 
 afterEach(async () => {
-  // sonner keeps toasts in a module store, so one test's message would show in the next.
-  toast.dismiss();
   cleanup();
   resetAllStores();
   openEntity = null;

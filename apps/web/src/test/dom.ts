@@ -1,4 +1,5 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { toast } from 'sonner';
 import { resetAllStores } from '../store/resetRegistry';
 
 type DescriptorMap = Map<string | symbol, PropertyDescriptor | undefined>;
@@ -82,6 +83,9 @@ export async function resetDom(): Promise<void> {
     cleanupFn = rtl.cleanup;
   }
   cleanupFn();
+  // Sonner keeps toasts in module-global state that outlives the per-test DOM: dismiss them here
+  // so a toast one test (or file) shows cannot be replayed as live into the next test's Toaster.
+  toast.dismiss();
   resetWindowLocation();
   if (typeof document !== 'undefined') {
     document.body.innerHTML = '';
