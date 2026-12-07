@@ -455,13 +455,21 @@ teardown
 
 # The firewall unit's Exec lines as commands against this checkout's scripts.
 fw_unit="$here/../systemd/achilles-staging-firewall.service"
-fw_unit_run() { # runs every $1= line of the unit, in order
-  local cmd argv
-  while IFS= read -r cmd; do
-    [ -n "$cmd" ] || continue
+fw_unit_runs=0
+fw_unit_run() { # runs every line of the unit whose key is $1, in order; counts them in fw_unit_runs
+  local line cmd argv
+  fw_unit_runs=0
+  while IFS= read -r line; do
+    # systemd's command prefixes (- @ : + !) change how a failure counts, not what runs.
+    cmd="$(sed -E 's/^[-@:+!]+//' <<<"${line#*=}")"
+    case "$cmd" in
+      /opt/achilles-staging/bin/*) cmd="${cmd#/opt/achilles-staging/bin/}" ;;
+      *) fail "the unit runs '$cmd' as $1, which this test cannot model"; continue ;;
+    esac
     read -r -a argv <<<"$cmd"
     run "${argv[@]}"
-  done < <(sed -n "s|^$1=/opt/achilles-staging/bin/||p" "$fw_unit")
+    fw_unit_runs=$((fw_unit_runs + 1))
+  done < <(grep -E "^$1=" "$fw_unit")
 }
 fw_expect_closed() { # the three jumps lead DOCKER-USER and the chain still ends in DROP
   fw_expect_jumps
@@ -472,12 +480,18 @@ fw_expect_closed() { # the three jumps lead DOCKER-USER and the chain still ends
 setup "a docker restart keeps the chain closed while docker is down and after it is back"
 printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
 fw_env; run firewall.sh; expect_rc 0
-grep -qx 'PartOf=docker.service' "$fw_unit" || fail "the unit no longer restarts with docker, so nothing re-applies the rules"
-# `systemctl restart docker` stops this unit first (PartOf=), which runs its ExecStop lines, and
-# starts it again once docker is back. Docker keeps the DOCKER-USER rules across its own restart.
-fw_unit_run ExecStop
+for want in 'PartOf=docker.service' 'After=docker.service' 'WantedBy=docker.service'; do
+  grep -qx "$want" "$fw_unit" || fail "the unit lost $want, so nothing re-applies the rules after docker starts"
+done
+# `systemctl restart docker` stops this unit first (PartOf=), which runs its ExecStop and
+# ExecStopPost lines, and starts it again once docker is back. Docker keeps the DOCKER-USER rules
+# across its own restart.
+fw_unit_run ExecStop; fw_unit_run ExecStopPost
 fw_expect_closed "while docker restarts"
-fw_unit_run ExecStart; expect_rc 0
+rm -f "$T/rc"
+fw_unit_run ExecStart
+[ "$fw_unit_runs" -ge 1 ] || fail "the unit has no ExecStart that applies the rules"
+[ "$fw_unit_runs" -ge 1 ] && expect_rc 0
 fw_expect_closed "after docker is back"
 teardown
 
