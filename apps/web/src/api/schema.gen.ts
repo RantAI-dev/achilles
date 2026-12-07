@@ -405,6 +405,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/calendar/availability/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Returns one user's current availability (`available`, `in_meeting`, `busy`, `ooo`, or
+         *     `unknown`). Guests are rejected before reading the path parameter.
+         */
+        get: operations["user_availability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calendar/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists live calendar events overlapping `[fromAt, toAt)`. */
+        get: operations["list_events"];
+        put?: never;
+        /** Creates a single calendar event. */
+        post: operations["create_event"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calendar/events/{eventId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads one calendar event (including cancelled) if visible to the caller. */
+        get: operations["get_event"];
+        put?: never;
+        post?: never;
+        /** Cancels a calendar event (organizer only, idempotent). */
+        delete: operations["delete_event"];
+        options?: never;
+        head?: never;
+        /** Partially updates a calendar event (organizer only). */
+        patch: operations["patch_event"];
+        trace?: never;
+    };
+    "/v1/calendar/free-busy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Returns masked free/busy blocks for 1..=50 user ids. Guests are rejected before reading input. */
+        post: operations["free_busy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/calendar/holidays": {
         parameters: {
             query?: never;
@@ -453,6 +527,43 @@ export interface paths {
         put?: never;
         /** Creates a meeting room in the caller's organization. */
         post: operations["create_room"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calendar/rooms/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Checks whether a meeting room is free for one timed slot. */
+        post: operations["room_availability"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calendar/rooms/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists room bookings in a window, masking event details for non-attendees on personal/team
+         *     events.
+         */
+        get: operations["room_timeline"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1575,6 +1686,13 @@ export interface components {
          * @enum {string}
          */
         BlobStatus: "pending" | "ready";
+        BusyRowResponse: {
+            endAt: string;
+            ownerDisplayName: string;
+            ownerId: string;
+            showAs: string;
+            startAt: string;
+        };
         /** @description Response body for `PUT /v1/conversations/{id}/messages/{messageId}/buzzes/ack`. */
         BuzzAckResponse: {
             acknowledgedAt: string;
@@ -1754,6 +1872,29 @@ export interface components {
             /** @description Absent or `null` creates a root department. */
             parentId?: string | null;
         };
+        /** @description Request body to create a calendar event. */
+        CreateEventRequest: {
+            agendaDocId?: string | null;
+            attendeeIds?: string[] | null;
+            color?: string | null;
+            conference?: unknown;
+            description?: string | null;
+            /** Format: int64 */
+            durationMinutes?: number | null;
+            endOn?: string | null;
+            isAllDay?: boolean | null;
+            kind?: string | null;
+            layer?: string | null;
+            location?: string | null;
+            roomId?: string | null;
+            showAs?: string | null;
+            startLocal?: string | null;
+            startOn?: string | null;
+            teamId?: string | null;
+            timeZone?: string | null;
+            title?: string;
+            visibility?: string | null;
+        };
         /** @description Request body to initiate an external contact connection. */
         CreateExternalContactRequest: {
             email: string;
@@ -1866,6 +2007,48 @@ export interface components {
         ErrorEnvelope: {
             error: components["schemas"]["ErrorBody"];
         };
+        /** @description An attendee on a calendar event. */
+        EventAttendeeResponse: {
+            displayName: string;
+            rsvp: string;
+            userId: string;
+        };
+        /** @description A page of calendar events. */
+        EventPageResponse: {
+            data: components["schemas"]["EventResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description A single calendar event. */
+        EventResponse: {
+            agendaDocId: string | null;
+            attendees: components["schemas"]["EventAttendeeResponse"][];
+            cancelledAt: string | null;
+            color: string;
+            conference: unknown;
+            createdAt: string;
+            description: string;
+            /** Format: int32 */
+            durationMinutes: number | null;
+            endAt: string;
+            endOn: string | null;
+            id: string;
+            isAllDay: boolean;
+            kind: string;
+            layer: string;
+            location: string;
+            organizerDisplayName: string;
+            organizerId: string;
+            roomId: string | null;
+            showAs: string;
+            startAt: string;
+            startLocal: string | null;
+            startOn: string | null;
+            teamId: string | null;
+            timeZone: string | null;
+            title: string;
+            updatedAt: string;
+            visibility: string;
+        };
         /** @description An external contact row belonging to the signed-in caller. */
         ExternalContact: {
             contact: null | components["schemas"]["ExternalContactPerson"];
@@ -1903,6 +2086,20 @@ export interface components {
             code: string;
             field: string;
             message: string;
+        };
+        FreeBusyRequestBody: {
+            fromAt: string;
+            toAt: string;
+            userIds: string[];
+        };
+        FreeBusyResponse: {
+            data: components["schemas"]["FreeBusyUserEntryResponse"][];
+            nextCursor: string | null;
+        };
+        FreeBusyUserEntryResponse: {
+            busy: components["schemas"]["BusyRowResponse"][];
+            userId: string;
+            visibility: string;
         };
         /**
          * @description A sender-only hint on the send response: `notInConversation` members of a mentioned group are
@@ -2211,6 +2408,29 @@ export interface components {
             name?: string | null;
             parentId?: string | null;
         };
+        /** @description Partial update to a calendar event. */
+        PatchEventRequest: {
+            agendaDocId?: string | null;
+            attendeeIds?: string[] | null;
+            color?: string | null;
+            conference?: unknown;
+            description?: string | null;
+            /** Format: int64 */
+            durationMinutes?: number | null;
+            endOn?: string | null;
+            isAllDay?: boolean | null;
+            kind?: string | null;
+            layer?: string | null;
+            location?: string | null;
+            roomId?: string | null;
+            showAs?: string | null;
+            startLocal?: string | null;
+            startOn?: string | null;
+            teamId?: string | null;
+            timeZone?: string | null;
+            title?: string | null;
+            visibility?: string | null;
+        };
         /** @description Partial update to a holiday. */
         PatchHolidayRequest: {
             kind?: string | null;
@@ -2330,6 +2550,25 @@ export interface components {
         ReadyChecks: {
             postgres: string;
         };
+        RoomAvailabilityRequestBody: {
+            /** Format: int64 */
+            durationMinutes: number;
+            excludeEventId?: string | null;
+            roomId: string;
+            startLocal: string;
+            timeZone: string;
+        };
+        RoomAvailabilityResponse: {
+            conflicts: components["schemas"]["RoomConflictResponse"][];
+            isAvailable: boolean;
+            roomId: string;
+        };
+        RoomConflictResponse: {
+            bookedByDisplayName: string;
+            bookedById: string;
+            endAt: string;
+            startAt: string;
+        };
         /** @description A page of meeting rooms. */
         RoomPageResponse: {
             data: components["schemas"]["RoomResponse"][];
@@ -2350,6 +2589,19 @@ export interface components {
             name: string;
             notes: string;
             updatedAt: string;
+        };
+        RoomTimelineEntryResponse: {
+            bookedByDisplayName: string;
+            bookedById: string;
+            endAt: string;
+            eventId: string | null;
+            roomId: string;
+            startAt: string;
+            title: string | null;
+        };
+        RoomTimelinePageResponse: {
+            data: components["schemas"]["RoomTimelineEntryResponse"][];
+            nextCursor: string | null;
         };
         /** @description Request body for `POST /v1/conversations/{id}/messages`. */
         SendMessageRequest: {
@@ -2438,6 +2690,10 @@ export interface components {
             headers: components["schemas"]["UploadHeader"][];
             method: string;
             url: string;
+        };
+        UserAvailabilityResponse: {
+            status: string;
+            userId: string;
         };
         /** @description A page of user groups. */
         UserGroupPage: {
@@ -3888,6 +4144,411 @@ export interface operations {
             };
         };
     };
+    user_availability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Target user id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current availability status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserAvailabilityResponse"];
+                };
+            };
+            /** @description Invalid user id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot read availability */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_events: {
+        parameters: {
+            query: {
+                /** @description Window start (RFC 3339 instant) */
+                fromAt: string;
+                /** @description Window end (RFC 3339 instant, max 93 days) */
+                toAt: string;
+                /** @description Page size (1..=200, default 50) */
+                limit?: number;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of calendar events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventPageResponse"];
+                };
+            };
+            /** @description Invalid query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Created calendar event */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Archived room or room booking conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Body exceeds 32 KiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Calendar event id */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Calendar event */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventResponse"];
+                };
+            };
+            /** @description Invalid event id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Calendar event not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Calendar event id */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Calendar event cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid event id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only the organizer can cancel */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Calendar event not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Calendar event id */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated calendar event */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Calendar event not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cancelled event, archived room, or booking conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Body exceeds 32 KiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    free_busy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FreeBusyRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Free/busy blocks per requested user */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreeBusyResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot read free/busy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_holidays: {
         parameters: {
             query?: {
@@ -4229,6 +4890,133 @@ export interface operations {
             };
             /** @description An active room with that name already exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    room_availability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomAvailabilityRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Room availability and any conflicting holds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomAvailabilityResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot access meeting rooms */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting room not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting room is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    room_timeline: {
+        parameters: {
+            query: {
+                /** @description Window start (RFC 3339 instant) */
+                fromAt: string;
+                /** @description Window end (RFC 3339 instant, max 93 days) */
+                toAt: string;
+                /** @description Filter to one room id */
+                roomId?: string;
+                /** @description Page size (1..=200, default 50) */
+                limit?: number;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of room bookings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomTimelinePageResponse"];
+                };
+            };
+            /** @description Invalid query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot access meeting rooms */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

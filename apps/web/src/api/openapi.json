@@ -1724,6 +1724,500 @@
         }
       }
     },
+    "/v1/calendar/availability/{userId}": {
+      "get": {
+        "tags": [],
+        "summary": "Returns one user's current availability (`available`, `in_meeting`, `busy`, `ooo`, or\n`unknown`). Guests are rejected before reading the path parameter.",
+        "operationId": "user_availability",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "Target user id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current availability status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserAvailabilityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid user id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot read availability",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/events": {
+      "get": {
+        "tags": [],
+        "summary": "Lists live calendar events overlapping `[fromAt, toAt)`.",
+        "operationId": "list_events",
+        "parameters": [
+          {
+            "name": "fromAt",
+            "in": "query",
+            "description": "Window start (RFC 3339 instant)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "toAt",
+            "in": "query",
+            "description": "Window end (RFC 3339 instant, max 93 days)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=200, default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of calendar events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Creates a single calendar event.",
+        "operationId": "create_event",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created calendar event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Archived room or room booking conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body exceeds 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/events/{eventId}": {
+      "get": {
+        "tags": [],
+        "summary": "Reads one calendar event (including cancelled) if visible to the caller.",
+        "operationId": "get_event",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "description": "Calendar event id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Calendar event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid event id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Calendar event not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Cancels a calendar event (organizer only, idempotent).",
+        "operationId": "delete_event",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "description": "Calendar event id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Calendar event cancelled"
+          },
+          "400": {
+            "description": "Invalid event id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the organizer can cancel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Calendar event not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "Partially updates a calendar event (organizer only).",
+        "operationId": "patch_event",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "description": "Calendar event id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated calendar event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Calendar event not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cancelled event, archived room, or booking conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body exceeds 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/free-busy": {
+      "post": {
+        "tags": [],
+        "summary": "Returns masked free/busy blocks for 1..=50 user ids. Guests are rejected before reading input.",
+        "operationId": "free_busy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FreeBusyRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Free/busy blocks per requested user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FreeBusyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot read free/busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/calendar/holidays": {
       "get": {
         "tags": [],
@@ -2157,6 +2651,183 @@
           },
           "409": {
             "description": "An active room with that name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/rooms/availability": {
+      "post": {
+        "tags": [],
+        "summary": "Checks whether a meeting room is free for one timed slot.",
+        "operationId": "room_availability",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomAvailabilityRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Room availability and any conflicting holds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomAvailabilityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot access meeting rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting room not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Meeting room is archived",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/rooms/timeline": {
+      "get": {
+        "tags": [],
+        "summary": "Lists room bookings in a window, masking event details for non-attendees on personal/team\nevents.",
+        "operationId": "room_timeline",
+        "parameters": [
+          {
+            "name": "fromAt",
+            "in": "query",
+            "description": "Window start (RFC 3339 instant)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "toAt",
+            "in": "query",
+            "description": "Window end (RFC 3339 instant, max 93 days)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "roomId",
+            "in": "query",
+            "description": "Filter to one room id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=200, default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of room bookings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomTimelinePageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot access meeting rooms",
             "content": {
               "application/json": {
                 "schema": {
@@ -8889,6 +9560,33 @@
           "ready"
         ]
       },
+      "BusyRowResponse": {
+        "type": "object",
+        "required": [
+          "startAt",
+          "endAt",
+          "showAs",
+          "ownerId",
+          "ownerDisplayName"
+        ],
+        "properties": {
+          "endAt": {
+            "type": "string"
+          },
+          "ownerDisplayName": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "showAs": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string"
+          }
+        }
+      },
       "BuzzAckResponse": {
         "type": "object",
         "description": "Response body for `PUT /v1/conversations/{id}/messages/{messageId}/buzzes/ack`.",
@@ -9536,6 +10234,123 @@
         },
         "additionalProperties": false
       },
+      "CreateEventRequest": {
+        "type": "object",
+        "description": "Request body to create a calendar event.",
+        "properties": {
+          "agendaDocId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attendeeIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conference": {},
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "durationMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "endOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isAllDay": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "layer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "showAs": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startLocal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateExternalContactRequest": {
         "type": "object",
         "description": "Request body to initiate an external contact connection.",
@@ -9956,6 +10771,193 @@
           }
         }
       },
+      "EventAttendeeResponse": {
+        "type": "object",
+        "description": "An attendee on a calendar event.",
+        "required": [
+          "userId",
+          "displayName",
+          "rsvp"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "rsvp": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        }
+      },
+      "EventPageResponse": {
+        "type": "object",
+        "description": "A page of calendar events.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EventResponse": {
+        "type": "object",
+        "description": "A single calendar event.",
+        "required": [
+          "id",
+          "organizerId",
+          "organizerDisplayName",
+          "layer",
+          "teamId",
+          "kind",
+          "showAs",
+          "visibility",
+          "title",
+          "description",
+          "location",
+          "color",
+          "roomId",
+          "conference",
+          "agendaDocId",
+          "isAllDay",
+          "startLocal",
+          "timeZone",
+          "durationMinutes",
+          "startAt",
+          "endAt",
+          "startOn",
+          "endOn",
+          "attendees",
+          "cancelledAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "agendaDocId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attendees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventAttendeeResponse"
+            }
+          },
+          "cancelledAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color": {
+            "type": "string"
+          },
+          "conference": {},
+          "createdAt": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "durationMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "endAt": {
+            "type": "string"
+          },
+          "endOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "isAllDay": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "organizerDisplayName": {
+            "type": "string"
+          },
+          "organizerId": {
+            "type": "string"
+          },
+          "roomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "showAs": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string"
+          },
+          "startLocal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        }
+      },
       "ExternalContact": {
         "type": "object",
         "description": "An external contact row belonging to the signed-in caller.",
@@ -10078,6 +11080,72 @@
             "type": "string"
           },
           "message": {
+            "type": "string"
+          }
+        }
+      },
+      "FreeBusyRequestBody": {
+        "type": "object",
+        "required": [
+          "userIds",
+          "fromAt",
+          "toAt"
+        ],
+        "properties": {
+          "fromAt": {
+            "type": "string"
+          },
+          "toAt": {
+            "type": "string"
+          },
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FreeBusyResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FreeBusyUserEntryResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "FreeBusyUserEntryResponse": {
+        "type": "object",
+        "required": [
+          "userId",
+          "visibility",
+          "busy"
+        ],
+        "properties": {
+          "busy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusyRowResponse"
+            }
+          },
+          "userId": {
+            "type": "string"
+          },
+          "visibility": {
             "type": "string"
           }
         }
@@ -11153,6 +12221,126 @@
         },
         "additionalProperties": false
       },
+      "PatchEventRequest": {
+        "type": "object",
+        "description": "Partial update to a calendar event.",
+        "properties": {
+          "agendaDocId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attendeeIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conference": {},
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "durationMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "endOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isAllDay": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "layer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "showAs": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startLocal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PatchHolidayRequest": {
         "type": "object",
         "description": "Partial update to a holiday.",
@@ -11582,6 +12770,82 @@
           }
         }
       },
+      "RoomAvailabilityRequestBody": {
+        "type": "object",
+        "required": [
+          "roomId",
+          "startLocal",
+          "timeZone",
+          "durationMinutes"
+        ],
+        "properties": {
+          "durationMinutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "excludeEventId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roomId": {
+            "type": "string"
+          },
+          "startLocal": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RoomAvailabilityResponse": {
+        "type": "object",
+        "required": [
+          "roomId",
+          "isAvailable",
+          "conflicts"
+        ],
+        "properties": {
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomConflictResponse"
+            }
+          },
+          "isAvailable": {
+            "type": "boolean"
+          },
+          "roomId": {
+            "type": "string"
+          }
+        }
+      },
+      "RoomConflictResponse": {
+        "type": "object",
+        "required": [
+          "startAt",
+          "endAt",
+          "bookedById",
+          "bookedByDisplayName"
+        ],
+        "properties": {
+          "bookedByDisplayName": {
+            "type": "string"
+          },
+          "bookedById": {
+            "type": "string"
+          },
+          "endAt": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string"
+          }
+        }
+      },
       "RoomPageResponse": {
         "type": "object",
         "description": "A page of meeting rooms.",
@@ -11661,6 +12925,68 @@
           },
           "updatedAt": {
             "type": "string"
+          }
+        }
+      },
+      "RoomTimelineEntryResponse": {
+        "type": "object",
+        "required": [
+          "roomId",
+          "startAt",
+          "endAt",
+          "bookedById",
+          "bookedByDisplayName",
+          "eventId",
+          "title"
+        ],
+        "properties": {
+          "bookedByDisplayName": {
+            "type": "string"
+          },
+          "bookedById": {
+            "type": "string"
+          },
+          "endAt": {
+            "type": "string"
+          },
+          "eventId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roomId": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RoomTimelinePageResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomTimelineEntryResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -11978,6 +13304,21 @@
             "type": "string"
           },
           "url": {
+            "type": "string"
+          }
+        }
+      },
+      "UserAvailabilityResponse": {
+        "type": "object",
+        "required": [
+          "userId",
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "userId": {
             "type": "string"
           }
         }
