@@ -60,7 +60,7 @@ services:
       - ./deploy/local/livekit.yaml:/etc/livekit/livekit.yaml:ro # local-only keys
     # Media ports must match rtc.tcp_port, rtc.udp_port and node_ip in deploy/local/livekit.yaml.
     ports:
-      - "127.0.0.1:${ACHILLES_LIVEKIT_PUBLISH_PORT:-7880}:7880"
+      - "127.0.0.1:7880:7880" # Vite proxies /rtc to this port (apps/web/vite.config.ts)
       - "127.0.0.1:7881:7881/tcp"
       - "127.0.0.1:7882:7882/udp"
     cap_drop: [ALL]
