@@ -21,7 +21,7 @@ achilles-blobs.workspace = true
 achilles-contacts.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-db.workspace = true
-achilles-meetings = { path = "../achilles-meetings" }
+achilles-meetings.workspace = true
 achilles-message.workspace = true
 achilles-notify.workspace = true
 achilles-perm.workspace = true
