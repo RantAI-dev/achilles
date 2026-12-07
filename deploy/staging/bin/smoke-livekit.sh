@@ -26,7 +26,9 @@ api_secret="$(env_get ACHILLES_LIVEKIT_API_SECRET)"
 [ -n "$api_secret" ] || stg_die "ACHILLES_LIVEKIT_API_SECRET is unset in $STG_ENV_FILE"
 
 tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
+cli_name="achilles-smoke-livekit-$$"
+# timeout stops the docker client, not the container, so the container is removed by name too.
+trap 'docker rm -f "$cli_name" >/dev/null 2>&1 || true; rm -rf "$tmpdir"' EXIT
 cert_file="$tmpdir/root.crt"
 out_file="$tmpdir/load-test.out"
 
@@ -34,6 +36,8 @@ caddy_cid="$(stg_compose ps -q caddy)"
 [ -n "$caddy_cid" ] || stg_die "caddy container is not running"
 [ -n "$(stg_compose ps -q livekit)" ] || stg_die "livekit container is not running"
 docker cp "${caddy_cid}:${STG_CADDY_ROOT_IN_CONTAINER}" "$cert_file" >/dev/null
+# A public certificate; the CLI runs as nobody and must read it. The directory stays root-only.
+chmod 644 "$cert_file"
 
 # The key and secret reach the CLI through an env file in this root-only temp directory, never
 # through an argv (readable by any local user from /proc/<pid>/cmdline).
@@ -43,7 +47,8 @@ docker cp "${caddy_cid}:${STG_CADDY_ROOT_IN_CONTAINER}" "$cert_file" >/dev/null
     "$host" "$app_port" "$api_key" "$api_secret" >"$tmpdir/lk.env"
 )
 
-docker pull -q "$LK_CLI_IMAGE" >/dev/null || stg_die "failed to pull $LK_CLI_IMAGE"
+docker image inspect "$LK_CLI_IMAGE" >/dev/null 2>&1 || docker pull -q "$LK_CLI_IMAGE" >/dev/null \
+  || stg_die "failed to pull $LK_CLI_IMAGE"
 
 room="achilles-smoke-$(date -u +%Y%m%dT%H%M%SZ)"
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -51,9 +56,9 @@ stg_log "joining room $room through https://${host}:${app_port}/rtc with 1 publi
 
 # Host networking: the clients reach LiveKit at the host address it advertises, as a LAN client
 # would. A container on Docker's default bridge is dropped by the ACHILLES-STAGING chain.
-# The CLI runs as the caller's uid, so it can read the mounted certificate without any capability.
-if ! timeout "$((LK_SMOKE_SECONDS + 60))" docker run --rm --network host \
-  --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges:true \
+# The CLI needs no privilege: it runs as nobody with no capability.
+if ! timeout -k 5 "$((LK_SMOKE_SECONDS + 60))" docker run --rm --name "$cli_name" --network host \
+  --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges:true \
   --env-file "$tmpdir/lk.env" -e SSL_CERT_FILE=/smoke/root.crt \
   -v "$cert_file:/smoke/root.crt:ro" \
   "$LK_CLI_IMAGE" perf load-test --room "$room" \
@@ -79,9 +84,14 @@ fi
 host_re="${host//./\\.}"
 active="$(stg_compose logs --no-log-prefix --since "$since" livekit 2>/dev/null \
   | grep -F 'participant active' | grep -F "\"room\": \"$room\"" || true)"
-[ "$(printf '%s' "$active" | grep -c . || true)" -eq 2 ] \
-  || stg_die "LiveKit did not log two active participants in $room"
+if [ "$(printf '%s' "$active" | grep -c . || true)" -ne 2 ]; then
+  printf '%s\n' "$active" >&2
+  stg_die "LiveKit did not log two active participants in $room"
+fi
 on_host="$(printf '%s\n' "$active" | grep -cE "\[local\]\[selected:1\][^\"]* host ${host_re}:(7881|7882) " || true)"
-[ "$on_host" -eq 2 ] || stg_die "a client in $room did not select LiveKit's advertised address ${host}:7881 or :7882"
+if [ "$on_host" -ne 2 ]; then
+  printf '%s\n' "$active" | grep -oE '"(publisher|subscriber)Candidates": \[[^]]*\]' >&2 || true
+  stg_die "a client in $room did not select LiveKit's advertised address ${host}:7881 or :7882"
+fi
 
 stg_log "livekit smoke ok: 2 clients in $room, $pkts video packets received over https://${host}:${app_port}/rtc"
