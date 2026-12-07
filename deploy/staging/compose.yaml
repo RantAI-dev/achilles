@@ -128,7 +128,14 @@ services:
     user: "${ACHILLES_LIVEKIT_UID:-10003}:${ACHILLES_LIVEKIT_UID:-10003}"
     command: ["--config", "/etc/livekit/livekit.yaml"]
     volumes:
-      - ${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/livekit.yaml:/etc/livekit/livekit.yaml:ro
+      # Long form so a missing file fails the start instead of Docker creating a directory at that
+      # path, which install.sh could then not replace with the rendered file.
+      - type: bind
+        source: ${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/livekit.yaml
+        target: /etc/livekit/livekit.yaml
+        read_only: true
+        bind:
+          create_host_path: false
     # The ports must match rtc.tcp_port and rtc.udp_port in livekit.yaml (install.sh); firewall.sh
     # filters both at the address below.
     ports:
