@@ -1,112 +1,89 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, X } from 'lucide-react';
-import { formatHour, formatShortDate, formatWorkingDaysLabel } from '../../lib/schedule';
-import type { CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
+import React, { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { formatMutationError, isApiError } from '../../api/errors';
+import { useCalendarSettings, useHolidays, usePatchCalendarSettings } from '../../api/queries/useCalendar';
+import { mapFieldErrors } from '../../auth/authErrors';
 import { Button } from '../../components/ui/button';
-import { DatePicker } from '../../components/ui/date-picker';
-import { Select, type SelectOption } from '../../components/ui/select';
-
-const WORKING_DAY_OPTIONS: { day: number; label: string }[] = [
-  { day: 0, label: 'Sun' },
-  { day: 1, label: 'Mon' },
-  { day: 2, label: 'Tue' },
-  { day: 3, label: 'Wed' },
-  { day: 4, label: 'Thu' },
-  { day: 5, label: 'Fri' },
-  { day: 6, label: 'Sat' },
-];
-
-const WORK_START_HOURS = [7, 8, 9, 10, 11];
-const WORK_END_HOURS = [16, 17, 18, 19, 20, 21];
-
-const WEEK_START_OPTIONS: SelectOption<string>[] = [
-  { value: '1', label: 'Monday' },
-  { value: '0', label: 'Sunday' },
-];
-
-const HOLIDAY_KIND_OPTIONS: SelectOption<string>[] = [
-  { value: 'public', label: 'Public Holiday' },
-  { value: 'company', label: 'Company Off' },
-];
-
-const FIELD_INPUT_CLASS =
-  'w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:opacity-60';
-
-function hourOptions(hours: number[], current: number): SelectOption<string>[] {
-  // Keep a stored value selectable even when it falls outside the preset list.
-  const unique = Array.from(new Set([...hours, current])).sort((a, b) => a - b);
-  return unique.map((h) => ({ value: String(h), label: formatHour(h) }));
-}
-
-function formatHolidayDate(iso: string): string {
-  return `${formatShortDate(iso)}, ${iso.slice(0, 4)}`;
-}
+import { Select } from '../../components/ui/select';
+import { formatWorkingDaysLabel } from '../../lib/schedule';
+import { FIELD_ERROR_CLASS, LABEL_CLASS } from './adminFormStyles';
+import { HolidaysSection } from './calendarHolidays';
+import {
+  buildSettingsPatch,
+  draftFromSettings,
+  ISO_WEEKDAYS,
+  isoDaysToJsDays,
+  SETTINGS_FIELDS,
+  WEEK_START_OPTIONS,
+  type SettingsDraft,
+  type SettingsFieldErrors,
+} from './calendarSettings';
+import { TimeOfDayField } from './TimeOfDayField';
+import { TimeZoneField } from './TimeZoneField';
 
 export interface CalendarSettingsCardProps {
   organizationName: string;
-  settings: OrganizationCalendarSettings;
   canEdit: boolean;
-  onUpdate: (patch: Partial<OrganizationCalendarSettings>) => boolean;
 }
 
 export const CalendarSettingsCard: React.FC<CalendarSettingsCardProps> = ({
   organizationName,
-  settings,
   canEdit,
-  onUpdate,
 }) => {
-  const [holidayDate, setHolidayDate] = useState('');
-  const [holidayName, setHolidayName] = useState('');
-  const [holidayKind, setHolidayKind] = useState<string>('public');
+  const settingsQuery = useCalendarSettings();
+  const holidaysQuery = useHolidays();
+  const patchSettings = usePatchCalendarSettings();
 
-  const sortedHolidays = useMemo(
-    () => [...settings.holidays].sort((a, b) => a.date.localeCompare(b.date)),
-    [settings.holidays]
-  );
+  const settings = settingsQuery.data;
+  const [draft, setDraft] = useState<SettingsDraft | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<SettingsFieldErrors>({});
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const holidayByDate = useMemo(() => {
-    const map = new Map<string, CompanyHoliday>();
-    settings.holidays.forEach((h) => map.set(h.date, h));
-    return map;
-  }, [settings.holidays]);
-  const duplicateDate =
-    holidayDate !== '' && settings.holidays.some((h) => h.date === holidayDate);
-  const canAddHoliday =
-    canEdit && holidayDate !== '' && holidayName.trim() !== '' && !duplicateDate;
+  useEffect(() => {
+    if (settings) {
+      setDraft(draftFromSettings(settings));
+      setFieldErrors({});
+      setFormError(null);
+    }
+  }, [settings]);
+
+  const activeDraft = draft ?? (settings ? draftFromSettings(settings) : null);
+  const patch = settings && activeDraft ? buildSettingsPatch(settings, activeDraft) : {};
+  const isDirty = Object.keys(patch).length > 0;
 
   const toggleWorkingDay = (day: number) => {
-    const isActive = settings.workingDays.includes(day);
-    if (isActive && settings.workingDays.length === 1) return;
+    if (!canEdit || !activeDraft) return;
+    const isActive = activeDraft.workingDays.includes(day);
+    if (isActive && activeDraft.workingDays.length === 1) return;
     const next = isActive
-      ? settings.workingDays.filter((d) => d !== day)
-      : [...settings.workingDays, day].sort((a, b) => a - b);
-    onUpdate({ workingDays: next });
+      ? activeDraft.workingDays.filter((d) => d !== day)
+      : [...activeDraft.workingDays, day].sort((a, b) => a - b);
+    setDraft({ ...activeDraft, workingDays: next });
+    setFieldErrors((prev) => ({ ...prev, '/workingHours/days': undefined }));
   };
 
-  const removeHoliday = (id: string) => {
-    onUpdate({ holidays: settings.holidays.filter((h) => h.id !== id) });
-  };
-
-  const addHoliday = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canAddHoliday) return;
-    const added = onUpdate({
-      holidays: [
-        ...settings.holidays,
-        {
-          id: `hol-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-          date: holidayDate,
-          name: holidayName.trim(),
-          kind: holidayKind === 'public' ? 'public' : 'company',
-        },
-      ],
-    });
-    if (added) {
-      setHolidayDate('');
-      setHolidayName('');
-      setHolidayKind('public');
+    if (!canEdit || !settings || !activeDraft || !isDirty || patchSettings.isPending) return;
+    setFieldErrors({});
+    setFormError(null);
+    try {
+      await patchSettings.mutateAsync(patch);
+      toast.success('Calendar settings saved');
+    } catch (err) {
+      if (isApiError(err, 'invalid_request') && err.fieldErrors.length > 0) {
+        const mapped = mapFieldErrors(err, SETTINGS_FIELDS);
+        if (Object.keys(mapped).length > 0) {
+          setFieldErrors(mapped);
+          return;
+        }
+      }
+      setFormError(formatMutationError(err));
     }
   };
+
+  const jsWorkingDays = activeDraft ? isoDaysToJsDays(activeDraft.workingDays) : [1, 2, 3, 4, 5];
+  const jsWeekStartsOn: 0 | 1 = activeDraft?.weekStartsOn === 'sunday' ? 0 : 1;
 
   return (
     <section
@@ -130,170 +107,138 @@ export const CalendarSettingsCard: React.FC<CalendarSettingsCardProps> = ({
       </div>
 
       <div className="p-4 space-y-5">
-        <div className="space-y-2">
-          <span className="text-xs font-medium text-foreground block">Working days</span>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Working days">
-            {WORKING_DAY_OPTIONS.map(({ day, label }) => {
-              const active = settings.workingDays.includes(day);
-              const locked = active && settings.workingDays.length === 1;
-              return (
-                <button
-                  key={day}
-                  type="button"
-                  aria-pressed={active}
-                  disabled={!canEdit || locked}
-                  title={locked ? 'At least one working day is required' : undefined}
-                  onClick={() => toggleWorkingDay(day)}
-                  className={`h-8 min-w-[3.25rem] px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                    active
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground hover:border-primary/40'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            {formatWorkingDaysLabel(settings.workingDays)}. At least one working day stays selected.
+        {settingsQuery.isLoading && !activeDraft ? (
+          <p className="text-xs text-muted-foreground">Loading calendar settings...</p>
+        ) : settingsQuery.isError && !activeDraft ? (
+          <p role="alert" className={FIELD_ERROR_CLASS}>
+            {formatMutationError(settingsQuery.error)}
           </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Work start</span>
-            <Select
-              value={String(settings.workStartHour)}
-              onValueChange={(v) => onUpdate({ workStartHour: Number(v) })}
-              options={hourOptions(WORK_START_HOURS, settings.workStartHour)}
-              disabled={!canEdit}
-              aria-label="Work start"
-              className="w-full"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Work end</span>
-            <Select
-              value={String(settings.workEndHour)}
-              onValueChange={(v) => onUpdate({ workEndHour: Number(v) })}
-              options={hourOptions(WORK_END_HOURS, settings.workEndHour)}
-              disabled={!canEdit}
-              aria-label="Work end"
-              className="w-full"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Week starts on</span>
-            <Select
-              value={String(settings.weekStartsOn)}
-              onValueChange={(v) => onUpdate({ weekStartsOn: v === '0' ? 0 : 1 })}
-              options={WEEK_START_OPTIONS}
-              disabled={!canEdit}
-              aria-label="Week starts on"
-              className="w-full"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">Company &amp; public holidays</span>
-            <span className="text-[11px] text-muted-foreground tabular-nums">
-              {sortedHolidays.length} configured
-            </span>
-          </div>
-
-          <div className="rounded-md border border-border divide-y divide-border">
-            {sortedHolidays.length === 0 ? (
-              <p className="px-3 py-3 text-xs text-muted-foreground">
-                No holidays yet. Add one below.
+        ) : activeDraft ? (
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="space-y-2">
+              <span className={LABEL_CLASS}>Working days</span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Working days">
+                {ISO_WEEKDAYS.map(({ day, label }) => {
+                  const active = activeDraft.workingDays.includes(day);
+                  const locked = active && activeDraft.workingDays.length === 1;
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={!canEdit || locked}
+                      title={locked ? 'At least one working day is required' : undefined}
+                      onClick={() => toggleWorkingDay(day)}
+                      className={`h-8 min-w-[3.25rem] px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                        active
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-border bg-background text-muted-foreground hover:text-foreground hover:border-primary/40'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {fieldErrors['/workingHours/days'] && (
+                <p role="alert" className={FIELD_ERROR_CLASS}>{fieldErrors['/workingHours/days']}</p>
+              )}
+              <p className="text-[11px] text-muted-foreground">
+                {formatWorkingDaysLabel(jsWorkingDays)}. At least one working day stays selected.
               </p>
-            ) : (
-              sortedHolidays.map((h) => (
-                <div key={h.id} className="flex items-center gap-3 px-3 py-2">
-                  <span className="w-36 shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {formatHolidayDate(h.date)}
-                  </span>
-                  <span className="flex-1 min-w-0 truncate text-sm text-foreground">{h.name}</span>
-                  <span
-                    className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                      h.kind === 'public'
-                        ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                        : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                    }`}
-                  >
-                    {h.kind === 'public' ? 'Public' : 'Company'}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="iconSm"
-                    aria-label={`Remove ${h.name}`}
-                    disabled={!canEdit}
-                    onClick={() => removeHoliday(h.id)}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              ))
-            )}
-          </div>
+            </div>
 
-          <form
-            onSubmit={addHoliday}
-            className="grid grid-cols-1 md:grid-cols-[9.5rem_minmax(0,1fr)_10.5rem_auto] gap-2 items-end pt-1"
-          >
-            <div className="space-y-1">
-              <span className="text-[11px] text-muted-foreground block">Date</span>
-              <DatePicker
-                value={holidayDate}
-                onValueChange={setHolidayDate}
-                size="sm"
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-start">
+              <div className="space-y-1.5">
+                <label htmlFor="calendar-work-start" className={LABEL_CLASS}>
+                  Work start
+                </label>
+                <TimeOfDayField
+                  id="calendar-work-start"
+                  value={activeDraft.start}
+                  onChange={(start) => {
+                    setDraft({ ...activeDraft, start });
+                    setFieldErrors((prev) => ({ ...prev, '/workingHours/start': undefined }));
+                  }}
+                  invalid={Boolean(fieldErrors['/workingHours/start'])}
+                  disabled={!canEdit}
+                />
+                {fieldErrors['/workingHours/start'] && (
+                  <p role="alert" className={FIELD_ERROR_CLASS}>{fieldErrors['/workingHours/start']}</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="calendar-work-end" className={LABEL_CLASS}>
+                  Work end
+                </label>
+                <TimeOfDayField
+                  id="calendar-work-end"
+                  value={activeDraft.end}
+                  onChange={(end) => {
+                    setDraft({ ...activeDraft, end });
+                    setFieldErrors((prev) => ({ ...prev, '/workingHours/end': undefined }));
+                  }}
+                  invalid={Boolean(fieldErrors['/workingHours/end'])}
+                  allowMidnight
+                  disabled={!canEdit}
+                />
+                {fieldErrors['/workingHours/end'] && (
+                  <p role="alert" className={FIELD_ERROR_CLASS}>{fieldErrors['/workingHours/end']}</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <span className={LABEL_CLASS}>Week starts on</span>
+                <Select
+                  value={activeDraft.weekStartsOn}
+                  onValueChange={(v) => {
+                    setDraft({ ...activeDraft, weekStartsOn: v === 'sunday' ? 'sunday' : 'monday' });
+                    setFieldErrors((prev) => ({ ...prev, '/weekStartsOn': undefined }));
+                  }}
+                  options={WEEK_START_OPTIONS}
+                  disabled={!canEdit}
+                  aria-label="Week starts on"
+                  className="w-full"
+                />
+                {fieldErrors['/weekStartsOn'] && (
+                  <p role="alert" className={FIELD_ERROR_CLASS}>{fieldErrors['/weekStartsOn']}</p>
+                )}
+              </div>
+
+              <TimeZoneField
+                label="Default time zone"
+                value={activeDraft.defaultTimeZone}
+                onChange={(zone) => {
+                  if (!zone) return;
+                  setDraft({ ...activeDraft, defaultTimeZone: zone });
+                  setFieldErrors((prev) => ({ ...prev, '/defaultTimeZone': undefined }));
+                }}
+                error={fieldErrors['/defaultTimeZone']}
                 disabled={!canEdit}
-                weekStartsOn={settings.weekStartsOn}
-                workingDays={settings.workingDays}
-                holidayByDate={holidayByDate}
-                aria-label="Holiday date"
-                className="w-full"
+                allowNone={false}
               />
             </div>
-            <div className="space-y-1">
-              <label htmlFor="holiday-name" className="text-[11px] text-muted-foreground block">
-                Name
-              </label>
-              <input
-                id="holiday-name"
-                type="text"
-                required
-                value={holidayName}
-                onChange={(e) => setHolidayName(e.target.value)}
-                disabled={!canEdit}
-                placeholder="Holiday name"
-                className={FIELD_INPUT_CLASS}
-              />
-            </div>
-            <div className="space-y-1">
-              <span className="text-[11px] text-muted-foreground block">Type</span>
-              <Select
-                value={holidayKind}
-                onValueChange={setHolidayKind}
-                options={HOLIDAY_KIND_OPTIONS}
-                disabled={!canEdit}
-                aria-label="Holiday type"
-                className="w-full"
-              />
-            </div>
-            <Button type="submit" size="sm" disabled={!canAddHoliday}>
-              <Plus className="h-3.5 w-3.5" />
-              Add Holiday
-            </Button>
+
+            {formError && <p role="alert" className={FIELD_ERROR_CLASS}>{formError}</p>}
+
+            {canEdit && (
+              <div className="flex justify-end">
+                <Button type="submit" size="sm" disabled={!isDirty || patchSettings.isPending}>
+                  {patchSettings.isPending ? 'Saving...' : 'Save settings'}
+                </Button>
+              </div>
+            )}
           </form>
-          {duplicateDate && (
-            <p className="text-[11px] text-destructive">
-              A holiday is already set for this date. Remove it first to replace it.
-            </p>
-          )}
-        </div>
+        ) : null}
+
+        <HolidaysSection
+          holidays={holidaysQuery.data ?? []}
+          isLoading={holidaysQuery.isLoading}
+          canEdit={canEdit}
+          weekStartsOn={jsWeekStartsOn}
+          workingDays={jsWorkingDays}
+        />
       </div>
     </section>
   );

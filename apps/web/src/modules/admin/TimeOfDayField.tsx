@@ -12,6 +12,7 @@ interface TimeOfDayFieldProps {
   /** The end of a working day may be 24:00. */
   allowMidnight?: boolean;
   placeholder?: string;
+  disabled?: boolean;
 }
 
 /**
@@ -21,7 +22,7 @@ interface TimeOfDayFieldProps {
  * an untouched field submits the form. Text that is not a time is committed as typed, so the form's HH:MM
  * check shows its error and nothing is swapped silently.
  */
-export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = false, placeholder }: TimeOfDayFieldProps) {
+export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = false, placeholder, disabled = false }: TimeOfDayFieldProps) {
   // null while the person is not typing: the input then shows the committed value.
   const [query, setQuery] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -41,8 +42,11 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
 
   return (
     <Combobox.Root
-      open={open}
-      onOpenChange={(next) => setOpen(next)}
+      open={disabled ? false : open}
+      onOpenChange={(next) => {
+        if (!disabled) setOpen(next);
+      }}
+      disabled={disabled}
       items={steps}
       // We filter here, so Base UI must not filter again on the same text (it would hide every step).
       filter={null}
@@ -63,6 +67,7 @@ export function TimeOfDayField({ id, value, onChange, invalid, allowMidnight = f
     >
       <Combobox.Input
         id={id}
+        disabled={disabled}
         aria-invalid={Boolean(invalid)}
         autoComplete="off"
         placeholder={placeholder}

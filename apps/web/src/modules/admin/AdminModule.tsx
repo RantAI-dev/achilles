@@ -37,6 +37,7 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { AiProviderMode, SpaceCreationPolicy } from '../../types/achilles';
 import { CalendarSettingsCard } from './CalendarSettingsCard';
+import { RoomsSection } from './RoomsSection';
 import { CreateTeamDialog } from './CreateTeamDialog';
 import { UsersTab } from './UsersTab';
 import { AdminSectionHeader } from './AdminSectionHeader';
@@ -65,7 +66,6 @@ export const AdminModule: React.FC = () => {
     currentUser,
     users,
     teams,
-    updateOrganizationCalendarSettings,
     spaces,
     spaceCreationPolicy,
     setSpaceCreationPolicy,
@@ -106,7 +106,7 @@ export const AdminModule: React.FC = () => {
   const { canAccess } = useAccess();
   const canWorkspace = canAccess('workspace');
   const canTasks = canAccess('tasks');
-  const canCalendar = canAccess('calendar');
+  const canCalendarSettings = canAccess('calendar.settings');
   const canAiGov = canAccess('admin.ai_gov');
   const shellModules = useShellModules();
   const firstAccessibleTab = ADMIN_TABS.find((t) => canAccess(`admin.${t}`)) ?? null;
@@ -600,13 +600,14 @@ export const AdminModule: React.FC = () => {
                 </div>
               )}
 
-              {canCalendar && (
-                <CalendarSettingsCard
-                  organizationName={organization.name}
-                  settings={organization.calendarSettings}
-                  canEdit={isOrgAdmin(currentUser)}
-                  onUpdate={updateOrganizationCalendarSettings}
-                />
+              {canCalendarSettings && (
+                <>
+                  <CalendarSettingsCard
+                    organizationName={organization.name}
+                    canEdit={isOrgAdmin(currentUser)}
+                  />
+                  <RoomsSection canEdit={isOrgAdmin(currentUser)} />
+                </>
               )}
             </div>
           )}

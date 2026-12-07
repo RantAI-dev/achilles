@@ -12,6 +12,10 @@ interface TimeZoneFieldProps {
   value: string | null;
   onChange: (next: string | null) => void;
   error?: string;
+  disabled?: boolean;
+  /** Default true; pass false when the field cannot be cleared to null. */
+  allowNone?: boolean;
+  label?: string;
 }
 
 const NONE_VALUE = '__no_time_zone__';
@@ -30,7 +34,14 @@ function detectedZone(): string | null {
  * own fuzzy filter is off), so the first row is the best match and Enter picks it. The detected zone
  * is pinned first while the search is empty.
  */
-export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
+export function TimeZoneField({
+  value,
+  onChange,
+  error,
+  disabled = false,
+  allowNone = true,
+  label = 'Time zone',
+}: TimeZoneFieldProps) {
   const id = useId();
   const triggerId = `${id}-trigger`;
   const [open, setOpen] = useState(false);
@@ -61,9 +72,9 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <label htmlFor={triggerId} className={LABEL_CLASS}>
-          Time zone
+          {label}
         </label>
-        {value !== null && (
+        {!disabled && allowNone && value !== null && (
           <button
             type="button"
             onClick={() => onChange(null)}
@@ -75,17 +86,19 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
       </div>
 
       <Popover.Root
-        open={open}
+        open={disabled ? false : open}
         onOpenChange={(next) => {
+          if (disabled) return;
           setOpen(next);
           if (!next) setSearch('');
         }}
       >
         <Popover.Trigger
           id={triggerId}
+          disabled={disabled}
           aria-invalid={Boolean(error)}
           className={cn(
-            'w-full h-9 inline-flex items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm text-foreground text-left cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 aria-invalid:border-destructive disabled:opacity-60',
+            'w-full h-9 inline-flex items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm text-foreground text-left cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-60',
           )}
         >
           <span className={cn('truncate flex-1 min-w-0', selectedLabel === null && 'text-muted-foreground')}>
@@ -124,15 +137,17 @@ export function TimeZoneField({ value, onChange, error }: TimeZoneFieldProps) {
                 <Command.List className="min-h-0 flex-1 max-h-[320px] overflow-y-auto p-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
                   {results === null ? (
                     <>
-                      <Command.Item
-                        value={NONE_VALUE}
-                        keywords={['no time zone', 'none']}
-                        onSelect={() => choose(null)}
-                        className={rowClass}
-                      >
-                        <span className="flex-1 min-w-0 truncate text-muted-foreground">No time zone</span>
-                        {value === null && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
-                      </Command.Item>
+                      {allowNone && (
+                        <Command.Item
+                          value={NONE_VALUE}
+                          keywords={['no time zone', 'none']}
+                          onSelect={() => choose(null)}
+                          className={rowClass}
+                        >
+                          <span className="flex-1 min-w-0 truncate text-muted-foreground">No time zone</span>
+                          {value === null && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
+                        </Command.Item>
+                      )}
                       {detectedRow && (
                         <Command.Group heading="Detected" className="px-0">
                           <TimeZoneItem row={detectedRow} value={value} itemValue={`detected:${detectedRow.zone}`} onChoose={choose} prefix="Detected: " />
