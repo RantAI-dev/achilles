@@ -19,7 +19,7 @@ mod meetings;
 #[path = "fixtures_validate.rs"]
 mod validate;
 
-pub(super) use calendar::{CalendarSettingsSpec, CalendarSpec, HolidaySpec, RoomSpec};
+pub(super) use calendar::{CalendarSettingsSpec, CalendarSpec, EventSpec, HolidaySpec, RoomSpec};
 use calendar::{RawCalendar, validate_calendar};
 pub(super) use chat::{ChatMessageSpec, ConversationSpec};
 use chat::{RawChat, validate_chat};
@@ -402,7 +402,7 @@ fn validate_all_with_calendar(
     let meetings = validate_meetings(&raw_meetings, &user_map, &mut seen_ids)?;
     let calendar = raw_calendar
         .as_ref()
-        .map(|raw| validate_calendar(primary_org_id, raw, &mut seen_ids))
+        .map(|raw| validate_calendar(primary_org_id, raw, &user_map, &teams, &mut seen_ids))
         .transpose()?;
 
     Ok(ValidatedFixtures {

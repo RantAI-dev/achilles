@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use achilles_calendar::{
-    Caller, CreateHoliday, CreateRoom, HolidayService, RoomService, SettingsService,
+    Caller, CreateHoliday, CreateRoom, EventService, HolidayService, RoomService, SettingsService,
 };
 use sqlx::PgPool;
 use sqlx::types::Uuid;
@@ -81,6 +81,29 @@ pub(super) async fn apply_calendar(
                 )
                 .await
                 .map_err(|err| format!("failed to seed meeting room {}: {err}", room.id))?;
+        }
+    }
+
+    let users_by_id: HashMap<Uuid, &UserSpec> = fixtures.users.iter().map(|u| (u.id, u)).collect();
+    let event_service = EventService::new(pool.clone());
+    for (ev, action) in spec.events.iter().zip(&plan.calendar.events) {
+        if *action == CalendarAction::Create {
+            let org_user = users_by_id.get(&ev.organizer_id).ok_or_else(|| {
+                format!(
+                    "missing organizer {} for calendar event {}",
+                    ev.organizer_id, ev.id
+                )
+            })?;
+            let ev_caller = Caller {
+                user_id: org_user.id,
+                org_id: org_user.org_id,
+                role: org_user.role,
+                request_id: None,
+            };
+            event_service
+                .create_with_id(&ev_caller, ev.id, ev.input.clone())
+                .await
+                .map_err(|err| format!("failed to seed calendar event {}: {err}", ev.id))?;
         }
     }
 

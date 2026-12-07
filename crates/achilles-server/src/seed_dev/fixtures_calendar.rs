@@ -1,15 +1,19 @@
 //! Parsing and validation of `calendar.json` for `seed-dev`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use achilles_auth::OrgRole;
+use achilles_calendar::CreateEvent;
+use achilles_calendar::events::validate::{ValidatedEvent, validate_create_event};
 use achilles_calendar::holidays::{CreateHoliday, ValidatedHoliday, validate_create_holiday};
 use achilles_calendar::rooms::{CreateRoom, ValidatedRoom, validate_create_room};
 use achilles_calendar::settings::{ValidatedSeedSettings, validate_seed_settings};
 use achilles_contacts::profile::WorkingHours;
 use serde::Deserialize;
+use serde_json::Value;
 use sqlx::types::Uuid;
 
-use super::FixtureError;
+use super::{FixtureError, TeamSpec, UserSpec};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -17,6 +21,51 @@ pub(super) struct RawCalendar {
     pub settings: RawCalendarSettings,
     pub holidays: Vec<RawHoliday>,
     pub rooms: Vec<RawRoom>,
+    #[serde(default)]
+    pub events: Vec<RawEvent>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct RawEvent {
+    pub id: String,
+    pub organizer_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub layer: Option<String>,
+    #[serde(default)]
+    pub team_id: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub show_as: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub room_id: Option<String>,
+    #[serde(default)]
+    pub agenda_doc_id: Option<String>,
+    #[serde(default)]
+    pub conference: Option<Value>,
+    #[serde(default)]
+    pub attendee_ids: Option<Vec<String>>,
+    pub is_all_day: bool,
+    #[serde(default)]
+    pub start_local: Option<String>,
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    #[serde(default)]
+    pub duration_minutes: Option<i64>,
+    #[serde(default)]
+    pub start_on: Option<String>,
+    #[serde(default)]
+    pub end_on: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +118,15 @@ pub(crate) struct CalendarSpec {
     pub settings: CalendarSettingsSpec,
     pub holidays: Vec<HolidaySpec>,
     pub rooms: Vec<RoomSpec>,
+    pub events: Vec<EventSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct EventSpec {
+    pub id: Uuid,
+    pub organizer_id: Uuid,
+    pub input: CreateEvent,
+    pub validated: ValidatedEvent,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +152,8 @@ pub(crate) struct RoomSpec {
 pub(super) fn validate_calendar(
     primary_org_id: Uuid,
     raw: &RawCalendar,
+    user_map: &HashMap<Uuid, &UserSpec>,
+    teams: &[TeamSpec],
     seen_ids: &mut HashSet<Uuid>,
 ) -> Result<CalendarSpec, FixtureError> {
     let raw_wh = WorkingHours {
@@ -171,6 +231,128 @@ pub(super) fn validate_calendar(
         rooms.push(RoomSpec { id, validated });
     }
 
+    let room_ids: HashSet<Uuid> = rooms.iter().map(|r| r.id).collect();
+    let team_map: HashMap<Uuid, &TeamSpec> = teams
+        .iter()
+        .filter(|t| t.org_id == primary_org_id)
+        .map(|t| (t.id, t))
+        .collect();
+    let mut events = Vec::with_capacity(raw.events.len());
+    let mut room_holds: HashMap<Uuid, Vec<(i128, i128, Uuid)>> = HashMap::new();
+
+    for (idx, ev) in raw.events.iter().enumerate() {
+        let id = Uuid::parse_str(&ev.id)
+            .map_err(|_| FixtureError(format!("calendar.json /events/{idx}/id: invalid UUID")))?;
+        if !seen_ids.insert(id) {
+            return Err(FixtureError(format!(
+                "calendar.json /events/{idx}/id: duplicate id {id}"
+            )));
+        }
+        let organizer_id = Uuid::parse_str(&ev.organizer_id).map_err(|_| {
+            FixtureError(format!(
+                "calendar.json /events/{idx}/organizerId: invalid UUID"
+            ))
+        })?;
+        let Some(organizer) = user_map
+            .get(&organizer_id)
+            .filter(|u| u.org_id == primary_org_id)
+        else {
+            return Err(FixtureError(format!(
+                "calendar.json /events/{idx}/organizerId: unknown org user {organizer_id}"
+            )));
+        };
+
+        let input = CreateEvent {
+            title: ev.title.clone(),
+            layer: ev.layer.clone(),
+            team_id: ev.team_id.clone(),
+            kind: ev.kind.clone(),
+            show_as: ev.show_as.clone(),
+            visibility: ev.visibility.clone(),
+            description: ev.description.clone(),
+            location: ev.location.clone(),
+            color: ev.color.clone(),
+            room_id: ev.room_id.clone(),
+            agenda_doc_id: ev.agenda_doc_id.clone(),
+            conference: ev.conference.clone(),
+            attendee_ids: ev.attendee_ids.clone(),
+            is_all_day: Some(ev.is_all_day),
+            start_local: ev.start_local.clone(),
+            time_zone: ev.time_zone.clone(),
+            duration_minutes: ev.duration_minutes,
+            start_on: ev.start_on.clone(),
+            end_on: ev.end_on.clone(),
+        };
+        let validated = validate_create_event(organizer_id, &input)
+            .map_err(|err| FixtureError(format!("calendar.json /events/{idx}: {err}")))?;
+
+        if organizer.role == OrgRole::Guest
+            && (validated.room_id.is_some()
+                || validated.layer == "rooms"
+                || validated.layer == "team"
+                || validated.team_id.is_some()
+                || !validated.attendee_ids.is_empty())
+        {
+            return Err(FixtureError(format!(
+                "calendar.json /events/{idx}: guest organizer violates guest event rules"
+            )));
+        }
+
+        if let Some(team_id) = validated.team_id {
+            let Some(team) = team_map.get(&team_id) else {
+                return Err(FixtureError(format!(
+                    "calendar.json /events/{idx}/teamId: unknown team {team_id}"
+                )));
+            };
+            if !matches!(organizer.role, OrgRole::Owner | OrgRole::Admin)
+                && !team.roster.contains(&organizer_id)
+            {
+                return Err(FixtureError(format!(
+                    "calendar.json /events/{idx}/teamId: organizer is not a member of team {team_id}"
+                )));
+            }
+        }
+
+        for (att_idx, att_id) in validated.attendee_ids.iter().enumerate() {
+            if !user_map
+                .get(att_id)
+                .is_some_and(|u| u.org_id == primary_org_id)
+            {
+                return Err(FixtureError(format!(
+                    "calendar.json /events/{idx}/attendeeIds/{att_idx}: unknown org user {att_id}"
+                )));
+            }
+        }
+
+        if let Some(room_id) = validated.room_id {
+            if !room_ids.contains(&room_id) {
+                return Err(FixtureError(format!(
+                    "calendar.json /events/{idx}/roomId: unknown room {room_id}"
+                )));
+            }
+            if let (Some(start), Some(end)) = (validated.start_at, validated.end_at) {
+                let start_ns = start.as_nanosecond();
+                let end_ns = end.as_nanosecond();
+                let holds = room_holds.entry(room_id).or_default();
+                if let Some((_, _, other_id)) =
+                    holds.iter().find(|(s, e, _)| *s < end_ns && start_ns < *e)
+                {
+                    return Err(FixtureError(format!(
+                        "calendar.json /events/{idx}/roomId: room {room_id} booking overlaps event {other_id}"
+                    )));
+                }
+                holds.push((start_ns, end_ns, id));
+            }
+        }
+
+        events.push(EventSpec {
+            id,
+            organizer_id,
+            input,
+            validated,
+        });
+    }
+
     Ok(CalendarSpec {
         org_id: primary_org_id,
         settings: CalendarSettingsSpec {
@@ -180,6 +362,7 @@ pub(super) fn validate_calendar(
         },
         holidays,
         rooms,
+        events,
     })
 }
 
@@ -216,6 +399,7 @@ mod tests {
                 is_approval_required: Some(false),
                 notes: None,
             }],
+            events: Vec::new(),
         }
     }
 
@@ -223,7 +407,8 @@ mod tests {
     fn validates_good_calendar_fixture_and_records_ids() {
         let org_id = Uuid::now_v7();
         let mut seen = HashSet::new();
-        let spec = validate_calendar(org_id, &sample_raw(), &mut seen).unwrap();
+        let spec =
+            validate_calendar(org_id, &sample_raw(), &HashMap::new(), &[], &mut seen).unwrap();
         assert_eq!(spec.holidays.len(), 1);
         assert_eq!(spec.rooms.len(), 1);
         assert_eq!(seen.len(), 3);
@@ -235,7 +420,7 @@ mod tests {
         let mut raw = sample_raw();
         let mut seen = HashSet::new();
         seen.insert(Uuid::parse_str(&raw.holidays.first().unwrap().id).unwrap());
-        assert!(validate_calendar(org_id, &raw, &mut seen).is_err());
+        assert!(validate_calendar(org_id, &raw, &HashMap::new(), &[], &mut seen).is_err());
 
         raw.holidays.push(RawHoliday {
             id: Uuid::now_v7().to_string(),
@@ -243,7 +428,9 @@ mod tests {
             name: "Duplicate Day".to_owned(),
             kind: "company".to_owned(),
         });
-        assert!(validate_calendar(org_id, &raw, &mut HashSet::new()).is_err());
+        assert!(
+            validate_calendar(org_id, &raw, &HashMap::new(), &[], &mut HashSet::new()).is_err()
+        );
 
         let mut dup_room = sample_raw();
         dup_room.rooms.push(RawRoom {
@@ -256,6 +443,9 @@ mod tests {
             is_approval_required: None,
             notes: None,
         });
-        assert!(validate_calendar(org_id, &dup_room, &mut HashSet::new()).is_err());
+        assert!(
+            validate_calendar(org_id, &dup_room, &HashMap::new(), &[], &mut HashSet::new())
+                .is_err()
+        );
     }
 }
