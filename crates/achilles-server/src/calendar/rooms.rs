@@ -6,15 +6,16 @@ use achilles_calendar::{
 use achilles_contacts::teams::parse_path_uuid;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
-use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::body::Body;
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{deserialize_present, deserialize_value, parse_json_value, query_param};
+use super::deserialize_present;
+use crate::chat::{deserialize_value, parse_json_value, query_param};
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
 
@@ -145,6 +146,26 @@ pub(crate) struct PatchRoomRequest {
     pub notes: Option<Option<String>>,
 }
 
+/// The raw, still percent-encoded `roomId` segment of a rooms `Uri`. Axum's `Path<String>`
+/// would reject a non-UTF-8 id before the guest guard ran, so the id is read here instead and
+/// goes through `parse_path_uuid` after the guard, exactly like chat's reaction handlers.
+fn raw_room_id(uri: &Uri) -> &str {
+    uri.path()
+        .strip_prefix("/v1/calendar/rooms/")
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("")
+}
+
+/// Reads the request body under the area's 16 KiB limit. The handlers take the raw `Body` so
+/// the guest guard runs before the body is read; over-limit non-guests still get `413`.
+async fn read_body(body: Body) -> Result<axum::body::Bytes, ApiError> {
+    axum::body::to_bytes(body, super::MAX_BODY_BYTES)
+        .await
+        .map_err(|_| ApiError::new(ErrorCode::PayloadTooLarge))
+}
+
 /// Every rooms route blocks guests right after session check and before parsing query, path id
 /// or body, recording one `calendar.room_booking_blocked` audit row in its own transaction.
 async fn guard_guest(
@@ -260,14 +281,15 @@ pub(crate) async fn list_rooms(
 pub(crate) async fn get_room(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
-    Path(raw_id): Path<String>,
+    uri: Uri,
 ) -> Response {
-    let parsed_for_audit = Uuid::parse_str(&raw_id).ok();
+    let raw_id = raw_room_id(&uri);
+    let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "read").await {
         return resp;
     }
 
-    let room_id = match parse_path_uuid("roomId", &raw_id) {
+    let room_id = match parse_path_uuid("roomId", raw_id) {
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
@@ -295,11 +317,15 @@ pub(crate) async fn create_room(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     headers: HeaderMap,
-    bytes: Bytes,
+    body: Body,
 ) -> Response {
     if let Err(resp) = guard_guest(&state, &caller, None, "create").await {
         return resp;
     }
+    let bytes = match read_body(body).await {
+        Ok(bytes) => bytes,
+        Err(err) => return err.into_response(),
+    };
 
     let value = match parse_json_value(&headers, &bytes) {
         Ok(v) => v,
@@ -349,18 +375,23 @@ pub(crate) async fn create_room(
 pub(crate) async fn patch_room(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
-    Path(raw_id): Path<String>,
+    uri: Uri,
     headers: HeaderMap,
-    bytes: Bytes,
+    body: Body,
 ) -> Response {
-    let parsed_for_audit = Uuid::parse_str(&raw_id).ok();
+    let raw_id = raw_room_id(&uri);
+    let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "update").await {
         return resp;
     }
 
-    let room_id = match parse_path_uuid("roomId", &raw_id) {
+    let room_id = match parse_path_uuid("roomId", raw_id) {
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
+    };
+    let bytes = match read_body(body).await {
+        Ok(bytes) => bytes,
+        Err(err) => return err.into_response(),
     };
     let value = match parse_json_value(&headers, &bytes) {
         Ok(v) => v,
@@ -409,14 +440,15 @@ pub(crate) async fn patch_room(
 pub(crate) async fn archive_room(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
-    Path(raw_id): Path<String>,
+    uri: Uri,
 ) -> Response {
-    let parsed_for_audit = Uuid::parse_str(&raw_id).ok();
+    let raw_id = raw_room_id(&uri);
+    let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "archive").await {
         return resp;
     }
 
-    let room_id = match parse_path_uuid("roomId", &raw_id) {
+    let room_id = match parse_path_uuid("roomId", raw_id) {
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
@@ -444,14 +476,15 @@ pub(crate) async fn archive_room(
 pub(crate) async fn unarchive_room(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
-    Path(raw_id): Path<String>,
+    uri: Uri,
 ) -> Response {
-    let parsed_for_audit = Uuid::parse_str(&raw_id).ok();
+    let raw_id = raw_room_id(&uri);
+    let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unarchive").await {
         return resp;
     }
 
-    let room_id = match parse_path_uuid("roomId", &raw_id) {
+    let room_id = match parse_path_uuid("roomId", raw_id) {
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };

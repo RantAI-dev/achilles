@@ -9,7 +9,8 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use super::{deserialize_present, query_param};
+use super::deserialize_present;
+use crate::chat::query_param;
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
 
