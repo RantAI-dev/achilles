@@ -106,6 +106,7 @@ export async function handleFreeBusy(ctx: RequestContext): Promise<Response> {
     }
 
     const displayName = ctx.store.users.get(uid)?.displayName ?? '';
+    const targetTz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, uid);
     const rows: {
       startAt: string;
       endAt: string;
@@ -113,7 +114,7 @@ export async function handleFreeBusy(ctx: RequestContext): Promise<Response> {
       ownerId: string;
       ownerDisplayName: string;
       startAtMs: number;
-      eventId: string;
+      endAtMs: number;
     }[] = [];
 
     for (const ev of ctx.store.calendar.events.values()) {
@@ -121,7 +122,7 @@ export async function handleFreeBusy(ctx: RequestContext): Promise<Response> {
       const isParticipant =
         ev.organizerId === uid || ev.attendees.some((a) => a.userId === uid && a.rsvp !== 'declined');
       if (!isParticipant) continue;
-      const interval = ctx.store.calendar.resolveEventInterval(ctx.store, ev);
+      const interval = ctx.store.calendar.resolveEventInterval(ev, targetTz);
       if (!intervalsOverlap(interval.startAtMs, interval.endAtMs, fromAtMs!, toAtMs!)) continue;
       rows.push({
         startAt: interval.startAt,
@@ -130,18 +131,24 @@ export async function handleFreeBusy(ctx: RequestContext): Promise<Response> {
         ownerId: uid,
         ownerDisplayName: displayName,
         startAtMs: interval.startAtMs,
-        eventId: ev.id,
+        endAtMs: interval.endAtMs,
       });
     }
 
     rows.sort((a, b) =>
-      a.startAtMs !== b.startAtMs
-        ? a.startAtMs - b.startAtMs
-        : a.eventId < b.eventId
+      a.startAt !== b.startAt
+        ? a.startAt < b.startAt
           ? -1
-          : a.eventId > b.eventId
-            ? 1
-            : 0
+          : 1
+        : a.endAt !== b.endAt
+          ? a.endAt < b.endAt
+            ? -1
+            : 1
+          : a.showAs < b.showAs
+            ? -1
+            : a.showAs > b.showAs
+              ? 1
+              : 0
     );
 
     return {
@@ -180,12 +187,13 @@ export function handleUserAvailability(ctx: RequestContext): Response {
   let hasBusy = false;
   let hasOoo = false;
 
+  const targetTz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, targetId);
   for (const ev of ctx.store.calendar.events.values()) {
     if (ev.orgId !== auth.caller.orgId || ev.cancelledAt !== null || ev.showAs === 'free') continue;
     const isParticipant =
       ev.organizerId === targetId || ev.attendees.some((a) => a.userId === targetId && a.rsvp !== 'declined');
     if (!isParticipant) continue;
-    const interval = ctx.store.calendar.resolveEventInterval(ctx.store, ev);
+    const interval = ctx.store.calendar.resolveEventInterval(ev, targetTz);
     if (interval.startAtMs <= nowMs && nowMs < interval.endAtMs) {
       if (ev.showAs === 'ooo' || ev.kind === 'ooo') {
         hasOoo = true;

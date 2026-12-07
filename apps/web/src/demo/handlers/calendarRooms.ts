@@ -1,4 +1,5 @@
 import {
+  newCalendarId,
   parseCalendarPathUuid,
   requireCalendarAdmin,
   requireCalendarCaller,
@@ -309,7 +310,7 @@ export async function handleCreateRoom(ctx: RequestContext): Promise<Response> {
 
   const now = ctx.store.nowIso();
   const room: RoomRecord = {
-    id: crypto.randomUUID(),
+    id: newCalendarId(),
     orgId: auth.caller.orgId,
     name: validated.name,
     floor: validated.floor,
