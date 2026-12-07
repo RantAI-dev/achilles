@@ -203,6 +203,7 @@ dependencies = [
  "achilles-contacts",
  "achilles-core",
  "achilles-db",
+ "achilles-meetings",
  "achilles-message",
  "achilles-notify",
  "achilles-perm",

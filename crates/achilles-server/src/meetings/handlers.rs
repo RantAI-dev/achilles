@@ -1,0 +1,208 @@
+//! HTTP handlers for `/v1/meetings*`.
+
+use achilles_core::error::ApiError;
+use achilles_meetings::{CreateMeetingInput, MeetingError};
+use axum::Json;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+
+use super::types::{
+    AdmissionStateResponse, CreateMeetingRequest, EndReasonResponse, JoinMeetingRequest,
+    JoinMeetingResponseSchema, MeetingDetailResponse, MeetingKindResponse, MeetingPageResponse,
+    MeetingParticipantResponse, MeetingResponse, MeetingStatusResponse, ParticipantRoleResponse,
+};
+use super::{MeetingsCaller, MeetingsState, media_unavailable_error};
+use crate::chat::{deserialize_value, parse_json_value, parse_path_uuid, query_param};
+use crate::middleware::ErrorEnvelope;
+
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(create_meeting, list_meetings, get_meeting, join_meeting),
+    components(schemas(
+        CreateMeetingRequest,
+        JoinMeetingRequest,
+        MeetingKindResponse,
+        MeetingStatusResponse,
+        EndReasonResponse,
+        ParticipantRoleResponse,
+        AdmissionStateResponse,
+        MeetingResponse,
+        MeetingParticipantResponse,
+        MeetingDetailResponse,
+        MeetingPageResponse,
+        JoinMeetingResponseSchema,
+    ))
+)]
+pub(super) struct MeetingsDoc;
+
+pub(super) fn router() -> Router<MeetingsState> {
+    Router::new()
+        .route("/v1/meetings", get(list_meetings).post(create_meeting))
+        .route("/v1/meetings/{id}", get(get_meeting))
+        .route("/v1/meetings/{id}/join", post(join_meeting))
+}
+
+/// Creates an instant or scheduled meeting in `idle` status.
+#[utoipa::path(
+    post,
+    path = "/v1/meetings",
+    request_body = CreateMeetingRequest,
+    responses(
+        (status = 201, description = "Meeting created", body = MeetingDetailResponse),
+        (status = 400, description = "Invalid request body or fields", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Caller is a guest or origin disallowed", body = ErrorEnvelope),
+        (status = 503, description = "Media plane not configured", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn create_meeting(
+    State(state): State<MeetingsState>,
+    MeetingsCaller(caller): MeetingsCaller,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    if !state.has_media() {
+        return media_unavailable_error().into_response();
+    }
+    if caller.is_guest() {
+        return ApiError::from(MeetingError::PermissionDenied).into_response();
+    }
+    let value = match parse_json_value(&headers, &bytes) {
+        Ok(v) => v,
+        Err(err) => return err.into_response(),
+    };
+    let req: CreateMeetingRequest = match deserialize_value(value) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
+    let input = CreateMeetingInput {
+        kind: req.kind,
+        title: req.title,
+        participant_ids: req.participant_ids,
+    };
+    match state.service().create_meeting(&caller, input).await {
+        Ok(detail) => (
+            StatusCode::CREATED,
+            Json(MeetingDetailResponse::from(detail)),
+        )
+            .into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Lists the caller's meetings in their organization, newest first.
+#[utoipa::path(
+    get,
+    path = "/v1/meetings",
+    params(
+        ("limit" = Option<String>, Query, description = "Page size (1..=100, default 50)"),
+        ("cursor" = Option<String>, Query, description = "Opaque cursor from a previous page"),
+    ),
+    responses(
+        (status = 200, description = "Page of meetings", body = MeetingPageResponse),
+        (status = 400, description = "Invalid limit or cursor", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 503, description = "Media plane not configured", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn list_meetings(
+    State(state): State<MeetingsState>,
+    MeetingsCaller(caller): MeetingsCaller,
+    uri: Uri,
+) -> Response {
+    if !state.has_media() {
+        return media_unavailable_error().into_response();
+    }
+    let limit = query_param(&uri, "limit");
+    let cursor = query_param(&uri, "cursor");
+    match state
+        .service()
+        .list_meetings(&caller, limit.as_deref(), cursor.as_deref())
+        .await
+    {
+        Ok(page) => (StatusCode::OK, Json(MeetingPageResponse::from(page))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Returns one meeting and its participants when the caller is a participant.
+#[utoipa::path(
+    get,
+    path = "/v1/meetings/{id}",
+    params(("id" = String, Path, description = "Meeting id")),
+    responses(
+        (status = 200, description = "Meeting detail", body = MeetingDetailResponse),
+        (status = 400, description = "Malformed meeting id", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 404, description = "Meeting not found", body = ErrorEnvelope),
+        (status = 503, description = "Media plane not configured", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn get_meeting(
+    State(state): State<MeetingsState>,
+    MeetingsCaller(caller): MeetingsCaller,
+    Path(raw_id): Path<String>,
+) -> Response {
+    if !state.has_media() {
+        return media_unavailable_error().into_response();
+    }
+    let id = match parse_path_uuid("id", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    match state.service().get_meeting(&caller, id).await {
+        Ok(detail) => (StatusCode::OK, Json(MeetingDetailResponse::from(detail))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Joins a meeting and mints a 60 s LiveKit join token.
+#[utoipa::path(
+    post,
+    path = "/v1/meetings/{id}/join",
+    params(("id" = String, Path, description = "Meeting id")),
+    request_body = Option<JoinMeetingRequest>,
+    responses(
+        (status = 200, description = "Join token issued", body = JoinMeetingResponseSchema),
+        (status = 400, description = "Malformed meeting id or invalid body", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Request origin disallowed", body = ErrorEnvelope),
+        (status = 404, description = "Meeting not found", body = ErrorEnvelope),
+        (status = 409, description = "Meeting ended, locked, or caller not admitted", body = ErrorEnvelope),
+        (status = 502, description = "Media plane upstream error", body = ErrorEnvelope),
+        (status = 503, description = "Media plane not configured", body = ErrorEnvelope),
+        (status = 504, description = "Media plane timeout", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn join_meeting(
+    State(state): State<MeetingsState>,
+    MeetingsCaller(caller): MeetingsCaller,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    if !state.has_media() {
+        return media_unavailable_error().into_response();
+    }
+    if !bytes.is_empty() {
+        let value = match parse_json_value(&headers, &bytes) {
+            Ok(v) => v,
+            Err(err) => return err.into_response(),
+        };
+        if let Err(err) = deserialize_value::<JoinMeetingRequest>(value) {
+            return err.into_response();
+        }
+    }
+    let id = match parse_path_uuid("id", &raw_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    match state.service().join_meeting(&caller, id).await {
+        Ok(res) => (StatusCode::OK, Json(JoinMeetingResponseSchema::from(res))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}

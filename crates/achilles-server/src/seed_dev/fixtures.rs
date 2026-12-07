@@ -12,11 +12,15 @@ use sqlx::types::Uuid;
 
 #[path = "fixtures_chat.rs"]
 mod chat;
+#[path = "fixtures_meetings.rs"]
+mod meetings;
 #[path = "fixtures_validate.rs"]
 mod validate;
 
 pub(super) use chat::{ChatMessageSpec, ConversationSpec};
 use chat::{RawChat, validate_chat};
+pub(super) use meetings::MeetingSpec;
+use meetings::{RawMeeting, validate_meetings};
 use validate::{
     resolve_profile_departments, validate_contacts, validate_departments, validate_groups,
     validate_managers, validate_owner_counts, validate_profile, validate_teams,
@@ -137,6 +141,7 @@ pub(super) struct ValidatedFixtures {
     pub groups: Vec<GroupSpec>,
     pub conversations: Vec<ConversationSpec>,
     pub messages: Vec<ChatMessageSpec>,
+    pub meetings: Vec<MeetingSpec>,
 }
 
 #[derive(Deserialize)]
@@ -260,6 +265,8 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
     let raw_chat: RawChat = read_json(dir, "chat.json")?;
     let raw_departments: Vec<RawDepartment> = read_json(dir, "departments.json")?;
     let raw_groups: Vec<RawGroup> = read_json(dir, "user-groups.json")?;
+    let raw_meetings: Vec<RawMeeting> =
+        read_json_optional(dir, "meetings.json")?.unwrap_or_default();
     validate_all(
         raw_org,
         raw_users,
@@ -268,6 +275,7 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
         raw_chat,
         raw_departments,
         raw_groups,
+        raw_meetings,
     )
 }
 
@@ -275,6 +283,24 @@ fn read_json<T: serde::de::DeserializeOwned>(dir: &Path, file: &str) -> Result<T
     let content = fs::read_to_string(dir.join(file))
         .map_err(|err| FixtureError(format!("{file}: cannot read fixture file: {err}")))?;
     serde_json::from_str(&content)
+        .map_err(|err| FixtureError(format!("{file}: invalid JSON: {err}")))
+}
+
+fn read_json_optional<T: serde::de::DeserializeOwned>(
+    dir: &Path,
+    file: &str,
+) -> Result<Option<T>, FixtureError> {
+    let content = match fs::read_to_string(dir.join(file)) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(FixtureError(format!(
+                "{file}: cannot read fixture file: {err}"
+            )));
+        }
+    };
+    serde_json::from_str(&content)
+        .map(Some)
         .map_err(|err| FixtureError(format!("{file}: invalid JSON: {err}")))
 }
 
@@ -296,9 +322,14 @@ fn validate_raw(
         raw_chat,
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "validates all fixture files together"
+)]
 fn validate_all(
     raw_org: RawOrg,
     raw_users: Vec<RawUser>,
@@ -307,6 +338,7 @@ fn validate_all(
     raw_chat: RawChat,
     raw_departments: Vec<RawDepartment>,
     raw_groups: Vec<RawGroup>,
+    raw_meetings: Vec<RawMeeting>,
 ) -> Result<ValidatedFixtures, FixtureError> {
     let mut seen_ids = HashSet::new();
     let orgs = validate_orgs(&raw_org, &raw_external.organizations, &mut seen_ids)?;
@@ -334,6 +366,7 @@ fn validate_all(
         validate_departments(primary_org_id, &raw_departments, &user_map, &mut seen_ids)?;
     resolve_profile_departments(&users, &sources, &departments)?;
     let groups = validate_groups(primary_org_id, &raw_groups, &user_map, &mut seen_ids)?;
+    let meetings = validate_meetings(&raw_meetings, &user_map, &mut seen_ids)?;
 
     Ok(ValidatedFixtures {
         orgs,
@@ -344,6 +377,7 @@ fn validate_all(
         groups,
         conversations,
         messages,
+        meetings,
     })
 }
 

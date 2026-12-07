@@ -2,6 +2,8 @@
 
 #[path = "plan_chat.rs"]
 mod chat;
+#[path = "plan_meetings.rs"]
+mod meetings;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -11,6 +13,8 @@ use sqlx::types::Uuid;
 
 pub(super) use chat::{ConversationAction, MessageAction};
 use chat::{check_chat_consistency, classify_conversation, classify_message};
+pub(super) use meetings::MeetingAction;
+use meetings::classify_meeting;
 
 use super::fixtures::{
     ContactSpec, DepartmentSpec, GroupSpec, OrgSpec, TeamSpec, UserSpec, ValidatedFixtures,
@@ -71,6 +75,7 @@ pub(super) struct SeedPlan {
     pub profiles: Vec<ProfileAction>,
     pub conversations: Vec<ConversationAction>,
     pub messages: Vec<MessageAction>,
+    pub meetings: Vec<MeetingAction>,
 }
 
 impl SeedPlan {
@@ -119,6 +124,11 @@ impl SeedPlan {
                 .iter()
                 .filter(|a| matches!(a, MessageAction::Create))
                 .count()
+            + self
+                .meetings
+                .iter()
+                .filter(|a| matches!(a, MeetingAction::Create))
+                .count()
     }
 
     pub(super) fn skipped_count(&self) -> usize {
@@ -165,6 +175,11 @@ impl SeedPlan {
                 .messages
                 .iter()
                 .filter(|a| matches!(a, MessageAction::Skip))
+                .count()
+            + self
+                .meetings
+                .iter()
+                .filter(|a| matches!(a, MeetingAction::Skip))
                 .count()
     }
 
@@ -225,6 +240,11 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
         profile_actions.push(classify_profile(&mut conn, user).await?);
     }
 
+    let mut meeting_actions = Vec::with_capacity(fixtures.meetings.len());
+    for meeting in &fixtures.meetings {
+        meeting_actions.push(classify_meeting(&mut conn, meeting).await?);
+    }
+
     Ok(SeedPlan {
         orgs: org_actions,
         users: user_actions,
@@ -235,6 +255,7 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
         profiles: profile_actions,
         conversations: conv_actions,
         messages: msg_actions,
+        meetings: meeting_actions,
     })
 }
 

@@ -261,7 +261,9 @@ LiveKit (`livekit/livekit-server`, pinned in `compose.yaml`) runs as uid `ACHILL
 renders that file from `staging.env`: the API key and secret, `rtc.node_ip` set to the staging host
 address, media on TCP 7881 and UDP 7882, and the webhook `http://server:8080/internal/webhooks/livekit`.
 Only the LiveKit server runs: no egress, ingress, TURN or Redis. At idle it uses about 15 to 35 MiB.
-Until the server has LiveKit support, LiveKit's webhook calls get a 404 and LiveKit logs a warning.
+The server verifies LiveKit's signed webhook on `POST /internal/webhooks/livekit` using
+`ACHILLES_LIVEKIT_API_KEY` and `ACHILLES_LIVEKIT_API_SECRET`, returning `204` once recorded (or `503`
+with `Retry-After` if keys are not configured).
 
 Check it end to end with:
 

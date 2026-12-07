@@ -41,6 +41,7 @@ pub struct AuthState {
     pub(crate) cookie_secure: bool,
     pub(crate) session_ttl: Duration,
     pub(crate) gateway: Option<Arc<Gateway>>,
+    pub(crate) capabilities: Vec<String>,
 }
 
 impl AuthState {
@@ -59,6 +60,7 @@ impl AuthState {
             cookie_secure,
             session_ttl,
             gateway: None,
+            capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
         }
     }
 
@@ -66,6 +68,13 @@ impl AuthState {
     #[must_use]
     pub fn with_gateway(mut self, gateway: Arc<Gateway>) -> Self {
         self.gateway = Some(gateway);
+        self
+    }
+
+    /// Sets the capability list returned by `/v1/auth/me`, login, and invite acceptance.
+    #[must_use]
+    pub fn with_capabilities(mut self, capabilities: Vec<String>) -> Self {
+        self.capabilities = capabilities;
         self
     }
 }

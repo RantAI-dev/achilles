@@ -206,6 +206,7 @@ mod tests {
                 sender_org_id: org_id,
                 body: "Hello".to_owned(),
             }],
+            meetings: Vec::new(),
         }
     }
 

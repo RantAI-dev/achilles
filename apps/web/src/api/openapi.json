@@ -4996,6 +4996,338 @@
         }
       }
     },
+    "/v1/meetings": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the caller's meetings in their organization, newest first.",
+        "operationId": "list_meetings",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=100, default 50)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of meetings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Creates an instant or scheduled meeting in `idle` status.",
+        "operationId": "create_meeting",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMeetingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Meeting created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body or fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is a guest or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/meetings/{id}": {
+      "get": {
+        "tags": [],
+        "summary": "Returns one meeting and its participants when the caller is a participant.",
+        "operationId": "get_meeting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Meeting id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Meeting detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed meeting id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/meetings/{id}/join": {
+      "post": {
+        "tags": [],
+        "summary": "Joins a meeting and mints a 60 s LiveKit join token.",
+        "operationId": "join_meeting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Meeting id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/JoinMeetingRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Join token issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinMeetingResponseSchema"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed meeting id or invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Meeting ended, locked, or caller not admitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Media plane upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Media plane timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/notification-settings": {
       "get": {
         "tags": [],
@@ -6817,6 +7149,15 @@
           "deactivated"
         ]
       },
+      "AdmissionStateResponse": {
+        "type": "string",
+        "description": "Lobby admission state of a participant.",
+        "enum": [
+          "admitted",
+          "waiting",
+          "rejected"
+        ]
+      },
       "AssignOwnerRequest": {
         "type": "object",
         "description": "Body of `POST /v1/admin/conversations/{id}/assign-owner`. Unknown fields are refused.",
@@ -7555,6 +7896,30 @@
         },
         "additionalProperties": false
       },
+      "CreateMeetingRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/meetings`.",
+        "required": [
+          "kind",
+          "title",
+          "participantIds"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "participantIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateTeamRequest": {
         "type": "object",
         "description": "Request body to create a team.",
@@ -7816,6 +8181,15 @@
           }
         }
       },
+      "EndReasonResponse": {
+        "type": "string",
+        "description": "Reason a meeting session ended.",
+        "enum": [
+          "empty",
+          "max_duration",
+          "host_ended"
+        ]
+      },
       "ErrorBody": {
         "type": "object",
         "required": [
@@ -8048,6 +8422,39 @@
         },
         "additionalProperties": false
       },
+      "JoinMeetingRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/meetings/{id}/join`.",
+        "additionalProperties": false
+      },
+      "JoinMeetingResponseSchema": {
+        "type": "object",
+        "description": "Response returned by `POST /v1/meetings/{id}/join`.",
+        "required": [
+          "token",
+          "serverUrl",
+          "roomName",
+          "identity",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "roomName": {
+            "type": "string"
+          },
+          "serverUrl": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
       "LeaveConversationRequest": {
         "type": "object",
         "description": "Optional request body for `POST /v1/conversations/{id}/leave`. An owner names the successor here.",
@@ -8177,6 +8584,243 @@
             "type": "string"
           }
         }
+      },
+      "MeetingDetailResponse": {
+        "type": "object",
+        "description": "Full meeting representation including its participants (host first, then by `userId`).",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "title",
+          "hostId",
+          "calendarEventId",
+          "conversationId",
+          "isLobbyEnabled",
+          "isLocked",
+          "startedAt",
+          "endedAt",
+          "endReason",
+          "createdAt",
+          "updatedAt",
+          "participants"
+        ],
+        "properties": {
+          "calendarEventId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "endReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EndReasonResponse"
+              }
+            ]
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hostId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isLobbyEnabled": {
+            "type": "boolean"
+          },
+          "isLocked": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MeetingKindResponse"
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingParticipantResponse"
+            }
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/MeetingStatusResponse"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "MeetingKindResponse": {
+        "type": "string",
+        "description": "Kind of meeting.",
+        "enum": [
+          "scheduled",
+          "instant",
+          "call"
+        ]
+      },
+      "MeetingPageResponse": {
+        "type": "object",
+        "description": "Keyset-paginated list of meetings.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MeetingParticipantResponse": {
+        "type": "object",
+        "description": "One participant on a meeting detail response.",
+        "required": [
+          "userId",
+          "role",
+          "admissionState",
+          "isConnected"
+        ],
+        "properties": {
+          "admissionState": {
+            "$ref": "#/components/schemas/AdmissionStateResponse"
+          },
+          "isConnected": {
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ParticipantRoleResponse"
+          },
+          "userId": {
+            "type": "string"
+          }
+        }
+      },
+      "MeetingResponse": {
+        "type": "object",
+        "description": "Summary of a meeting returned by list endpoints.",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "title",
+          "hostId",
+          "calendarEventId",
+          "conversationId",
+          "isLobbyEnabled",
+          "isLocked",
+          "startedAt",
+          "endedAt",
+          "endReason",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "calendarEventId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "endReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EndReasonResponse"
+              }
+            ]
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hostId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isLobbyEnabled": {
+            "type": "boolean"
+          },
+          "isLocked": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MeetingKindResponse"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/MeetingStatusResponse"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "MeetingStatusResponse": {
+        "type": "string",
+        "description": "Lifecycle status of a meeting.",
+        "enum": [
+          "idle",
+          "live",
+          "ended"
+        ]
       },
       "MemberPageResponse": {
         "type": "object",
@@ -8660,6 +9304,14 @@
           "admin",
           "member",
           "guest"
+        ]
+      },
+      "ParticipantRoleResponse": {
+        "type": "string",
+        "description": "Role of a participant in a meeting.",
+        "enum": [
+          "host",
+          "participant"
         ]
       },
       "PatchDepartmentRequest": {

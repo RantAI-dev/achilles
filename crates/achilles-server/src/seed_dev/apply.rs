@@ -13,6 +13,9 @@ use achilles_contacts::external::{ContactId, ExternalContactService};
 use achilles_contacts::profile::{ProfileService, UpdateMemberProfile};
 use achilles_contacts::teams::{CreateTeam, TeamService};
 use achilles_contacts::user_groups::{CreateUserGroup, UserGroupService};
+use achilles_meetings::{
+    Caller as MeetingCaller, MeetingService, SeedMeetingInput, SeedMeetingParticipant,
+};
 use achilles_message::{
     Caller as MessageCaller, ConversationKind, CreateChannelInput, MessageService, PreparedChannel,
     PreparedDm, PreparedExtDm, PreparedSend,
@@ -25,8 +28,8 @@ use tokio::sync::Notify;
 use super::DEV_PASSWORD;
 use super::fixtures::{OrgSpec, UserSpec, ValidatedFixtures};
 use super::plan::{
-    ContactAction, ConversationAction, DepartmentAction, GroupAction, MessageAction, OrgAction,
-    ProfileAction, SeedPlan, TeamAction, UserAction,
+    ContactAction, ConversationAction, DepartmentAction, GroupAction, MeetingAction, MessageAction,
+    OrgAction, ProfileAction, SeedPlan, TeamAction, UserAction,
 };
 
 /// A fixture conversation's validated write input, resolved against committed data before the
@@ -61,6 +64,7 @@ pub(super) async fn execute(
     create_teams(pool, fixtures, plan, &owners_by_org).await?;
     apply_contacts(pool, fixtures, plan).await?;
     apply_chat(pool, fixtures, plan).await?;
+    apply_meetings(pool, fixtures, plan).await?;
     apply_directory(pool, fixtures, plan, &owners_by_org).await?;
 
     Ok(())
@@ -436,6 +440,59 @@ async fn apply_chat(
 
     tx.commit().await.map_err(|err| err.to_string())?;
 
+    Ok(())
+}
+
+async fn apply_meetings(
+    pool: &PgPool,
+    fixtures: &ValidatedFixtures,
+    plan: &SeedPlan,
+) -> Result<(), String> {
+    if !plan
+        .meetings
+        .iter()
+        .any(|a| matches!(a, MeetingAction::Create))
+    {
+        return Ok(());
+    }
+
+    let perm: Arc<dyn achilles_perm::PermissionService> =
+        Arc::new(PgPermissionService::new(pool.clone()));
+    let service = MeetingService::new(pool.clone(), perm, None, "");
+    let mut tx = pool.begin().await.map_err(|err| err.to_string())?;
+
+    for (meeting, &action) in fixtures.meetings.iter().zip(plan.meetings.iter()) {
+        if action != MeetingAction::Create {
+            continue;
+        }
+        let caller = MeetingCaller {
+            user_id: meeting.host_id,
+            org_id: meeting.host_org_id,
+            role: meeting.host_role,
+            request_id: None,
+        };
+        let input = SeedMeetingInput {
+            id: meeting.id,
+            host_participant_id: Uuid::now_v7(),
+            kind: meeting.kind,
+            title: meeting.title.clone(),
+            participants: meeting
+                .participants
+                .iter()
+                .map(|&(user_id, role)| SeedMeetingParticipant {
+                    id: Uuid::now_v7(),
+                    user_id,
+                    role,
+                })
+                .collect(),
+        };
+        service
+            .seed_meeting_in_tx(&mut tx, &caller, input)
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+
+    tx.commit().await.map_err(|err| err.to_string())?;
     Ok(())
 }
 

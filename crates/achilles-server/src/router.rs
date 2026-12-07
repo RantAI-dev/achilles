@@ -11,6 +11,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use crate::auth;
 use crate::blobs;
 use crate::chat::{self, ChatState};
+use crate::meetings::{self, LiveKitWebhookState, MeetingsState};
 use crate::middleware;
 use crate::notifications::{self, NotificationsState};
 use crate::org::{self, OrgState};
@@ -148,11 +149,54 @@ pub fn build_app_for_env(
     layered(state, auth, blobs, extra)
 }
 
+/// The full application including W3-5 meetings routes and the `/internal/webhooks/livekit`
+/// webhook mounted outside `origin_guard` and CORS.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builder aggregates per-module states"
+)]
+pub fn build_app_with_meetings(
+    state: AppState,
+    org: OrgState,
+    blobs: Option<Arc<BlobService>>,
+    ws: WsState,
+    chat: ChatState,
+    notifications: NotificationsState,
+    meetings: MeetingsState,
+    webhook: LiveKitWebhookState,
+    env: AppEnv,
+    test_jobs: Option<TestJobsState>,
+) -> Router {
+    let auth = org.auth.clone();
+    let mut extra = Router::new()
+        .merge(org::router().with_state(org))
+        .merge(ws::router().with_state(ws))
+        .merge(chat::router().with_state(chat))
+        .merge(notifications::router().with_state(notifications))
+        .merge(meetings::router().with_state(meetings));
+    if env == AppEnv::Test
+        && let Some(test_jobs_state) = test_jobs
+    {
+        extra = extra.merge(test_jobs::router().with_state(test_jobs_state));
+    }
+    layered_with_webhook(state, auth, blobs, extra, Some(webhook))
+}
+
 fn layered(
     state: AppState,
     auth: auth::AuthState,
     blobs: Option<Arc<BlobService>>,
     extra: Router,
+) -> Router {
+    layered_with_webhook(state, auth, blobs, extra, None)
+}
+
+fn layered_with_webhook(
+    state: AppState,
+    auth: auth::AuthState,
+    blobs: Option<Arc<BlobService>>,
+    extra: Router,
+    webhook: Option<LiveKitWebhookState>,
 ) -> Router {
     let blob_state = blobs::BlobState::new(auth.clone(), blobs);
     let routes = Router::new()
@@ -176,7 +220,16 @@ fn layered(
         Some(cors) => guarded.layer(cors),
         None => guarded,
     };
-    guarded.layer(axum::middleware::from_fn(middleware::request_layer))
+    let router = match webhook {
+        Some(webhook_state) => {
+            let webhook_routes = meetings::webhook::router()
+                .with_state(webhook_state)
+                .layer(CatchPanicLayer::custom(middleware::handle_panic));
+            guarded.merge(webhook_routes)
+        }
+        None => guarded,
+    };
+    router.layer(axum::middleware::from_fn(middleware::request_layer))
 }
 
 async fn fallback_not_found() -> ApiError {

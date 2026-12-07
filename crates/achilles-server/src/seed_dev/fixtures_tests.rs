@@ -735,6 +735,7 @@ fn validate_with_directory(
         base_chat(),
         departments,
         groups,
+        Vec::new(),
     )
 }
 

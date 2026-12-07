@@ -21,6 +21,7 @@ achilles-blobs.workspace = true
 achilles-contacts.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-db.workspace = true
+achilles-meetings = { path = "../achilles-meetings" }
 achilles-message.workspace = true
 achilles-notify.workspace = true
 achilles-perm.workspace = true
@@ -55,6 +56,10 @@ required-features = ["pg-tests"]
 
 [[test]]
 name = "notifications_history_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "meetings_pg"
 required-features = ["pg-tests"]
 
 [lints]
