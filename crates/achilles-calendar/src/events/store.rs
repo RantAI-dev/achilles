@@ -159,6 +159,8 @@ pub(super) async fn ensure_attendees_exist(
 /// writer of this room's holds behind one another (and behind an archive), so concurrent inserts
 /// never wait on each other inside the exclusion check, where they deadlock. `FOR SHARE` let them
 /// all through at once. Foreign-key checks take `FOR KEY SHARE`, which this lock does not block.
+/// Cancel and a move to no room delete a hold without this lock on purpose: a deleter never
+/// waits on an inserter, so an inserter waiting on that delete cannot close a cycle.
 pub(super) async fn lock_active_room_for_booking(
     tx: &mut PgConnection,
     org_id: Uuid,
