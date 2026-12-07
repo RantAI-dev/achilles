@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use super::pg::TestDb;
 use achilles_auth::{
-    AuthService, AuthSettings, BoxFuture, LogOnly, MembershipHook, MembershipHookError, OrgRole,
+    AuthService, AuthSettings, BoxFuture, CompositeMembershipHook, LogOnly, MembershipHook,
+    MembershipHookError, OrgRole,
 };
 use achilles_contacts::admin::OrgAdminService;
 use achilles_contacts::{Caller, ContactsError};
@@ -225,6 +226,78 @@ async fn deactivate_and_reactivate_wake_the_dispatcher_after_commit() {
             stored, active,
             "the wake came before the change was visible"
         );
+    }
+
+    db.finish().await;
+}
+
+/// Counts the calls it gets; never fails.
+#[derive(Default)]
+struct CountingHook {
+    changed: AtomicUsize,
+    committed: AtomicUsize,
+}
+
+impl MembershipHook for CountingHook {
+    fn membership_changed<'a>(
+        &'a self,
+        _tx: &'a mut PgConnection,
+        _org_id: Uuid,
+        _user_id: Uuid,
+        _is_active: bool,
+    ) -> BoxFuture<'a, Result<(), MembershipHookError>> {
+        self.changed.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn committed(&self) {
+        self.committed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn a_composite_hook_runs_every_hook_in_order_and_one_failure_rolls_back_them_all() {
+    let db = TestDb::new().await;
+    let (org_id, owner_id, member_id) = seed_org(&db, "compositeorg").await;
+    let caller = owner(org_id, owner_id);
+    let outbox_rows = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox_events WHERE org_id = $1")
+            .bind(org_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+    };
+    let before = outbox_rows().await;
+
+    // The chat hook writes its rows, then a later hook fails: nothing of the change is kept, and
+    // the hook after the failing one is never asked.
+    let after_failure = Arc::new(CountingHook::default());
+    let failing = CompositeMembershipHook::new()
+        .with(Arc::new(ChatMembershipHook::default()))
+        .with(Arc::new(FailingHook::default()))
+        .with(Arc::clone(&after_failure) as Arc<dyn MembershipHook>);
+    let admin = admin_service(&db, Arc::new(failing));
+    let err = admin.deactivate_user(&caller, member_id).await.unwrap_err();
+    assert!(matches!(err, ContactsError::MembershipHook(_)), "{err:?}");
+    assert_eq!(outbox_rows().await, before);
+    assert_eq!(after_failure.changed.load(Ordering::SeqCst), 0);
+    assert_eq!(after_failure.committed.load(Ordering::SeqCst), 0);
+
+    // Both hooks run and both hear the commit.
+    let (first, second) = (
+        Arc::new(CountingHook::default()),
+        Arc::new(CountingHook::default()),
+    );
+    let both = CompositeMembershipHook::new()
+        .with(Arc::clone(&first) as Arc<dyn MembershipHook>)
+        .with(Arc::clone(&second) as Arc<dyn MembershipHook>);
+    admin_service(&db, Arc::new(both))
+        .deactivate_user(&caller, member_id)
+        .await
+        .unwrap();
+    for hook in [&first, &second] {
+        assert_eq!(hook.changed.load(Ordering::SeqCst), 1);
+        assert_eq!(hook.committed.load(Ordering::SeqCst), 1);
     }
 
     db.finish().await;
