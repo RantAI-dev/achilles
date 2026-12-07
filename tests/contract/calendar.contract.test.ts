@@ -361,6 +361,14 @@ describeContract("calendar.settings", (target) => {
     expect(count(await auditActions(target(), org.orgId), "calendar.room_unarchived")).toBe(1);
   });
 
+  test("rooms: a body over 16 KiB is 413 and a non-UTF-8 room id is 400 on roomId for an admin", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    await expectErrorEnvelope(await call(org.admin, "POST", "/v1/calendar/rooms", { name: unique("Room"), capacity: 2, notes: "x".repeat(20_000) }), "payload_too_large");
+    await expectErrorEnvelope(await call(org.admin, "PATCH", `/v1/calendar/rooms/${room.id}`, { notes: "x".repeat(20_000) }), "payload_too_large");
+    expect(await fieldsOf(await call(org.admin, "GET", "/v1/calendar/rooms/%FF"))).toEqual(["roomId"]);
+  });
+
   test("rooms: a bad includeArchived, limit or cursor is 400 on that parameter", async () => {
     const org = await orgWithRoles(target());
     for (const [query, field] of [
@@ -394,6 +402,10 @@ describeContract("calendar.settings", (target) => {
       ["POST", "/v1/calendar/rooms", {}],
       ["POST", "/v1/calendar/rooms", "not an object"],
       ["PATCH", `/v1/calendar/rooms/${room.id}`, { unknownField: true }],
+      ["POST", "/v1/calendar/rooms", { name: unique("Room"), capacity: 2, notes: "x".repeat(20_000) }],
+      ["PATCH", `/v1/calendar/rooms/${room.id}`, { notes: "x".repeat(20_000) }],
+      ["GET", "/v1/calendar/rooms/%FF"],
+      ["POST", "/v1/calendar/rooms/%FF/archive"],
       ["PATCH", `/v1/calendar/rooms/${room.id}`, { capacity: 3 }],
       ["POST", `/v1/calendar/rooms/${room.id}/archive`],
       ["POST", `/v1/calendar/rooms/${room.id}/unarchive`],
