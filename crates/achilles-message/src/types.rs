@@ -105,6 +105,8 @@ pub struct Conversation {
     /// The user who archived it; `None` when no user did (the system, when the last member left).
     #[serde(serialize_with = "opt_uuid_string")]
     pub archived_by: Option<Uuid>,
+    /// The live call on this conversation as the viewer sees it (W3-7); `None` without one.
+    pub active_call: Option<achilles_core::calls::ActiveCallSummary>,
 }
 
 /// The conversation's latest message, cut for a list row (docs/chat.md, W2-1 additions).
@@ -328,6 +330,10 @@ pub enum SystemMessageType {
     MembersAdded,
     MemberRemoved,
     MemberLeft,
+    /// An answered call ended (W3-7); `SystemInfo` carries `media_kind` and `duration_seconds`.
+    CallEnded,
+    /// A call ended unanswered (W3-7); `SystemInfo` carries `media_kind`.
+    CallMissed,
 }
 
 /// Payload of a `system` message: who acted and whom it changed.
@@ -339,6 +345,12 @@ pub struct SystemInfo {
     pub actor_id: Uuid,
     #[serde(serialize_with = "uuid_vec_strings")]
     pub user_ids: Vec<Uuid>,
+    /// `audio` or `video`, on call messages only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<String>,
+    /// Whole seconds from answer to end, on `call_ended` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<i64>,
 }
 
 /// One recipient's receipt state on a [`Buzz`].

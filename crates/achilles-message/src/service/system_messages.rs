@@ -72,6 +72,8 @@ pub(super) async fn insert_system_message(
         r#type: input.kind,
         actor_id: input.actor_id,
         user_ids: input.user_ids.to_vec(),
+        media_kind: None,
+        duration_seconds: None,
     };
     let mut stored_payload = serde_json::to_value(info)
         .map_err(|err| MessageError::Internal(format!("serialize system payload: {err}")))?;
@@ -180,6 +182,8 @@ pub(super) fn system_body(kind: SystemMessageType, actor: &str, targets: &[Strin
         SystemMessageType::MemberLeft => format!("{actor} left."),
         SystemMessageType::MembersAdded => format!("{actor} added {}.", name_list(targets)),
         SystemMessageType::MemberRemoved => format!("{actor} removed {}.", name_list(targets)),
+        // Call messages are written by `insert_call_system_message`, which builds its own body.
+        SystemMessageType::CallEnded | SystemMessageType::CallMissed => String::new(),
     }
 }
 

@@ -169,6 +169,7 @@ fn parse_conversation_row(row: &sqlx::postgres::PgRow) -> Result<ConversationRow
             updated_at: row.try_get("updated_at")?,
             archived_at: row.try_get("archived_at")?,
             archived_by: row.try_get("archived_by")?,
+            active_call: None,
         },
         cursor_lma: row.try_get("cursor_lma")?,
         cursor_ca: row.try_get("cursor_ca")?,
