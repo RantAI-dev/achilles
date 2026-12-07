@@ -142,10 +142,39 @@ impl EventService {
                 .ok_or(ContactsError::NotFound)?
         };
 
-        let attendees = fetch_event_attendees(&mut tx, event_id).await?;
+        // Addressing the master with an instanceStart that has a live exception row answers
+        // that exception (items 3, 6): the access checks run against it. Resolve it here,
+        // after the "is an occurrence of this rule" check. A tombstone keeps the master-based
+        // checks below, so the caller still gets 404 before the 409.
+        let mut live_exception: Option<EventRow> = None;
+        if event_id == master_id && row.rrule.is_some() {
+            if let Some(ts) = instance_ts {
+                let master_start = series_start_from_row(&master_row)?;
+                let master_rule = parse_row_rule(&master_row, &master_start)?;
+                if index_of_instance_key(&master_rule, &master_start, ts).is_none() {
+                    return Err(ContactsError::field(
+                        "/instanceStart",
+                        "not_an_occurrence",
+                        "instanceStart is not an occurrence of this series.",
+                    )
+                    .into());
+                }
+                if let Some(ex) = exceptions
+                    .iter()
+                    .find(|e| parse_row_instance_key(e).ok().flatten() == Some(ts))
+                {
+                    if ex.cancelled_at.is_none() {
+                        live_exception = Some(ex.clone());
+                    }
+                }
+            }
+        }
+        let answered_row = live_exception.as_ref().unwrap_or(&row);
+
+        let attendees = fetch_event_attendees(&mut tx, answered_row.id).await?;
         let is_attendee = attendees.iter().any(|a| a.user_id == caller.user_id);
-        let in_team = match row.team_id {
-            Some(tid) if row.layer == "team" && row.visibility == "default" => {
+        let in_team = match answered_row.team_id {
+            Some(tid) if answered_row.layer == "team" && answered_row.visibility == "default" => {
                 is_team_member(&mut tx, caller.org_id, tid, caller.user_id).await?
             }
             _ => false,
@@ -153,16 +182,16 @@ impl EventService {
 
         if event_access(
             caller,
-            row.organizer_id,
+            answered_row.organizer_id,
             is_attendee,
-            &row.layer,
-            &row.visibility,
+            &answered_row.layer,
+            &answered_row.visibility,
             in_team,
         ) == EventAccess::None
         {
             return Err(ContactsError::NotFound.into());
         }
-        if row.organizer_id == caller.user_id {
+        if answered_row.organizer_id == caller.user_id {
             return Err(
                 ContactsError::Conflict("Organizers cannot RSVP to their own events.").into(),
             );
@@ -170,7 +199,7 @@ impl EventService {
         if !is_attendee {
             return Err(ContactsError::PermissionDenied.into());
         }
-        if row.cancelled_at.is_some() || master_row.cancelled_at.is_some() {
+        if answered_row.cancelled_at.is_some() || master_row.cancelled_at.is_some() {
             return Err(ContactsError::Conflict("Cancelled events cannot be answered.").into());
         }
 

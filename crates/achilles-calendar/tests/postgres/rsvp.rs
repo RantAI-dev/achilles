@@ -646,3 +646,76 @@ async fn concurrent_rsvp_and_series_edit_do_not_deadlock() {
         r2.unwrap();
     }
 }
+
+// A user who is an attendee only of exception E answers through the master id plus E's key:
+// the checks and the write must use E (private master held by someone else).
+#[tokio::test]
+async fn rsvp_via_master_id_uses_exception_row_for_exception_only_attendee() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _) = setup_org_and_users(&db.pool).await;
+    let alice = member(&db.pool, org_id, "Alice").await;
+    let bob = member(&db.pool, org_id, "Bob").await;
+    let svc = EventService::new(db.pool.clone());
+
+    let master = svc
+        .create(&owner, weekly_event(vec![alice.user_id]))
+        .await
+        .unwrap();
+    let ex = svc
+        .update(
+            &owner,
+            master.id,
+            UpdateEvent {
+                edit_scope: Some("this".to_owned()),
+                instance_start: Some(K[2].to_owned()),
+                title: Some(Some("Exception".to_owned())),
+                attendee_ids: Some(Some(vec![bob.user_id.to_string()])),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        ex.attendees.iter().any(|a| a.user_id == bob.user_id),
+        "bob must be an attendee of the exception"
+    );
+
+    let resp = svc
+        .rsvp(
+            &bob,
+            master.id,
+            SetRsvp {
+                rsvp: "accepted".to_owned(),
+                instance_start: Some(K[2].to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.event_id, ex.id);
+    assert_eq!(resp.instance_start.as_deref(), Some(K[2]));
+    assert_eq!(resp.rsvp, "accepted");
+
+    let ex_rsvp: String = sqlx::query_scalar(
+        "SELECT rsvp FROM calendar_event_attendees \
+         WHERE org_id = $1 AND event_id = $2 AND user_id = $3",
+    )
+    .bind(org_id)
+    .bind(ex.id)
+    .bind(bob.user_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(ex_rsvp, "accepted");
+
+    let master_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM calendar_event_attendees \
+         WHERE org_id = $1 AND event_id = $2 AND user_id = $3",
+    )
+    .bind(org_id)
+    .bind(master.id)
+    .bind(bob.user_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(master_rows, 0);
+}
