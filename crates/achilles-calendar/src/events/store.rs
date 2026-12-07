@@ -21,7 +21,7 @@ use super::validate::ValidatedEvent;
 
 const EX_ROOM_BOOKING_SLOT: &str = "ex_room_bookings_room_id_slot";
 
-#[derive(sqlx::FromRow)]
+#[derive(Clone, sqlx::FromRow)]
 pub(super) struct EventRow {
     pub id: Uuid,
     pub organizer_id: Uuid,
@@ -50,6 +50,9 @@ pub(super) struct EventRow {
     pub cancelled_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub rrule: Option<String>,
+    pub series_id: Option<Uuid>,
+    pub recurrence_instance_start: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -367,7 +370,9 @@ macro_rules! select_event_sql {
                     to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
                     to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
                     to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                    to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
+                    to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+                    e.rrule, e.series_id, \
+                    to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start \
              FROM calendar_events e \
              JOIN users u ON u.id = e.organizer_id \
              WHERE e.org_id = $1 AND e.id = $2",
@@ -498,6 +503,9 @@ pub(super) fn row_to_domain(
         cancelled_at: row.cancelled_at,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        rrule: row.rrule,
+        series_id: row.series_id,
+        recurrence_instance_start: row.recurrence_instance_start,
     })
 }
 

@@ -2,6 +2,7 @@
 
 pub mod error;
 pub mod queries;
+pub mod recurrence;
 pub mod retry;
 pub mod rrule;
 pub mod service;
@@ -15,7 +16,7 @@ pub use error::CalendarError;
 pub use queries::AvailabilityService;
 pub use service::EventService;
 pub use types::{
-    AvailabilityStatus, BusyRow, CalendarEvent, CreateEvent, EventAttendee, FreeBusyEntry,
-    FreeBusyRequest, ListEventsQuery, RoomAvailability, RoomAvailabilityRequest, RoomConflict,
-    RoomTimelineEntry, RoomTimelineQuery, UpdateEvent,
+    AvailabilityStatus, BusyRow, CalendarEvent, CreateEvent, EditTarget, EventAttendee,
+    FreeBusyEntry, FreeBusyRequest, ListEventsQuery, RoomAvailability, RoomAvailabilityRequest,
+    RoomConflict, RoomTimelineEntry, RoomTimelineQuery, UpdateEvent,
 };

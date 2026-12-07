@@ -101,7 +101,13 @@ pub fn validate_create_event(
         end_on: input.end_on.as_deref(),
     };
 
-    validate_merged(organizer_id, &raw, &mut errors)
+    let valid = validate_merged(organizer_id, &raw, &mut errors)?;
+    if let Some(raw_rrule) = input.rrule.as_deref() {
+        let start = super::recurrence::series_start_from_validated(&valid)?;
+        super::rrule::parse_rule(raw_rrule, &start, valid.room_id.is_some())
+            .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
+    }
+    Ok(valid)
 }
 
 /// Merges an `UpdateEvent` onto `existing` and validates the resulting event as a whole.
