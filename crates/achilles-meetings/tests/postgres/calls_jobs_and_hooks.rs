@@ -355,11 +355,10 @@ async fn member_left_locks_meetings_before_participants_no_deadlock() {
         };
         let hook = CallsLifecycleHook;
         let res = hook.member_left(&mut tx_b, &audit, dm, org, bob).await;
-        let commit = match res {
+        match res {
             Ok(()) => tx_b.commit().await,
             Err(_) => Err(sqlx::Error::Protocol("hook failed".to_owned())),
-        };
-        commit
+        }
     });
 
     // Let the hook start: it takes its pre-check locks (or blocks on `meetings`).
