@@ -117,7 +117,7 @@ impl Caller {
 
     /// Re-verifies inside a write transaction that the caller's membership is still active with
     /// the same role.
-    pub(crate) async fn recheck(&self, conn: &mut sqlx::PgConnection) -> Result<(), ContactsError> {
+    pub async fn recheck(&self, conn: &mut sqlx::PgConnection) -> Result<(), ContactsError> {
         let Some(current) = find_membership(&mut *conn, self.org_id, self.user_id).await? else {
             return Err(ContactsError::Unauthenticated);
         };
