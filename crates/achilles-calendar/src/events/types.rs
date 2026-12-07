@@ -26,6 +26,7 @@ pub struct CreateEvent {
     pub duration_minutes: Option<i64>,
     pub start_on: Option<String>,
     pub end_on: Option<String>,
+    pub rrule: Option<String>,
 }
 
 /// Partial update to a single calendar event: `None` is absent, `Some(None)` is explicit `null`.
@@ -50,6 +51,16 @@ pub struct UpdateEvent {
     pub duration_minutes: Option<Option<i64>>,
     pub start_on: Option<Option<String>>,
     pub end_on: Option<Option<String>>,
+    pub rrule: Option<Option<String>>,
+    pub edit_scope: Option<String>,
+    pub instance_start: Option<String>,
+}
+
+/// Scope and occurrence target for cancelling a recurring event.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EditTarget {
+    pub edit_scope: Option<String>,
+    pub instance_start: Option<String>,
 }
 
 /// An attendee on a calendar event, sorted by `user_id` on responses.
@@ -90,6 +101,9 @@ pub struct CalendarEvent {
     pub cancelled_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub rrule: Option<String>,
+    pub series_id: Option<Uuid>,
+    pub recurrence_instance_start: Option<String>,
 }
 
 /// Query parameters for `GET /v1/calendar/events`.
@@ -111,6 +125,9 @@ pub struct RoomAvailabilityRequest {
     pub time_zone: String,
     pub duration_minutes: i64,
     pub exclude_event_id: Option<String>,
+    pub rrule: Option<String>,
+    pub edit_scope: Option<String>,
+    pub instance_start: Option<String>,
 }
 
 /// A conflicting hold on a meeting room (booker only, never event title or id).
