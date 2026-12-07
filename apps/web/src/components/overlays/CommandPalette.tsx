@@ -674,7 +674,7 @@ export const CommandPalette: React.FC = () => {
                 className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 <Command.Item
-                  value="requirements.md product requirements prd document wave 1-5"
+                  value="requirements.md product requirements prd document wave 1-8"
                   onSelect={() => closeAnd(() => openDocsSection('requirements'))}
                   className="flex items-center gap-2.5 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                 >
@@ -684,7 +684,7 @@ export const CommandPalette: React.FC = () => {
                       Open Product Requirements (REQUIREMENTS.md)
                     </p>
                     <p className="text-xs text-muted-foreground truncate">
-                      Full Bahasa Indonesia specification &amp; Wave 1–5 roadmap
+                      Full Bahasa Indonesia specification &amp; Wave 1–8 roadmap
                     </p>
                   </div>
                 </Command.Item>
