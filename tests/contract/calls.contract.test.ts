@@ -5,7 +5,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import {
-  ACTIVE_CALL_KEYS, accept, action, activeCalls, CALL_KEYS, callEvents, getCall, meetingJoin, nextCallEvent,
+  ACTIVE_CALL_KEYS, accept, action, activeCalls, CALL_KEYS, callEvents, getCall, isCallEvent, meetingJoin, nextCallEvent,
   PARTICIPANT_KEYS, participantOf, SNAPSHOT_KEYS, start, startCall, type Call, type CallSnapshot,
 } from "./calls-fixtures.ts";
 import { type Conversation, createChannel, getConversation, type Message, openDm, rows, say } from "./chat-fixtures.ts";
@@ -319,7 +319,13 @@ describeContract("calls", (target) => {
 
     const res = await api(target(), "DELETE", `/v1/conversations/${room.id}/members/${removed.userId}`, { cookie: owner.cookie });
     expect(res.status).toBe(204);
-    const updated = await nextCallEvent<{ call: CallSnapshot }>(removedSocket, "call.updated", call.id);
+    // The accepts' own call.updated events may still reach this socket first, so wait for the revoke.
+    const revokedFrame = await removedSocket.next((frame) => {
+      if (!isCallEvent("call.updated", call.id)(frame)) return false;
+      const data = (frame.event as { data: { call: CallSnapshot } }).data;
+      return participantOf(data.call, removed.userId)?.state === "revoked";
+    }, 5000);
+    const updated = (revokedFrame.event as { data: { call: CallSnapshot } }).data;
     expect(participantOf(updated.call, removed.userId)?.state).toBe("revoked");
     await expectErrorEnvelope(await meetingJoin(target(), removed, call.meetingId), "not_found");
     await expectErrorEnvelope(await api(target(), "GET", `/v1/calls/${call.id}`, { cookie: removed.cookie }), "not_found");
