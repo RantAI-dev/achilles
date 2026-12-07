@@ -1,0 +1,401 @@
+//! LiveKit webhook event parsing, deduplication, and transactional state updates.
+
+use serde::Deserialize;
+use sqlx::{PgConnection, PgPool, Row};
+use uuid::Uuid;
+
+use crate::error::MeetingError;
+use crate::queries::{
+    EMPTY_REAP_MS, MAX_DURATION_MS, schedule_delete_room, schedule_reap,
+    schedule_remove_participant,
+};
+
+const MAX_EVENT_ID_CHARS: usize = 200;
+const MAX_SID_CHARS: usize = 128;
+
+/// Outcome of applying a verified LiveKit webhook body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebhookOutcome {
+    /// Body was not valid JSON, lacked `id` or `event`, or had an `id` outside 1..=200 chars.
+    Invalid,
+    /// Event was deduplicated, ignored, or applied cleanly.
+    Handled,
+}
+
+#[derive(Deserialize)]
+struct LiveKitWebhookEvent {
+    id: String,
+    event: String,
+    room: Option<WebhookRoom>,
+    participant: Option<WebhookParticipant>,
+}
+
+#[derive(Deserialize)]
+struct WebhookRoom {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WebhookParticipant {
+    identity: Option<String>,
+    sid: Option<String>,
+}
+
+/// Parses a verified LiveKit webhook payload and applies its effects in one transaction.
+pub async fn apply_livekit_webhook(
+    pool: &PgPool,
+    body: &[u8],
+) -> Result<WebhookOutcome, MeetingError> {
+    let Ok(evt) = serde_json::from_slice::<LiveKitWebhookEvent>(body) else {
+        return Ok(WebhookOutcome::Invalid);
+    };
+    let id_len = evt.id.chars().count();
+    if id_len == 0 || id_len > MAX_EVENT_ID_CHARS || evt.event.is_empty() {
+        return Ok(WebhookOutcome::Invalid);
+    }
+
+    let mut tx = pool.begin().await?;
+
+    let inserted = sqlx::query(
+        "INSERT INTO livekit_webhook_events (event_id) VALUES ($1) ON CONFLICT (event_id) DO NOTHING",
+    )
+    .bind(&evt.id)
+    .execute(&mut *tx)
+    .await?;
+
+    if inserted.rows_affected() == 0 {
+        tx.commit().await?;
+        return Ok(WebhookOutcome::Handled);
+    }
+
+    sqlx::query(
+        "DELETE FROM livekit_webhook_events \
+         WHERE event_id IN ( \
+             SELECT event_id FROM livekit_webhook_events \
+             WHERE received_at < now() - interval '1 day' \
+             ORDER BY received_at ASC \
+             LIMIT 100 \
+             FOR UPDATE SKIP LOCKED \
+         )",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    match evt.event.as_str() {
+        "participant_joined" => handle_participant_joined(&mut tx, &evt).await?,
+        "participant_left" => handle_participant_left(&mut tx, &evt).await?,
+        "room_finished" => handle_room_finished(&mut tx, &evt).await?,
+        _ => {}
+    }
+
+    tx.commit().await?;
+    Ok(WebhookOutcome::Handled)
+}
+
+fn non_empty_room_name(evt: &LiveKitWebhookEvent) -> Option<&str> {
+    evt.room
+        .as_ref()
+        .and_then(|r| r.name.as_deref())
+        .filter(|s| !s.is_empty())
+}
+
+fn participant_identity_and_sid(evt: &LiveKitWebhookEvent) -> Option<(Uuid, &str)> {
+    let p = evt.participant.as_ref()?;
+    let identity = p
+        .identity
+        .as_deref()
+        .and_then(|s| Uuid::parse_str(s).ok())?;
+    let sid = p
+        .sid
+        .as_deref()
+        .filter(|s| !s.is_empty() && s.chars().count() <= MAX_SID_CHARS)?;
+    Some((identity, sid))
+}
+
+async fn handle_participant_joined(
+    tx: &mut PgConnection,
+    evt: &LiveKitWebhookEvent,
+) -> Result<(), MeetingError> {
+    let Some(room_name) = non_empty_room_name(evt) else {
+        return Ok(());
+    };
+    let Some((participant_id, sid)) = participant_identity_and_sid(evt) else {
+        return Ok(());
+    };
+
+    // Lock order: plain read to resolve participant -> org_members FOR SHARE -> meetings -> participants.
+    let resolved = sqlx::query(
+        "SELECT mp.meeting_id, mp.participant_org_id, mp.user_id \
+         FROM meeting_participants mp \
+         JOIN meetings m ON m.id = mp.meeting_id \
+         WHERE mp.id = $1 AND m.livekit_room_name = $2",
+    )
+    .bind(participant_id)
+    .bind(room_name)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(res_row) = resolved else {
+        return Ok(());
+    };
+    let meeting_id: Uuid = res_row.try_get("meeting_id")?;
+    let participant_org_id: Uuid = res_row.try_get("participant_org_id")?;
+    let user_id: Uuid = res_row.try_get("user_id")?;
+
+    let is_active: Option<bool> = sqlx::query_scalar(
+        "SELECT (om.deactivated_at IS NULL AND u.status = 'active') AS is_active \
+         FROM org_members om \
+         JOIN users u ON u.id = om.user_id \
+         WHERE om.org_id = $1 AND om.user_id = $2 \
+         FOR SHARE OF om",
+    )
+    .bind(participant_org_id)
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let m_row = sqlx::query(
+        "SELECT host_org_id, status, reap_epoch, \
+                trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
+         FROM meetings \
+         WHERE id = $1 \
+         FOR UPDATE",
+    )
+    .bind(meeting_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(m_row) = m_row else {
+        return Ok(());
+    };
+    let host_org_id: Uuid = m_row.try_get("host_org_id")?;
+    let status: String = m_row.try_get("status")?;
+    let old_epoch: i32 = m_row.try_get("reap_epoch")?;
+    let started_at_ms: Option<i64> = m_row.try_get("started_at_ms")?;
+
+    let adm_state: Option<String> = sqlx::query_scalar(
+        "SELECT admission_state FROM meeting_participants WHERE id = $1 FOR UPDATE",
+    )
+    .bind(participant_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(adm_state) = adm_state else {
+        return Ok(());
+    };
+
+    if status == "idle" || status == "ended" {
+        schedule_delete_room(tx, meeting_id, host_org_id, room_name).await?;
+        return Ok(());
+    }
+
+    if adm_state != "admitted" || !is_active.unwrap_or(false) {
+        let identity = participant_id.hyphenated().to_string();
+        schedule_remove_participant(tx, meeting_id, host_org_id, room_name, &identity).await?;
+        return Ok(());
+    }
+
+    sqlx::query(
+        "UPDATE meeting_participants \
+         SET livekit_sid = $2, connected_at = now(), updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(participant_id)
+    .bind(sid)
+    .execute(&mut *tx)
+    .await?;
+
+    let new_epoch = old_epoch.saturating_add(1);
+    sqlx::query(
+        "UPDATE meetings \
+         SET empty_since = NULL, reap_epoch = $2, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(meeting_id)
+    .bind(new_epoch)
+    .execute(&mut *tx)
+    .await?;
+
+    let started_ms = started_at_ms
+        .ok_or_else(|| MeetingError::Internal("live meeting missing started_at".to_owned()))?;
+    schedule_reap(
+        tx,
+        meeting_id,
+        host_org_id,
+        old_epoch,
+        new_epoch,
+        started_ms.saturating_add(MAX_DURATION_MS),
+    )
+    .await?;
+
+    Ok(())
+}
+
+async fn handle_participant_left(
+    tx: &mut PgConnection,
+    evt: &LiveKitWebhookEvent,
+) -> Result<(), MeetingError> {
+    let Some(room_name) = non_empty_room_name(evt) else {
+        return Ok(());
+    };
+    let Some((participant_id, sid)) = participant_identity_and_sid(evt) else {
+        return Ok(());
+    };
+
+    let m_row = sqlx::query(
+        "SELECT id, host_org_id, status, reap_epoch, \
+                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
+                trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
+         FROM meetings \
+         WHERE livekit_room_name = $1 \
+         FOR UPDATE",
+    )
+    .bind(room_name)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(m_row) = m_row else {
+        return Ok(());
+    };
+    let meeting_id: Uuid = m_row.try_get("id")?;
+    let host_org_id: Uuid = m_row.try_get("host_org_id")?;
+    let status: String = m_row.try_get("status")?;
+    let old_epoch: i32 = m_row.try_get("reap_epoch")?;
+    let now_ms: i64 = m_row.try_get("now_ms")?;
+    let started_at_ms: Option<i64> = m_row.try_get("started_at_ms")?;
+
+    let current_sid: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT livekit_sid FROM meeting_participants WHERE id = $1 AND meeting_id = $2 FOR UPDATE",
+    )
+    .bind(participant_id)
+    .bind(meeting_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(Some(stored_sid)) = current_sid else {
+        return Ok(());
+    };
+    if stored_sid != sid {
+        return Ok(());
+    }
+
+    sqlx::query(
+        "UPDATE meeting_participants \
+         SET livekit_sid = NULL, connected_at = NULL, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(participant_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let any_connected: bool = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM meeting_participants \
+             WHERE meeting_id = $1 AND connected_at IS NOT NULL \
+         )",
+    )
+    .bind(meeting_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if !any_connected && status == "live" {
+        let new_epoch = old_epoch.saturating_add(1);
+        sqlx::query(
+            "UPDATE meetings \
+             SET empty_since = now(), reap_epoch = $2, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(meeting_id)
+        .bind(new_epoch)
+        .execute(&mut *tx)
+        .await?;
+
+        let started_ms = started_at_ms
+            .ok_or_else(|| MeetingError::Internal("live meeting missing started_at".to_owned()))?;
+        let deadline_ms = now_ms
+            .saturating_add(EMPTY_REAP_MS)
+            .min(started_ms.saturating_add(MAX_DURATION_MS));
+        schedule_reap(
+            tx,
+            meeting_id,
+            host_org_id,
+            old_epoch,
+            new_epoch,
+            deadline_ms,
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+async fn handle_room_finished(
+    tx: &mut PgConnection,
+    evt: &LiveKitWebhookEvent,
+) -> Result<(), MeetingError> {
+    let Some(room_name) = non_empty_room_name(evt) else {
+        return Ok(());
+    };
+
+    let m_row = sqlx::query(
+        "SELECT id, host_org_id, status, reap_epoch, \
+                trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
+         FROM meetings \
+         WHERE livekit_room_name = $1 \
+         FOR UPDATE",
+    )
+    .bind(room_name)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(m_row) = m_row else {
+        return Ok(());
+    };
+    let meeting_id: Uuid = m_row.try_get("id")?;
+    let host_org_id: Uuid = m_row.try_get("host_org_id")?;
+    let status: String = m_row.try_get("status")?;
+    let old_epoch: i32 = m_row.try_get("reap_epoch")?;
+    let started_at_ms: Option<i64> = m_row.try_get("started_at_ms")?;
+
+    if status != "live" {
+        return Ok(());
+    }
+
+    sqlx::query(
+        "UPDATE meeting_participants \
+         SET livekit_sid = NULL, connected_at = NULL, updated_at = now() \
+         WHERE meeting_id = $1 AND connected_at IS NOT NULL",
+    )
+    .bind(meeting_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let new_epoch = old_epoch.saturating_add(1);
+    let empty_since_ms: i64 = sqlx::query_scalar(
+        "UPDATE meetings \
+         SET empty_since = COALESCE(empty_since, now()), reap_epoch = $2, updated_at = now() \
+         WHERE id = $1 \
+         RETURNING trunc(extract(epoch FROM empty_since) * 1000)::bigint",
+    )
+    .bind(meeting_id)
+    .bind(new_epoch)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let started_ms = started_at_ms
+        .ok_or_else(|| MeetingError::Internal("live meeting missing started_at".to_owned()))?;
+    let deadline_ms = empty_since_ms
+        .saturating_add(EMPTY_REAP_MS)
+        .min(started_ms.saturating_add(MAX_DURATION_MS));
+    schedule_reap(
+        tx,
+        meeting_id,
+        host_org_id,
+        old_epoch,
+        new_epoch,
+        deadline_ms,
+    )
+    .await?;
+
+    Ok(())
+}

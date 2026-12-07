@@ -105,8 +105,19 @@ dependencies = [
 name = "achilles-meetings"
 version = "0.1.0"
 dependencies = [
+ "achilles-audit",
+ "achilles-auth",
  "achilles-core",
+ "achilles-db",
+ "achilles-perm",
+ "base64ct",
+ "serde",
+ "serde_json",
+ "sqlx",
  "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

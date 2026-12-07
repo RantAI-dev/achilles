@@ -1,0 +1,170 @@
+//! Error types for meetings and mapping onto [`achilles_core::error::ApiError`].
+
+use achilles_audit::AuditError;
+use achilles_core::error::{ApiError, FieldError};
+use achilles_core::error_codes::ErrorCode;
+use achilles_perm::PermError;
+use thiserror::Error;
+
+use crate::media::MediaError;
+
+const MEDIA_UNAVAILABLE_RETRY_AFTER_SECS: u64 = 60;
+
+/// Every failure returned by [`crate::MeetingService`], webhook handling, or seeding.
+#[derive(Debug, Error)]
+pub enum MeetingError {
+    /// Request validation failed on one or more fields or query parameters.
+    #[error("invalid meeting request")]
+    Invalid(Vec<FieldError>),
+    /// Caller is authenticated but forbidden from performing this action (e.g. guest creating).
+    #[error("permission denied")]
+    PermissionDenied,
+    /// Meeting does not exist or is invisible to the caller.
+    #[error("not found")]
+    NotFound,
+    /// An instant meeting or call has ended and cannot be joined again.
+    #[error("meeting ended")]
+    MeetingEnded,
+    /// The host locked the meeting and the caller is not the host.
+    #[error("meeting locked")]
+    MeetingLocked,
+    /// The caller is not admitted to this meeting.
+    #[error("meeting not admitted")]
+    MeetingNotAdmitted,
+    /// LiveKit returned an error or could not be reached.
+    #[error("upstream failed: {0}")]
+    UpstreamFailed(String),
+    /// LiveKit timed out.
+    #[error("upstream timeout: {0}")]
+    Timeout(String),
+    /// No media plane is configured.
+    #[error("media plane unavailable")]
+    Unavailable,
+    /// Database or internal invariant failure; the cause is for server logs only.
+    #[error("meeting internal failure: {0}")]
+    Internal(String),
+}
+
+impl MeetingError {
+    /// Builds an `invalid_request` error with a single [`FieldError`].
+    #[must_use]
+    pub fn field(field: &str, code: &str, message: &str) -> Self {
+        Self::Invalid(vec![FieldError {
+            field: field.to_owned(),
+            code: code.to_owned(),
+            message: message.to_owned(),
+        }])
+    }
+}
+
+impl From<MeetingError> for ApiError {
+    fn from(err: MeetingError) -> Self {
+        match err {
+            MeetingError::Invalid(errors) => Self::invalid(errors),
+            MeetingError::PermissionDenied => Self::new(ErrorCode::PermissionDenied),
+            MeetingError::NotFound => Self::new(ErrorCode::NotFound),
+            MeetingError::MeetingEnded => Self::new(ErrorCode::MeetingEnded),
+            MeetingError::MeetingLocked => Self::new(ErrorCode::MeetingLocked),
+            MeetingError::MeetingNotAdmitted => Self::new(ErrorCode::MeetingNotAdmitted),
+            MeetingError::UpstreamFailed(cause) => {
+                Self::new(ErrorCode::UpstreamFailed).with_cause(cause)
+            }
+            MeetingError::Timeout(cause) => Self::new(ErrorCode::Timeout).with_cause(cause),
+            MeetingError::Unavailable => Self::new(ErrorCode::Unavailable)
+                .with_retry_after(MEDIA_UNAVAILABLE_RETRY_AFTER_SECS),
+            MeetingError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+        }
+    }
+}
+
+impl From<sqlx::Error> for MeetingError {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Internal(err.to_string())
+    }
+}
+
+impl From<AuditError> for MeetingError {
+    fn from(err: AuditError) -> Self {
+        Self::Internal(err.to_string())
+    }
+}
+
+impl From<PermError> for MeetingError {
+    fn from(err: PermError) -> Self {
+        match err {
+            PermError::Denied => Self::NotFound,
+            PermError::GuestNotAllowed => Self::PermissionDenied,
+            PermError::InvalidInput(msg) => Self::Internal(msg.to_owned()),
+            PermError::Storage(msg) => Self::Internal(msg),
+        }
+    }
+}
+
+impl From<MediaError> for MeetingError {
+    fn from(err: MediaError) -> Self {
+        match err {
+            MediaError::Timeout => Self::Timeout(err.to_string()),
+            MediaError::NotFound | MediaError::Upstream(_) | MediaError::Transport(_) => {
+                Self::UpstreamFailed(err.to_string())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_variants_to_expected_api_errors() {
+        let invalid = ApiError::from(MeetingError::field(
+            "/title",
+            "required",
+            "Title is required.",
+        ));
+        assert_eq!(invalid.code(), ErrorCode::InvalidRequest);
+        assert_eq!(invalid.status(), 400);
+        assert_eq!(invalid.field_errors().len(), 1);
+
+        assert_eq!(
+            ApiError::from(MeetingError::PermissionDenied).code(),
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            ApiError::from(MeetingError::NotFound).code(),
+            ErrorCode::NotFound
+        );
+        assert_eq!(
+            ApiError::from(MeetingError::MeetingEnded).code(),
+            ErrorCode::MeetingEnded
+        );
+        assert_eq!(
+            ApiError::from(MeetingError::MeetingLocked).code(),
+            ErrorCode::MeetingLocked
+        );
+        assert_eq!(
+            ApiError::from(MeetingError::MeetingNotAdmitted).code(),
+            ErrorCode::MeetingNotAdmitted
+        );
+
+        let upstream = ApiError::from(MeetingError::UpstreamFailed("500 from livekit".to_owned()));
+        assert_eq!(upstream.code(), ErrorCode::UpstreamFailed);
+        assert_eq!(upstream.status(), 502);
+        assert!(!upstream.public_message().contains("livekit"));
+
+        let timeout = ApiError::from(MeetingError::Timeout("timed out".to_owned()));
+        assert_eq!(timeout.code(), ErrorCode::Timeout);
+        assert_eq!(timeout.status(), 504);
+
+        let unavailable = ApiError::from(MeetingError::Unavailable);
+        assert_eq!(unavailable.code(), ErrorCode::Unavailable);
+        assert_eq!(unavailable.status(), 503);
+        assert!(unavailable.retry_after().is_some());
+
+        let internal = ApiError::from(MeetingError::Internal("secret sql".to_owned()));
+        assert_eq!(internal.code(), ErrorCode::Internal);
+        assert_eq!(internal.status(), 500);
+        assert!(!internal.public_message().contains("secret sql"));
+    }
+}

@@ -1,0 +1,626 @@
+//! Core meetings service implementing create, list, get, join, and dev-seeding.
+
+use std::sync::Arc;
+
+use achilles_core::time::format_epoch_ms;
+use achilles_db::jobs::cancel_job;
+use achilles_perm::{
+    ObjectRef, ObjectType, PermissionService, PgTupleWriter, Relation, Tuple, TupleSubject,
+};
+use serde::Serialize;
+use sqlx::{PgPool, Postgres, Row, Transaction};
+use uuid::Uuid;
+
+use crate::caller::{Caller, subject_for};
+use crate::error::MeetingError;
+use crate::media::{JoinGrant, MediaPlane, RoomConfig};
+use crate::queries::{
+    EMPTY_REAP_MS, KIND_REAP, MAX_DURATION_MS, fetch_meeting_detail, find_active_org_members,
+    list_meetings_page, reap_dedupe_key, schedule_reap,
+};
+use crate::types::{
+    AdmissionState, CreateMeetingInput, JoinMeetingResponse, Meeting, MeetingDetail, MeetingKind,
+    MeetingStatus, Page, ParticipantRole, SeedMeetingInput,
+};
+use crate::validation::{
+    MeetingCursor, encode_cursor, field_error, parse_meeting_page, validate_create_input,
+};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JoinTokenMetadata {
+    meeting_id: String,
+    user_id: String,
+    org_id: String,
+}
+
+/// Service for managing meetings, participant rosters, and LiveKit join tokens.
+pub struct MeetingService {
+    pool: PgPool,
+    perm: Arc<dyn PermissionService>,
+    media: Option<Arc<dyn MediaPlane>>,
+    public_url: String,
+}
+
+impl MeetingService {
+    /// Creates a new [`MeetingService`].
+    #[must_use]
+    pub fn new(
+        pool: PgPool,
+        perm: Arc<dyn PermissionService>,
+        media: Option<Arc<dyn MediaPlane>>,
+        public_url: impl Into<String>,
+    ) -> Self {
+        Self {
+            pool,
+            perm,
+            media,
+            public_url: public_url.into(),
+        }
+    }
+
+    /// Creates an instant or scheduled meeting in `idle` status with the caller as host.
+    pub async fn create_meeting(
+        &self,
+        caller: &Caller,
+        input: CreateMeetingInput,
+    ) -> Result<MeetingDetail, MeetingError> {
+        let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
+        if caller.is_guest() {
+            return Err(MeetingError::PermissionDenied);
+        }
+
+        let checked = validate_create_input(caller.user_id, &input);
+        let kind = checked.kind;
+        let title = checked.title;
+        let participant_ids = checked.participant_ids;
+        let mut errors = checked.errors;
+        let parsed_uids: Vec<Uuid> = participant_ids.iter().map(|(_, uid)| *uid).collect();
+
+        if !parsed_uids.is_empty() {
+            let mut conn = self.pool.acquire().await?;
+            let active =
+                find_active_org_members(&mut conn, caller.org_id, &parsed_uids, false).await?;
+            for (idx, uid) in &participant_ids {
+                if !active.contains_key(uid) {
+                    errors.push(field_error(
+                        &format!("/participantIds/{idx}"),
+                        "not_found",
+                        "User is not an active member of this organization.",
+                    ));
+                }
+            }
+        }
+
+        if !errors.is_empty() {
+            return Err(MeetingError::Invalid(errors));
+        }
+        let kind =
+            kind.ok_or_else(|| MeetingError::Internal("validated kind missing".to_owned()))?;
+
+        let mut tx = self.pool.begin().await?;
+
+        let mut lock_ids: Vec<Uuid> = Vec::with_capacity(parsed_uids.len() + 1);
+        lock_ids.push(caller.user_id);
+        lock_ids.extend_from_slice(&parsed_uids);
+        lock_ids.sort_unstable();
+        lock_ids.dedup();
+
+        let active = find_active_org_members(&mut tx, caller.org_id, &lock_ids, true).await?;
+        let mut tx_errors = Vec::new();
+        for (idx, uid) in &participant_ids {
+            if !active.contains_key(uid) {
+                tx_errors.push(field_error(
+                    &format!("/participantIds/{idx}"),
+                    "not_found",
+                    "User is not an active member of this organization.",
+                ));
+            }
+        }
+        if !tx_errors.is_empty() {
+            return Err(MeetingError::Invalid(tx_errors));
+        }
+
+        let meeting_id = Uuid::now_v7();
+        let host_participant_id = Uuid::now_v7();
+        let mut participants = Vec::with_capacity(participant_ids.len());
+        for (_, uid) in &participant_ids {
+            let role = *active
+                .get(uid)
+                .ok_or_else(|| MeetingError::Internal("active member missing".to_owned()))?;
+            participants.push((Uuid::now_v7(), *uid, role));
+        }
+
+        insert_meeting_and_tuples(
+            &mut tx,
+            caller,
+            meeting_id,
+            host_participant_id,
+            kind,
+            &title,
+            &participants,
+        )
+        .await?;
+
+        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id)
+            .await?
+            .ok_or_else(|| MeetingError::Internal("created meeting missing".to_owned()))?;
+        tx.commit().await?;
+        Ok(detail)
+    }
+
+    /// Lists meetings in `caller.org_id` where the caller is a participant, newest first.
+    pub async fn list_meetings(
+        &self,
+        caller: &Caller,
+        limit: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<Page<Meeting>, MeetingError> {
+        let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
+        let page = parse_meeting_page(limit, cursor)?;
+
+        let meeting_type = ObjectType::new("meeting")?;
+        let participant_rel = Relation::new("participant")?;
+        let ids = self
+            .perm
+            .list_objects(
+                caller.org()?,
+                &caller.subject()?,
+                &participant_rel,
+                &meeting_type,
+            )
+            .await?;
+
+        if ids.is_empty() {
+            return Ok(Page {
+                data: Vec::new(),
+                next_cursor: None,
+            });
+        }
+
+        let fetch_limit = i64::from(page.limit) + 1;
+        let mut rows = list_meetings_page(
+            &self.pool,
+            caller.org_id,
+            caller.user_id,
+            &ids,
+            page.cursor.as_ref(),
+            fetch_limit,
+        )
+        .await?;
+
+        let limit_usize = usize::try_from(page.limit).unwrap_or(usize::MAX);
+        let next_cursor = if rows.len() > limit_usize {
+            rows.truncate(limit_usize);
+            rows.last()
+                .map(|(meeting, cursor_ca)| {
+                    encode_cursor(&MeetingCursor {
+                        v: 1,
+                        ca: cursor_ca.clone(),
+                        id: meeting.id,
+                    })
+                })
+                .transpose()?
+        } else {
+            None
+        };
+
+        Ok(Page {
+            data: rows.into_iter().map(|(m, _)| m).collect(),
+            next_cursor,
+        })
+    }
+
+    /// Fetches a single meeting detail if the caller has `participant` on it in their org.
+    pub async fn get_meeting(
+        &self,
+        caller: &Caller,
+        meeting_id: Uuid,
+    ) -> Result<MeetingDetail, MeetingError> {
+        let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
+        self.require_participant(caller, meeting_id).await?;
+
+        let mut conn = self.pool.acquire().await?;
+        fetch_meeting_detail(&mut conn, meeting_id, caller.org_id)
+            .await?
+            .ok_or(MeetingError::NotFound)
+    }
+
+    /// Joins a meeting, transitioning `idle -> live` (or resetting empty timer) and minting a 60 s token.
+    pub async fn join_meeting(
+        &self,
+        caller: &Caller,
+        meeting_id: Uuid,
+    ) -> Result<JoinMeetingResponse, MeetingError> {
+        let media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
+        self.require_participant(caller, meeting_id).await?;
+
+        // Pre-lock check in the exact order: ended -> locked -> not_admitted.
+        let pre_row = sqlx::query(
+            "SELECT m.status, m.is_locked, mp.role, mp.admission_state \
+             FROM meetings m \
+             JOIN meeting_participants mp ON mp.meeting_id = m.id \
+             WHERE m.id = $1 AND m.org_id = $2 \
+               AND mp.participant_org_id = $2 AND mp.user_id = $3",
+        )
+        .bind(meeting_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(pre) = pre_row else {
+            return Err(MeetingError::NotFound);
+        };
+        check_join_eligible(
+            &pre.try_get::<String, _>("status")?,
+            pre.try_get::<bool, _>("is_locked")?,
+            &pre.try_get::<String, _>("role")?,
+            &pre.try_get::<String, _>("admission_state")?,
+        )?;
+
+        let mut tx = self.pool.begin().await?;
+        let meeting_row = sqlx::query(
+            "SELECT host_org_id, status, is_locked, livekit_room_name, reap_epoch, \
+                    trunc(extract(epoch FROM now()))::bigint AS now_secs, \
+                    trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
+                    trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
+             FROM meetings \
+             WHERE id = $1 AND org_id = $2 \
+             FOR UPDATE",
+        )
+        .bind(meeting_id)
+        .bind(caller.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(m_row) = meeting_row else {
+            return Err(MeetingError::NotFound);
+        };
+        let host_org_id: Uuid = m_row.try_get("host_org_id")?;
+        let status_str: String = m_row.try_get("status")?;
+        let is_locked: bool = m_row.try_get("is_locked")?;
+        let room_name: String = m_row.try_get("livekit_room_name")?;
+        let old_epoch: i32 = m_row.try_get("reap_epoch")?;
+        let now_secs: i64 = m_row.try_get("now_secs")?;
+        let now_ms: i64 = m_row.try_get("now_ms")?;
+        let started_at_ms: Option<i64> = m_row.try_get("started_at_ms")?;
+
+        let p_row = sqlx::query(
+            "SELECT mp.id, mp.role, mp.admission_state, u.display_name \
+             FROM meeting_participants mp \
+             JOIN users u ON u.id = mp.user_id \
+             WHERE mp.meeting_id = $1 AND mp.participant_org_id = $2 AND mp.user_id = $3 \
+             FOR UPDATE OF mp",
+        )
+        .bind(meeting_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(p_row) = p_row else {
+            return Err(MeetingError::NotFound);
+        };
+        let participant_id: Uuid = p_row.try_get("id")?;
+        let role_str: String = p_row.try_get("role")?;
+        let adm_str: String = p_row.try_get("admission_state")?;
+        let display_name: String = p_row.try_get("display_name")?;
+
+        check_join_eligible(&status_str, is_locked, &role_str, &adm_str)?;
+
+        let has_connected: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+                 SELECT 1 FROM meeting_participants \
+                 WHERE meeting_id = $1 AND connected_at IS NOT NULL \
+             )",
+        )
+        .bind(meeting_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let status = MeetingStatus::parse(&status_str)
+            .ok_or_else(|| MeetingError::Internal(format!("unknown status: {status_str}")))?;
+        let mut moved_from_idle: Option<i32> = None;
+
+        match status {
+            MeetingStatus::Idle => {
+                let new_epoch = old_epoch.saturating_add(1);
+                sqlx::query(
+                    "UPDATE meetings \
+                     SET status = 'live', started_at = now(), empty_since = now(), \
+                         reap_epoch = $2, updated_at = now() \
+                     WHERE id = $1",
+                )
+                .bind(meeting_id)
+                .bind(new_epoch)
+                .execute(&mut *tx)
+                .await?;
+                schedule_reap(
+                    &mut tx,
+                    meeting_id,
+                    host_org_id,
+                    old_epoch,
+                    new_epoch,
+                    now_ms.saturating_add(EMPTY_REAP_MS),
+                )
+                .await?;
+                moved_from_idle = Some(new_epoch);
+            }
+            MeetingStatus::Live if !has_connected => {
+                let new_epoch = old_epoch.saturating_add(1);
+                let started_ms = started_at_ms.ok_or_else(|| {
+                    MeetingError::Internal("live meeting missing started_at".to_owned())
+                })?;
+                let deadline_ms = now_ms
+                    .saturating_add(EMPTY_REAP_MS)
+                    .min(started_ms.saturating_add(MAX_DURATION_MS));
+                sqlx::query(
+                    "UPDATE meetings \
+                     SET empty_since = now(), reap_epoch = $2, updated_at = now() \
+                     WHERE id = $1",
+                )
+                .bind(meeting_id)
+                .bind(new_epoch)
+                .execute(&mut *tx)
+                .await?;
+                schedule_reap(
+                    &mut tx,
+                    meeting_id,
+                    host_org_id,
+                    old_epoch,
+                    new_epoch,
+                    deadline_ms,
+                )
+                .await?;
+            }
+            MeetingStatus::Live => {}
+            MeetingStatus::Ended => return Err(MeetingError::MeetingEnded),
+        }
+
+        tx.commit().await?;
+
+        if let Err(err) = media.create_room(&room_name, RoomConfig::default()).await {
+            if let Some(written_epoch) = moved_from_idle
+                && let Err(revert_err) = revert_idle_after_create_failure(
+                    &self.pool,
+                    meeting_id,
+                    host_org_id,
+                    written_epoch,
+                )
+                .await
+            {
+                tracing::warn!(
+                    meeting_id = %meeting_id,
+                    error = %revert_err,
+                    "failed to revert meeting after create_room failure"
+                );
+            }
+            return Err(MeetingError::from(err));
+        }
+
+        let identity = participant_id.hyphenated().to_string();
+        let metadata = serde_json::to_string(&JoinTokenMetadata {
+            meeting_id: meeting_id.hyphenated().to_string(),
+            user_id: caller.user_id.hyphenated().to_string(),
+            org_id: caller.org_id.hyphenated().to_string(),
+        })
+        .map_err(|err| MeetingError::Internal(format!("serialize join metadata: {err}")))?;
+
+        let grant = JoinGrant {
+            identity: identity.clone(),
+            name: display_name,
+            metadata,
+        };
+        let token = media.issue_join_token(&room_name, &grant, now_secs)?;
+        let expires_at = format_epoch_ms(token.expires_at_secs.saturating_mul(1_000));
+
+        Ok(JoinMeetingResponse {
+            token: token.token,
+            server_url: self.public_url.clone(),
+            room_name,
+            identity,
+            expires_at,
+        })
+    }
+
+    /// Seeds a meeting with fixed ids inside an existing transaction, without requiring a media plane.
+    pub async fn seed_meeting_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        caller: &Caller,
+        input: SeedMeetingInput,
+    ) -> Result<MeetingDetail, MeetingError> {
+        let participants: Vec<(Uuid, Uuid, achilles_auth::OrgRole)> = input
+            .participants
+            .into_iter()
+            .map(|p| (p.id, p.user_id, p.role))
+            .collect();
+
+        insert_meeting_and_tuples(
+            tx,
+            caller,
+            input.id,
+            input.host_participant_id,
+            input.kind,
+            &input.title,
+            &participants,
+        )
+        .await?;
+
+        fetch_meeting_detail(tx, input.id, caller.org_id)
+            .await?
+            .ok_or_else(|| MeetingError::Internal("seeded meeting missing".to_owned()))
+    }
+
+    async fn require_participant(
+        &self,
+        caller: &Caller,
+        meeting_id: Uuid,
+    ) -> Result<(), MeetingError> {
+        let meeting_type = ObjectType::new("meeting")?;
+        let meeting_obj = ObjectRef::new(meeting_type, meeting_id)?;
+        let participant_rel = Relation::new("participant")?;
+        let allowed = self
+            .perm
+            .check(
+                caller.org()?,
+                &caller.subject()?,
+                &participant_rel,
+                &meeting_obj,
+            )
+            .await?;
+        if !allowed {
+            return Err(MeetingError::NotFound);
+        }
+        Ok(())
+    }
+}
+
+fn check_join_eligible(
+    status: &str,
+    is_locked: bool,
+    role: &str,
+    admission_state: &str,
+) -> Result<(), MeetingError> {
+    if status == MeetingStatus::Ended.as_str() {
+        return Err(MeetingError::MeetingEnded);
+    }
+    let is_host = role == ParticipantRole::Host.as_str();
+    if is_locked && !is_host {
+        return Err(MeetingError::MeetingLocked);
+    }
+    if !is_host && admission_state != AdmissionState::Admitted.as_str() {
+        return Err(MeetingError::MeetingNotAdmitted);
+    }
+    Ok(())
+}
+
+async fn revert_idle_after_create_failure(
+    pool: &PgPool,
+    meeting_id: Uuid,
+    host_org_id: Uuid,
+    written_epoch: i32,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let maybe = sqlx::query("SELECT status, reap_epoch FROM meetings WHERE id = $1 FOR UPDATE")
+        .bind(meeting_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+    let Some(row) = maybe else {
+        return Ok(());
+    };
+    let status: String = row.try_get("status")?;
+    let reap_epoch: i32 = row.try_get("reap_epoch")?;
+    if status != "live" || reap_epoch != written_epoch {
+        return Ok(());
+    }
+
+    let has_connected: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM meeting_participants WHERE meeting_id = $1 AND connected_at IS NOT NULL)",
+    )
+    .bind(meeting_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_connected {
+        return Ok(());
+    }
+
+    sqlx::query(
+        "UPDATE meetings \
+         SET status = 'idle', started_at = NULL, empty_since = NULL, \
+             reap_epoch = reap_epoch + 1, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(meeting_id)
+    .execute(&mut *tx)
+    .await?;
+
+    cancel_job(
+        &mut tx,
+        host_org_id,
+        KIND_REAP,
+        &reap_dedupe_key(meeting_id, written_epoch),
+    )
+    .await?;
+
+    tx.commit().await
+}
+
+async fn insert_meeting_and_tuples(
+    tx: &mut Transaction<'_, Postgres>,
+    caller: &Caller,
+    meeting_id: Uuid,
+    host_participant_id: Uuid,
+    kind: MeetingKind,
+    title: &str,
+    participants: &[(Uuid, Uuid, achilles_auth::OrgRole)],
+) -> Result<(), MeetingError> {
+    let room_name = format!("m_{meeting_id}");
+    sqlx::query(
+        "INSERT INTO meetings (id, org_id, host_org_id, host_user_id, kind, status, title, livekit_room_name) \
+         VALUES ($1, $2, $2, $3, $4, 'idle', $5, $6)",
+    )
+    .bind(meeting_id)
+    .bind(caller.org_id)
+    .bind(caller.user_id)
+    .bind(kind.as_str())
+    .bind(title)
+    .bind(&room_name)
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO meeting_participants \
+             (id, meeting_id, participant_org_id, user_id, role, admission_state) \
+         VALUES ($1, $2, $3, $4, 'host', 'admitted')",
+    )
+    .bind(host_participant_id)
+    .bind(meeting_id)
+    .bind(caller.org_id)
+    .bind(caller.user_id)
+    .execute(&mut **tx)
+    .await?;
+
+    for (participant_id, user_id, _) in participants {
+        sqlx::query(
+            "INSERT INTO meeting_participants \
+                 (id, meeting_id, participant_org_id, user_id, role, admission_state) \
+             VALUES ($1, $2, $3, $4, 'participant', 'admitted')",
+        )
+        .bind(participant_id)
+        .bind(meeting_id)
+        .bind(caller.org_id)
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+
+    let meeting_obj = ObjectRef::new(ObjectType::new("meeting")?, meeting_id)?;
+    let host_rel = Relation::new("host")?;
+    let participant_rel = Relation::new("participant")?;
+    let caller_subject = caller.subject()?;
+
+    let mut tuples = Vec::with_capacity(2 + participants.len());
+    tuples.push(Tuple {
+        object: meeting_obj.clone(),
+        relation: host_rel,
+        subject: TupleSubject::Subject(caller_subject),
+    });
+    tuples.push(Tuple {
+        object: meeting_obj.clone(),
+        relation: participant_rel.clone(),
+        subject: TupleSubject::Subject(caller_subject),
+    });
+    for (_, user_id, role) in participants {
+        tuples.push(Tuple {
+            object: meeting_obj.clone(),
+            relation: participant_rel.clone(),
+            subject: TupleSubject::Subject(subject_for(*user_id, *role)?),
+        });
+    }
+
+    PgTupleWriter::write(tx, caller.org()?, &caller.audit_context()?, &tuples).await?;
+    Ok(())
+}
