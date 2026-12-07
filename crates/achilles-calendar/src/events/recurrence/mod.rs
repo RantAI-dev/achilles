@@ -4,6 +4,7 @@ pub mod cancel;
 pub mod edit;
 mod edit_master;
 pub mod holds;
+mod tombstones;
 pub mod window;
 
 use achilles_contacts::ContactsError;

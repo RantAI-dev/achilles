@@ -10,8 +10,7 @@ use uuid::Uuid;
 
 use super::super::error::CalendarError;
 use super::super::rrule::{
-    Occurrence, Rule, RuleError, SeriesStart, Window, expand, index_of_instance_key, parse_rule,
-    parse_stored_rule,
+    Occurrence, Rule, RuleError, SeriesStart, Window, expand, parse_rule, parse_stored_rule,
 };
 use super::super::service::EventService;
 use super::super::store::{
@@ -26,6 +25,7 @@ use super::holds::{
     RoomHold, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
     lock_rooms_for_diff, wanted_holds_for_series,
 };
+use super::tombstones::occurring_keys;
 use super::{
     compute_recurrence_end_at, existing_values_from_row, format_opt_ts, format_wall_clock,
     parse_row_instance_key, series_start_from_validated, shift_existing_values_to_occurrence,
@@ -105,12 +105,20 @@ pub(super) async fn update_master_all(
     let mut hidden: HashSet<Timestamp> = HashSet::new();
     let mut stale_tombstone_ids: Vec<Uuid> = Vec::new();
     if let Some((rule, start)) = &new_rule_and_start {
+        let mut keyed: Vec<(Uuid, Timestamp)> = Vec::new();
         for e in exceptions.iter().filter(|e| e.cancelled_at.is_some()) {
             match parse_row_instance_key(e)? {
-                Some(t) if index_of_instance_key(rule, start, t).is_some() => {
-                    hidden.insert(t);
-                }
-                _ => stale_tombstone_ids.push(e.id),
+                Some(t) => keyed.push((e.id, t)),
+                None => stale_tombstone_ids.push(e.id),
+            }
+        }
+        let keys: Vec<Timestamp> = keyed.iter().map(|(_, t)| *t).collect();
+        let occurring = occurring_keys(rule, start, &keys);
+        for (id, t) in keyed {
+            if occurring.contains(&t) {
+                hidden.insert(t);
+            } else {
+                stale_tombstone_ids.push(id);
             }
         }
     }
@@ -426,6 +434,29 @@ pub(super) async fn update_master_following(
     let new_master_id = Uuid::now_v7();
     let new_rec_end = format_opt_ts(compute_recurrence_end_at(&new_rule, &new_start));
 
+    // Tombstones at or after the split move to the new series when they still hide one of its
+    // occurrences, so the split does not bring a cancelled occurrence back. The rest are stale.
+    let mut later_tombstones: Vec<(Uuid, Timestamp)> = Vec::new();
+    for e in exceptions.iter().filter(|e| e.cancelled_at.is_some()) {
+        if let Some(t) = parse_row_instance_key(e)?
+            && t >= instance_ts
+        {
+            later_tombstones.push((e.id, t));
+        }
+    }
+    let later_keys: Vec<Timestamp> = later_tombstones.iter().map(|(_, t)| *t).collect();
+    let reparented_keys = occurring_keys(&new_rule, &new_start, &later_keys);
+    let reparented_ids: Vec<Uuid> = later_tombstones
+        .iter()
+        .filter(|(_, t)| reparented_keys.contains(t))
+        .map(|(id, _)| *id)
+        .collect();
+    let stale_later_ids: Vec<Uuid> = later_tombstones
+        .iter()
+        .filter(|(_, t)| !reparented_keys.contains(t))
+        .map(|(id, _)| *id)
+        .collect();
+
     let mut all_ids = vec![master.id];
     all_ids.extend(exceptions.iter().map(|e| e.id));
     let current_holds = fetch_series_holds(&mut *tx, caller.org_id, &all_ids).await?;
@@ -434,27 +465,35 @@ pub(super) async fn update_master_following(
         .filter(|h| h.instance_key.is_some_and(|t| t < instance_ts))
         .cloned()
         .collect();
-    wanted_holds.extend(wanted_holds_for_series(
-        new_master_id,
-        &new_rule,
-        &new_start,
-        valid.room_id,
-    ));
+    wanted_holds.extend(
+        wanted_holds_for_series(new_master_id, &new_rule, &new_start, valid.room_id)
+            .into_iter()
+            .filter(|h| h.instance_key.is_none_or(|t| !reparented_keys.contains(&t))),
+    );
 
     let diff = compute_hold_diff(&current_holds, &wanted_holds);
     lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
     delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
 
     let key_str = format_timestamp_ms(instance_ts);
+    // Live exceptions at or after the split go; tombstones are re-parented below or pruned here.
     sqlx::query(
         "DELETE FROM calendar_events \
-         WHERE org_id = $1 AND series_id = $2 AND recurrence_instance_start >= $3::timestamptz",
+         WHERE org_id = $1 AND series_id = $2 AND recurrence_instance_start >= $3::timestamptz \
+           AND cancelled_at IS NULL",
     )
     .bind(caller.org_id)
     .bind(master.id)
     .bind(&key_str)
     .execute(&mut **tx)
     .await?;
+    if !stale_later_ids.is_empty() {
+        sqlx::query("DELETE FROM calendar_events WHERE org_id = $1 AND id = ANY($2)")
+            .bind(caller.org_id)
+            .bind(&stale_later_ids)
+            .execute(&mut **tx)
+            .await?;
+    }
 
     sqlx::query(
         "UPDATE calendar_events \
@@ -490,6 +529,20 @@ pub(super) async fn update_master_following(
         &valid.attendee_ids,
     )
     .await?;
+
+    // The new master row exists now, so the foreign key accepts the re-parented tombstones.
+    if !reparented_ids.is_empty() {
+        sqlx::query(
+            "UPDATE calendar_events \
+             SET series_id = $3, updated_at = now() \
+             WHERE org_id = $1 AND id = ANY($2)",
+        )
+        .bind(caller.org_id)
+        .bind(&reparented_ids)
+        .bind(new_master_id)
+        .execute(&mut **tx)
+        .await?;
+    }
 
     if let Some(conflict_room) = insert_holds(&mut *tx, caller.org_id, &diff.to_insert).await? {
         return Err(EditErr::ConflictRoom(conflict_room));
