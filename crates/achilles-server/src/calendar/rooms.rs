@@ -343,6 +343,9 @@ pub(crate) async fn create_room(
     if let Err(resp) = guard_guest(&state, &caller, None, "create").await {
         return resp;
     }
+    if let Err(err) = caller.require_org_admin() {
+        return ApiError::from(err).into_response();
+    }
     let bytes = match super::read_body(body).await {
         Ok(bytes) => bytes,
         Err(err) => return err.into_response(),
@@ -404,6 +407,9 @@ pub(crate) async fn patch_room(
     let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "update").await {
         return resp;
+    }
+    if let Err(err) = caller.require_org_admin() {
+        return ApiError::from(err).into_response();
     }
 
     let room_id = match parse_path_uuid("roomId", raw_id) {
@@ -468,6 +474,9 @@ pub(crate) async fn archive_room(
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "archive").await {
         return resp;
     }
+    if let Err(err) = caller.require_org_admin() {
+        return ApiError::from(err).into_response();
+    }
 
     let room_id = match parse_path_uuid("roomId", raw_id) {
         Ok(id) => id,
@@ -503,6 +512,9 @@ pub(crate) async fn unarchive_room(
     let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unarchive").await {
         return resp;
+    }
+    if let Err(err) = caller.require_org_admin() {
+        return ApiError::from(err).into_response();
     }
 
     let room_id = match parse_path_uuid("roomId", raw_id) {
