@@ -18,6 +18,12 @@ const JAN = { fromAt: "2027-01-01T00:00:00.000Z", toAt: "2027-03-01T00:00:00.000
 /** Mondays 10:00 in Jakarta (UTC+7) from 2027-01-04: the instance keys of the weekly series below. */
 const K = ["2027-01-04T03:00:00.000Z", "2027-01-11T03:00:00.000Z", "2027-01-18T03:00:00.000Z", "2027-01-25T03:00:00.000Z", "2027-02-01T03:00:00.000Z", "2027-02-08T03:00:00.000Z"];
 
+/** A room availability body: the slot fields of an event body, without `isAllDay`, which that route does not take. */
+function slotOf(body: Record<string, unknown>): Record<string, unknown> {
+  const { isAllDay: _isAllDay, ...slot } = body;
+  return slot;
+}
+
 function query(params: Record<string, string>): string {
   return `?${new URLSearchParams(params).toString()}`;
 }
@@ -234,7 +240,7 @@ describeContract("calendar.recurrence", (target) => {
     expect((await window(org.member)).filter((e) => e.organizerId === org.member.userId)).toEqual([]);
 
     const avail = await json<RoomAvailability>(
-      await call(org.member, "POST", "/v1/calendar/rooms/availability", { roomId: room.id, ...weekly() }),
+      await call(org.member, "POST", "/v1/calendar/rooms/availability", { roomId: room.id, ...slotOf(weekly()) }),
       200,
     );
     expect(avail.isAvailable).toBe(false);
@@ -245,7 +251,7 @@ describeContract("calendar.recurrence", (target) => {
     const own = await json<RoomAvailability>(
       await call(org.member, "POST", "/v1/calendar/rooms/availability", {
         roomId: room.id,
-        ...weekly({ startLocal: "2027-01-04T10:30:00" }),
+        ...slotOf(weekly({ startLocal: "2027-01-04T10:30:00" })),
         excludeEventId: master.id,
         editScope: "all",
       }),
@@ -253,7 +259,7 @@ describeContract("calendar.recurrence", (target) => {
     );
     expect(own).toEqual({ roomId: room.id, isAvailable: true, conflicts: [] });
     const others = await json<RoomAvailability>(
-      await call(org.admin, "POST", "/v1/calendar/rooms/availability", { roomId: room.id, ...timed("2027-01-25T10:00:00", 30), excludeEventId: master.id }),
+      await call(org.admin, "POST", "/v1/calendar/rooms/availability", { roomId: room.id, ...slotOf(timed("2027-01-25T10:00:00", 30)), excludeEventId: master.id }),
       200,
     );
     expect(others.isAvailable).toBe(false);
@@ -332,7 +338,7 @@ describeContract("calendar.recurrence", (target) => {
     );
     expect(count(await auditActions(target(), org.orgId), BLOCKED)).toBe(2);
     await expectErrorEnvelope(
-      await call(org.guest, "POST", "/v1/calendar/rooms/availability", { roomId: room.id, ...weekly(), editScope: "all", excludeEventId: own.id }),
+      await call(org.guest, "POST", "/v1/calendar/rooms/availability", { roomId: room.id, ...slotOf(weekly()), editScope: "all", excludeEventId: own.id }),
       "permission_denied",
     );
     expect(count(await auditActions(target(), org.orgId), BLOCKED)).toBe(3);
