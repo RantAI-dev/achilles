@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use achilles_blobs::BlobService;
+use achilles_core::config::AppEnv;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use axum::Router;
@@ -14,6 +15,7 @@ use crate::middleware;
 use crate::notifications::{self, NotificationsState};
 use crate::org::{self, OrgState};
 use crate::ready::{self, AppState};
+use crate::test_jobs::{self, TestJobsState};
 use crate::web_guard;
 use crate::ws::{self, WsState};
 
@@ -104,12 +106,45 @@ pub fn build_app_with_notifications(
     chat: ChatState,
     notifications: NotificationsState,
 ) -> Router {
+    build_app_for_env(
+        state,
+        org,
+        blobs,
+        ws,
+        chat,
+        notifications,
+        AppEnv::Production,
+        None,
+    )
+}
+
+/// The full application configured for `env`. Test-only routes are mounted only under
+/// [`AppEnv::Test`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "builder aggregates per-module states"
+)]
+pub fn build_app_for_env(
+    state: AppState,
+    org: OrgState,
+    blobs: Option<Arc<BlobService>>,
+    ws: WsState,
+    chat: ChatState,
+    notifications: NotificationsState,
+    env: AppEnv,
+    test_jobs: Option<TestJobsState>,
+) -> Router {
     let auth = org.auth.clone();
-    let extra = Router::new()
+    let mut extra = Router::new()
         .merge(org::router().with_state(org))
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat))
         .merge(notifications::router().with_state(notifications));
+    if env == AppEnv::Test
+        && let Some(test_jobs_state) = test_jobs
+    {
+        extra = extra.merge(test_jobs::router().with_state(test_jobs_state));
+    }
     layered(state, auth, blobs, extra)
 }
 

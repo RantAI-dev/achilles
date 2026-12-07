@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use achilles_auth::{AuthService, AuthSettings, CompositeMembershipHook, LogOnly};
 use achilles_blobs::{BlobError, BlobService, S3ObjectStore};
-use achilles_core::config::Config;
+use achilles_core::config::{AppEnv, Config};
+use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
 use achilles_db::{Db, DbError};
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
@@ -23,7 +24,8 @@ use crate::notifications::{
 };
 use crate::org::OrgState;
 use crate::ready::AppState;
-use crate::router::build_app_with_notifications;
+use crate::router::build_app_for_env;
+use crate::test_jobs::{ContractPingJob, TestJobsState};
 use crate::ws::WsState;
 use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
 
@@ -43,6 +45,8 @@ pub enum ServerError {
     NotifyRegistry(#[from] RegistryError),
     #[error("outbox router error: {0}")]
     OutboxRouter(#[from] OutboxRouterError),
+    #[error("scheduled job registry error: {0}")]
+    JobRegistry(#[from] JobRegistryError),
     #[error("failed to bind listener: {0}")]
     Bind(std::io::Error),
     #[error("server error: {0}")]
@@ -140,7 +144,28 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         tickets,
         config.ws.allowed_origins.clone(),
     );
-    let router = build_app_with_notifications(state, org, blobs, ws, chat, notifications);
+    let mut job_registry = JobRegistry::new();
+    if config.env == AppEnv::Test {
+        job_registry = job_registry.register(Arc::new(ContractPingJob))?;
+    }
+    let job_registry = Arc::new(job_registry);
+    let test_jobs = (config.env == AppEnv::Test).then(|| {
+        TestJobsState::new(
+            db.pool().clone(),
+            Arc::clone(&job_registry),
+            Arc::clone(&notify),
+        )
+    });
+    let router = build_app_for_env(
+        state,
+        org,
+        blobs,
+        ws,
+        chat,
+        notifications,
+        config.env,
+        test_jobs,
+    );
 
     let addr = SocketAddr::from((config.host, config.port));
     let listener = TcpListener::bind(addr).await.map_err(ServerError::Bind)?;
@@ -156,7 +181,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let dispatcher_handle = tokio::spawn(achilles_db::outbox::run_dispatcher(
         db.pool().clone(),
         outbox_router,
-        notify,
+        Arc::clone(&notify),
         Arc::clone(&consumer_wake),
         Arc::new(GatewayFanout::new(Arc::clone(&gateway))),
         shutdown_tx.subscribe(),
@@ -166,6 +191,12 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         registry,
         publisher,
         consumer_wake,
+        shutdown_tx.subscribe(),
+    ));
+    let sweeper_handle = tokio::spawn(achilles_db::jobs::run_sweeper(
+        db.pool().clone(),
+        job_registry,
+        notify,
         shutdown_tx.subscribe(),
     ));
 
@@ -187,17 +218,18 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     tokio::select! {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
-            let _ = tokio::join!(dispatcher_handle, notify_consumer_handle);
+            let _ = tokio::join!(dispatcher_handle, notify_consumer_handle, sweeper_handle);
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _, _) = tokio::join!(
+                let (server_res, (), _, _, _) = tokio::join!(
                     &mut server,
                     gateway.shutdown(config.shutdown_timeout),
                     dispatcher_handle,
                     notify_consumer_handle,
+                    sweeper_handle,
                 );
                 server_res
             };
