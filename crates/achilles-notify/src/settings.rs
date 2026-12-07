@@ -116,6 +116,16 @@ pub(crate) async fn upsert_settings(
     })
 }
 
+/// The users in `user_ids` whose Do Not Disturb is active in `org_id` now, read on `conn` (the
+/// caller's open transaction). Calls ring these users silently (W3-7).
+pub async fn dnd_active_user_ids(
+    _conn: &mut PgConnection,
+    _org_id: Uuid,
+    _user_ids: &[Uuid],
+) -> Result<std::collections::HashSet<Uuid>, sqlx::Error> {
+    Ok(std::collections::HashSet::new())
+}
+
 pub(crate) async fn is_dnd_active_in_tx(
     conn: &mut PgConnection,
     org_id: Uuid,

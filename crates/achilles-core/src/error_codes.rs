@@ -26,6 +26,10 @@ pub enum ErrorCode {
     MeetingNotAdmitted,
     MeetingRejected,
     RoomBookingConflict,
+    CallAlreadyAnswered,
+    CallNotRinging,
+    CallEnded,
+    CallCrossOrgUnsupported,
 }
 
 #[rustfmt::skip]
@@ -53,6 +57,10 @@ impl ErrorCode {
         ErrorCode::MeetingNotAdmitted,
         ErrorCode::MeetingRejected,
         ErrorCode::RoomBookingConflict,
+        ErrorCode::CallAlreadyAnswered,
+        ErrorCode::CallNotRinging,
+        ErrorCode::CallEnded,
+        ErrorCode::CallCrossOrgUnsupported,
     ];
 
     /// The string sent to clients.
@@ -80,6 +88,10 @@ impl ErrorCode {
             Self::MeetingNotAdmitted => "meeting_not_admitted",
             Self::MeetingRejected => "meeting_rejected",
             Self::RoomBookingConflict => "room_booking_conflict",
+            Self::CallAlreadyAnswered => "call_already_answered",
+            Self::CallNotRinging => "call_not_ringing",
+            Self::CallEnded => "call_ended",
+            Self::CallCrossOrgUnsupported => "call_cross_org_unsupported",
         }
     }
 
@@ -109,6 +121,10 @@ impl ErrorCode {
             Self::MeetingNotAdmitted => 409,
             Self::MeetingRejected => 409,
             Self::RoomBookingConflict => 409,
+            Self::CallAlreadyAnswered => 409,
+            Self::CallNotRinging => 409,
+            Self::CallEnded => 409,
+            Self::CallCrossOrgUnsupported => 409,
         }
     }
 
@@ -138,6 +154,10 @@ impl ErrorCode {
             Self::MeetingNotAdmitted => "The host has not admitted you to this meeting yet. Wait for the host to admit you.",
             Self::MeetingRejected => "The host has not let you into this meeting. Ask the host to admit you.",
             Self::RoomBookingConflict => "The room is already booked for part of that time. Check its availability and pick another slot.",
+            Self::CallAlreadyAnswered => "This call was already answered on another device.",
+            Self::CallNotRinging => "This call is no longer ringing.",
+            Self::CallEnded => "This call has ended. Start a new call to talk again.",
+            Self::CallCrossOrgUnsupported => "Calls with people from other organizations are not available yet.",
         }
     }
 }

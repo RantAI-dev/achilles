@@ -21,7 +21,7 @@ pub use error::NotifyError;
 pub use registry::{NotificationRegistry, RegistryError};
 pub use retry::is_retry;
 pub use service::NotificationService;
-pub use settings::is_dnd_active;
+pub use settings::{dnd_active_user_ids, is_dnd_active};
 pub use source::{
     BoxFuture, Draft, NotificationSource, Recipient, SourceAction, SourceError, SourceEvent,
     TargetRef, Viewer,

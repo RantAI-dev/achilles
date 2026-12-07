@@ -4,6 +4,7 @@
 mod admin_query;
 mod archive;
 mod buzz_queries;
+mod call_messages;
 mod caller;
 pub mod cards;
 mod cursor;
@@ -11,6 +12,7 @@ mod cursor_w2;
 mod error;
 mod history_visibility;
 mod hydrate;
+mod lifecycle;
 mod membership;
 mod outbox;
 mod ownership;
@@ -26,12 +28,17 @@ mod types;
 mod validation;
 
 pub use admin_query::{AdminChatPageRequest, AdminChatRow, AdminChatState, parse_admin_chat_query};
+pub use call_messages::{CallSystemMessage, insert_call_system_message, mark_call_card_ended};
 pub use caller::Caller;
 pub use cards::{
     CardActionContext, CardActionInput, CardCreateContext, CardCreated, CardError, CardHandler,
     CardOutcome, CardRegistry, CardRegistryError, CardRender,
 };
 pub use error::MessageError;
+pub use lifecycle::{
+    ConversationCloseReason, ConversationLifecycleHook, LifecycleHookError,
+    NoopConversationLifecycleHook,
+};
 pub use membership::ChatMembershipHook;
 pub use outbox::{
     ConversationOutboxHandler, Fanout, RealtimeEvent, process_one_outbox_row,

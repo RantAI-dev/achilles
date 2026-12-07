@@ -30,6 +30,8 @@ export interface Conversation {
   unreadCount: number;
   lastMessageAt: string | null;
   lastMessage: MessagePreview | null;
+  /** W3-7: the live call on this conversation as the reader sees it, or null. */
+  activeCall: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
   /** W2-10: set while the group is archived; `archivedBy` is null when the system archived it. */
@@ -61,6 +63,7 @@ export interface MessagePreview {
 }
 
 export const CONVERSATION_KEYS = [
+  "activeCall",
   "archivedAt",
   "archivedBy",
   "createdAt",
@@ -169,13 +172,17 @@ export interface CardView {
   actions: CardAction[];
 }
 
-export type SystemMessageType = "members_added" | "member_removed" | "member_left";
+export type SystemMessageType = "members_added" | "member_removed" | "member_left" | "call_ended" | "call_missed";
 
 /** W2-1 PR3b: the `system` payload of a system message. */
 export interface SystemInfo {
   type: SystemMessageType;
   actorId: string;
   userIds: string[];
+  /** W3-7: on `call_ended` and `call_missed` only. */
+  mediaKind?: "audio" | "video";
+  /** W3-7: on an answered `call_ended` only. */
+  durationSeconds?: number;
 }
 
 export const MESSAGE_KEYS = [
