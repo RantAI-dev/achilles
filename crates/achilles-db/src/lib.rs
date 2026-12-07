@@ -1,11 +1,19 @@
-//! PostgreSQL pool and database helpers.
+//! PostgreSQL pool and database helpers, the transactional outbox and scheduled jobs.
 
+pub mod jobs;
+pub mod outbox;
+
+use std::future::Future;
+use std::pin::Pin;
 use std::str::FromStr;
 use std::time::Duration;
 
 use achilles_core::config::DbConfig;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+/// Boxed future so handler traits stay object-safe without `async-trait`.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Errors produced when configuring or pinging the PostgreSQL pool.
 #[derive(Debug, thiserror::Error)]

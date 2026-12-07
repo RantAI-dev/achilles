@@ -12,6 +12,7 @@ publish.workspace = true
 pg-tests = []
 
 [dependencies]
+achilles-db.workspace = true
 achilles-audit.workspace = true
 achilles-auth.workspace = true
 achilles-core.workspace = true

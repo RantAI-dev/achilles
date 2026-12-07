@@ -93,9 +93,12 @@ name = "achilles-db"
 version = "0.1.0"
 dependencies = [
  "achilles-core",
+ "serde_json",
  "sqlx",
  "thiserror",
  "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -106,6 +109,7 @@ dependencies = [
  "achilles-auth",
  "achilles-contacts",
  "achilles-core",
+ "achilles-db",
  "achilles-perm",
  "base64ct",
  "serde",
