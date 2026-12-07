@@ -1,0 +1,19 @@
+//! Single calendar events, room bookings, free/busy masking and profile availability.
+
+pub mod error;
+pub mod queries;
+pub mod service;
+pub mod store;
+pub mod time;
+pub mod types;
+pub mod validate;
+pub mod visibility;
+
+pub use error::CalendarError;
+pub use queries::AvailabilityService;
+pub use service::EventService;
+pub use types::{
+    AvailabilityStatus, BusyRow, CalendarEvent, CreateEvent, EventAttendee, FreeBusyEntry,
+    FreeBusyRequest, ListEventsQuery, RoomAvailability, RoomAvailabilityRequest, RoomConflict,
+    RoomTimelineEntry, RoomTimelineQuery, UpdateEvent,
+};
