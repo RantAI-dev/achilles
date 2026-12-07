@@ -75,8 +75,9 @@ if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
   pg_want=$(( ${#PG_TEST_CRATES[@]} + 4 ))
   [ "${#pg_bins[@]}" -eq "$pg_want" ] \
     || { echo "contract: cargo built ${#pg_bins[@]} PostgreSQL test binaries, expected $pg_want"; exit 1; }
-  # Two at a time: the phase runs beside the web tests and is the shorter of the two, and more at
-  # once pushed a 1 s notification latency test over its budget at load average 31.
+  # Two at a time: only the web checks before the unit tests (sync-docs, schema, typecheck) run
+  # beside this phase, and more at once pushed a 1 s notification latency test over its budget at
+  # load average 31.
   pg_jobs="${CONTRACT_PG_JOBS:-2}"
   [[ "$pg_jobs" =~ ^[1-9][0-9]*$ ]] || { echo "contract: CONTRACT_PG_JOBS must be a positive integer, got '$pg_jobs'"; exit 2; }
   # cargo test runs a test binary from its package directory; so does this. The slot name keeps the
@@ -88,8 +89,9 @@ if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
     echo $? >"$out.rc"
     echo "$((SECONDS - start))" >"$out.secs"
   }
-  # Each test holds up to 5 connections; 4 binaries of 8 threads peaked at 69 of PostgreSQL's
-  # default 100. More CPUs would mean more threads, so cap them at 8.
+  # Each test holds up to 5 connections, so 8 threads per binary keep even 2 binaries well under
+  # PostgreSQL's default 100 (4 binaries of 8 threads peaked at 69). More CPUs would mean more
+  # threads, so cap them at 8.
   pg_threads="$(nproc 2>/dev/null || echo 4)"
   [ "$pg_threads" -gt 8 ] && pg_threads=8
   export -f run_pg_bin

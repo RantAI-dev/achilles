@@ -16,9 +16,9 @@ pub struct TestDb {
 }
 
 impl TestDb {
-    /// Creates `achilles_test_<uuid>` next to `TEST_DATABASE_URL` as a copy of a database with every
-    /// migration applied (see `migrated_template`). Panics, so the
-    /// test fails, when the variable is unset: a pg test never passes without a database.
+    /// Creates `achilles_test_<uuid>` next to `TEST_DATABASE_URL` as a copy of a database with
+    /// every migration applied (see `migrated_template`). Panics, so the test fails, when the
+    /// variable is unset: a pg test never passes without a database.
     pub async fn new() -> Self {
         let url = std::env::var("TEST_DATABASE_URL").expect(
             "TEST_DATABASE_URL must be set for the pg-tests feature; run scripts/check.sh --part contract",
@@ -65,13 +65,14 @@ impl TestDb {
 }
 
 /// A database with every migration applied, named for a digest of the migrations' names and
-/// contents, built once and copied by every test: applying the migrations took about 5 s per test,
-/// a copy takes under 1 s. Test processes start at once, so an advisory lock lets one build it under
-/// a temporary name and rename it when done; nobody ever copies a half-built template. The lock is
-/// per database, so every process must reach the server through the same TEST_DATABASE_URL database.
-/// A migration that stores `pg_current_xact_id()` (the notify consumer's cursor) keeps the xid of the
-/// template build; a copy starts with no outbox rows, so every row a test writes is still above it. A template
-/// left by older migrations stays until someone drops it, like a database a panicking test leaves.
+/// contents, built once and copied by every test: applying the migrations took about 5 s per
+/// test, a copy takes under 1 s. Test processes start at once, so an advisory lock lets one build
+/// it under a temporary name and rename it when done; nobody ever copies a half-built template.
+/// The lock is per database, so every process must reach the server through the same
+/// TEST_DATABASE_URL database. A migration that stores `pg_current_xact_id()` (the notify
+/// consumer's cursor) keeps the xid of the template build; a copy starts with no outbox rows, so
+/// every row a test writes is still above it. A template left by older migrations stays until
+/// someone drops it, like a database a panicking test leaves.
 async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String {
     let files = migrations();
     let mut text = String::new();
@@ -88,7 +89,8 @@ async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String
         .expect("digest the migrations");
     let name = format!("achilles_tmpl_{digest}");
     let building = format!("{name}_building");
-    // A session lock, so lock, check, build and unlock must use one connection.
+    // A session lock, so lock, check, build and unlock must use one connection. A panic needs no
+    // explicit unlock: the admin pool belongs to this call, and closing its session releases it.
     let mut conn = admin.acquire().await.expect("acquire the admin connection");
     sqlx::query("SELECT pg_advisory_lock(hashtext('achilles_tmpl'))")
         .execute(&mut *conn)

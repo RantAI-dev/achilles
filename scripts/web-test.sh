@@ -3,10 +3,9 @@
 #
 #   scripts/web-test.sh          every test file, WEB_TEST_JOBS processes at a time (default: 3)
 #
-# One bun process ran all 173 files in 182 s on an idle machine. Each file is independent (the
+# One bun process ran all 174 files in 182 s on an idle machine. Each file is independent (the
 # preload resets the DOM and the stores after every test), so groups of files run side by side.
-# A test that waits on nothing but CPU stays well inside bun's 5 s per-test timeout this way,
-# including when the rest of the gate is busy compiling.
+# A test that waits on nothing but CPU stays well inside bun's 5 s per-test timeout this way.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)/apps/web" || exit 1
 
