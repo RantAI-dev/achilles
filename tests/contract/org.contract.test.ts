@@ -402,6 +402,7 @@ describeContract("admin", (target) => {
     // W2-11 added the Admin Chats tab (chat-w2-dissolve-admin.contract.test.ts).
     // W3-5 added meetings, listed only with a media plane; scripts/contract.sh runs the noop one.
     // calendar.settings: settings, holidays and rooms (calendar.contract.test.ts).
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.settings", "chat", "contacts", "contacts.departments", "contacts.groups", "meetings", "notifications"]);
+    // W3-6 added meetings.host (lobby and host controls), listed exactly when meetings is.
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.settings", "chat", "contacts", "contacts.departments", "contacts.groups", "meetings", "meetings.host", "notifications"]);
   });
 });

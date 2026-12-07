@@ -23,6 +23,14 @@ pub enum MediaCall {
         room: String,
         identity: String,
     },
+    MuteParticipant {
+        room: String,
+        identity: String,
+    },
+    MuteAll {
+        room: String,
+        keep_identity: String,
+    },
     IssueJoinToken {
         room: String,
         identity: String,
@@ -36,6 +44,7 @@ pub struct FakeMediaPlane {
     pub create_room_error: Mutex<Option<MediaError>>,
     pub delete_room_error: Mutex<Option<MediaError>>,
     pub remove_participant_error: Mutex<Option<MediaError>>,
+    pub mute_error: Mutex<Option<MediaError>>,
 }
 
 impl FakeMediaPlane {
@@ -92,6 +101,40 @@ impl MediaPlane for FakeMediaPlane {
                     identity: identity.to_owned(),
                 });
             if let Some(err) = self.remove_participant_error.lock().unwrap().clone() {
+                return Err(err);
+            }
+            Ok(())
+        })
+    }
+
+    fn mute_participant<'a>(
+        &'a self,
+        room: &'a str,
+        identity: &'a str,
+    ) -> BoxFuture<'a, Result<(), MediaError>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(MediaCall::MuteParticipant {
+                room: room.to_owned(),
+                identity: identity.to_owned(),
+            });
+            if let Some(err) = self.mute_error.lock().unwrap().clone() {
+                return Err(err);
+            }
+            Ok(())
+        })
+    }
+
+    fn mute_all<'a>(
+        &'a self,
+        room: &'a str,
+        keep_identity: &'a str,
+    ) -> BoxFuture<'a, Result<(), MediaError>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(MediaCall::MuteAll {
+                room: room.to_owned(),
+                keep_identity: keep_identity.to_owned(),
+            });
+            if let Some(err) = self.mute_error.lock().unwrap().clone() {
                 return Err(err);
             }
             Ok(())
