@@ -9,7 +9,6 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use super::deserialize_present;
 use crate::middleware::ErrorEnvelope;
 use crate::org::profile::WorkingHours;
 use crate::org::{OrgCaller, OrgState};
@@ -56,13 +55,13 @@ impl From<CalendarSettings> for CalendarSettingsResponse {
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchCalendarSettingsRequest {
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<WorkingHours>, required = false)]
     pub working_hours: Option<Option<WorkingHours>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub week_starts_on: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub default_time_zone: Option<Option<String>>,
 }

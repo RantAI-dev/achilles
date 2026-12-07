@@ -12,7 +12,7 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
 
 use super::{OrgCaller, OrgState};
@@ -102,7 +102,7 @@ impl fmt::Debug for InviteUserRequest {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SetManagerRequest {
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = true)]
     pub manager_id: Option<Option<String>>,
 }
@@ -450,15 +450,6 @@ fn parse_manager_id(raw: Option<Option<String>>) -> Result<Option<Uuid>, ApiErro
             ))
         }),
     }
-}
-
-/// Preserves the difference between an omitted field (`None`) and an explicit `null` (`Some(None)`).
-pub(super) fn deserialize_present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    Deserialize::deserialize(deserializer).map(Some)
 }
 
 #[cfg(test)]
