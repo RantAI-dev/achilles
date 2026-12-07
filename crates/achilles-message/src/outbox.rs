@@ -1,11 +1,16 @@
-//! Transactional outbox insertion and background dispatcher loop.
+//! Chat's outbox rows: the insert (with the history-cut and quote columns) and the `conversation`
+//! handler the `achilles-db` dispatcher routes them with (W3-0a).
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use achilles_db::BoxFuture;
+use achilles_db::outbox::{
+    self, ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxError, OutboxRouter,
+    OutboxRouterError,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
@@ -13,11 +18,6 @@ use crate::error::MessageError;
 use crate::queries::{active_direct_members, fetch_conversation};
 use crate::quotes::outbox_view;
 use crate::types::{Conversation, Message, QuotedMessage};
-
-const DISPATCH_BATCH_LIMIT: usize = 100;
-const DISPATCH_POLL_INTERVAL: Duration = Duration::from_secs(1);
-const MAX_OUTBOX_ATTEMPTS: i32 = 10;
-const MAX_BACKOFF_SECS: i64 = 60;
 
 pub use achilles_db::outbox::{Fanout, RealtimeEvent};
 
@@ -86,202 +86,109 @@ pub(crate) async fn insert_outbox_event(
     Ok(())
 }
 
-/// Runs the background outbox dispatcher until `shutdown` becomes `true`.
-///
-/// Wakes on `notify` or every 1 second, draining batches of up to 100 rows per wake while
-/// pending rows remain. Each claimed row also wakes `claimed`, which the notification consumer
-/// waits on: a row the dispatcher can claim is committed, so the consumer can read it too.
+/// Routes `conversation` outbox rows (W3-0a): every active member, or the row's target, minus the
+/// members whose history cut hides the message (W2-13), with the quote narrowed per recipient
+/// (W2-17) and `conversation.created` hydrated per recipient.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConversationOutboxHandler;
+
+impl OutboxAggregateHandler for ConversationOutboxHandler {
+    fn aggregate_type(&self) -> &'static str {
+        "conversation"
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async move {
+            conversation_deliveries(conn, row)
+                .await
+                .map_err(|err| OutboxError::Handler(err.to_string()))
+        })
+    }
+}
+
+/// Adds chat's `conversation` handler to `router`; `serve.rs` calls it at boot.
+pub fn register_outbox_handlers(router: OutboxRouter) -> Result<OutboxRouter, OutboxRouterError> {
+    router.register(Arc::new(ConversationOutboxHandler))
+}
+
+/// Runs the `achilles-db` dispatcher with only chat's handler until `shutdown` becomes `true`.
+/// Kept for the chat tests; the server builds its router with [`register_outbox_handlers`].
 pub async fn run_dispatcher(
     pool: PgPool,
     notify: Arc<Notify>,
     claimed: Arc<Notify>,
     fanout: Arc<dyn Fanout>,
-    mut shutdown: watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
 ) {
-    loop {
-        if *shutdown.borrow() {
-            break;
+    match register_outbox_handlers(OutboxRouter::new()) {
+        Ok(router) => {
+            outbox::run_dispatcher(pool, Arc::new(router), notify, claimed, fanout, shutdown).await;
         }
-
-        let mut drained_full_batch = false;
-        for _ in 0..DISPATCH_BATCH_LIMIT {
-            if *shutdown.borrow() {
-                return;
-            }
-            match process_one_outbox_row(&pool, fanout.as_ref()).await {
-                Ok(true) => {
-                    claimed.notify_one();
-                    drained_full_batch = true;
-                }
-                Ok(false) => {
-                    drained_full_batch = false;
-                    break;
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "outbox dispatcher batch error");
-                    drained_full_batch = false;
-                    break;
-                }
-            }
-        }
-
-        if drained_full_batch {
-            continue;
-        }
-
-        tokio::select! {
-            () = notify.notified() => {}
-            () = tokio::time::sleep(DISPATCH_POLL_INTERVAL) => {}
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    break;
-                }
-            }
-        }
+        Err(err) => tracing::error!(error = %err, "outbox router failed to build"),
     }
 }
 
-struct PendingOutboxRow {
-    id: Uuid,
-    event_type: String,
-    aggregate_id: Uuid,
-    target_org_id: Option<Uuid>,
-    target_user_id: Option<Uuid>,
-    payload: Value,
-    attempts: i32,
-    created_at_ms: i64,
-    /// The seq of the message's thread root, for an event about one message (W2-13).
-    thread_seq: Option<i64>,
-    /// The `thread_seq` of the message this one quotes (W2-17), for `message.created` and
-    /// `message.updated`.
-    quoted_thread_seq: Option<i64>,
-}
-
-/// Claims and processes a single due pending row in its own transaction.
-///
-/// Returns `Ok(true)` if a row was claimed (whether published or scheduled for retry), or
-/// `Ok(false)` when no pending row is currently due.
+/// Claims and processes one due pending row with only chat's handler. Returns `Ok(true)` if a row
+/// was claimed, `Ok(false)` when none is due.
 pub async fn process_one_outbox_row(
     pool: &PgPool,
     fanout: &dyn Fanout,
 ) -> Result<bool, MessageError> {
-    let mut tx = pool.begin().await?;
-    let maybe_row = sqlx::query(
-        "SELECT id, event_type, aggregate_id, target_org_id, target_user_id, payload, attempts, \
-                thread_seq, quoted_thread_seq, \
-                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms \
-         FROM outbox_events \
-         WHERE status = 'pending' AND available_at <= now() \
-         ORDER BY id ASC \
-         LIMIT 1 \
-         FOR UPDATE SKIP LOCKED",
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some(row) = maybe_row else {
-        return Ok(false);
-    };
-
-    let pending = PendingOutboxRow {
-        thread_seq: row.try_get("thread_seq")?,
-        quoted_thread_seq: row.try_get("quoted_thread_seq")?,
-        id: row.try_get("id")?,
-        event_type: row.try_get("event_type")?,
-        aggregate_id: row.try_get("aggregate_id")?,
-        target_org_id: row.try_get("target_org_id")?,
-        target_user_id: row.try_get("target_user_id")?,
-        payload: row.try_get("payload")?,
-        attempts: row.try_get("attempts")?,
-        created_at_ms: row.try_get("created_at_ms")?,
-    };
-
-    match resolve_and_publish(&mut tx, &pending, fanout).await {
-        Ok(()) => {
-            tx.commit().await?;
-        }
-        Err(err) => {
-            // Roll back the row's transaction so its lock releases cleanly, then record the retry
-            // in an independent statement without affecting any other row.
-            drop(tx);
-            record_outbox_retry(pool, &pending, &err).await?;
-        }
-    }
-
-    Ok(true)
+    let router = register_outbox_handlers(OutboxRouter::new())
+        .map_err(|err| MessageError::Internal(err.to_string()))?;
+    outbox::process_one_outbox_row(pool, &router, fanout)
+        .await
+        .map_err(|err| MessageError::Internal(err.to_string()))
 }
 
-/// Resolves the row's recipients, calls `Fanout` for each while the row is still `pending`, then
-/// marks the row `published`. The caller commits afterwards: a failure or a crash between Fanout
-/// and the commit leaves the row `pending`, so the event is re-sent (at least once), never lost.
-async fn resolve_and_publish(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    pending: &PendingOutboxRow,
-    fanout: &dyn Fanout,
-) -> Result<(), MessageError> {
-    let occurred_at = system_time_from_epoch_ms(pending.created_at_ms);
-    let recipients = resolve_recipients(tx, pending).await?;
-    let quote_hidden = quote_hidden_recipients(tx, pending).await?;
+async fn conversation_deliveries(
+    conn: &mut PgConnection,
+    row: &ClaimedOutboxRow,
+) -> Result<Vec<Delivery>, MessageError> {
+    let recipients = resolve_recipients(conn, row).await?;
+    let quote_hidden = quote_hidden_recipients(conn, row).await?;
 
     let mut deliveries = Vec::with_capacity(recipients.len());
     for (org_id, user_id) in recipients {
-        let data = if pending.event_type == "conversation.created" {
-            let conv = fetch_conversation(&mut **tx, pending.aggregate_id, org_id, user_id)
+        let data = if row.event_type == "conversation.created" {
+            let conv = fetch_conversation(&mut *conn, row.aggregate_id, org_id, user_id)
                 .await?
                 .ok_or_else(|| {
                     MessageError::Internal(format!(
                         "conversation {} missing for recipient {org_id}/{user_id}",
-                        pending.aggregate_id
+                        row.aggregate_id
                     ))
                 })?;
             serde_json::to_value(ConversationCreatedData { conversation: conv }).map_err(|err| {
                 MessageError::Internal(format!("serialize conversation.created: {err}"))
             })?
         } else if quote_hidden.contains(&(org_id, user_id)) {
-            with_unavailable_quote(&pending.payload)
+            with_unavailable_quote(&row.payload)
         } else {
-            pending.payload.clone()
+            row.payload.clone()
         };
-
-        deliveries.push((
+        deliveries.push(Delivery {
             org_id,
             user_id,
-            RealtimeEvent {
-                id: pending.id,
-                event_type: pending.event_type.clone(),
-                occurred_at,
-                tenant_id: org_id,
-                data,
-            },
-        ));
+            data,
+        });
     }
-
-    for (org_id, user_id, event) in deliveries {
-        fanout.publish_to_user(org_id, user_id, event);
-    }
-
-    sqlx::query(
-        "UPDATE outbox_events \
-         SET status = 'published', published_at = now(), updated_at = now() \
-         WHERE id = $1",
-    )
-    .bind(pending.id)
-    .execute(&mut **tx)
-    .await?;
-
-    Ok(())
+    Ok(deliveries)
 }
 
 async fn resolve_recipients(
     conn: &mut PgConnection,
-    pending: &PendingOutboxRow,
+    pending: &ClaimedOutboxRow,
 ) -> Result<Vec<(Uuid, Uuid)>, MessageError> {
-    let recipients =
-        if let (Some(org_id), Some(user_id)) = (pending.target_org_id, pending.target_user_id) {
-            vec![(org_id, user_id)]
-        } else {
-            active_direct_members(conn, pending.aggregate_id).await?
-        };
+    let recipients = if let Some(target) = pending.target {
+        vec![target]
+    } else {
+        active_direct_members(conn, pending.aggregate_id).await?
+    };
 
     // An event about one message reaches only the members whose cut shows it (W2-13). The check
     // reads each recipient's current roster row, so a cut set after publish still applies.
@@ -308,7 +215,7 @@ async fn resolve_recipients(
 /// `message.updated` carry a quote, so no other row pays for the query (W2-17).
 async fn quote_hidden_recipients(
     conn: &mut PgConnection,
-    pending: &PendingOutboxRow,
+    pending: &ClaimedOutboxRow,
 ) -> Result<std::collections::HashSet<(Uuid, Uuid)>, MessageError> {
     let carries_quote = matches!(
         pending.event_type.as_str(),
@@ -386,85 +293,6 @@ fn event_message_id(payload: &Value) -> Option<Uuid> {
     raw.as_str().and_then(|s| Uuid::parse_str(s).ok())
 }
 
-async fn record_outbox_retry(
-    pool: &PgPool,
-    pending: &PendingOutboxRow,
-    err: &MessageError,
-) -> Result<(), MessageError> {
-    let next_attempts = pending.attempts.saturating_add(1);
-    let backoff_secs = retry_backoff_secs(pending.attempts);
-
-    if next_attempts >= MAX_OUTBOX_ATTEMPTS {
-        tracing::error!(
-            outbox_id = %pending.id,
-            event_type = %pending.event_type,
-            attempts = next_attempts,
-            error = %err,
-            "outbox event permanently failed"
-        );
-        sqlx::query(
-            "UPDATE outbox_events \
-             SET attempts = $2, status = 'failed', updated_at = now() \
-             WHERE id = $1",
-        )
-        .bind(pending.id)
-        .bind(next_attempts)
-        .execute(pool)
-        .await?;
-    } else {
-        tracing::warn!(
-            outbox_id = %pending.id,
-            event_type = %pending.event_type,
-            attempts = next_attempts,
-            backoff_secs,
-            error = %err,
-            "outbox event dispatch failed; scheduling retry"
-        );
-        sqlx::query(
-            "UPDATE outbox_events \
-             SET attempts = $2, \
-                 available_at = now() + ($3 * interval '1 second'), \
-                 updated_at = now() \
-             WHERE id = $1",
-        )
-        .bind(pending.id)
-        .bind(next_attempts)
-        .bind(backoff_secs)
-        .execute(pool)
-        .await?;
-    }
-
-    Ok(())
-}
-
 pub(crate) fn conversation_created_payload(conversation_id: Uuid) -> Value {
     json!({ "conversationId": conversation_id.hyphenated().to_string() })
-}
-
-fn retry_backoff_secs(attempts: i32) -> i64 {
-    let exp = u32::try_from(attempts.max(0)).unwrap_or(6).min(6);
-    1_i64
-        .checked_shl(exp)
-        .unwrap_or(MAX_BACKOFF_SECS)
-        .min(MAX_BACKOFF_SECS)
-}
-
-fn system_time_from_epoch_ms(epoch_ms: i64) -> SystemTime {
-    let millis = u64::try_from(epoch_ms).unwrap_or(0);
-    UNIX_EPOCH + Duration::from_millis(millis)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn backoff_scales_exponentially_and_caps_at_60_seconds() {
-        assert_eq!(retry_backoff_secs(0), 1);
-        assert_eq!(retry_backoff_secs(1), 2);
-        assert_eq!(retry_backoff_secs(2), 4);
-        assert_eq!(retry_backoff_secs(5), 32);
-        assert_eq!(retry_backoff_secs(6), 60);
-        assert_eq!(retry_backoff_secs(9), 60);
-    }
 }
