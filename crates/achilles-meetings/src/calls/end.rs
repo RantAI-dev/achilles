@@ -1,4 +1,4 @@
-//! The single shared call-end transition (plan behaviour 12, D13, D16, D17, D21).
+//! The single shared call-end transition (docs/calendar-meetings.md "Calls").
 
 use achilles_message::{CallSystemMessage, insert_call_system_message};
 use sqlx::{PgConnection, Row};
@@ -53,7 +53,7 @@ pub(crate) async fn end_call_in_tx(
     let now_ms: i64 = updated.try_get("now_ms")?;
     let duration_seconds: Option<i64> = updated.try_get("duration_seconds")?;
 
-    // D8 lock order: call_participants (sorted by user_id).
+    // Lock order: call_participants (sorted by user_id).
     let ringing_users: Vec<Uuid> = sqlx::query_scalar(
         "SELECT user_id FROM call_participants \
          WHERE call_id = $1 AND state = 'ringing' \
@@ -128,7 +128,7 @@ pub(crate) async fn end_call_in_tx(
         emit_call_updated_aggregate(conn, org_id, conversation_id, &snapshot).await?;
     }
 
-    // D8 lock order: meetings -> meeting_participants (sorted by user_id).
+    // Lock order: meetings -> meeting_participants (sorted by user_id).
     let m_row = sqlx::query(
         "SELECT host_org_id, status, livekit_room_name, reap_epoch \
          FROM meetings \

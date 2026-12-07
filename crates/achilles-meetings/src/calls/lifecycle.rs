@@ -1,4 +1,4 @@
-//! `ConversationLifecycleHook` for calls (plan D6, D9, behaviours 14-15).
+//! `ConversationLifecycleHook` for calls (docs/calendar-meetings.md "Calls").
 
 use achilles_audit::AuditContext;
 use achilles_message::{ConversationCloseReason, ConversationLifecycleHook, LifecycleHookError};

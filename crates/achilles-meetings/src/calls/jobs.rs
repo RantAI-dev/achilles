@@ -1,5 +1,5 @@
 //! Scheduled job handlers for `calls.ring_timeout`, `calls.idle_timeout`, and
-//! `calls.card_ended` (plan D8, D16, D18, D21, behaviour 10).
+//! `calls.card_ended` (docs/calendar-meetings.md "Calls").
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,7 +39,7 @@ struct IdleTimeoutPayload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CardEndedPayload {
-    #[allow(dead_code, reason = "included in job payload per plan D16")]
+    #[allow(dead_code, reason = "payload carries the call id for identification")]
     call_id: Uuid,
     message_id: Uuid,
 }

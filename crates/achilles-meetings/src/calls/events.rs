@@ -1,4 +1,4 @@
-//! Outbox event writers for calls (plan D9, D21).
+//! Outbox event writers for calls (docs/calendar-meetings.md "Calls").
 
 use achilles_db::outbox::{DeliveryMode, NewOutboxEvent, OutboxError, insert_outbox_event};
 use serde_json::json;
