@@ -157,9 +157,82 @@ impl EventService {
             },
         };
 
+        let mut scope_ok = true;
+        let edit_scope = match req.edit_scope.as_deref() {
+            None => None,
+            Some(s @ ("this" | "following" | "all")) => {
+                if req.exclude_event_id.is_none() {
+                    errors.push(field_err(
+                        "/editScope",
+                        "invalid",
+                        "editScope requires excludeEventId.",
+                    ));
+                }
+                Some(s)
+            }
+            Some(_) => {
+                scope_ok = false;
+                errors.push(field_err(
+                    "/editScope",
+                    "invalid",
+                    "Use \"this\", \"following\", or \"all\".",
+                ));
+                None
+            }
+        };
+
+        let instance_start = if !scope_ok {
+            None
+        } else {
+            match (edit_scope, req.instance_start.as_deref()) {
+                (None, Some(_)) => {
+                    errors.push(field_err(
+                        "/instanceStart",
+                        "invalid",
+                        "instanceStart requires editScope.",
+                    ));
+                    None
+                }
+                (Some("all"), Some(_)) => {
+                    errors.push(field_err(
+                        "/instanceStart",
+                        "invalid",
+                        "instanceStart is not allowed with editScope \"all\".",
+                    ));
+                    None
+                }
+                (Some("this" | "following"), None) => {
+                    errors.push(field_err(
+                        "/instanceStart",
+                        "required",
+                        "instanceStart is required with editScope \"this\" or \"following\".",
+                    ));
+                    None
+                }
+                (Some("this" | "following"), Some(raw)) => {
+                    match super::time::parse_rfc3339_instant(raw) {
+                        Ok(ts) => Some(format_timestamp_ms(ts)),
+                        Err(msg) => {
+                            errors.push(field_err("/instanceStart", "invalid_format", msg));
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            }
+        };
+
+        if req.rrule.is_some() && edit_scope == Some("this") {
+            errors.push(field_err(
+                "/rrule",
+                "invalid",
+                "rrule is not allowed with editScope \"this\".",
+            ));
+        }
+
         let resolved = match (wall_clock, tz, duration) {
             (Some((dt, _)), Some(tz), Some(dur)) => match resolve_timed(dt, &tz, dur) {
-                Ok(pair) => Some(pair),
+                Ok(pair) => Some((dt, tz, dur, pair)),
                 Err(msg) => {
                     errors.push(field_err("/startLocal", "invalid", msg));
                     None
@@ -168,11 +241,29 @@ impl EventService {
             _ => None,
         };
 
+        let parsed_rule = match (&req.rrule, &resolved) {
+            (Some(raw), Some((dt, tz, dur, _))) if edit_scope != Some("this") => {
+                let start = super::rrule::SeriesStart::Timed {
+                    start_local: *dt,
+                    tz: tz.clone(),
+                    duration_minutes: *dur,
+                };
+                match super::rrule::parse_rule(raw, &start, true) {
+                    Ok(rule) => Some((rule, start)),
+                    Err(e) => {
+                        errors.push(field_err("/rrule", e.code, e.message));
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+
         if !errors.is_empty() {
             return Err(ContactsError::Invalid(errors).into());
         }
 
-        let (Some(room_id), Some((start_ts, end_ts))) = (room_id, resolved) else {
+        let (Some(room_id), Some((_, _, _, (start_ts, end_ts)))) = (room_id, resolved) else {
             return Err(ContactsError::Invalid(errors).into());
         };
 
@@ -196,8 +287,22 @@ impl EventService {
             Some((false,)) => {}
         }
 
-        let start_str = format_timestamp_ms(start_ts);
-        let end_str = format_timestamp_ms(end_ts);
+        let (cand_starts, cand_ends): (Vec<String>, Vec<String>) = match &parsed_rule {
+            Some((rule, start)) => super::rrule::expand(rule, start, None)
+                .into_iter()
+                .filter_map(|occ| match occ {
+                    super::rrule::Occurrence::Timed { start, end, .. } => {
+                        Some((format_timestamp_ms(start), format_timestamp_ms(end)))
+                    }
+                    super::rrule::Occurrence::AllDay { .. } => None,
+                })
+                .unzip(),
+            None => (
+                vec![format_timestamp_ms(start_ts)],
+                vec![format_timestamp_ms(end_ts)],
+            ),
+        };
+
         let rows: Vec<ConflictRow> = sqlx::query_as(
             "SELECT to_char(lower(rb.slot) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS start_at, \
                     to_char(upper(rb.slot) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS end_at, \
@@ -208,16 +313,29 @@ impl EventService {
              JOIN users u ON u.id = e.organizer_id \
              WHERE rb.org_id = $1 \
                AND rb.room_id = $2 \
-               AND rb.slot && tstzrange($3::timestamptz, $4::timestamptz, '[)') \
-               AND ($5::uuid IS NULL OR NOT (e.id = $5::uuid AND e.org_id = $1 AND e.organizer_id = $6)) \
+               AND EXISTS ( \
+                   SELECT 1 FROM unnest($3::timestamptz[], $4::timestamptz[]) AS cand(s, e) \
+                   WHERE rb.slot && tstzrange(cand.s, cand.e, '[)') \
+               ) \
+               AND ($5::uuid IS NULL OR NOT ( \
+                   e.org_id = $1 AND e.organizer_id = $6 \
+                   AND (e.id = $5::uuid OR e.series_id = $5::uuid) \
+                   AND ( \
+                       $7::text IS NULL OR $7::text = 'all' \
+                       OR ($7::text = 'this' AND rb.recurrence_instance_start = $8::timestamptz) \
+                       OR ($7::text = 'following' AND rb.recurrence_instance_start >= $8::timestamptz) \
+                   ) \
+               )) \
              ORDER BY lower(rb.slot) ASC, upper(rb.slot) ASC",
         )
         .bind(caller.org_id)
         .bind(room_id)
-        .bind(&start_str)
-        .bind(&end_str)
+        .bind(&cand_starts)
+        .bind(&cand_ends)
         .bind(exclude_event_id)
         .bind(caller.user_id)
+        .bind(edit_scope)
+        .bind(instance_start.as_deref())
         .fetch_all(&mut *conn)
         .await?;
 
@@ -425,6 +543,7 @@ impl EventService {
                  ) owners \
                  WHERE e.org_id = $1 \
                    AND e.cancelled_at IS NULL \
+                   AND e.rrule IS NULL \
                    AND e.show_as <> 'free' \
                    AND ( \
                        (NOT e.is_all_day AND e.start_at < $4::timestamptz AND e.end_at > $3::timestamptz) \
@@ -478,6 +597,17 @@ impl EventService {
                         owner_display_name: profile.display_name.clone(),
                     });
             }
+
+            super::recurrence::window::load_expanded_free_busy(
+                &mut conn,
+                caller.org_id,
+                &visible_ids,
+                from_ts,
+                to_ts,
+                &profiles,
+                &mut busy_by_owner,
+            )
+            .await?;
         }
 
         let visible_set: HashSet<Uuid> = visible_ids.into_iter().collect();
@@ -566,6 +696,7 @@ impl AvailabilityService {
              FROM calendar_events e \
              WHERE e.org_id = $1 \
                AND e.cancelled_at IS NULL \
+               AND e.rrule IS NULL \
                AND e.show_as <> 'free' \
                AND ( \
                    e.organizer_id = $2 \
@@ -613,6 +744,17 @@ impl AvailabilityService {
             }
         }
 
+        super::recurrence::window::load_expanded_availability(
+            &mut conn,
+            caller.org_id,
+            user_id,
+            now,
+            &owner_tz,
+            &mut has_ooo,
+            &mut has_busy,
+        )
+        .await?;
+
         if has_ooo {
             return Ok(AvailabilityStatus::Ooo);
         }
@@ -642,11 +784,11 @@ fn current_timestamp() -> Timestamp {
     Timestamp::from_nanosecond(nanos).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
-struct MemberProfile {
-    display_name: String,
-    is_active: bool,
-    member_tz: Option<String>,
-    org_default_tz: Option<String>,
+pub(crate) struct BusyOwnerProfile {
+    pub display_name: String,
+    pub is_active: bool,
+    pub member_tz: Option<String>,
+    pub org_default_tz: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -662,7 +804,7 @@ async fn load_member_profiles(
     conn: &mut PgConnection,
     org_id: Uuid,
     user_ids: &[Uuid],
-) -> Result<HashMap<Uuid, MemberProfile>, sqlx::Error> {
+) -> Result<HashMap<Uuid, BusyOwnerProfile>, sqlx::Error> {
     if user_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -684,7 +826,7 @@ async fn load_member_profiles(
     for row in rows {
         map.insert(
             row.user_id,
-            MemberProfile {
+            BusyOwnerProfile {
                 display_name: row.display_name,
                 is_active: row.is_active,
                 member_tz: row.time_zone,
@@ -741,7 +883,7 @@ struct TimelineRow {
 }
 
 #[derive(sqlx::FromRow)]
-struct FreeBusyEventRow {
+pub(super) struct FreeBusyEventRow {
     owner_id: Uuid,
     #[allow(
         dead_code,
@@ -757,7 +899,7 @@ struct FreeBusyEventRow {
 }
 
 #[derive(sqlx::FromRow)]
-struct AvailabilityEventRow {
+pub(super) struct AvailabilityEventRow {
     show_as: String,
     is_all_day: bool,
     start_on: Option<String>,

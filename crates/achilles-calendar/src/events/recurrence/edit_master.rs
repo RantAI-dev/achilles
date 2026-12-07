@@ -1,0 +1,659 @@
+//! Master-series scoped edits (`all`, `this`, `following`).
+
+use std::collections::HashSet;
+
+use achilles_contacts::{Caller, ContactsError};
+use jiff::SignedDuration;
+use jiff::Timestamp;
+use serde_json::json;
+use uuid::Uuid;
+
+use super::super::error::CalendarError;
+use super::super::rrule::{
+    Occurrence, Rule, RuleError, SeriesStart, Window, expand, parse_rule, parse_stored_rule,
+};
+use super::super::service::EventService;
+use super::super::store::{
+    EventRow, ensure_attendees_exist, ensure_team_access, fetch_event_attendees, insert_attendees,
+    is_no_op, load_caller_tz, load_event_by_id, row_to_domain, sync_attendees,
+};
+use super::super::time::{format_timestamp_ms, project_all_day};
+use super::super::types::{CalendarEvent, EventAttendee, UpdateEvent};
+use super::super::validate::{ExistingEventValues, ValidatedEvent, validate_patch_event};
+use super::edit::{EditErr, insert_event_row, single_wanted_hold, update_event_row};
+use super::holds::{
+    RoomHold, compute_hold_diff, delete_holds, fetch_series_holds, insert_holds,
+    lock_rooms_for_diff, wanted_holds_for_series,
+};
+use super::{
+    compute_recurrence_end_at, existing_values_from_row, format_opt_ts, format_wall_clock,
+    parse_row_instance_key, series_start_from_validated, shift_existing_values_to_occurrence,
+};
+use crate::date::format_date;
+
+#[allow(clippy::too_many_arguments, reason = "internal helper")]
+pub(super) async fn update_master_all(
+    svc: &EventService,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    caller: &Caller,
+    master: &EventRow,
+    exceptions: &[EventRow],
+    master_attendees: &[EventAttendee],
+    master_rule: &Rule,
+    patch: &UpdateEvent,
+    audit_meta: serde_json::Value,
+) -> Result<CalendarEvent, EditErr> {
+    let existing_non_org: Vec<Uuid> = master_attendees
+        .iter()
+        .filter(|a| a.user_id != master.organizer_id)
+        .map(|a| a.user_id)
+        .collect();
+    let existing_values = existing_values_from_row(master, existing_non_org.clone());
+    let valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
+    svc.enforce_guest_event_rules(caller, &valid, "event_update")
+        .await?;
+
+    let new_rule_and_start = match &patch.rrule {
+        Some(None) => None,
+        Some(Some(raw)) => {
+            let start = series_start_from_validated(&valid)?;
+            let rule = parse_rule(raw, &start, valid.room_id.is_some())
+                .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
+            Some((rule, start))
+        }
+        None => {
+            let start = series_start_from_validated(&valid)?;
+            let raw = master_rule.canonical();
+            let rule = parse_stored_rule(&raw, &start, valid.room_id.is_some())
+                .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
+            Some((rule, start))
+        }
+    };
+
+    let next_rrule_str = new_rule_and_start.as_ref().map(|(r, _)| r.canonical());
+    let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
+    if exceptions.is_empty()
+        && is_no_op(master, &valid, attendees_changed)
+        && next_rrule_str == master.rrule
+    {
+        let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
+        return Ok(row_to_domain(
+            master.clone(),
+            master_attendees.to_vec(),
+            &caller_tz,
+        )?);
+    }
+
+    if let Some(team_id) = valid.team_id
+        && (valid.team_id != master.team_id || valid.layer != master.layer)
+    {
+        ensure_team_access(&mut *tx, caller, team_id).await?;
+    }
+    if attendees_changed {
+        ensure_attendees_exist(&mut *tx, caller.org_id, &valid.attendee_ids).await?;
+    }
+
+    let mut all_ids = vec![master.id];
+    all_ids.extend(exceptions.iter().map(|e| e.id));
+    let current_holds = fetch_series_holds(&mut *tx, caller.org_id, &all_ids).await?;
+    let (wanted_holds, next_rec_end) = match &new_rule_and_start {
+        Some((rule, start)) => (
+            wanted_holds_for_series(master.id, rule, start, valid.room_id),
+            format_opt_ts(compute_recurrence_end_at(rule, start)),
+        ),
+        None => (single_wanted_hold(master.id, None, &valid), None),
+    };
+
+    let diff = compute_hold_diff(&current_holds, &wanted_holds);
+    lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
+    delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
+
+    if !exceptions.is_empty() {
+        sqlx::query("DELETE FROM calendar_events WHERE org_id = $1 AND series_id = $2")
+            .bind(caller.org_id)
+            .bind(master.id)
+            .execute(&mut **tx)
+            .await?;
+    }
+
+    update_event_row(
+        &mut *tx,
+        caller.org_id,
+        master.id,
+        &valid,
+        next_rrule_str.as_deref(),
+        next_rec_end.as_deref(),
+    )
+    .await?;
+
+    if attendees_changed {
+        sync_attendees(
+            &mut *tx,
+            caller.org_id,
+            master.id,
+            master.organizer_id,
+            &valid.attendee_ids,
+        )
+        .await?;
+    }
+
+    if let Some(conflict_room) = insert_holds(&mut *tx, caller.org_id, &diff.to_insert).await? {
+        return Err(EditErr::ConflictRoom(conflict_room));
+    }
+
+    caller
+        .audit(
+            &mut *tx,
+            "calendar.event_updated",
+            "calendar_event",
+            master.id,
+            audit_meta,
+        )
+        .await?;
+
+    let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
+    Ok(
+        load_event_by_id(&mut *tx, caller.org_id, master.id, &caller_tz)
+            .await?
+            .ok_or(ContactsError::NotFound)?,
+    )
+}
+
+#[allow(clippy::too_many_arguments, reason = "internal helper")]
+pub(super) async fn update_master_this(
+    svc: &EventService,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    caller: &Caller,
+    master: &EventRow,
+    exceptions: &[EventRow],
+    master_attendees: &[EventAttendee],
+    existing_ex: Option<&EventRow>,
+    occ: &Occurrence,
+    instance_ts: Timestamp,
+    patch: &UpdateEvent,
+) -> Result<CalendarEvent, EditErr> {
+    let base_attendees = match existing_ex {
+        Some(ex) => fetch_event_attendees(&mut *tx, ex.id).await?,
+        None => master_attendees.to_vec(),
+    };
+    let existing_non_org: Vec<Uuid> = base_attendees
+        .iter()
+        .filter(|a| a.user_id != master.organizer_id)
+        .map(|a| a.user_id)
+        .collect();
+    let base_values = match existing_ex {
+        Some(ex) => existing_values_from_row(ex, existing_non_org.clone()),
+        None => {
+            let m_vals = existing_values_from_row(master, existing_non_org.clone());
+            shift_existing_values_to_occurrence(&m_vals, occ)
+        }
+    };
+
+    let valid = validate_patch_event(caller.user_id, &base_values, patch)?;
+    svc.enforce_guest_event_rules(caller, &valid, "event_update")
+        .await?;
+
+    let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
+    let is_noop = match existing_ex {
+        Some(ex) => is_no_op(ex, &valid, attendees_changed),
+        None => !attendees_changed && validated_matches_existing(&valid, &base_values),
+    };
+    if is_noop {
+        let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
+        if let Some(ex) = existing_ex {
+            return Ok(row_to_domain(ex.clone(), base_attendees, &caller_tz)?);
+        }
+        return Ok(shifted_occurrence_view(
+            master,
+            master_attendees,
+            occ,
+            instance_ts,
+            &caller_tz,
+        )?);
+    }
+
+    if let Some(team_id) = valid.team_id
+        && (valid.team_id != base_values.team_id || valid.layer != base_values.layer)
+    {
+        ensure_team_access(&mut *tx, caller, team_id).await?;
+    }
+    if attendees_changed {
+        ensure_attendees_exist(&mut *tx, caller.org_id, &valid.attendee_ids).await?;
+    }
+
+    let exception_id = existing_ex.map_or_else(Uuid::now_v7, |e| e.id);
+    let mut all_ids = vec![master.id];
+    all_ids.extend(exceptions.iter().map(|e| e.id));
+    let current_holds = fetch_series_holds(&mut *tx, caller.org_id, &all_ids).await?;
+    let mut wanted_holds: Vec<RoomHold> = current_holds
+        .iter()
+        .filter(|h| {
+            !(h.event_id == master.id && h.instance_key == Some(instance_ts))
+                && h.event_id != exception_id
+        })
+        .cloned()
+        .collect();
+    wanted_holds.extend(single_wanted_hold(exception_id, Some(instance_ts), &valid));
+
+    let diff = compute_hold_diff(&current_holds, &wanted_holds);
+    lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
+    delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
+
+    let key_str = format_timestamp_ms(instance_ts);
+    if existing_ex.is_some() {
+        update_event_row(&mut *tx, caller.org_id, exception_id, &valid, None, None).await?;
+        if attendees_changed {
+            sync_attendees(
+                &mut *tx,
+                caller.org_id,
+                exception_id,
+                master.organizer_id,
+                &valid.attendee_ids,
+            )
+            .await?;
+        }
+    } else {
+        insert_event_row(
+            &mut *tx,
+            caller.org_id,
+            exception_id,
+            master.organizer_id,
+            &valid,
+            None,
+            Some(master.id),
+            Some(&key_str),
+            None,
+            None,
+        )
+        .await?;
+        insert_attendees(
+            &mut *tx,
+            caller.org_id,
+            exception_id,
+            master.organizer_id,
+            &valid.attendee_ids,
+        )
+        .await?;
+    }
+
+    if let Some(conflict_room) = insert_holds(&mut *tx, caller.org_id, &diff.to_insert).await? {
+        return Err(EditErr::ConflictRoom(conflict_room));
+    }
+
+    caller
+        .audit(
+            &mut *tx,
+            "calendar.event_updated",
+            "calendar_event",
+            master.id,
+            json!({
+                "editScope": "this",
+                "instanceStart": key_str,
+            }),
+        )
+        .await?;
+
+    let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
+    Ok(
+        load_event_by_id(&mut *tx, caller.org_id, exception_id, &caller_tz)
+            .await?
+            .ok_or(ContactsError::NotFound)?,
+    )
+}
+
+#[allow(clippy::too_many_arguments, reason = "internal helper")]
+pub(super) async fn update_master_following(
+    svc: &EventService,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    caller: &Caller,
+    master: &EventRow,
+    exceptions: &[EventRow],
+    master_attendees: &[EventAttendee],
+    master_start: &SeriesStart,
+    master_rule: &Rule,
+    k: usize,
+    occ: &Occurrence,
+    instance_ts: Timestamp,
+    patch: &UpdateEvent,
+) -> Result<CalendarEvent, EditErr> {
+    let existing_non_org: Vec<Uuid> = master_attendees
+        .iter()
+        .filter(|a| a.user_id != master.organizer_id)
+        .map(|a| a.user_id)
+        .collect();
+    let master_values = existing_values_from_row(master, existing_non_org.clone());
+    let base_values = shift_existing_values_to_occurrence(&master_values, occ);
+    let valid = validate_patch_event(caller.user_id, &base_values, patch)?;
+    svc.enforce_guest_event_rules(caller, &valid, "event_update")
+        .await?;
+
+    let new_start = series_start_from_validated(&valid)?;
+    let new_rule = match &patch.rrule {
+        Some(Some(raw)) => parse_rule(raw, &new_start, valid.room_id.is_some())
+            .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?,
+        Some(None) => {
+            return Err(ContactsError::field(
+                "/rrule",
+                "invalid",
+                "rrule cannot be cleared with editScope \"following\".",
+            )
+            .into());
+        }
+        None => inherited_following_rule(master_rule, &new_start, k, valid.room_id.is_some())
+            .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?,
+    };
+
+    let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
+    let has_later_exception = exceptions.iter().any(|e| {
+        parse_row_instance_key(e)
+            .ok()
+            .flatten()
+            .is_some_and(|t| t >= instance_ts)
+    });
+    if !has_later_exception
+        && !attendees_changed
+        && validated_matches_existing(&valid, &base_values)
+        && patch.rrule.is_none()
+    {
+        let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
+        return Ok(row_to_domain(
+            master.clone(),
+            master_attendees.to_vec(),
+            &caller_tz,
+        )?);
+    }
+
+    if let Some(team_id) = valid.team_id
+        && (valid.team_id != master.team_id || valid.layer != master.layer)
+    {
+        ensure_team_access(&mut *tx, caller, team_id).await?;
+    }
+    if attendees_changed {
+        ensure_attendees_exist(&mut *tx, caller.org_id, &valid.attendee_ids).await?;
+    }
+
+    let capped_old_rule =
+        master_rule
+            .cap_before(master_start, k)
+            .ok_or(ContactsError::Conflict(
+                "Cannot cap series before occurrence 0.",
+            ))?;
+    let old_rec_end = format_opt_ts(compute_recurrence_end_at(&capped_old_rule, master_start));
+    let new_master_id = Uuid::now_v7();
+    let new_rec_end = format_opt_ts(compute_recurrence_end_at(&new_rule, &new_start));
+
+    let mut all_ids = vec![master.id];
+    all_ids.extend(exceptions.iter().map(|e| e.id));
+    let current_holds = fetch_series_holds(&mut *tx, caller.org_id, &all_ids).await?;
+    let mut wanted_holds: Vec<RoomHold> = current_holds
+        .iter()
+        .filter(|h| h.instance_key.is_some_and(|t| t < instance_ts))
+        .cloned()
+        .collect();
+    wanted_holds.extend(wanted_holds_for_series(
+        new_master_id,
+        &new_rule,
+        &new_start,
+        valid.room_id,
+    ));
+
+    let diff = compute_hold_diff(&current_holds, &wanted_holds);
+    lock_rooms_for_diff(&mut *tx, caller.org_id, &diff.rooms_to_lock).await?;
+    delete_holds(&mut *tx, caller.org_id, &diff.to_delete).await?;
+
+    let key_str = format_timestamp_ms(instance_ts);
+    sqlx::query(
+        "DELETE FROM calendar_events \
+         WHERE org_id = $1 AND series_id = $2 AND recurrence_instance_start >= $3::timestamptz",
+    )
+    .bind(caller.org_id)
+    .bind(master.id)
+    .bind(&key_str)
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE calendar_events \
+         SET rrule = $3, recurrence_end_at = $4::timestamptz, updated_at = now() \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(caller.org_id)
+    .bind(master.id)
+    .bind(capped_old_rule.canonical())
+    .bind(old_rec_end)
+    .execute(&mut **tx)
+    .await?;
+
+    let new_rrule_str = new_rule.canonical();
+    insert_event_row(
+        &mut *tx,
+        caller.org_id,
+        new_master_id,
+        master.organizer_id,
+        &valid,
+        Some(&new_rrule_str),
+        None,
+        None,
+        new_rec_end.as_deref(),
+        None,
+    )
+    .await?;
+    insert_attendees(
+        &mut *tx,
+        caller.org_id,
+        new_master_id,
+        master.organizer_id,
+        &valid.attendee_ids,
+    )
+    .await?;
+
+    if let Some(conflict_room) = insert_holds(&mut *tx, caller.org_id, &diff.to_insert).await? {
+        return Err(EditErr::ConflictRoom(conflict_room));
+    }
+
+    caller
+        .audit(
+            &mut *tx,
+            "calendar.event_updated",
+            "calendar_event",
+            master.id,
+            json!({
+                "editScope": "following",
+                "instanceStart": key_str,
+                "newSeriesId": new_master_id.to_string(),
+            }),
+        )
+        .await?;
+
+    let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
+    Ok(
+        load_event_by_id(&mut *tx, caller.org_id, new_master_id, &caller_tz)
+            .await?
+            .ok_or(ContactsError::NotFound)?,
+    )
+}
+
+pub(super) fn inherited_following_rule(
+    old_rule: &Rule,
+    new_start: &SeriesStart,
+    k: usize,
+    has_room: bool,
+) -> Result<Rule, RuleError> {
+    let old_canonical = old_rule.canonical();
+    let raw = if let Some(n) = old_rule.count() {
+        let k_u32 = u32::try_from(k).unwrap_or(u32::MAX);
+        let remaining = n.saturating_sub(k_u32);
+        let suffix = format!(";COUNT={n}");
+        let prefix = old_canonical
+            .strip_suffix(&suffix)
+            .unwrap_or(&old_canonical);
+        format!("{prefix};COUNT={remaining}")
+    } else {
+        old_canonical
+    };
+    parse_stored_rule(&raw, new_start, has_room)
+}
+
+pub(super) fn find_occurrence_by_key(
+    rule: &Rule,
+    start: &SeriesStart,
+    instance_ts: Timestamp,
+    is_all_day: bool,
+) -> Option<Occurrence> {
+    let window = if is_all_day {
+        let d = instance_ts.to_zoned(jiff::tz::TimeZone::UTC).date();
+        Window::Dates(d, d)
+    } else {
+        Window::Instants(instance_ts, instance_ts + SignedDuration::from_secs(1))
+    };
+    expand(rule, start, Some(&window))
+        .into_iter()
+        .find(|occ| occ.instance_key() == instance_ts)
+}
+
+fn shifted_occurrence_view(
+    master: &EventRow,
+    attendees: &[EventAttendee],
+    occ: &Occurrence,
+    instance_ts: Timestamp,
+    caller_tz: &jiff::tz::TimeZone,
+) -> Result<CalendarEvent, CalendarError> {
+    let key_str = format_timestamp_ms(instance_ts);
+    match occ {
+        Occurrence::Timed {
+            start_local,
+            start,
+            end,
+        } => Ok(CalendarEvent {
+            id: master.id,
+            organizer_id: master.organizer_id,
+            organizer_display_name: master.organizer_display_name.clone(),
+            layer: master.layer.clone(),
+            team_id: master.team_id,
+            kind: master.kind.clone(),
+            show_as: master.show_as.clone(),
+            visibility: master.visibility.clone(),
+            title: master.title.clone(),
+            description: master.description.clone(),
+            location: master.location.clone(),
+            color: master.color.clone(),
+            room_id: master.room_id,
+            conference: master.conference.clone(),
+            agenda_doc_id: master.agenda_doc_id,
+            is_all_day: false,
+            start_local: Some(format_wall_clock(*start_local)),
+            time_zone: master.time_zone.clone(),
+            duration_minutes: master.duration_minutes,
+            start_at: format_timestamp_ms(*start),
+            end_at: format_timestamp_ms(*end),
+            start_on: None,
+            end_on: None,
+            attendees: attendees.to_vec(),
+            cancelled_at: master.cancelled_at.clone(),
+            created_at: master.created_at.clone(),
+            updated_at: master.updated_at.clone(),
+            rrule: master.rrule.clone(),
+            series_id: Some(master.id),
+            recurrence_instance_start: Some(key_str),
+        }),
+        Occurrence::AllDay { start_on, end_on } => {
+            let (s_ts, e_ts) = project_all_day(*start_on, *end_on, caller_tz).map_err(|_| {
+                ContactsError::Conflict("Stored event date could not be projected.")
+            })?;
+            Ok(CalendarEvent {
+                id: master.id,
+                organizer_id: master.organizer_id,
+                organizer_display_name: master.organizer_display_name.clone(),
+                layer: master.layer.clone(),
+                team_id: master.team_id,
+                kind: master.kind.clone(),
+                show_as: master.show_as.clone(),
+                visibility: master.visibility.clone(),
+                title: master.title.clone(),
+                description: master.description.clone(),
+                location: master.location.clone(),
+                color: master.color.clone(),
+                room_id: master.room_id,
+                conference: master.conference.clone(),
+                agenda_doc_id: master.agenda_doc_id,
+                is_all_day: true,
+                start_local: None,
+                time_zone: None,
+                duration_minutes: None,
+                start_at: format_timestamp_ms(s_ts),
+                end_at: format_timestamp_ms(e_ts),
+                start_on: Some(format_date(*start_on)),
+                end_on: Some(format_date(*end_on)),
+                attendees: attendees.to_vec(),
+                cancelled_at: master.cancelled_at.clone(),
+                created_at: master.created_at.clone(),
+                updated_at: master.updated_at.clone(),
+                rrule: master.rrule.clone(),
+                series_id: Some(master.id),
+                recurrence_instance_start: Some(key_str),
+            })
+        }
+    }
+}
+
+pub(super) fn attendees_differ(next: &[Uuid], existing: &[Uuid]) -> bool {
+    let next_set: HashSet<Uuid> = next.iter().copied().collect();
+    let old_set: HashSet<Uuid> = existing.iter().copied().collect();
+    next_set != old_set
+}
+
+fn validated_matches_existing(valid: &ValidatedEvent, existing: &ExistingEventValues) -> bool {
+    existing.title == valid.title
+        && existing.layer == valid.layer
+        && existing.team_id == valid.team_id
+        && existing.kind == valid.kind
+        && existing.show_as == valid.show_as
+        && existing.visibility == valid.visibility
+        && existing.description == valid.description
+        && existing.location == valid.location
+        && existing.color == valid.color
+        && existing.room_id == valid.room_id
+        && existing.agenda_doc_id == valid.agenda_doc_id
+        && existing.conference == valid.conference
+        && existing.is_all_day == valid.is_all_day
+        && existing.start_local == valid.start_local
+        && existing.time_zone == valid.time_zone
+        && existing.duration_minutes == valid.duration_minutes
+        && existing.start_on == valid.start_on
+        && existing.end_on == valid.end_on
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use std::time::Instant;
+
+    use jiff::tz::TimeZone;
+
+    use super::super::super::rrule::index_of_instance_key;
+    use super::*;
+
+    #[test]
+    fn following_split_at_2099_on_unbounded_daily_2000_series_is_under_250ms() {
+        let start = SeriesStart::Timed {
+            start_local: "2000-01-01T09:00:00".parse().unwrap(),
+            tz: TimeZone::get("Europe/London").unwrap(),
+            duration_minutes: 60,
+        };
+        let rule = parse_rule("FREQ=DAILY", &start, false).unwrap();
+        let target_key: Timestamp = "2099-06-15T08:00:00Z".parse().unwrap();
+
+        let t0 = Instant::now();
+        let k = index_of_instance_key(&rule, &start, target_key).unwrap();
+        let capped = rule.cap_before(&start, k).unwrap();
+        let elapsed = t0.elapsed();
+
+        assert!(k > 36_000);
+        assert_eq!(capped.canonical(), "FREQ=DAILY;UNTIL=20990614T080000Z");
+        assert!(
+            elapsed.as_millis() < 250,
+            "2099 split took {:?} (>= 250 ms)",
+            elapsed
+        );
+    }
+}
