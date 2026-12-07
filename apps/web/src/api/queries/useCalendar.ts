@@ -180,7 +180,8 @@ export function toOrgCalendarSettings(
   holidays: readonly HolidayResponse[] | undefined
 ): OrganizationCalendarSettings {
   return {
-    workingDays: settings ? [...settings.workingHours.days] : DEFAULT_SETTINGS.workingDays,
+    // The server counts ISO weekdays (1 = Monday .. 7 = Sunday); the views count JS ones (0 = Sunday).
+    workingDays: settings ? settings.workingHours.days.map((d) => d % 7).sort((a, b) => a - b) : DEFAULT_SETTINGS.workingDays,
     workStartHour: settings ? hoursOf(settings.workingHours.start) : DEFAULT_SETTINGS.workStartHour,
     workEndHour: settings ? hoursOf(settings.workingHours.end) : DEFAULT_SETTINGS.workEndHour,
     weekStartsOn: settings ? (settings.weekStartsOn === 'sunday' ? 0 : 1) : DEFAULT_SETTINGS.weekStartsOn,
