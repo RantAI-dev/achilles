@@ -5,6 +5,10 @@
 // `contacts`.
 // W2-7: `contacts.departments` and `contacts.groups` name both the Contacts features and their contract
 // suites; `admin.departments` and `admin.groups` are the Admin tabs that edit them.
+// W3-2w: `calendar` is the Calendar module (events, free/busy, room timeline and availability); the
+// server names it `calendar.events`, which `expandCapabilities` maps. `calendar.settings` is the
+// settings, holidays and rooms suite, edited from Admin. `calendar.events` itself joins this list with
+// the meetings web row, because its live-availability case needs the meetings demo handlers.
 export const MIGRATED_MODULES: readonly string[] = [
   'admin',
   'admin.users',
@@ -18,4 +22,6 @@ export const MIGRATED_MODULES: readonly string[] = [
   'admin.departments',
   'admin.groups',
   'admin.chats',
+  'calendar',
+  'calendar.settings',
 ];

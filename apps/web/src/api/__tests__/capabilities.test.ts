@@ -38,3 +38,35 @@ describe('migrated Admin and Contacts on the server list', () => {
     }
   });
 });
+
+// W3-2w acceptance: the server's `calendar.events` backs the Calendar module key; `calendar.settings`
+// backs the Admin settings, holidays and rooms. Both route to the server only together with the web list.
+describe('migrated Calendar on the server list', () => {
+  const server = ['admin', 'chat', 'contacts', 'calendar.settings', 'calendar.events'];
+  const ctx = (caps: string[], hybrid = false) => ({ mode: 'api' as const, hybrid, capabilities: expandCapabilities(caps), migrated: MIGRATED_MODULES });
+
+  it('adds the calendar module key after the server list', () => {
+    expect(expandCapabilities(['calendar.events'])).toEqual(['calendar.events', 'calendar']);
+    expect(expandCapabilities(['calendar.settings'])).toEqual(['calendar.settings']);
+  });
+
+  it('lists the calendar module and its settings as migrated', () => {
+    expect(MIGRATED_MODULES).toContain('calendar');
+    expect(MIGRATED_MODULES).toContain('calendar.settings');
+  });
+
+  it('routes the calendar and its settings to the server when the server backs them', () => {
+    for (const key of ['calendar', 'calendar.settings'] as const) expect(routeFeature(key, ctx(server))).toBe('api');
+  });
+
+  it('hides them, or keeps them on the demo in hybrid mode, when the server does not', () => {
+    for (const key of ['calendar', 'calendar.settings'] as const) {
+      expect(routeFeature(key, ctx(['admin']))).toBe('hidden');
+      expect(routeFeature(key, ctx(['admin'], true))).toBe('demo');
+    }
+  });
+
+  it('ignores keys that only look like object properties', () => {
+    expect(expandCapabilities(['constructor', 'toString'])).toEqual(['constructor', 'toString']);
+  });
+});

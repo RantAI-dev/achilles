@@ -1,0 +1,311 @@
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import type { OrganizationCalendarSettings } from '../../types/achilles';
+import { useAccess } from '../AccessProvider';
+import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
+import {
+  archiveRoom,
+  cancelEvent,
+  createEvent,
+  createHoliday,
+  createRoom,
+  deleteHoliday,
+  freeBusy,
+  getCalendarSettings,
+  listEvents,
+  listHolidays,
+  listRooms,
+  listRoomTimeline,
+  patchCalendarSettings,
+  patchEvent,
+  patchHoliday,
+  patchRoom,
+  roomAvailability,
+  unarchiveRoom,
+  userAvailability,
+  type CalendarSettingsResponse,
+  type CreateEventRequest,
+  type CreateHolidayRequest,
+  type CreateRoomRequest,
+  type EventResponse,
+  type FreeBusyUserEntryResponse,
+  type HolidayResponse,
+  type PatchCalendarSettingsRequest,
+  type PatchEventRequest,
+  type PatchHolidayRequest,
+  type PatchRoomRequest,
+  type RoomAvailabilityRequestBody,
+  type RoomResponse,
+  type RoomTimelineEntryResponse,
+  type UserAvailabilityResponse,
+} from '../clients/calendar';
+import { calKeys, useCalendarQueryClient } from './calendarKeys';
+
+// Reads. `calendar` backs events, free/busy, the room timeline and availability; `calendar.settings`
+// backs settings, holidays and rooms (apps/web/src/api/migratedModules.ts).
+
+/** A half-open instant window `[fromAt, toAt)` in wire format; at most MAX_WINDOW_DAYS long. */
+export interface CalendarWindow {
+  fromAt: string;
+  toAt: string;
+}
+
+export function useCalendarSettings(options?: { enabled?: boolean }) {
+  const transport = useFeatureTransport('calendar.settings');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useCalendarQueryClient();
+  return useQuery<CalendarSettingsResponse>(
+    {
+      queryKey: calKeys.settings(epoch),
+      queryFn: ({ signal }) => getCalendarSettings(transport, signal),
+      enabled: (options?.enabled ?? true) && canAccess('calendar.settings'),
+    },
+    queryClient
+  );
+}
+
+export function useHolidays(options?: { enabled?: boolean }) {
+  const transport = useFeatureTransport('calendar.settings');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useCalendarQueryClient();
+  return useQuery<HolidayResponse[]>(
+    {
+      queryKey: calKeys.holidays(epoch),
+      queryFn: ({ signal }) => listHolidays(transport, {}, signal),
+      enabled: (options?.enabled ?? true) && canAccess('calendar.settings'),
+    },
+    queryClient
+  );
+}
+
+/** Active rooms, or every room with `includeArchived`. Guests get 403 from both doors; pass `enabled: false`. */
+export function useRooms(options?: { enabled?: boolean; includeArchived?: boolean }) {
+  const transport = useFeatureTransport('calendar.settings');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useCalendarQueryClient();
+  const includeArchived = options?.includeArchived ?? false;
+  return useQuery<RoomResponse[]>(
+    {
+      queryKey: calKeys.rooms(epoch, includeArchived),
+      queryFn: ({ signal }) => listRooms(transport, { includeArchived }, signal),
+      enabled: (options?.enabled ?? true) && canAccess('calendar.settings'),
+    },
+    queryClient
+  );
+}
+
+/** The caller's own and invited events overlapping the window. */
+export function useCalendarEvents(window: CalendarWindow, options?: { enabled?: boolean }) {
+  const transport = useFeatureTransport('calendar');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useCalendarQueryClient();
+  return useQuery<EventResponse[]>(
+    {
+      queryKey: calKeys.events(epoch, window.fromAt, window.toAt),
+      queryFn: ({ signal }) => listEvents(transport, window, signal),
+      enabled: (options?.enabled ?? true) && canAccess('calendar'),
+    },
+    queryClient
+  );
+}
+
+/** Masked busy rows of other people; `hidden` entries mean the caller may not see them. */
+export function useFreeBusy(userIds: readonly string[], window: CalendarWindow, options?: { enabled?: boolean }) {
+  const transport = useFeatureTransport('calendar');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useCalendarQueryClient();
+  return useQuery<FreeBusyUserEntryResponse[]>(
+    {
+      queryKey: calKeys.freeBusy(epoch, userIds, window.fromAt, window.toAt),
+      queryFn: ({ signal }) => freeBusy(transport, { userIds: [...userIds], ...window }, signal),
+      enabled: (options?.enabled ?? true) && userIds.length > 0 && canAccess('calendar'),
+    },
+    queryClient
+  );
+}
+
+/** Room bookings in the window; title and eventId are null where the caller lacks full access. */
+export function useRoomTimeline(window: CalendarWindow, options?: { enabled?: boolean }) {
+  const transport = useFeatureTransport('calendar');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useCalendarQueryClient();
+  return useQuery<RoomTimelineEntryResponse[]>(
+    {
+      queryKey: calKeys.timeline(epoch, window.fromAt, window.toAt),
+      queryFn: ({ signal }) => listRoomTimeline(transport, window, signal),
+      enabled: (options?.enabled ?? true) && canAccess('calendar'),
+    },
+    queryClient
+  );
+}
+
+/** `available | in_meeting | busy | ooo | unknown` for the profile card. */
+export function useUserAvailability(userId: string | null, options?: { enabled?: boolean }) {
+  const transport = useFeatureTransport('calendar');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useCalendarQueryClient();
+  return useQuery<UserAvailabilityResponse>(
+    {
+      queryKey: calKeys.availability(epoch, userId ?? ''),
+      queryFn: ({ signal }) => userAvailability(transport, userId ?? '', signal),
+      enabled: (options?.enabled ?? true) && userId !== null && canAccess('calendar'),
+    },
+    queryClient
+  );
+}
+
+const DEFAULT_SETTINGS: OrganizationCalendarSettings = {
+  workingDays: [1, 2, 3, 4, 5],
+  workStartHour: 9,
+  workEndHour: 18,
+  weekStartsOn: 1,
+  holidays: [],
+};
+
+function hoursOf(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h + (m || 0) / 60;
+}
+
+/** Maps the server's settings and holidays to the shape Tasks, Base, Meetings and the sidebar draw. */
+export function toOrgCalendarSettings(
+  settings: CalendarSettingsResponse | undefined,
+  holidays: readonly HolidayResponse[] | undefined
+): OrganizationCalendarSettings {
+  return {
+    workingDays: settings ? [...settings.workingHours.days] : DEFAULT_SETTINGS.workingDays,
+    workStartHour: settings ? hoursOf(settings.workingHours.start) : DEFAULT_SETTINGS.workStartHour,
+    workEndHour: settings ? hoursOf(settings.workingHours.end) : DEFAULT_SETTINGS.workEndHour,
+    weekStartsOn: settings ? (settings.weekStartsOn === 'sunday' ? 0 : 1) : DEFAULT_SETTINGS.weekStartsOn,
+    holidays: (holidays ?? []).map((h) => ({ id: h.id, date: h.occursOn, name: h.name, kind: h.kind as 'public' | 'company' })),
+  };
+}
+
+/** The org's working days, hours, week start and holidays; the server defaults until loaded. */
+export function useOrgCalendarSettings(): OrganizationCalendarSettings {
+  const settings = useCalendarSettings();
+  const holidays = useHolidays();
+  return useMemo(() => toOrgCalendarSettings(settings.data, holidays.data), [settings.data, holidays.data]);
+}
+
+// Writes. Event writes refresh every event, free/busy, timeline and availability query.
+
+function useInvalidate(prefixes: ((epoch: number) => readonly unknown[])[]) {
+  const queryClient = useCalendarQueryClient();
+  const epoch = useSessionEpoch();
+  return () => Promise.all(prefixes.map((p) => queryClient.invalidateQueries({ queryKey: p(epoch) })));
+}
+
+const EVENT_READS = [calKeys.eventsAll, calKeys.freeBusyAll, calKeys.timelineAll, (e: number) => ['cal', e, 'availability'] as const];
+
+export function useCreateEvent() {
+  const transport = useFeatureTransport('calendar');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation(
+    { mutationFn: (body: CreateEventRequest) => createEvent(transport, body), onSuccess: () => invalidate() },
+    useCalendarQueryClient()
+  );
+}
+
+export function usePatchEvent() {
+  const transport = useFeatureTransport('calendar');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation(
+    {
+      mutationFn: ({ id, body }: { id: string; body: PatchEventRequest }) => patchEvent(transport, id, body),
+      onSuccess: () => invalidate(),
+    },
+    useCalendarQueryClient()
+  );
+}
+
+export function useCancelEvent() {
+  const transport = useFeatureTransport('calendar');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation({ mutationFn: (id: string) => cancelEvent(transport, id), onSuccess: () => invalidate() }, useCalendarQueryClient());
+}
+
+/** Not cached: the form calls it on every slot change and again after a 409. */
+export function useRoomAvailabilityCheck() {
+  const transport = useFeatureTransport('calendar');
+  return useMutation({ mutationFn: (body: RoomAvailabilityRequestBody) => roomAvailability(transport, body) }, useCalendarQueryClient());
+}
+
+export function usePatchCalendarSettings() {
+  const transport = useFeatureTransport('calendar.settings');
+  const invalidate = useInvalidate([calKeys.settings]);
+  return useMutation(
+    { mutationFn: (body: PatchCalendarSettingsRequest) => patchCalendarSettings(transport, body), onSuccess: () => invalidate() },
+    useCalendarQueryClient()
+  );
+}
+
+export function useCreateHoliday() {
+  const transport = useFeatureTransport('calendar.settings');
+  const invalidate = useInvalidate([calKeys.holidays]);
+  return useMutation(
+    { mutationFn: (body: CreateHolidayRequest) => createHoliday(transport, body), onSuccess: () => invalidate() },
+    useCalendarQueryClient()
+  );
+}
+
+export function usePatchHoliday() {
+  const transport = useFeatureTransport('calendar.settings');
+  const invalidate = useInvalidate([calKeys.holidays]);
+  return useMutation(
+    {
+      mutationFn: ({ id, body }: { id: string; body: PatchHolidayRequest }) => patchHoliday(transport, id, body),
+      onSuccess: () => invalidate(),
+    },
+    useCalendarQueryClient()
+  );
+}
+
+export function useDeleteHoliday() {
+  const transport = useFeatureTransport('calendar.settings');
+  const invalidate = useInvalidate([calKeys.holidays]);
+  return useMutation({ mutationFn: (id: string) => deleteHoliday(transport, id), onSuccess: () => invalidate() }, useCalendarQueryClient());
+}
+
+const ROOM_READS = [calKeys.roomsAll, calKeys.timelineAll];
+
+export function useCreateRoom() {
+  const transport = useFeatureTransport('calendar.settings');
+  const invalidate = useInvalidate(ROOM_READS);
+  return useMutation(
+    { mutationFn: (body: CreateRoomRequest) => createRoom(transport, body), onSuccess: () => invalidate() },
+    useCalendarQueryClient()
+  );
+}
+
+export function usePatchRoom() {
+  const transport = useFeatureTransport('calendar.settings');
+  const invalidate = useInvalidate(ROOM_READS);
+  return useMutation(
+    {
+      mutationFn: ({ id, body }: { id: string; body: PatchRoomRequest }) => patchRoom(transport, id, body),
+      onSuccess: () => invalidate(),
+    },
+    useCalendarQueryClient()
+  );
+}
+
+export function useArchiveRoom() {
+  const transport = useFeatureTransport('calendar.settings');
+  const invalidate = useInvalidate(ROOM_READS);
+  return useMutation(
+    {
+      mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
+        archived ? archiveRoom(transport, id) : unarchiveRoom(transport, id),
+      onSuccess: () => invalidate(),
+    },
+    useCalendarQueryClient()
+  );
+}
