@@ -28,12 +28,16 @@ BUDGET_STAGED="${CHECK_BUDGET_STAGED:-15}"
 # For each name in PARTS define <name>_paths (an extended regex over repository paths), <name>_full
 # and <name>_fast.
 web_paths='^apps/web/|^docs/(REQUIREMENTS|ARCHITECTURE)\.md$'
-web_full() {
+web_full() { web_early && web_late; }
+web_early() {
   (cd apps/web && bun run sync-docs) && \
     git diff --exit-code -- apps/web/src/content && \
     schema_current && \
-    (cd apps/web && bun run typecheck) && scripts/web-test.sh && (cd apps/web && bun run build)
+    (cd apps/web && bun run typecheck)
 }
+# The unit tests run in the late group, alone: each has bun's 5 s timeout, and beside the Rust
+# compile and the PostgreSQL tests a test that takes 2 s on an idle machine crossed it.
+web_late() { scripts/web-test.sh && (cd apps/web && bun run build); }
 # schema.gen.ts must be what openapi-typescript writes from openapi.json. A subshell keeps this
 # script's own EXIT trap.
 schema_current() (
