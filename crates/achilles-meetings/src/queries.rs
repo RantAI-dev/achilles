@@ -1,0 +1,360 @@
+//! Shared SQL queries and scheduled-job helpers for meetings.
+
+use std::collections::HashMap;
+use std::str::FromStr;
+
+use achilles_auth::OrgRole;
+use achilles_db::jobs::{NewScheduledJob, cancel_job, schedule_job};
+use serde_json::json;
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Row};
+use uuid::Uuid;
+
+use crate::error::MeetingError;
+use crate::types::{
+    AdmissionState, EndReason, Meeting, MeetingDetail, MeetingKind, MeetingParticipant,
+    MeetingStatus, ParticipantRole,
+};
+use crate::validation::MeetingCursor;
+
+pub const KIND_REAP: &str = "meetings.reap";
+pub const KIND_DELETE_ROOM: &str = "meetings.delete_room";
+pub const KIND_REMOVE_PARTICIPANT: &str = "meetings.remove_participant";
+
+pub(crate) const EMPTY_REAP_MS: i64 = 60_000;
+pub(crate) const MAX_DURATION_MS: i64 = 12 * 3_600 * 1_000;
+
+pub(crate) async fn db_now_ms(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(&mut *conn)
+        .await
+}
+
+pub(crate) fn reap_dedupe_key(meeting_id: Uuid, epoch: i32) -> String {
+    format!("{meeting_id}:{epoch}")
+}
+
+pub(crate) async fn schedule_reap(
+    conn: &mut PgConnection,
+    meeting_id: Uuid,
+    host_org_id: Uuid,
+    old_epoch: i32,
+    new_epoch: i32,
+    run_at_ms: i64,
+) -> Result<(), sqlx::Error> {
+    cancel_job(
+        conn,
+        host_org_id,
+        KIND_REAP,
+        &reap_dedupe_key(meeting_id, old_epoch),
+    )
+    .await?;
+
+    schedule_job(
+        conn,
+        &NewScheduledJob {
+            id: Uuid::now_v7(),
+            org_id: host_org_id,
+            kind: KIND_REAP.to_owned(),
+            run_at_ms,
+            payload: json!({
+                "meetingId": meeting_id.hyphenated().to_string(),
+                "reapEpoch": new_epoch,
+            }),
+            dedupe_key: Some(reap_dedupe_key(meeting_id, new_epoch)),
+        },
+    )
+    .await?;
+
+    Ok(())
+}
+
+pub(crate) async fn schedule_delete_room(
+    conn: &mut PgConnection,
+    meeting_id: Uuid,
+    host_org_id: Uuid,
+    room_name: &str,
+) -> Result<(), sqlx::Error> {
+    let run_at_ms = db_now_ms(conn).await?;
+    schedule_job(
+        conn,
+        &NewScheduledJob {
+            id: Uuid::now_v7(),
+            org_id: host_org_id,
+            kind: KIND_DELETE_ROOM.to_owned(),
+            run_at_ms,
+            payload: json!({
+                "meetingId": meeting_id.hyphenated().to_string(),
+                "roomName": room_name,
+            }),
+            dedupe_key: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn schedule_remove_participant(
+    conn: &mut PgConnection,
+    meeting_id: Uuid,
+    host_org_id: Uuid,
+    room_name: &str,
+    identity: &str,
+) -> Result<(), sqlx::Error> {
+    let run_at_ms = db_now_ms(conn).await?;
+    schedule_job(
+        conn,
+        &NewScheduledJob {
+            id: Uuid::now_v7(),
+            org_id: host_org_id,
+            kind: KIND_REMOVE_PARTICIPANT.to_owned(),
+            run_at_ms,
+            payload: json!({
+                "meetingId": meeting_id.hyphenated().to_string(),
+                "roomName": room_name,
+                "identity": identity,
+            }),
+            dedupe_key: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn close_meeting_in_tx(
+    conn: &mut PgConnection,
+    meeting_id: Uuid,
+    host_org_id: Uuid,
+    kind: MeetingKind,
+    room_name: &str,
+    old_epoch: i32,
+    end_reason: EndReason,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE meeting_participants \
+         SET livekit_sid = NULL, connected_at = NULL, updated_at = now() \
+         WHERE meeting_id = $1 AND connected_at IS NOT NULL",
+    )
+    .bind(meeting_id)
+    .execute(&mut *conn)
+    .await?;
+
+    if kind == MeetingKind::Scheduled {
+        sqlx::query(
+            "UPDATE meetings \
+             SET status = 'idle', started_at = NULL, empty_since = NULL, end_reason = NULL, \
+                 reap_epoch = reap_epoch + 1, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(meeting_id)
+        .execute(&mut *conn)
+        .await?;
+    } else {
+        sqlx::query(
+            "UPDATE meetings \
+             SET status = 'ended', ended_at = now(), end_reason = $2, \
+                 reap_epoch = reap_epoch + 1, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(meeting_id)
+        .bind(end_reason.as_str())
+        .execute(&mut *conn)
+        .await?;
+    }
+
+    cancel_job(
+        conn,
+        host_org_id,
+        KIND_REAP,
+        &reap_dedupe_key(meeting_id, old_epoch),
+    )
+    .await?;
+
+    schedule_delete_room(conn, meeting_id, host_org_id, room_name).await
+}
+
+pub(crate) async fn find_active_org_members(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    user_ids: &[Uuid],
+    for_share: bool,
+) -> Result<HashMap<Uuid, OrgRole>, MeetingError> {
+    if user_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let sql = if for_share {
+        "SELECT om.user_id, om.role \
+         FROM org_members om \
+         JOIN users u ON u.id = om.user_id \
+         WHERE om.org_id = $1 \
+           AND om.user_id = ANY($2) \
+           AND om.deactivated_at IS NULL \
+           AND u.status = 'active' \
+         ORDER BY om.user_id ASC \
+         FOR SHARE OF om"
+    } else {
+        "SELECT om.user_id, om.role \
+         FROM org_members om \
+         JOIN users u ON u.id = om.user_id \
+         WHERE om.org_id = $1 \
+           AND om.user_id = ANY($2) \
+           AND om.deactivated_at IS NULL \
+           AND u.status = 'active' \
+         ORDER BY om.user_id ASC"
+    };
+    let rows = sqlx::query_as::<_, (Uuid, String)>(sql)
+        .bind(org_id)
+        .bind(user_ids)
+        .fetch_all(&mut *conn)
+        .await?;
+
+    let mut map = HashMap::with_capacity(rows.len());
+    for (uid, role_str) in rows {
+        let role = OrgRole::from_str(&role_str)
+            .map_err(|_| MeetingError::Internal(format!("unknown org role: {role_str}")))?;
+        map.insert(uid, role);
+    }
+    Ok(map)
+}
+
+pub(crate) async fn fetch_meeting_detail(
+    conn: &mut PgConnection,
+    meeting_id: Uuid,
+    caller_org_id: Uuid,
+) -> Result<Option<MeetingDetail>, MeetingError> {
+    let maybe_row = sqlx::query(
+        "SELECT id, kind, status, title, host_user_id, calendar_event_id, conversation_id, \
+                is_lobby_enabled, is_locked, \
+                to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
+                to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
+                end_reason, \
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
+         FROM meetings \
+         WHERE id = $1 AND org_id = $2",
+    )
+    .bind(meeting_id)
+    .bind(caller_org_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let Some(row) = maybe_row else {
+        return Ok(None);
+    };
+    let meeting = parse_meeting_row(&row)?;
+
+    let p_rows = sqlx::query(
+        "SELECT user_id, role, admission_state, (connected_at IS NOT NULL) AS is_connected \
+         FROM meeting_participants \
+         WHERE meeting_id = $1 \
+         ORDER BY (role = 'host') DESC, user_id ASC",
+    )
+    .bind(meeting_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut participants = Vec::with_capacity(p_rows.len());
+    for prow in p_rows {
+        let role_str: String = prow.try_get("role")?;
+        let adm_str: String = prow.try_get("admission_state")?;
+        let role = ParticipantRole::parse(&role_str).ok_or_else(|| {
+            MeetingError::Internal(format!("unknown participant role: {role_str}"))
+        })?;
+        let admission_state = AdmissionState::parse(&adm_str)
+            .ok_or_else(|| MeetingError::Internal(format!("unknown admission state: {adm_str}")))?;
+        participants.push(MeetingParticipant {
+            user_id: prow.try_get("user_id")?,
+            role,
+            admission_state,
+            is_connected: prow.try_get("is_connected")?,
+        });
+    }
+
+    Ok(Some(MeetingDetail {
+        meeting,
+        participants,
+    }))
+}
+
+pub(crate) async fn list_meetings_page(
+    pool: &PgPool,
+    org_id: Uuid,
+    user_id: Uuid,
+    perm_ids: &[Uuid],
+    cursor: Option<&MeetingCursor>,
+    fetch_limit: i64,
+) -> Result<Vec<(Meeting, String)>, MeetingError> {
+    let cursor_ca = cursor.map(|c| c.ca.as_str());
+    let cursor_id = cursor.map(|c| c.id);
+
+    let rows = sqlx::query(
+        "SELECT m.id, m.kind, m.status, m.title, m.host_user_id, m.calendar_event_id, \
+                m.conversation_id, m.is_lobby_enabled, m.is_locked, \
+                to_char(m.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
+                to_char(m.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
+                m.end_reason, \
+                to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+                to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+                to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
+         FROM meetings m \
+         WHERE m.id = ANY($1) \
+           AND m.org_id = $2 \
+           AND EXISTS ( \
+               SELECT 1 FROM meeting_participants mp \
+               WHERE mp.meeting_id = m.id AND mp.participant_org_id = $2 AND mp.user_id = $3 \
+           ) \
+           AND ($4::text IS NULL OR (m.created_at, m.id) < ($4::timestamptz, $5::uuid)) \
+         ORDER BY m.created_at DESC, m.id DESC \
+         LIMIT $6",
+    )
+    .bind(perm_ids)
+    .bind(org_id)
+    .bind(user_id)
+    .bind(cursor_ca)
+    .bind(cursor_id)
+    .bind(fetch_limit)
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let meeting = parse_meeting_row(&row)?;
+        let cursor_ca: String = row.try_get("cursor_ca")?;
+        out.push((meeting, cursor_ca));
+    }
+    Ok(out)
+}
+
+fn parse_meeting_row(row: &PgRow) -> Result<Meeting, MeetingError> {
+    let kind_str: String = row.try_get("kind")?;
+    let status_str: String = row.try_get("status")?;
+    let end_reason_str: Option<String> = row.try_get("end_reason")?;
+
+    let kind = MeetingKind::parse(&kind_str)
+        .ok_or_else(|| MeetingError::Internal(format!("unknown meeting kind: {kind_str}")))?;
+    let status = MeetingStatus::parse(&status_str)
+        .ok_or_else(|| MeetingError::Internal(format!("unknown meeting status: {status_str}")))?;
+    let end_reason = end_reason_str
+        .map(|s| {
+            EndReason::parse(&s)
+                .ok_or_else(|| MeetingError::Internal(format!("unknown end reason: {s}")))
+        })
+        .transpose()?;
+
+    Ok(Meeting {
+        id: row.try_get("id")?,
+        kind,
+        status,
+        title: row.try_get("title")?,
+        host_id: row.try_get("host_user_id")?,
+        calendar_event_id: row.try_get("calendar_event_id")?,
+        conversation_id: row.try_get("conversation_id")?,
+        is_lobby_enabled: row.try_get("is_lobby_enabled")?,
+        is_locked: row.try_get("is_locked")?,
+        started_at: row.try_get("started_at")?,
+        ended_at: row.try_get("ended_at")?,
+        end_reason,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}

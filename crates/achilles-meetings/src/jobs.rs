@@ -1,0 +1,320 @@
+//! Scheduled job handlers for `meetings.reap`, `meetings.delete_room`, and
+//! `meetings.remove_participant`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_db::jobs::{
+    DueJob, JobContext, JobError, JobRegistry, JobRegistryError, ScheduledJobHandler,
+};
+use serde::Deserialize;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::media::{MediaError, MediaPlane};
+use crate::queries::{
+    EMPTY_REAP_MS, KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT, MAX_DURATION_MS,
+    close_meeting_in_tx, schedule_reap,
+};
+use crate::types::{EndReason, MeetingKind};
+
+const JOB_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReapPayload {
+    meeting_id: Uuid,
+    reap_epoch: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteRoomPayload {
+    meeting_id: Uuid,
+    room_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoveParticipantPayload {
+    #[allow(dead_code, reason = "part of the job payload schema")]
+    meeting_id: Uuid,
+    room_name: String,
+    identity: String,
+}
+
+/// Registers all three meetings job handlers onto `registry`.
+pub fn register_job_handlers(
+    registry: JobRegistry,
+    media: Option<Arc<dyn MediaPlane>>,
+) -> Result<JobRegistry, JobRegistryError> {
+    registry
+        .register(Arc::new(MeetingsReapHandler))?
+        .register(Arc::new(MeetingsDeleteRoomHandler::new(media.clone())))?
+        .register(Arc::new(MeetingsRemoveParticipantHandler::new(media)))
+}
+
+/// Reaps live meetings that have exceeded 12 h or been empty for 60 s.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MeetingsReapHandler;
+
+impl ScheduledJobHandler for MeetingsReapHandler {
+    fn kind(&self) -> &'static str {
+        KIND_REAP
+    }
+
+    fn timeout(&self) -> Duration {
+        JOB_TIMEOUT
+    }
+
+    fn run<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        job: &'a DueJob,
+        ctx: &'a JobContext,
+    ) -> achilles_db::BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async move { run_reap(conn, job, ctx).await })
+    }
+}
+
+async fn run_reap(conn: &mut PgConnection, job: &DueJob, ctx: &JobContext) -> Result<(), JobError> {
+    let payload: ReapPayload = serde_json::from_value(job.payload.clone())
+        .map_err(|err| JobError::Permanent(format!("invalid reap payload: {err}")))?;
+
+    let m_row = sqlx::query(
+        "SELECT host_org_id, kind, status, livekit_room_name, reap_epoch, \
+                trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
+                trunc(extract(epoch FROM empty_since) * 1000)::bigint AS empty_since_ms \
+         FROM meetings \
+         WHERE id = $1 \
+         FOR UPDATE",
+    )
+    .bind(payload.meeting_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| JobError::Retry(err.to_string()))?;
+
+    let Some(m_row) = m_row else {
+        return Ok(());
+    };
+    let host_org_id: Uuid = m_row
+        .try_get("host_org_id")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    let kind_str: String = m_row
+        .try_get("kind")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    let status: String = m_row
+        .try_get("status")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    let room_name: String = m_row
+        .try_get("livekit_room_name")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    let reap_epoch: i32 = m_row
+        .try_get("reap_epoch")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    let started_at_ms: Option<i64> = m_row
+        .try_get("started_at_ms")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    let empty_since_ms: Option<i64> = m_row
+        .try_get("empty_since_ms")
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+
+    if status != "live" || reap_epoch != payload.reap_epoch {
+        return Ok(());
+    }
+
+    let kind = MeetingKind::parse(&kind_str)
+        .ok_or_else(|| JobError::Permanent(format!("unknown meeting kind: {kind_str}")))?;
+    let started_ms = started_at_ms
+        .ok_or_else(|| JobError::Permanent("live meeting missing started_at".to_owned()))?;
+    let max_deadline_ms = started_ms.saturating_add(MAX_DURATION_MS);
+
+    let has_connected: bool = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM meeting_participants \
+             WHERE meeting_id = $1 AND connected_at IS NOT NULL \
+         )",
+    )
+    .bind(payload.meeting_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|err| JobError::Retry(err.to_string()))?;
+
+    if ctx.now_ms >= max_deadline_ms {
+        close_meeting_in_tx(
+            conn,
+            payload.meeting_id,
+            host_org_id,
+            kind,
+            &room_name,
+            reap_epoch,
+            EndReason::MaxDuration,
+        )
+        .await
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+        return Ok(());
+    }
+
+    if !has_connected {
+        let empty_ms = empty_since_ms.unwrap_or(ctx.now_ms);
+        let empty_deadline_ms = empty_ms.saturating_add(EMPTY_REAP_MS);
+        if ctx.now_ms >= empty_deadline_ms {
+            close_meeting_in_tx(
+                conn,
+                payload.meeting_id,
+                host_org_id,
+                kind,
+                &room_name,
+                reap_epoch,
+                EndReason::Empty,
+            )
+            .await
+            .map_err(|err| JobError::Retry(err.to_string()))?;
+            return Ok(());
+        }
+
+        let next_epoch = reap_epoch.saturating_add(1);
+        sqlx::query("UPDATE meetings SET reap_epoch = $2, updated_at = now() WHERE id = $1")
+            .bind(payload.meeting_id)
+            .bind(next_epoch)
+            .execute(&mut *conn)
+            .await
+            .map_err(|err| JobError::Retry(err.to_string()))?;
+        schedule_reap(
+            conn,
+            payload.meeting_id,
+            host_org_id,
+            reap_epoch,
+            next_epoch,
+            empty_deadline_ms.min(max_deadline_ms),
+        )
+        .await
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+        return Ok(());
+    }
+
+    let next_epoch = reap_epoch.saturating_add(1);
+    sqlx::query("UPDATE meetings SET reap_epoch = $2, updated_at = now() WHERE id = $1")
+        .bind(payload.meeting_id)
+        .bind(next_epoch)
+        .execute(&mut *conn)
+        .await
+        .map_err(|err| JobError::Retry(err.to_string()))?;
+    schedule_reap(
+        conn,
+        payload.meeting_id,
+        host_org_id,
+        reap_epoch,
+        next_epoch,
+        max_deadline_ms,
+    )
+    .await
+    .map_err(|err| JobError::Retry(err.to_string()))?;
+    Ok(())
+}
+
+/// Deletes a LiveKit room when the meeting is no longer `live`.
+#[derive(Clone)]
+pub struct MeetingsDeleteRoomHandler {
+    media: Option<Arc<dyn MediaPlane>>,
+}
+
+impl MeetingsDeleteRoomHandler {
+    #[must_use]
+    pub fn new(media: Option<Arc<dyn MediaPlane>>) -> Self {
+        Self { media }
+    }
+}
+
+impl ScheduledJobHandler for MeetingsDeleteRoomHandler {
+    fn kind(&self) -> &'static str {
+        KIND_DELETE_ROOM
+    }
+
+    fn timeout(&self) -> Duration {
+        JOB_TIMEOUT
+    }
+
+    fn run<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        job: &'a DueJob,
+        _ctx: &'a JobContext,
+    ) -> achilles_db::BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async move {
+            let payload: DeleteRoomPayload =
+                serde_json::from_value(job.payload.clone()).map_err(|err| {
+                    JobError::Permanent(format!("invalid delete_room payload: {err}"))
+                })?;
+
+            let status: Option<String> =
+                sqlx::query_scalar("SELECT status FROM meetings WHERE id = $1 FOR UPDATE")
+                    .bind(payload.meeting_id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(|err| JobError::Retry(err.to_string()))?;
+
+            if status.as_deref() == Some("live") {
+                return Ok(());
+            }
+
+            let Some(media) = &self.media else {
+                return Err(JobError::Retry("media plane is not configured".to_owned()));
+            };
+
+            match media.delete_room(&payload.room_name).await {
+                Ok(()) | Err(MediaError::NotFound) => Ok(()),
+                Err(err) => Err(JobError::Retry(err.to_string())),
+            }
+        })
+    }
+}
+
+/// Removes a participant from a LiveKit room.
+#[derive(Clone)]
+pub struct MeetingsRemoveParticipantHandler {
+    media: Option<Arc<dyn MediaPlane>>,
+}
+
+impl MeetingsRemoveParticipantHandler {
+    #[must_use]
+    pub fn new(media: Option<Arc<dyn MediaPlane>>) -> Self {
+        Self { media }
+    }
+}
+
+impl ScheduledJobHandler for MeetingsRemoveParticipantHandler {
+    fn kind(&self) -> &'static str {
+        KIND_REMOVE_PARTICIPANT
+    }
+
+    fn timeout(&self) -> Duration {
+        JOB_TIMEOUT
+    }
+
+    fn run<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        job: &'a DueJob,
+        _ctx: &'a JobContext,
+    ) -> achilles_db::BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async move {
+            let payload: RemoveParticipantPayload = serde_json::from_value(job.payload.clone())
+                .map_err(|err| {
+                    JobError::Permanent(format!("invalid remove_participant payload: {err}"))
+                })?;
+
+            let Some(media) = &self.media else {
+                return Err(JobError::Retry("media plane is not configured".to_owned()));
+            };
+
+            match media
+                .remove_participant(&payload.room_name, &payload.identity)
+                .await
+            {
+                Ok(()) | Err(MediaError::NotFound) => Ok(()),
+                Err(err) => Err(JobError::Retry(err.to_string())),
+            }
+        })
+    }
+}
