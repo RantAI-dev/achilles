@@ -137,17 +137,7 @@ pub fn build_app_for_env(
     test_jobs: Option<TestJobsState>,
 ) -> Router {
     let auth = org.auth.clone();
-    let mut extra = Router::new()
-        .merge(org::router().with_state(org.clone()))
-        .merge(calendar::router().with_state(org))
-        .merge(ws::router().with_state(ws))
-        .merge(chat::router().with_state(chat))
-        .merge(notifications::router().with_state(notifications));
-    if env == AppEnv::Test
-        && let Some(test_jobs_state) = test_jobs
-    {
-        extra = extra.merge(test_jobs::router().with_state(test_jobs_state));
-    }
+    let extra = module_routes(org, ws, chat, notifications, env, test_jobs);
     layered(state, auth, blobs, extra)
 }
 
@@ -170,19 +160,34 @@ pub fn build_app_with_meetings(
     test_jobs: Option<TestJobsState>,
 ) -> Router {
     let auth = org.auth.clone();
-    let mut extra = Router::new()
+    let extra = module_routes(org, ws, chat, notifications, env, test_jobs)
+        .merge(meetings::router().with_state(meetings));
+    layered_with_webhook(state, auth, blobs, extra, Some(webhook))
+}
+
+/// The module routes both app builders mount, so a module cannot be mounted in one and missed in
+/// the other. Test-only routes are added only under [`AppEnv::Test`]. Meetings stay out: they need
+/// a media plane, so only `build_app_with_meetings` mounts them.
+fn module_routes(
+    org: OrgState,
+    ws: WsState,
+    chat: ChatState,
+    notifications: NotificationsState,
+    env: AppEnv,
+    test_jobs: Option<TestJobsState>,
+) -> Router {
+    let mut routes = Router::new()
         .merge(org::router().with_state(org.clone()))
         .merge(calendar::router().with_state(org))
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat))
-        .merge(notifications::router().with_state(notifications))
-        .merge(meetings::router().with_state(meetings));
+        .merge(notifications::router().with_state(notifications));
     if env == AppEnv::Test
         && let Some(test_jobs_state) = test_jobs
     {
-        extra = extra.merge(test_jobs::router().with_state(test_jobs_state));
+        routes = routes.merge(test_jobs::router().with_state(test_jobs_state));
     }
-    layered_with_webhook(state, auth, blobs, extra, Some(webhook))
+    routes
 }
 
 fn layered(
