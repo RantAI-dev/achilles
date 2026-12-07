@@ -15,7 +15,8 @@ use super::store::{
     EventRow, decode_event_cursor, encode_event_cursor, ensure_attendees_exist, ensure_team_access,
     fetch_attendees_batch, fetch_event_attendees, fetch_event_row, insert_attendees,
     insert_room_booking, is_booking_conflict, is_no_op, is_team_member, load_caller_tz,
-    load_event_by_id, lock_active_room_for_share, row_to_domain, sync_attendees,
+    load_event_by_id, lock_active_room_for_booking, lock_room_for_booking, row_to_domain,
+    sync_attendees,
 };
 use super::time::{all_day_overlap_date_bounds, format_timestamp_ms, parse_window};
 use super::types::{CalendarEvent, CreateEvent, ListEventsQuery, UpdateEvent};
@@ -138,7 +139,7 @@ impl EventService {
         }
         ensure_attendees_exist(&mut tx, caller.org_id, &valid.attendee_ids).await?;
         if let Some(room_id) = valid.room_id {
-            lock_active_room_for_share(&mut tx, caller.org_id, room_id).await?;
+            lock_active_room_for_booking(&mut tx, caller.org_id, room_id).await?;
         }
 
         let start_at_str = valid.start_at.map(format_timestamp_ms);
@@ -483,7 +484,17 @@ impl EventService {
                 && (next_start_at_str != row.start_at || next_end_at_str != row.end_at));
 
         if booking_changed && let Some(room_id) = valid.room_id {
-            lock_active_room_for_share(&mut tx, caller.org_id, room_id).await?;
+            match row.room_id {
+                Some(old) if old < room_id => {
+                    lock_room_for_booking(&mut tx, caller.org_id, old).await?;
+                    lock_active_room_for_booking(&mut tx, caller.org_id, room_id).await?;
+                }
+                Some(old) if old > room_id => {
+                    lock_active_room_for_booking(&mut tx, caller.org_id, room_id).await?;
+                    lock_room_for_booking(&mut tx, caller.org_id, old).await?;
+                }
+                _ => lock_active_room_for_booking(&mut tx, caller.org_id, room_id).await?,
+            }
         }
 
         let sort_at_str = format_timestamp_ms(valid.sort_at);
