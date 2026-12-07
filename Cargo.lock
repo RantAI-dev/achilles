@@ -111,13 +111,23 @@ dependencies = [
  "achilles-db",
  "achilles-perm",
  "base64ct",
+ "bytes",
+ "hmac",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "thiserror",
  "tokio",
  "tracing",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]
