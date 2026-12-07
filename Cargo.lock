@@ -63,8 +63,16 @@ dependencies = [
 name = "achilles-calendar"
 version = "0.1.0"
 dependencies = [
+ "achilles-audit",
+ "achilles-auth",
  "achilles-contacts",
+ "achilles-core",
+ "base64ct",
  "jiff",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -179,6 +187,7 @@ version = "0.1.0"
 dependencies = [
  "achilles-auth",
  "achilles-blobs",
+ "achilles-calendar",
  "achilles-contacts",
  "achilles-core",
  "achilles-db",

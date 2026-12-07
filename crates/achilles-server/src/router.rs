@@ -10,6 +10,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::auth;
 use crate::blobs;
+use crate::calendar;
 use crate::chat::{self, ChatState};
 use crate::middleware;
 use crate::notifications::{self, NotificationsState};
@@ -136,7 +137,8 @@ pub fn build_app_for_env(
 ) -> Router {
     let auth = org.auth.clone();
     let mut extra = Router::new()
-        .merge(org::router().with_state(org))
+        .merge(org::router().with_state(org.clone()))
+        .merge(calendar::router().with_state(org))
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat))
         .merge(notifications::router().with_state(notifications));

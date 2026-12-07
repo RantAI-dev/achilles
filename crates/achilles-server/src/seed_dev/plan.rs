@@ -1,5 +1,7 @@
 //! Read-only preflight classification for `seed-dev`: `Create`, `Skip` or `Conflict`.
 
+#[path = "plan_calendar.rs"]
+mod calendar;
 #[path = "plan_chat.rs"]
 mod chat;
 
@@ -9,6 +11,8 @@ use achilles_contacts::profile::{EncodedWorkingHours, validate_working_hours};
 use sqlx::PgPool;
 use sqlx::types::Uuid;
 
+use calendar::plan_calendar;
+pub(super) use calendar::{CalendarAction, CalendarPlan};
 pub(super) use chat::{ConversationAction, MessageAction};
 use chat::{check_chat_consistency, classify_conversation, classify_message};
 
@@ -71,6 +75,7 @@ pub(super) struct SeedPlan {
     pub profiles: Vec<ProfileAction>,
     pub conversations: Vec<ConversationAction>,
     pub messages: Vec<MessageAction>,
+    pub calendar: CalendarPlan,
 }
 
 impl SeedPlan {
@@ -119,6 +124,7 @@ impl SeedPlan {
                 .iter()
                 .filter(|a| matches!(a, MessageAction::Create))
                 .count()
+            + self.calendar.created_count()
     }
 
     pub(super) fn skipped_count(&self) -> usize {
@@ -166,6 +172,7 @@ impl SeedPlan {
                 .iter()
                 .filter(|a| matches!(a, MessageAction::Skip))
                 .count()
+            + self.calendar.skipped_count()
     }
 
     pub(super) fn has_writes(&self) -> bool {
@@ -225,6 +232,8 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
         profile_actions.push(classify_profile(&mut conn, user).await?);
     }
 
+    let calendar = plan_calendar(&mut conn, fixtures.calendar.as_ref()).await?;
+
     Ok(SeedPlan {
         orgs: org_actions,
         users: user_actions,
@@ -235,6 +244,7 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
         profiles: profile_actions,
         conversations: conv_actions,
         messages: msg_actions,
+        calendar,
     })
 }
 

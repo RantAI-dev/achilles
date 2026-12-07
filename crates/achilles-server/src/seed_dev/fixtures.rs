@@ -10,11 +10,15 @@ use achilles_contacts::profile::WorkingHours;
 use serde::Deserialize;
 use sqlx::types::Uuid;
 
+#[path = "fixtures_calendar.rs"]
+mod calendar;
 #[path = "fixtures_chat.rs"]
 mod chat;
 #[path = "fixtures_validate.rs"]
 mod validate;
 
+pub(super) use calendar::{CalendarSettingsSpec, CalendarSpec, HolidaySpec, RoomSpec};
+use calendar::{RawCalendar, read_optional as read_optional_calendar, validate_calendar};
 pub(super) use chat::{ChatMessageSpec, ConversationSpec};
 use chat::{RawChat, validate_chat};
 use validate::{
@@ -137,6 +141,7 @@ pub(super) struct ValidatedFixtures {
     pub groups: Vec<GroupSpec>,
     pub conversations: Vec<ConversationSpec>,
     pub messages: Vec<ChatMessageSpec>,
+    pub calendar: Option<CalendarSpec>,
 }
 
 #[derive(Deserialize)]
@@ -260,7 +265,8 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
     let raw_chat: RawChat = read_json(dir, "chat.json")?;
     let raw_departments: Vec<RawDepartment> = read_json(dir, "departments.json")?;
     let raw_groups: Vec<RawGroup> = read_json(dir, "user-groups.json")?;
-    validate_all(
+    let raw_calendar = read_optional_calendar(dir)?;
+    validate_all_with_calendar(
         raw_org,
         raw_users,
         raw_teams,
@@ -268,6 +274,7 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
         raw_chat,
         raw_departments,
         raw_groups,
+        raw_calendar,
     )
 }
 
@@ -299,6 +306,7 @@ fn validate_raw(
     )
 }
 
+#[cfg(test)]
 fn validate_all(
     raw_org: RawOrg,
     raw_users: Vec<RawUser>,
@@ -307,6 +315,29 @@ fn validate_all(
     raw_chat: RawChat,
     raw_departments: Vec<RawDepartment>,
     raw_groups: Vec<RawGroup>,
+) -> Result<ValidatedFixtures, FixtureError> {
+    validate_all_with_calendar(
+        raw_org,
+        raw_users,
+        raw_teams,
+        raw_external,
+        raw_chat,
+        raw_departments,
+        raw_groups,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments, reason = "fixture loader")]
+fn validate_all_with_calendar(
+    raw_org: RawOrg,
+    raw_users: Vec<RawUser>,
+    raw_teams: Vec<RawTeam>,
+    raw_external: RawExternal,
+    raw_chat: RawChat,
+    raw_departments: Vec<RawDepartment>,
+    raw_groups: Vec<RawGroup>,
+    raw_calendar: Option<RawCalendar>,
 ) -> Result<ValidatedFixtures, FixtureError> {
     let mut seen_ids = HashSet::new();
     let orgs = validate_orgs(&raw_org, &raw_external.organizations, &mut seen_ids)?;
@@ -334,6 +365,10 @@ fn validate_all(
         validate_departments(primary_org_id, &raw_departments, &user_map, &mut seen_ids)?;
     resolve_profile_departments(&users, &sources, &departments)?;
     let groups = validate_groups(primary_org_id, &raw_groups, &user_map, &mut seen_ids)?;
+    let calendar = raw_calendar
+        .as_ref()
+        .map(|raw| validate_calendar(primary_org_id, raw, &mut seen_ids))
+        .transpose()?;
 
     Ok(ValidatedFixtures {
         orgs,
@@ -344,6 +379,7 @@ fn validate_all(
         groups,
         conversations,
         messages,
+        calendar,
     })
 }
 

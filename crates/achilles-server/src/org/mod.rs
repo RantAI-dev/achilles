@@ -9,7 +9,7 @@ mod admin;
 mod departments;
 mod directory;
 mod external;
-mod profile;
+pub(crate) mod profile;
 mod teams;
 mod user_groups;
 
