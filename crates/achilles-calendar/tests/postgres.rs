@@ -7,8 +7,8 @@ mod pg;
 
 use achilles_auth::OrgRole;
 use achilles_calendar::{
-    Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, RoomService, SettingsService,
-    UpdateCalendarSettings,
+    Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
+    RoomService, SettingsService, UpdateCalendarSettings,
 };
 use achilles_contacts::profile::WorkingHours;
 use pg::TestDb;
@@ -226,5 +226,61 @@ async fn concurrent_duplicate_holiday_and_room_map_to_conflict_never_500() {
         .count();
     assert_eq!(room_conflicts, 1);
 
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn holiday_dates_read_as_iso_under_any_date_style() {
+    use std::str::FromStr as _;
+
+    let db = TestDb::new().await;
+    let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let (name,): (String,) = sqlx::query_as("SELECT current_database()")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    // sqlx asks for `ISO` at connect; a session that changes it renders a date cast to text as
+    // `17/08/2027`, which is what the service must not depend on.
+    let options = sqlx::postgres::PgConnectOptions::from_str(&url)
+        .unwrap()
+        .database(&name);
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::raw_sql("SET DateStyle = 'SQL, DMY'")
+                    .execute(conn)
+                    .await
+                    .map(|_| ())
+            })
+        })
+        .connect_with(options)
+        .await
+        .unwrap();
+
+    let holidays = HolidayService::new(pool.clone());
+    let created = holidays
+        .create(
+            &owner,
+            CreateHoliday {
+                occurs_on: "2027-08-17".to_owned(),
+                name: "Independence Day".to_owned(),
+                kind: "public".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.occurs_on, "2027-08-17");
+    let page = holidays
+        .list(
+            &owner,
+            ListHolidaysQuery::parse(None, None, None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.data[0].occurs_on, "2027-08-17");
+
+    pool.close().await;
     db.finish().await;
 }
