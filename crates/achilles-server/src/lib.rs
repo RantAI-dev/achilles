@@ -4,6 +4,7 @@ pub mod auth;
 pub mod blobs;
 pub mod bootstrap;
 pub mod calendar;
+pub mod calls;
 pub mod chat;
 pub(crate) mod json_fields;
 pub mod logging;
@@ -21,6 +22,7 @@ mod web_guard;
 pub mod ws;
 
 pub use auth::{AuthState, CAPABILITIES};
+pub use calls::CallsState;
 pub use chat::ChatState;
 pub use meetings::{LiveKitWebhookState, MeetingsState};
 pub use middleware::render_error;

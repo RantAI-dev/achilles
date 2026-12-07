@@ -19,6 +19,9 @@ export function onDemoMessageCreated(
   message: MessageRecord,
   mentionedUserIds: ReadonlySet<string> = new Set()
 ): void {
+  if (message.kind === 'system') {
+    return;
+  }
   if (conv.kind !== 'dm' && conv.kind !== 'ext_dm') {
     return;
   }

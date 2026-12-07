@@ -1,6 +1,7 @@
 //! Notification Center endpoints (`/v1/notifications*`, `/v1/notification-settings`),
 //! chat notification source, and WebSocket publisher adapter.
 
+mod calls_source;
 mod chat_reactions;
 mod chat_source;
 mod chat_threads;
@@ -19,8 +20,17 @@ use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts};
 use axum::http::request::Parts;
 use sqlx::PgPool;
 
+pub(crate) use calls_source::CallsNotificationSource;
 pub(crate) use chat_source::ChatNotificationSource;
 pub(crate) use publisher::GatewayNotificationPublisher;
+
+/// Constructs the calls [`achilles_notify::NotificationSource`] for integration tests.
+#[must_use]
+pub fn calls_source_for_test(
+    perm: Arc<dyn achilles_perm::PermissionService>,
+) -> Arc<dyn achilles_notify::NotificationSource> {
+    Arc::new(CallsNotificationSource::new(perm))
+}
 
 /// Constructs the chat [`achilles_notify::NotificationSource`] for integration tests.
 #[must_use]

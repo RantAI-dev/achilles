@@ -11,6 +11,7 @@ use axum::routing::get;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::active_call::ActiveCallSummaryResponse;
 use super::types::{
     ConversationKind, ConversationPageResponse, ConversationResponse, CreateConversationRequest,
     PeerResponse,
@@ -22,6 +23,7 @@ use crate::middleware::ErrorEnvelope;
 #[openapi(
     paths(list_conversations, create_conversation, get_conversation),
     components(schemas(
+        ActiveCallSummaryResponse,
         ConversationKind,
         PeerResponse,
         ConversationResponse,

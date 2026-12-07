@@ -11,24 +11,49 @@ import type { DemoStore } from './store';
 /** Up to three target display names appear in the body; a longer list ends with "and N others". */
 const MAX_SYSTEM_BODY_NAMES = 3;
 
-const VERBS: Record<SystemMessageType, string> = {
+type RosterSystemMessageType = 'members_added' | 'member_removed' | 'member_left';
+
+const VERBS: Record<RosterSystemMessageType, string> = {
   members_added: 'added',
   member_removed: 'removed',
   member_left: 'left',
 };
 
+function formatCallDuration(durationSeconds: number): string {
+  const total = Math.max(0, Math.floor(durationSeconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hours >= 1) {
+    return `${hours}:${pad(minutes)}:${pad(seconds)}`;
+  }
+  return `${minutes}:${pad(seconds)}`;
+}
+
 /**
  * The body sentence both doors build the same way (docs/chat.md PR3b "system messages (producers)"):
  * the actor's display name, the verb, then up to three target names sorted by lower-case display
  * name and then user id, then "and N others". `member_left` names nobody: "Sam Rivera left.".
+ * Call system messages follow D13.
  */
 export function buildSystemMessageBody(
   store: DemoStore,
   type: SystemMessageType,
   actorId: string,
-  userIds: readonly string[]
+  userIds: readonly string[],
+  options: { mediaKind?: string; durationSeconds?: number } = {}
 ): string {
   const actorName = store.users.get(actorId)?.displayName ?? 'Someone';
+  if (type === 'call_missed') {
+    const kindLabel = options.mediaKind === 'video' ? 'video' : 'audio';
+    return `Missed ${kindLabel} call from ${actorName}.`;
+  }
+  if (type === 'call_ended') {
+    const kindLabel = options.mediaKind === 'video' ? 'Video' : 'Audio';
+    const duration = formatCallDuration(options.durationSeconds ?? 0);
+    return `${kindLabel} call ended (${duration}).`;
+  }
   if (type === 'member_left') {
     return `${actorName} left.`;
   }
@@ -67,9 +92,18 @@ export function buildSystemMessageBody(
 export function appendSystemMessage(
   store: DemoStore,
   conv: ConversationRecord,
-  info: { type: SystemMessageType; actorId: string; userIds: readonly string[] }
+  info: {
+    type: SystemMessageType;
+    actorId: string;
+    userIds: readonly string[];
+    mediaKind?: 'audio' | 'video';
+    durationSeconds?: number;
+  }
 ): Message {
-  const body = buildSystemMessageBody(store, info.type, info.actorId, info.userIds);
+  const body = buildSystemMessageBody(store, info.type, info.actorId, info.userIds, {
+    mediaKind: info.mediaKind,
+    durationSeconds: info.durationSeconds,
+  });
   conv.lastSeq += 1;
   const seq = conv.lastSeq;
   const now = store.nowIso();
@@ -84,7 +118,13 @@ export function appendSystemMessage(
     attachments: [],
     createdAt: now,
     card: null,
-    system: { type: info.type, actorId: info.actorId, userIds: [...info.userIds] },
+    system: {
+      type: info.type,
+      actorId: info.actorId,
+      userIds: [...info.userIds],
+      ...(info.mediaKind !== undefined ? { mediaKind: info.mediaKind } : {}),
+      ...(info.durationSeconds !== undefined ? { durationSeconds: info.durationSeconds } : {}),
+    },
   };
 
   const list = store.chat.messagesByConversation.get(conv.id);

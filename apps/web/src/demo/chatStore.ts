@@ -459,6 +459,7 @@ export function renderConversation(
     lastMessageAt: conv.lastMessageAt,
     archivedAt: conv.archivedAt,
     archivedBy: conv.archivedBy,
+    activeCall: null,
     lastMessage: lastMessagePreview(store, conv, me),
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,

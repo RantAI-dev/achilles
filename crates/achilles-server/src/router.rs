@@ -11,6 +11,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use crate::auth;
 use crate::blobs;
 use crate::calendar;
+use crate::calls::{self, CallsState};
 use crate::chat::{self, ChatState};
 use crate::meetings::{self, LiveKitWebhookState, MeetingsState};
 use crate::middleware;
@@ -137,7 +138,7 @@ pub fn build_app_for_env(
     test_jobs: Option<TestJobsState>,
 ) -> Router {
     let auth = org.auth.clone();
-    let extra = module_routes(org, ws, chat, notifications, env, test_jobs);
+    let extra = module_routes(org, ws, chat, notifications, None, env, test_jobs);
     layered(state, auth, blobs, extra)
 }
 
@@ -155,12 +156,13 @@ pub fn build_app_with_meetings(
     chat: ChatState,
     notifications: NotificationsState,
     meetings: MeetingsState,
+    calls: CallsState,
     webhook: LiveKitWebhookState,
     env: AppEnv,
     test_jobs: Option<TestJobsState>,
 ) -> Router {
     let auth = org.auth.clone();
-    let extra = module_routes(org, ws, chat, notifications, env, test_jobs)
+    let extra = module_routes(org, ws, chat, notifications, Some(calls), env, test_jobs)
         .merge(meetings::router().with_state(meetings));
     layered_with_webhook(state, auth, blobs, extra, Some(webhook))
 }
@@ -168,11 +170,16 @@ pub fn build_app_with_meetings(
 /// The module routes both app builders mount, so a module cannot be mounted in one and missed in
 /// the other. Test-only routes are added only under [`AppEnv::Test`]. Meetings stay out: they need
 /// a media plane, so only `build_app_with_meetings` mounts them.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "module_routes forwards each optional module state"
+)]
 fn module_routes(
     org: OrgState,
     ws: WsState,
     chat: ChatState,
     notifications: NotificationsState,
+    calls: Option<CallsState>,
     env: AppEnv,
     test_jobs: Option<TestJobsState>,
 ) -> Router {
@@ -182,6 +189,9 @@ fn module_routes(
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat))
         .merge(notifications::router().with_state(notifications));
+    if let Some(calls_state) = calls {
+        routes = routes.merge(calls::router().with_state(calls_state));
+    }
     if env == AppEnv::Test
         && let Some(test_jobs_state) = test_jobs
     {
