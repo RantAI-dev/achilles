@@ -453,6 +453,34 @@ for want in "$FW_CADDY" "$FW_LK_TCP" "$FW_LK_UDP"; do
 done
 teardown
 
+# The firewall unit's Exec lines as commands against this checkout's scripts.
+fw_unit="$here/../systemd/achilles-staging-firewall.service"
+fw_unit_run() { # runs every $1= line of the unit, in order
+  local cmd argv
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    read -r -a argv <<<"$cmd"
+    run "${argv[@]}"
+  done < <(sed -n "s|^$1=/opt/achilles-staging/bin/||p" "$fw_unit")
+}
+fw_expect_closed() { # the three jumps lead DOCKER-USER and the chain still ends in DROP
+  fw_expect_jumps
+  [ "$(grep -E -- '^-A ACHILLES-STAGING ' "$FAKE_DIR/iptables" | tail -n1)" = '-A ACHILLES-STAGING -j DROP' ] \
+    || fail "$1: the chain does not end in DROP: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
+}
+
+setup "a docker restart keeps the chain closed while docker is down and after it is back"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
+fw_env; run firewall.sh; expect_rc 0
+grep -qx 'PartOf=docker.service' "$fw_unit" || fail "the unit no longer restarts with docker, so nothing re-applies the rules"
+# `systemctl restart docker` stops this unit first (PartOf=), which runs its ExecStop lines, and
+# starts it again once docker is back. Docker keeps the DOCKER-USER rules across its own restart.
+fw_unit_run ExecStop
+fw_expect_closed "while docker restarts"
+fw_unit_run ExecStart; expect_rc 0
+fw_expect_closed "after docker is back"
+teardown
+
 # --- install.sh, re-run on an installed VM -----------------------------------------------------
 
 LK_NAMES="ACHILLES_LIVEKIT_API_KEY ACHILLES_LIVEKIT_API_SECRET ACHILLES_LIVEKIT_UID"
