@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast, Toaster } from 'sonner';
@@ -54,6 +54,14 @@ beforeEach(async () => {
   toast.dismiss();
   await new Promise((resolve) => setTimeout(resolve, 50));
   document.body.innerHTML = '';
+});
+
+// Several tests above end with live toasts (they only assert the toast is on screen). The
+// per-test DOM reset cannot see sonner's module-global state, so those toasts would be
+// replayed as live toasts into the next file's Toaster. Dismissing marks them inactive,
+// which keeps them out of getActiveToasts without needing a mounted Toaster.
+afterAll(() => {
+  toast.dismiss();
 });
 
 describe('the live chat notification toast', () => {
