@@ -30,6 +30,10 @@ enum Act {
     Retry,
     /// Sleeps 1.5 s, longer than the first 1 s backoff, then asks for a retry.
     SlowRetry,
+    /// Never finishes, without running SQL. Its handler has a 1 s time limit.
+    Hang,
+    /// Runs a 10 s statement and returns its error. Its handler has a 1 s time limit.
+    HangInSql,
     Permanent,
     /// Records an effect and schedules the same dedupe key again, 60 s after `ctx.now_ms`.
     Reschedule,
@@ -54,6 +58,13 @@ struct TestHandler {
 impl ScheduledJobHandler for TestHandler {
     fn kind(&self) -> &'static str {
         self.kind
+    }
+
+    fn timeout(&self) -> Duration {
+        match self.act {
+            Act::Hang | Act::HangInSql => Duration::from_secs(1),
+            _ => Duration::from_secs(30),
+        }
     }
 
     fn run<'a>(
@@ -83,6 +94,14 @@ impl ScheduledJobHandler for TestHandler {
                     return Ok(());
                 }
                 Act::Retry => return Err(JobError::Retry("try later".to_owned())),
+                Act::Hang => std::future::pending::<()>().await,
+                Act::HangInSql => {
+                    sqlx::query("SELECT pg_sleep(10)")
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(|e| JobError::Retry(e.to_string()))?;
+                    return Ok(());
+                }
                 Act::SlowRetry => {
                     tokio::time::sleep(Duration::from_millis(1_500)).await;
                     return Err(JobError::Retry("try later".to_owned()));
@@ -369,6 +388,46 @@ async fn a_retry_waits_its_backoff_from_when_the_handler_finished() {
     // Measured from the claim instead, the 1 s backoff would already be over.
     assert!(wait > 0.5, "the retry is due {wait} s from now");
     assert_eq!(run_due_job(&db.pool, &reg).await.unwrap(), None);
+    db.finish().await;
+}
+
+async fn last_error(pool: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar("SELECT coalesce(last_error, '') FROM scheduled_jobs WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A handler past its time limit is retried with backoff while its claim is still held, whether it
+/// waits outside the database or inside a statement.
+#[tokio::test]
+async fn a_handler_past_its_time_limit_is_retried_with_backoff() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let outside = schedule(&db.pool, org_id, "test.hang", -2_000, None).await;
+    let inside = schedule(&db.pool, org_id, "test.hang_sql", -1_000, None).await;
+    let reg = registry(vec![
+        ("test.hang", Act::Hang),
+        ("test.hang_sql", Act::HangInSql),
+    ]);
+
+    for job in [outside, inside] {
+        let started = std::time::Instant::now();
+        assert_eq!(
+            run_due_job(&db.pool, &reg).await.unwrap(),
+            Some(JobOutcome::Retried)
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let (status, attempts, _, wait) = job_state(&db.pool, job).await;
+        assert_eq!((status.as_str(), attempts), ("pending", 1));
+        assert!(wait > 0.5, "the retry is due {wait} s from now");
+    }
+    // Recorded on the claim, not after losing it, so the message is the handler's own.
+    let error = last_error(&db.pool, outside).await;
+    assert!(error.contains("did not finish within 1s"), "{error}");
+    let error = last_error(&db.pool, inside).await;
+    assert!(error.contains("statement timeout"), "{error}");
     db.finish().await;
 }
 
