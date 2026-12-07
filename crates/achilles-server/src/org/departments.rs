@@ -100,13 +100,13 @@ pub(crate) struct CreateDepartmentRequest {
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchDepartmentRequest {
-    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub parent_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "super::admin::deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub head_id: Option<Option<String>>,
 }

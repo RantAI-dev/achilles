@@ -14,7 +14,6 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::deserialize_present;
 use crate::chat::{deserialize_value, parse_json_value, query_param};
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
@@ -123,25 +122,25 @@ pub(crate) struct CreateRoomRequest {
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchRoomRequest {
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub floor: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<i64>, required = false)]
     pub capacity: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<Vec<String>>, required = false)]
     pub equipment: Option<Option<Vec<String>>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub color: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<bool>, required = false)]
     pub is_approval_required: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub notes: Option<Option<String>>,
 }

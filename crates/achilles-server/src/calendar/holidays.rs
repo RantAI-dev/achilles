@@ -9,7 +9,6 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use super::deserialize_present;
 use crate::chat::query_param;
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
@@ -88,13 +87,13 @@ pub(crate) struct CreateHolidayRequest {
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchHolidayRequest {
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub occurs_on: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub kind: Option<Option<String>>,
 }
