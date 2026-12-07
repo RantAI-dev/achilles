@@ -8,7 +8,6 @@ mod rooms;
 mod settings;
 
 use axum::Router;
-use serde::{Deserialize, Deserializer};
 
 use crate::org::OrgState;
 
@@ -31,12 +30,4 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(holidays::HolidaysDoc::openapi());
     doc.merge(rooms::RoomsDoc::openapi());
     doc
-}
-
-pub(super) fn deserialize_present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    Deserialize::deserialize(deserializer).map(Some)
 }

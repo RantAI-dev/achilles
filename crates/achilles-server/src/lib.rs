@@ -5,6 +5,7 @@ pub mod blobs;
 pub mod bootstrap;
 pub mod calendar;
 pub mod chat;
+pub(crate) mod json_fields;
 pub mod logging;
 pub mod meetings;
 mod middleware;
