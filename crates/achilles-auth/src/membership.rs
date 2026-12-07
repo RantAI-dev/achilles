@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use sqlx::PgConnection;
 use thiserror::Error;
@@ -45,5 +46,52 @@ impl MembershipHook for NoopMembershipHook {
         _is_active: bool,
     ) -> BoxFuture<'a, Result<(), MembershipHookError>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// Runs several [`MembershipHook`]s as one (W3-0a): chat today, calls and meetings later.
+///
+/// `membership_changed` runs the hooks in the order they were added, on the same transaction, and
+/// stops at the first error, which the caller turns into a rollback. `committed` reaches every hook.
+#[derive(Clone, Default)]
+pub struct CompositeMembershipHook {
+    hooks: Vec<Arc<dyn MembershipHook>>,
+}
+
+impl CompositeMembershipHook {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds `hook` after the ones already added.
+    #[must_use]
+    pub fn with(mut self, hook: Arc<dyn MembershipHook>) -> Self {
+        self.hooks.push(hook);
+        self
+    }
+}
+
+impl MembershipHook for CompositeMembershipHook {
+    fn membership_changed<'a>(
+        &'a self,
+        tx: &'a mut PgConnection,
+        org_id: Uuid,
+        user_id: Uuid,
+        is_active: bool,
+    ) -> BoxFuture<'a, Result<(), MembershipHookError>> {
+        Box::pin(async move {
+            for hook in &self.hooks {
+                hook.membership_changed(&mut *tx, org_id, user_id, is_active)
+                    .await?;
+            }
+            Ok(())
+        })
+    }
+
+    fn committed(&self) {
+        for hook in &self.hooks {
+            hook.committed();
+        }
     }
 }

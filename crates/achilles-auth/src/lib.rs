@@ -16,7 +16,9 @@ mod token;
 
 pub use crate::error::AuthError;
 pub use crate::log_only::LogOnly;
-pub use crate::membership::{BoxFuture, MembershipHook, MembershipHookError, NoopMembershipHook};
+pub use crate::membership::{
+    BoxFuture, CompositeMembershipHook, MembershipHook, MembershipHookError, NoopMembershipHook,
+};
 pub use crate::model::{
     AuthSettings, ClientInfo, InviteIssued, Me, MeOrganization, MeUser, NewInvite, NewSession,
     OrgRole, PreparedInvite, PreparedPasswordReset, SessionContext,
