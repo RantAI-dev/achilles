@@ -427,6 +427,8 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'contacts',
     'contacts.departments',
     'contacts.groups',
+    // W3-5: the contract server runs a noop media plane, so it lists meetings; the demo matches it.
+    'meetings',
     'notifications',
   ],
   browserSession: false,

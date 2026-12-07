@@ -400,6 +400,7 @@ describeContract("admin", (target) => {
     // The server serves chat since W1-7; the demo transport since W1-9. Notifications since W2-2.
     // W2-7 added the department tree and user groups, in Contacts and as Admin tabs.
     // W2-11 added the Admin Chats tab (chat-w2-dissolve-admin.contract.test.ts).
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "chat", "contacts", "contacts.departments", "contacts.groups", "notifications"]);
+    // W3-5 added meetings, listed only with a media plane; scripts/contract.sh runs the noop one.
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "chat", "contacts", "contacts.departments", "contacts.groups", "meetings", "notifications"]);
   });
 });
