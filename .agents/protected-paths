@@ -108,3 +108,8 @@
 # The gate's own runners: which files and binaries run, and how a run that did not test fails.
 ^scripts/web-test\.sh$
 ^scripts/lib/contract-files\.sh$
+
+# Calendar settings, holidays and rooms acceptance tests and the seed fixture they read, written by
+# the lead before the build (contract tests and the migration are under tests/contract/ and migrations/).
+^crates/achilles-calendar/tests/time_zones\.rs$
+^apps/web/src/demo/fixtures/calendar\.json$

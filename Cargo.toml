@@ -13,6 +13,7 @@ publish = false
 achilles-audit = { path = "crates/achilles-audit" }
 achilles-auth = { path = "crates/achilles-auth" }
 achilles-blobs = { path = "crates/achilles-blobs" }
+achilles-calendar = { path = "crates/achilles-calendar" }
 achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-db = { path = "crates/achilles-db" }
@@ -30,6 +31,8 @@ hex = "0.4.3"
 hmac = "0.13.0"
 http = "1.6.0"
 http-body-util = "0.1.5"
+# Time zones only, from the bundled tzdb: the runtime image ships no /usr/share/zoneinfo.
+jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }
 hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
 hyper-rustls = { version = "0.27.9", default-features = false, features = ["http1", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["client-legacy", "http1", "tokio"] }
