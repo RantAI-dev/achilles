@@ -260,6 +260,17 @@ pub(super) async fn sync_attendees(
     .execute(&mut *tx)
     .await?;
 
+    sqlx::query(
+        "DELETE FROM calendar_event_instance_rsvps \
+         WHERE org_id = $1 AND event_id = $2 AND user_id <> $3 AND NOT (user_id = ANY($4))",
+    )
+    .bind(org_id)
+    .bind(event_id)
+    .bind(organizer_id)
+    .bind(next_attendee_ids)
+    .execute(&mut *tx)
+    .await?;
+
     for &uid in next_attendee_ids {
         sqlx::query(
             "INSERT INTO calendar_event_attendees (id, org_id, event_id, user_id, rsvp) \
@@ -273,6 +284,24 @@ pub(super) async fn sync_attendees(
         .execute(&mut *tx)
         .await?;
     }
+    Ok(())
+}
+
+pub(super) async fn clear_attendee_proposals(
+    tx: &mut PgConnection,
+    org_id: Uuid,
+    event_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE calendar_event_attendees \
+         SET proposed_start_at = NULL, proposed_end_at = NULL, updated_at = now() \
+         WHERE org_id = $1 AND event_id = $2 \
+           AND (proposed_start_at IS NOT NULL OR proposed_end_at IS NOT NULL)",
+    )
+    .bind(org_id)
+    .bind(event_id)
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 

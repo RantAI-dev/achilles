@@ -6,6 +6,7 @@ pub mod queries;
 pub mod recurrence;
 pub mod retry;
 pub mod rrule;
+pub mod rsvp;
 pub mod rsvp_state;
 pub mod service;
 pub mod store;
@@ -17,6 +18,7 @@ pub mod visibility;
 
 pub use error::CalendarError;
 pub use queries::AvailabilityService;
+pub use rsvp::{ProposeTime, RsvpResponse, SetRsvp};
 pub use service::EventService;
 pub use types::{
     AvailabilityStatus, BusyRow, CalendarEvent, CreateEvent, EditTarget, EventAttendee,

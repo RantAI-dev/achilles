@@ -197,7 +197,7 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                  UNION \
                  SELECT a.user_id AS owner_id \
                  FROM calendar_event_attendees a \
-                 WHERE a.event_id = e.id AND a.rsvp <> 'declined' AND a.user_id = ANY($2) \
+                 WHERE a.event_id = e.id AND a.user_id = ANY($2) \
              ) owners"
                 .to_owned(),
             '3',
@@ -207,7 +207,7 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
             "AND (e.organizer_id = $2 \
              OR EXISTS ( \
                  SELECT 1 FROM calendar_event_attendees a \
-                 WHERE a.event_id = e.id AND a.user_id = $2 AND a.rsvp <> 'declined' \
+                 WHERE a.event_id = e.id AND a.user_id = $2 \
              ))",
             "FROM calendar_events e JOIN users u ON u.id = e.organizer_id".to_owned(),
             '3',
@@ -361,6 +361,7 @@ pub(crate) async fn list_events_with_recurrence(
     all_ids.extend_from_slice(&master_ids);
 
     let mut attendees_map = fetch_attendees_batch(conn, &all_ids).await?;
+    let instance_rsvps = fetch_instance_rsvps_batch(conn, caller.org_id, &master_ids).await?;
 
     let mut items: Vec<(Timestamp, CalendarEvent)> = Vec::with_capacity(single_rows.len());
     for row in single_rows {
@@ -375,7 +376,24 @@ pub(crate) async fn list_events_with_recurrence(
         let attendees = attendees_map.remove(&master.id).unwrap_or_default();
         for occ in &series.occurrences {
             let key = occ.instance_key();
-            let (sort_ts, ev) = occurrence_to_domain(master, &attendees, occ, key, caller_tz)?;
+            let key_str = format_timestamp_ms(key);
+            let occ_attendees: Vec<EventAttendee> = attendees
+                .iter()
+                .map(|a| {
+                    if let Some(ov) = instance_rsvps.get(&(master.id, key_str.clone(), a.user_id)) {
+                        EventAttendee {
+                            user_id: a.user_id,
+                            display_name: a.display_name.clone(),
+                            rsvp: ov.rsvp.clone(),
+                            proposed_start_at: ov.proposed_start_at.clone(),
+                            proposed_end_at: ov.proposed_end_at.clone(),
+                        }
+                    } else {
+                        a.clone()
+                    }
+                })
+                .collect();
+            let (sort_ts, ev) = occurrence_to_domain(master, &occ_attendees, occ, key, caller_tz)?;
             items.push((sort_ts, ev));
         }
     }
@@ -553,6 +571,20 @@ pub(crate) async fn load_expanded_free_busy(
     )
     .await?;
 
+    let attendee_masters: Vec<Uuid> = expanded
+        .iter()
+        .filter(|s| s.owner_id != s.row.organizer_id)
+        .map(|s| s.row.id)
+        .collect();
+    let (master_rsvps, instance_rsvps) = if attendee_masters.is_empty() {
+        (HashMap::new(), HashMap::new())
+    } else {
+        (
+            fetch_master_rsvps_batch(conn, org_id, &attendee_masters, visible_ids).await?,
+            fetch_instance_rsvps_batch(conn, org_id, &attendee_masters).await?,
+        )
+    };
+
     for series in expanded {
         let Some(profile) = profiles.get(&series.owner_id) else {
             continue;
@@ -563,6 +595,21 @@ pub(crate) async fn load_expanded_free_busy(
         );
 
         for occ in series.occurrences {
+            if series.owner_id != series.row.organizer_id {
+                let key_str = format_timestamp_ms(occ.instance_key());
+                let effective_rsvp = instance_rsvps
+                    .get(&(series.row.id, key_str, series.owner_id))
+                    .map(|ov| ov.rsvp.as_str())
+                    .or_else(|| {
+                        master_rsvps
+                            .get(&(series.row.id, series.owner_id))
+                            .map(String::as_str)
+                    })
+                    .unwrap_or("declined");
+                if effective_rsvp == "declined" {
+                    continue;
+                }
+            }
             let (start_at, end_at) = match occ {
                 Occurrence::Timed { start, end, .. } => {
                     (format_timestamp_ms(start), format_timestamp_ms(end))
@@ -619,6 +666,20 @@ pub(crate) async fn load_expanded_availability(
     )
     .await?;
 
+    let attendee_masters: Vec<Uuid> = expanded
+        .iter()
+        .filter(|s| s.row.organizer_id != user_id)
+        .map(|s| s.row.id)
+        .collect();
+    let (master_rsvps, instance_rsvps) = if attendee_masters.is_empty() {
+        (HashMap::new(), HashMap::new())
+    } else {
+        (
+            fetch_master_rsvps_batch(conn, org_id, &attendee_masters, &[user_id]).await?,
+            fetch_instance_rsvps_batch(conn, org_id, &attendee_masters).await?,
+        )
+    };
+
     for series in expanded {
         for occ in series.occurrences {
             let active = match occ {
@@ -632,6 +693,21 @@ pub(crate) async fn load_expanded_availability(
                 }
             };
             if active {
+                if series.row.organizer_id != user_id {
+                    let key_str = format_timestamp_ms(occ.instance_key());
+                    let effective_rsvp = instance_rsvps
+                        .get(&(series.row.id, key_str, user_id))
+                        .map(|ov| ov.rsvp.as_str())
+                        .or_else(|| {
+                            master_rsvps
+                                .get(&(series.row.id, user_id))
+                                .map(String::as_str)
+                        })
+                        .unwrap_or("declined");
+                    if effective_rsvp == "declined" {
+                        continue;
+                    }
+                }
                 if series.row.show_as == "ooo" {
                     *has_ooo = true;
                 } else if matches!(series.row.show_as.as_str(), "busy" | "tentative") {
@@ -642,6 +718,92 @@ pub(crate) async fn load_expanded_availability(
     }
 
     Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct InstanceRsvpRow {
+    event_id: Uuid,
+    instance_start: String,
+    user_id: Uuid,
+    rsvp: String,
+    proposed_start_at: Option<String>,
+    proposed_end_at: Option<String>,
+}
+
+struct InstanceRsvpOverride {
+    rsvp: String,
+    proposed_start_at: Option<String>,
+    proposed_end_at: Option<String>,
+}
+
+async fn fetch_instance_rsvps_batch(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    master_ids: &[Uuid],
+) -> Result<HashMap<(Uuid, String, Uuid), InstanceRsvpOverride>, sqlx::Error> {
+    if master_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<InstanceRsvpRow> = sqlx::query_as(
+        "SELECT event_id, \
+                to_char(instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS instance_start, \
+                user_id, rsvp, \
+                to_char(proposed_start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS proposed_start_at, \
+                to_char(proposed_end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS proposed_end_at \
+         FROM calendar_event_instance_rsvps \
+         WHERE org_id = $1 AND event_id = ANY($2)",
+    )
+    .bind(org_id)
+    .bind(master_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut map = HashMap::with_capacity(rows.len());
+    for r in rows {
+        map.insert(
+            (r.event_id, r.instance_start, r.user_id),
+            InstanceRsvpOverride {
+                rsvp: r.rsvp,
+                proposed_start_at: r.proposed_start_at,
+                proposed_end_at: r.proposed_end_at,
+            },
+        );
+    }
+    Ok(map)
+}
+
+#[derive(sqlx::FromRow)]
+struct MasterRsvpRow {
+    event_id: Uuid,
+    user_id: Uuid,
+    rsvp: String,
+}
+
+async fn fetch_master_rsvps_batch(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    master_ids: &[Uuid],
+    user_ids: &[Uuid],
+) -> Result<HashMap<(Uuid, Uuid), String>, sqlx::Error> {
+    if master_ids.is_empty() || user_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<MasterRsvpRow> = sqlx::query_as(
+        "SELECT event_id, user_id, rsvp \
+         FROM calendar_event_attendees \
+         WHERE org_id = $1 AND event_id = ANY($2) AND user_id = ANY($3)",
+    )
+    .bind(org_id)
+    .bind(master_ids)
+    .bind(user_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut map = HashMap::with_capacity(rows.len());
+    for r in rows {
+        map.insert((r.event_id, r.user_id), r.rsvp);
+    }
+    Ok(map)
 }
 
 #[cfg(test)]

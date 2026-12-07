@@ -10,6 +10,7 @@ mod free_busy;
 mod holidays;
 mod room_bookings;
 mod rooms;
+mod rsvp;
 mod settings;
 
 use achilles_core::error::ApiError;
@@ -32,6 +33,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(free_busy::router())
         .merge(availability::router())
         .merge(conference::router())
+        .merge(rsvp::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES));
 
     let events_router = events::router().layer(axum::extract::DefaultBodyLimit::max(
@@ -52,6 +54,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(free_busy::FreeBusyDoc::openapi());
     doc.merge(availability::AvailabilityDoc::openapi());
     doc.merge(conference::ConferenceDoc::openapi());
+    doc.merge(rsvp::RsvpDoc::openapi());
     doc
 }
 
