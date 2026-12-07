@@ -100,3 +100,7 @@
 
 # W3-0c acceptance test, written by the lead before the build.
 ^apps/web/src/api/__tests__/viteRtcProxy\.test\.ts$
+
+# The gate's own runners: which files and binaries run, and how a run that did not test fails.
+^scripts/web-test\.sh$
+^scripts/lib/contract-files\.sh$

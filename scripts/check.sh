@@ -32,7 +32,7 @@ web_full() {
   (cd apps/web && bun run sync-docs) && \
     git diff --exit-code -- apps/web/src/content && \
     schema_current && \
-    (cd apps/web && bun run typecheck && bun test && bun run build)
+    (cd apps/web && bun run typecheck) && scripts/web-test.sh && (cd apps/web && bun run build)
 }
 # schema.gen.ts must be what openapi-typescript writes from openapi.json. A subshell keeps this
 # script's own EXIT trap.
@@ -48,7 +48,10 @@ web_fast() { (cd apps/web && bun run sync-docs && bun run typecheck); }
 rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$'
 rust_full() {
   [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
-  cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+  # Compiling runs under nice: at full priority it starved the web tests beside it into bun's 5 s
+  # per-test timeout. The tests themselves run at normal priority, since some of them time things.
+  cargo fmt --all --check && nice -n 10 cargo clippy --workspace --all-targets -- -D warnings \
+    && nice -n 10 cargo test --workspace --no-run && cargo test --workspace
 }
 rust_fast() {
   [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
