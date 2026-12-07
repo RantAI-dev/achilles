@@ -1,0 +1,142 @@
+//! Ports that calendar and profile code call for meetings (W3-0a). `achilles-server` binds the real
+//! implementations once a media plane exists; until then the no-op defaults answer.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use uuid::Uuid;
+
+/// Boxed future so the ports stay object-safe without `async-trait` or a runtime in this crate.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// What "Add Achilles Meeting" on a calendar event asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvisionConferenceRequest {
+    pub org_id: Uuid,
+    pub host_user_id: Uuid,
+    pub calendar_event_id: Uuid,
+    pub title: String,
+}
+
+/// The meeting a calendar event links to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConferenceLink {
+    pub meeting_id: Uuid,
+    pub join_url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ConferenceError {
+    /// No media plane is configured, so no meeting can be made.
+    #[error("conferencing is unavailable")]
+    Unavailable,
+    #[error("conference provisioning failed: {0}")]
+    Internal(String),
+}
+
+/// Makes and removes the meeting behind a calendar event.
+pub trait ConferenceProvisioner: Send + Sync {
+    fn provision<'a>(
+        &'a self,
+        request: ProvisionConferenceRequest,
+    ) -> BoxFuture<'a, Result<ConferenceLink, ConferenceError>>;
+
+    fn cancel<'a>(
+        &'a self,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>>;
+}
+
+/// The default without a media plane: nothing can be provisioned, and cancelling is a no-op.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopConferenceProvisioner;
+
+impl ConferenceProvisioner for NoopConferenceProvisioner {
+    fn provision<'a>(
+        &'a self,
+        _request: ProvisionConferenceRequest,
+    ) -> BoxFuture<'a, Result<ConferenceLink, ConferenceError>> {
+        Box::pin(async { Err(ConferenceError::Unavailable) })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _org_id: Uuid,
+        _meeting_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ConferenceError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("live meeting lookup failed: {0}")]
+pub struct AvailabilityError(pub String);
+
+/// Tells which users are in a live meeting now, for profile-card availability (`in_meeting`).
+pub trait LiveMeetingAvailability: Send + Sync {
+    /// The subset of `user_ids` in `org_id` that are in a live meeting.
+    fn users_in_meeting<'a>(
+        &'a self,
+        org_id: Uuid,
+        user_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, AvailabilityError>>;
+}
+
+/// The default without a media plane: nobody is ever in a live meeting.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopLiveMeetingAvailability;
+
+impl LiveMeetingAvailability for NoopLiveMeetingAvailability {
+    fn users_in_meeting<'a>(
+        &'a self,
+        _org_id: Uuid,
+        _user_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, AvailabilityError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic, reason = "tests")]
+mod tests {
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Waker};
+
+    use super::*;
+
+    /// Polls a future that never waits; the no-ops are ready at once, and core has no runtime.
+    fn ready<T>(mut fut: BoxFuture<'_, T>) -> T {
+        let mut cx = Context::from_waker(Waker::noop());
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("a no-op port future was pending"),
+        }
+    }
+
+    #[test]
+    fn the_noop_provisioner_is_unavailable_and_cancel_succeeds() {
+        let port: Arc<dyn ConferenceProvisioner> = Arc::new(NoopConferenceProvisioner);
+        let request = ProvisionConferenceRequest {
+            org_id: Uuid::nil(),
+            host_user_id: Uuid::nil(),
+            calendar_event_id: Uuid::nil(),
+            title: "Quarterly planning".to_owned(),
+        };
+        assert_eq!(
+            ready(port.provision(request)),
+            Err(ConferenceError::Unavailable)
+        );
+        assert_eq!(ready(port.cancel(Uuid::nil(), Uuid::nil())), Ok(()));
+    }
+
+    #[test]
+    fn the_noop_availability_reports_nobody_in_a_meeting() {
+        let port: Arc<dyn LiveMeetingAvailability> = Arc::new(NoopLiveMeetingAvailability);
+        let users = [Uuid::nil()];
+        assert_eq!(
+            ready(port.users_in_meeting(Uuid::nil(), &users)),
+            Ok(Vec::new())
+        );
+    }
+}

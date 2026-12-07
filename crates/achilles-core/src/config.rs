@@ -2,6 +2,8 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
+pub use crate::app_env::AppEnv;
+
 /// Validated runtime configuration parsed once at startup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -16,6 +18,8 @@ pub struct Config {
     pub ws: WsConfig,
     /// `None` when no `ACHILLES_S3_*` variable is set: blob storage is off.
     pub s3: Option<S3Config>,
+    /// `ACHILLES_ENV`; production when unset.
+    pub env: AppEnv,
 }
 
 /// PostgreSQL connection pool configuration with redacted URL debug output.
@@ -286,6 +290,7 @@ impl Config {
             trusted_proxies,
         };
         let s3 = crate::s3_config::parse(&non_empty, &web)?;
+        let env = AppEnv::parse(non_empty("ACHILLES_ENV").as_deref())?;
 
         Ok(Self {
             host,
@@ -310,6 +315,7 @@ impl Config {
                 allowed_origins: ws_allowed_origins,
             },
             s3,
+            env,
         })
     }
 }
