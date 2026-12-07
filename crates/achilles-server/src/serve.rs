@@ -28,8 +28,8 @@ use crate::calls::CallsState;
 use crate::chat::{ChatState, GatewayFanout};
 use crate::meetings::{LiveKitWebhookState, MeetingsState};
 use crate::notifications::{
-    CallsNotificationSource, ChatNotificationSource, GatewayNotificationPublisher,
-    NotificationsState,
+    CalendarNotificationSource, CallsNotificationSource, ChatNotificationSource,
+    GatewayNotificationPublisher, NotificationsState,
 };
 use crate::org::OrgState;
 use crate::ready::AppState;
@@ -194,9 +194,12 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     if media.is_some() {
         chat = chat.with_active_call_reader(Arc::new(PgActiveCallReader::new(db.pool().clone())));
     }
-    let mut registry = NotificationRegistry::new().register(Arc::new(
-        ChatNotificationSource::new(Arc::clone(&perm), db.pool().clone()),
-    ))?;
+    let mut registry = NotificationRegistry::new()
+        .register(Arc::new(ChatNotificationSource::new(
+            Arc::clone(&perm),
+            db.pool().clone(),
+        )))?
+        .register(Arc::new(CalendarNotificationSource::new(db.pool().clone())))?;
     if media.is_some() {
         registry = registry.register(Arc::new(CallsNotificationSource::new(Arc::clone(&perm))))?;
     }
