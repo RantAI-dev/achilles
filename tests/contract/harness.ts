@@ -36,6 +36,19 @@ export interface ContractFixtures {
   conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }>;
   /** W2-11: a conversation's dissolve state, readable when nobody can see the conversation any more. */
   conversationDissolve(conversationId: string): Promise<{ dissolvedAt: string | null; dissolvedBy: string | null }>;
+  /**
+   * W3-0a: runs `orgId`'s scheduled jobs due within `advanceSeconds` (only `kind`, when given) at once.
+   * The server target calls the test-only endpoint; the demo transport has no jobs and reports zeros.
+   */
+  advanceScheduledJobs(body: { orgId: string; advanceSeconds?: number; kind?: string }): Promise<JobRunReport>;
+}
+
+/** What one scheduled-job run did (W3-0a). */
+export interface JobRunReport {
+  processed: number;
+  succeeded: number;
+  failed: number;
+  retried: number;
 }
 
 const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
@@ -49,6 +62,7 @@ const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
   "contactRowCount",
   "conversationArchive",
   "conversationDissolve",
+  "advanceScheduledJobs",
 ];
 
 /** Opens a WebSocket to `url` with `headers` (Bun's client accepts headers; browsers set Origin themselves). */

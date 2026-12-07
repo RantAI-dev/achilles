@@ -1,0 +1,600 @@
+//! Scheduled jobs (W3-0a): claim, exactly-once commit, restart, retry, dedupe, org-scoped runs.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_db::BoxFuture;
+use achilles_db::jobs::{
+    DueJob, JobContext, JobError, JobOutcome, JobRegistry, NewScheduledJob, RunReport,
+    ScheduledJobHandler, cancel_job, prune_finished_jobs, run_due_job, run_due_jobs_for_org,
+    run_sweeper_every, schedule_job,
+};
+use serde_json::json;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::{Notify, watch};
+use uuid::Uuid;
+
+use crate::pg::TestDb;
+
+/// What a handler does when it runs.
+#[derive(Clone)]
+enum Act {
+    /// Records one effect row in the job's transaction.
+    Record,
+    /// Records an effect, tells `started`, then waits on `release` before returning.
+    Hold {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    },
+    Retry,
+    Permanent,
+    /// Records an effect and schedules the same dedupe key again, 60 s after `ctx.now_ms`.
+    Reschedule,
+}
+
+struct TestHandler {
+    kind: &'static str,
+    act: Act,
+}
+
+impl ScheduledJobHandler for TestHandler {
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    fn run<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        job: &'a DueJob,
+        ctx: &'a JobContext,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async move {
+            match &self.act {
+                Act::Retry => return Err(JobError::Retry("try later".to_owned())),
+                Act::Permanent => return Err(JobError::Permanent("never".to_owned())),
+                _ => {}
+            }
+            sqlx::query("INSERT INTO job_effects (job_id, now_ms) VALUES ($1, $2)")
+                .bind(job.id)
+                .bind(ctx.now_ms)
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| JobError::Retry(e.to_string()))?;
+            match &self.act {
+                Act::Hold { started, release } => {
+                    started.notify_one();
+                    release.notified().await;
+                }
+                Act::Reschedule => {
+                    let next = NewScheduledJob {
+                        id: Uuid::now_v7(),
+                        org_id: job.org_id,
+                        kind: job.kind.clone(),
+                        run_at_ms: ctx.now_ms + 60_000,
+                        payload: job.payload.clone(),
+                        dedupe_key: job.dedupe_key.clone(),
+                    };
+                    schedule_job(conn, &next)
+                        .await
+                        .map_err(|e| JobError::Permanent(e.to_string()))?;
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+    }
+}
+
+fn registry(handlers: Vec<(&'static str, Act)>) -> JobRegistry {
+    handlers
+        .into_iter()
+        .fold(JobRegistry::new(), |reg, (kind, act)| {
+            reg.register(Arc::new(TestHandler { kind, act })).unwrap()
+        })
+}
+
+fn record() -> JobRegistry {
+    registry(vec![
+        ("test.record", Act::Record),
+        ("test.other", Act::Record),
+    ])
+}
+
+async fn setup() -> TestDb {
+    let db = TestDb::new().await;
+    sqlx::query("CREATE TABLE job_effects (job_id uuid NOT NULL, now_ms bigint NOT NULL)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db
+}
+
+async fn org(pool: &PgPool) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Harbor Freight Co')")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+async fn db_now_ms(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Schedules a job of `kind` for `org_id`, `offset_ms` from the database's now.
+async fn schedule(
+    pool: &PgPool,
+    org_id: Uuid,
+    kind: &str,
+    offset_ms: i64,
+    key: Option<&str>,
+) -> Uuid {
+    let run_at_ms = db_now_ms(pool).await + offset_ms;
+    let mut conn = pool.acquire().await.unwrap();
+    schedule_job(
+        &mut conn,
+        &NewScheduledJob {
+            id: Uuid::now_v7(),
+            org_id,
+            kind: kind.to_owned(),
+            run_at_ms,
+            payload: json!({ "note": "standup" }),
+            dedupe_key: key.map(str::to_owned),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+async fn effects(pool: &PgPool, job_id: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM job_effects WHERE job_id = $1")
+        .bind(job_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// `(status, attempts, last_error is set, run_at - now() in seconds)`.
+async fn job_state(pool: &PgPool, id: Uuid) -> (String, i32, bool, f64) {
+    sqlx::query_as(
+        "SELECT status, attempts, last_error IS NOT NULL, extract(epoch FROM run_at - now())::float8 \
+         FROM scheduled_jobs WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_due_job_runs_once_and_is_completed() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let id = schedule(&db.pool, org_id, "test.record", -1_000, None).await;
+    let later = schedule(&db.pool, org_id, "test.record", 60_000, None).await;
+
+    assert_eq!(
+        run_due_job(&db.pool, &record()).await.unwrap(),
+        Some(JobOutcome::Succeeded)
+    );
+    assert_eq!(run_due_job(&db.pool, &record()).await.unwrap(), None);
+
+    assert_eq!(effects(&db.pool, id).await, 1);
+    assert_eq!(job_state(&db.pool, id).await.0, "completed");
+    assert_eq!(effects(&db.pool, later).await, 0);
+    assert_eq!(job_state(&db.pool, later).await.0, "pending");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn concurrent_sweepers_never_run_one_job_twice() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    for _ in 0..40 {
+        schedule(&db.pool, org_id, "test.record", -1_000, None).await;
+    }
+    let reg = Arc::new(record());
+    let mut tasks = Vec::new();
+    for _ in 0..4 {
+        let (pool, reg) = (db.pool.clone(), Arc::clone(&reg));
+        tasks.push(tokio::spawn(async move {
+            while run_due_job(&pool, &reg).await.unwrap().is_some() {}
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    let (rows, distinct): (i64, i64) =
+        sqlx::query_as("SELECT count(*), count(DISTINCT job_id) FROM job_effects")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!((rows, distinct), (40, 40));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_cut_off_before_commit_runs_once_after_a_restart_and_never_again() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let id = schedule(&db.pool, org_id, "test.record", -1_000, None).await;
+    let options = (*db.pool.connect_options()).clone();
+
+    // First process: the handler writes its effect, then the process dies before the commit.
+    let first = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options.clone())
+        .await
+        .unwrap();
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let held = registry(vec![(
+        "test.record",
+        Act::Hold {
+            started: Arc::clone(&started),
+            release,
+        },
+    )]);
+    let (_stop, shutdown) = watch::channel(false);
+    let sweeper = tokio::spawn(run_sweeper_every(
+        first.clone(),
+        Arc::new(held),
+        Arc::new(Notify::new()),
+        Duration::from_millis(50),
+        shutdown,
+    ));
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    sweeper.abort();
+    let _ = sweeper.await;
+    first.close().await;
+
+    // Second process: the job is pending again and runs exactly once.
+    let second = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options.clone())
+        .await
+        .unwrap();
+    let mut outcome = None;
+    for _ in 0..100 {
+        outcome = run_due_job(&second, &record()).await.unwrap();
+        if outcome.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(outcome, Some(JobOutcome::Succeeded));
+    second.close().await;
+
+    // Third process: the committed job never runs again.
+    let third = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+        .unwrap();
+    assert_eq!(run_due_job(&third, &record()).await.unwrap(), None);
+    third.close().await;
+
+    assert_eq!(effects(&db.pool, id).await, 1);
+    assert_eq!(job_state(&db.pool, id).await.0, "completed");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_retryable_error_backs_off_and_fails_at_ten_attempts() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let id = schedule(&db.pool, org_id, "test.retry", -1_000, None).await;
+    let reg = registry(vec![("test.retry", Act::Retry)]);
+
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Retried)
+    );
+    let (status, attempts, has_error, wait) = job_state(&db.pool, id).await;
+    assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
+    assert!(
+        (0.5..=1.5).contains(&wait),
+        "first retry waits 1 s, got {wait}"
+    );
+
+    sqlx::query("UPDATE scheduled_jobs SET attempts = 9, run_at = now() - interval '1 second' WHERE id = $1")
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Failed)
+    );
+    let (status, attempts, _, _) = job_state(&db.pool, id).await;
+    assert_eq!((status.as_str(), attempts), ("failed", 10));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_permanent_error_or_an_unknown_kind_fails_at_once() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let permanent = schedule(&db.pool, org_id, "test.permanent", -2_000, None).await;
+    let unknown = schedule(&db.pool, org_id, "test.unregistered", -1_000, None).await;
+    let reg = registry(vec![("test.permanent", Act::Permanent)]);
+
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Failed)
+    );
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Failed)
+    );
+    assert_eq!(run_due_job(&db.pool, &reg).await.unwrap(), None);
+    for id in [permanent, unknown] {
+        let (status, attempts, has_error, _) = job_state(&db.pool, id).await;
+        assert_eq!((status.as_str(), attempts, has_error), ("failed", 1, true));
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_dedupe_key_replaces_the_pending_job_and_a_handler_may_reschedule_it() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let first = schedule(&db.pool, org_id, "test.remind", 30_000, Some("event:1")).await;
+    let second = schedule(&db.pool, org_id, "test.remind", -1_000, Some("event:1")).await;
+    assert_eq!(first, second, "the pending row is updated, not duplicated");
+
+    let reg = registry(vec![("test.remind", Act::Reschedule)]);
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Succeeded)
+    );
+
+    let rows: Vec<(String, f64)> = sqlx::query_as(
+        "SELECT status, extract(epoch FROM run_at - now())::float8 FROM scheduled_jobs \
+         WHERE org_id = $1 AND dedupe_key = 'event:1' ORDER BY created_at",
+    )
+    .bind(org_id)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].0, "completed");
+    assert_eq!(rows[1].0, "pending");
+    assert!((55.0..=65.0).contains(&rows[1].1), "{rows:?}");
+
+    let mut conn = db.pool.acquire().await.unwrap();
+    assert!(
+        cancel_job(&mut conn, org_id, "test.remind", "event:1")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !cancel_job(&mut conn, org_id, "test.remind", "event:1")
+            .await
+            .unwrap()
+    );
+    drop(conn);
+    assert_eq!(run_due_job(&db.pool, &reg).await.unwrap(), None);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn an_org_run_touches_only_that_org_and_honours_advance_and_kind() {
+    let db = setup().await;
+    let (a, b) = (org(&db.pool).await, org(&db.pool).await);
+    let a_due = schedule(&db.pool, a, "test.record", -1_000, None).await;
+    let a_later = schedule(&db.pool, a, "test.record", 120_000, None).await;
+    let a_other = schedule(&db.pool, a, "test.other", 120_000, None).await;
+    let b_due = schedule(&db.pool, b, "test.record", -1_000, None).await;
+    let reg = record();
+
+    let report = run_due_jobs_for_org(&db.pool, &reg, a, None, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        report,
+        RunReport {
+            processed: 1,
+            succeeded: 1,
+            failed: 0,
+            retried: 0
+        }
+    );
+    assert_eq!(effects(&db.pool, a_due).await, 1);
+
+    let before = db_now_ms(&db.pool).await;
+    let report = run_due_jobs_for_org(&db.pool, &reg, a, Some("test.record"), 180, 100)
+        .await
+        .unwrap();
+    assert_eq!(report.processed, 1);
+    let seen: i64 = sqlx::query_scalar("SELECT now_ms FROM job_effects WHERE job_id = $1")
+        .bind(a_later)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(
+        seen >= before + 180_000,
+        "ctx.now_ms {seen} is the advanced clock"
+    );
+    assert_eq!(
+        job_state(&db.pool, a_other).await.0,
+        "pending",
+        "kind filter"
+    );
+
+    assert_eq!(
+        job_state(&db.pool, b_due).await.0,
+        "pending",
+        "org B untouched"
+    );
+    assert_eq!(effects(&db.pool, b_due).await, 0);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn an_org_run_waits_for_a_job_the_sweeper_holds_instead_of_skipping_it() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let id = schedule(&db.pool, org_id, "test.record", -1_000, None).await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let held = registry(vec![(
+        "test.record",
+        Act::Hold {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        },
+    )]);
+    let pool = db.pool.clone();
+    let sweeper = tokio::spawn(async move { run_due_job(&pool, &held).await.unwrap() });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+
+    let pool = db.pool.clone();
+    let mut org_run =
+        tokio::spawn(
+            async move { run_due_jobs_for_org(&pool, &record(), org_id, None, 0, 100).await },
+        );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut org_run)
+            .await
+            .is_err(),
+        "the org run returned while the sweeper still held the job"
+    );
+    release.notify_one();
+    assert_eq!(sweeper.await.unwrap(), Some(JobOutcome::Succeeded));
+    let report = org_run.await.unwrap().unwrap();
+    assert_eq!(report.processed, 0);
+    assert_eq!(effects(&db.pool, id).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn an_org_run_retries_a_job_once_per_call_from_the_advanced_clock() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let id = schedule(&db.pool, org_id, "test.retry", 3_600_000, None).await;
+    let reg = registry(vec![("test.retry", Act::Retry)]);
+
+    let report = run_due_jobs_for_org(&db.pool, &reg, org_id, None, 3_660, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        report,
+        RunReport {
+            processed: 1,
+            succeeded: 0,
+            failed: 0,
+            retried: 1
+        }
+    );
+    let (status, attempts, _, wait) = job_state(&db.pool, id).await;
+    assert_eq!((status.as_str(), attempts), ("pending", 1));
+    // The retry waits 1 s on the advanced clock, so it stays an hour out for the sweeper.
+    assert!(
+        (3_655.0..=3_670.0).contains(&wait),
+        "run_at is {wait} s away"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn cancel_job_skips_a_job_a_runner_holds_instead_of_waiting() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let id = schedule(&db.pool, org_id, "test.record", -1_000, Some("call:7")).await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let held = registry(vec![(
+        "test.record",
+        Act::Hold {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        },
+    )]);
+    let pool = db.pool.clone();
+    let runner = tokio::spawn(async move { run_due_job(&pool, &held).await.unwrap() });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+
+    let mut conn = db.pool.acquire().await.unwrap();
+    let cancelled = tokio::time::timeout(
+        Duration::from_secs(2),
+        cancel_job(&mut conn, org_id, "test.record", "call:7"),
+    )
+    .await
+    .expect("cancel_job waited on the running job")
+    .unwrap();
+    assert!(!cancelled);
+    drop(conn);
+
+    release.notify_one();
+    assert_eq!(runner.await.unwrap(), Some(JobOutcome::Succeeded));
+    assert_eq!(job_state(&db.pool, id).await.0, "completed");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_sweeper_wakes_the_outbox_dispatcher_after_a_job_commits() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    schedule(&db.pool, org_id, "test.record", -1_000, None).await;
+    let wake = Arc::new(Notify::new());
+    let (stop, shutdown) = watch::channel(false);
+    let sweeper = tokio::spawn(run_sweeper_every(
+        db.pool.clone(),
+        Arc::new(record()),
+        Arc::clone(&wake),
+        Duration::from_millis(50),
+        shutdown,
+    ));
+    tokio::time::timeout(Duration::from_secs(5), wake.notified())
+        .await
+        .unwrap();
+    stop.send(true).unwrap();
+    sweeper.await.unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn finished_jobs_older_than_seven_days_are_pruned() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let old = schedule(&db.pool, org_id, "test.record", -1_000, None).await;
+    let recent = schedule(&db.pool, org_id, "test.record", -1_000, None).await;
+    let pending = schedule(&db.pool, org_id, "test.record", 60_000, None).await;
+    while run_due_job(&db.pool, &record()).await.unwrap().is_some() {}
+    sqlx::query("UPDATE scheduled_jobs SET updated_at = now() - interval '8 days' WHERE id = $1")
+        .bind(old)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    assert_eq!(prune_finished_jobs(&db.pool).await.unwrap(), 1);
+    let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM scheduled_jobs ORDER BY id")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    let mut want = vec![recent, pending];
+    want.sort();
+    assert_eq!(left, want);
+    db.finish().await;
+}
+
+#[test]
+fn a_second_handler_for_one_kind_is_refused() {
+    let err = record()
+        .register(Arc::new(TestHandler {
+            kind: "test.record",
+            act: Act::Record,
+        }))
+        .unwrap_err();
+    assert!(err.to_string().contains("test.record"), "{err}");
+}

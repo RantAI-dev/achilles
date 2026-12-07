@@ -133,6 +133,13 @@ export interface ContractFixturesApi {
   auditActions(orgId: string): Promise<string[]>;
   contactRowCount(userId: string): Promise<number>;
   conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }>;
+  /** W3-0a: the demo has no scheduled jobs yet, so a run reports zeros. */
+  advanceScheduledJobs(body: { orgId: string; advanceSeconds?: number; kind?: string }): Promise<{
+    processed: number;
+    succeeded: number;
+    failed: number;
+    retried: number;
+  }>;
   conversationDissolve(conversationId: string): Promise<{ dissolvedAt: string | null; dissolvedBy: string | null }>;
 }
 
@@ -558,6 +565,7 @@ export class DemoStore {
         if (!conv) throw new Error(`no conversation ${conversationId}`);
         return { dissolvedAt: conv.dissolvedAt, dissolvedBy: conv.dissolvedBy };
       },
+      advanceScheduledJobs: async () => ({ processed: 0, succeeded: 0, failed: 0, retried: 0 }),
     };
   }
 }
