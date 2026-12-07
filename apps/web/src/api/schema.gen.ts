@@ -1887,6 +1887,7 @@ export interface components {
             layer?: string | null;
             location?: string | null;
             roomId?: string | null;
+            rrule?: string | null;
             showAs?: string | null;
             startLocal?: string | null;
             startOn?: string | null;
@@ -2038,7 +2039,10 @@ export interface components {
             location: string;
             organizerDisplayName: string;
             organizerId: string;
+            recurrenceInstanceStart: string | null;
             roomId: string | null;
+            rrule: string | null;
+            seriesId: string | null;
             showAs: string;
             startAt: string;
             startLocal: string | null;
@@ -2417,12 +2421,21 @@ export interface components {
             description?: string | null;
             /** Format: int64 */
             durationMinutes?: number | null;
+            /** @description Which part of a recurring series to edit: "this", "following", or "all". */
+            editScope?: string | null;
             endOn?: string | null;
+            /**
+             * @description RFC 3339 instant equal to the occurrence's instance key (the occurrence start instant for
+             *     timed series, or its startOn date at 00:00:00.000Z for all-day series, never a
+             *     zone-projected time).
+             */
+            instanceStart?: string | null;
             isAllDay?: boolean | null;
             kind?: string | null;
             layer?: string | null;
             location?: string | null;
             roomId?: string | null;
+            rrule?: string | null;
             showAs?: string | null;
             startLocal?: string | null;
             startOn?: string | null;
@@ -2553,8 +2566,20 @@ export interface components {
         RoomAvailabilityRequestBody: {
             /** Format: int64 */
             durationMinutes: number;
+            /**
+             * @description Which part of a recurring series is being edited when excludeEventId is set: "this",
+             *     "following", or "all".
+             */
+            editScope?: string | null;
             excludeEventId?: string | null;
+            /**
+             * @description RFC 3339 instant equal to the occurrence's instance key (start instant for timed series,
+             *     never zone-projected).
+             */
+            instanceStart?: string | null;
+            isAllDay?: boolean | null;
             roomId: string;
+            rrule?: string | null;
             startLocal: string;
             timeZone: string;
         };
@@ -4362,7 +4387,12 @@ export interface operations {
     };
     delete_event: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which part of a recurring series to cancel: "this", "following", or "all" */
+                editScope?: string;
+                /** @description RFC 3339 instant equal to the occurrence's instance key (start instant for timed series, or startOn at 00:00:00.000Z for all-day series, never zone-projected) */
+                instanceStart?: string;
+            };
             header?: never;
             path: {
                 /** @description Calendar event id */
@@ -4379,7 +4409,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid event id */
+            /** @description Invalid event id or recurrence scope */
             400: {
                 headers: {
                     [name: string]: unknown;

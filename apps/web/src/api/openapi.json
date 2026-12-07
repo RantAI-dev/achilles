@@ -2012,6 +2012,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "editScope",
+            "in": "query",
+            "description": "Which part of a recurring series to cancel: \"this\", \"following\", or \"all\"",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instanceStart",
+            "in": "query",
+            "description": "RFC 3339 instant equal to the occurrence's instance key (start instant for timed series, or startOn at 00:00:00.000Z for all-day series, never zone-projected)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2019,7 +2037,7 @@
             "description": "Calendar event cancelled"
           },
           "400": {
-            "description": "Invalid event id",
+            "description": "Invalid event id or recurrence scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -10309,6 +10327,12 @@
               "null"
             ]
           },
+          "rrule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "showAs": {
             "type": [
               "string",
@@ -10843,7 +10867,10 @@
           "attendees",
           "cancelledAt",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "rrule",
+          "seriesId",
+          "recurrenceInstanceStart"
         ],
         "properties": {
           "agendaDocId": {
@@ -10911,7 +10938,25 @@
           "organizerId": {
             "type": "string"
           },
+          "recurrenceInstanceStart": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "roomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rrule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seriesId": {
             "type": [
               "string",
               "null"
@@ -12260,11 +12305,25 @@
             ],
             "format": "int64"
           },
+          "editScope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which part of a recurring series to edit: \"this\", \"following\", or \"all\"."
+          },
           "endOn": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "instanceStart": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339 instant equal to the occurrence's instance key (the occurrence start instant for\ntimed series, or its startOn date at 00:00:00.000Z for all-day series, never a\nzone-projected time)."
           },
           "isAllDay": {
             "type": [
@@ -12291,6 +12350,12 @@
             ]
           },
           "roomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rrule": {
             "type": [
               "string",
               "null"
@@ -12783,14 +12848,40 @@
             "type": "integer",
             "format": "int64"
           },
+          "editScope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which part of a recurring series is being edited when excludeEventId is set: \"this\",\n\"following\", or \"all\"."
+          },
           "excludeEventId": {
             "type": [
               "string",
               "null"
             ]
           },
+          "instanceStart": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339 instant equal to the occurrence's instance key (start instant for timed series,\nnever zone-projected)."
+          },
+          "isAllDay": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "roomId": {
             "type": "string"
+          },
+          "rrule": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "startLocal": {
             "type": "string"
