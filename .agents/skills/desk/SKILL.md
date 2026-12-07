@@ -56,8 +56,9 @@ anywhere yet: the open pull request is the sign that work is under way.
 
 A ticket whose only open dependency is an approved pull request (its first-pass review, and the
 lead-class review when one is required, approve its current head) waiting only for CI or a merge may
-start now, stacked on that pull request's branch. A web ticket may also start against an open
-backend pull request's API spec and contract tests. Fill the "Stacked on" block of
+start now, stacked on that pull request's branch. A web ticket may start the same way against such an approved
+backend pull request's API spec and contract tests. When the dependency gets a new head or
+merges, tell each stacked child. Fill the "Stacked on" block of
 `feature-lead-brief.md`. The child opens its own pull request only after the dependency is on
 main and it has rebased, so it never force-pushes. Do not stack on a pull request that still has
 open review findings, and do not stack more than one level deep.
