@@ -6,6 +6,7 @@ import { registerStoreReset } from '../../store/resetRegistry';
 const composerHeights = new Map<object, number>();
 
 function publishComposerHeight(): void {
+  // test/preload.mjs runs resetAllStores after plain *.test.ts files too, where there is no document.
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   if (composerHeights.size === 0) {
