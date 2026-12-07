@@ -9,7 +9,7 @@ use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
 use achilles_db::{Db, DbError};
 use achilles_meetings::calls::{
-    CallCardHandler, CallService, CallsLifecycleHook, PgActiveCallReader,
+    CallService, CallsLifecycleHook, PgActiveCallReader, register_call_card,
     register_call_job_handlers,
 };
 use achilles_meetings::livekit::{LiveKitMediaPlane, NoopMediaPlane, WebhookVerifier};
@@ -40,7 +40,7 @@ use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
 
 /// Errors returned while starting or running the HTTP server. Each variant carries exactly one
 /// message prefix and `main` prints `{err}` without adding its own, so a start failure names its
-/// cause once (plan: "Error prefix fix").
+/// cause once.
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
     // The parse happens here, not in achilles-core, so the libpq URL grammar has one parser (sqlx's).
@@ -178,9 +178,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         OutboxRouter::new(),
     )?);
     let mut cards = achilles_message::CardRegistry::with_builtins();
-    if media.is_some() {
-        cards.register(Arc::new(CallCardHandler))?;
-    }
+    register_call_card(&mut cards)?;
     let cards = Arc::new(cards);
     let mut chat = ChatState::new(
         auth.clone(),
@@ -190,10 +188,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         blobs.clone(),
     )
     .with_card_registry(Arc::clone(&cards));
+    chat = chat.with_lifecycle_hook(Arc::new(CallsLifecycleHook));
     if media.is_some() {
-        chat = chat
-            .with_lifecycle_hook(Arc::new(CallsLifecycleHook))
-            .with_active_call_reader(Arc::new(PgActiveCallReader::new(db.pool().clone())));
+        chat = chat.with_active_call_reader(Arc::new(PgActiveCallReader::new(db.pool().clone())));
     }
     let mut registry = NotificationRegistry::new().register(Arc::new(
         ChatNotificationSource::new(Arc::clone(&perm), db.pool().clone()),
@@ -230,11 +227,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;
     }
     let job_registry = achilles_meetings::register_job_handlers(job_registry, media.clone())?;
-    let job_registry = if media.is_some() {
-        register_call_job_handlers(job_registry, media)?
-    } else {
-        job_registry
-    };
+    let job_registry = register_call_job_handlers(job_registry, media)?;
     let job_registry = Arc::new(job_registry);
     let test_jobs = (config.env == AppEnv::Test).then(|| {
         TestJobsState::new(

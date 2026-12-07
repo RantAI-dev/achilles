@@ -20,6 +20,7 @@ use achilles_perm::PermissionService;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
+pub use achilles_message::CALL_CARD_TYPE;
 pub use card::CallCardHandler;
 pub use jobs::register_call_job_handlers;
 pub use lifecycle::CallsLifecycleHook;
@@ -37,8 +38,6 @@ pub const KIND_RING_TIMEOUT: &str = "calls.ring_timeout";
 pub const KIND_IDLE_TIMEOUT: &str = "calls.idle_timeout";
 /// `scheduled_jobs.kind` that marks a large-group card ended (dedupe key: the call id).
 pub const KIND_CARD_ENDED: &str = "calls.card_ended";
-/// Card type of the "Join call" card a non-ringing group call posts.
-pub const CALL_CARD_TYPE: &str = "calls.call";
 /// A channel rings when it has at most this many active members, the initiator included.
 pub const MAX_RINGING_GROUP_MEMBERS: usize = 12;
 
@@ -47,7 +46,7 @@ pub fn register_call_card(registry: &mut CardRegistry) -> Result<(), CardRegistr
     registry.register(Arc::new(CallCardHandler))
 }
 
-/// The calls service. Every transition is one transaction in the lock order of the plan.
+/// The calls service. Every transition is one transaction in the calls lock order.
 pub struct CallService {
     pub(crate) pool: PgPool,
     pub(crate) perm: Arc<dyn PermissionService>,
