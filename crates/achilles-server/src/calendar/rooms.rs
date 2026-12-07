@@ -68,7 +68,7 @@ async fn rooms_method_not_allowed(
     OrgCaller(caller): OrgCaller,
     uri: Uri,
 ) -> Response {
-    let raw_id = raw_room_id(&uri);
+    let raw_id = super::raw_segment(&uri, "/v1/calendar/rooms/");
     let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unrouted").await {
         return resp;
@@ -83,7 +83,7 @@ async fn rooms_unrouted(
     OrgCaller(caller): OrgCaller,
     uri: Uri,
 ) -> Response {
-    let raw_id = raw_room_id(&uri);
+    let raw_id = super::raw_segment(&uri, "/v1/calendar/rooms/");
     let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unrouted").await {
         return resp;
@@ -181,26 +181,6 @@ pub(crate) struct PatchRoomRequest {
     #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub notes: Option<Option<String>>,
-}
-
-/// The raw, still percent-encoded `roomId` segment of a rooms `Uri`. Axum's `Path<String>`
-/// would reject a non-UTF-8 id before the guest guard ran, so the id is read here instead and
-/// goes through `parse_path_uuid` after the guard, exactly like chat's reaction handlers.
-fn raw_room_id(uri: &Uri) -> &str {
-    uri.path()
-        .strip_prefix("/v1/calendar/rooms/")
-        .unwrap_or("")
-        .split('/')
-        .next()
-        .unwrap_or("")
-}
-
-/// Reads the request body under the area's 16 KiB limit. The handlers take the raw `Body` so
-/// the guest guard runs before the body is read; over-limit non-guests still get `413`.
-async fn read_body(body: Body) -> Result<axum::body::Bytes, ApiError> {
-    axum::body::to_bytes(body, super::MAX_BODY_BYTES)
-        .await
-        .map_err(|_| ApiError::new(ErrorCode::PayloadTooLarge))
 }
 
 /// Every rooms route blocks guests right after session check and before parsing query, path id
@@ -320,7 +300,7 @@ pub(crate) async fn get_room(
     OrgCaller(caller): OrgCaller,
     uri: Uri,
 ) -> Response {
-    let raw_id = raw_room_id(&uri);
+    let raw_id = super::raw_segment(&uri, "/v1/calendar/rooms/");
     let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "read").await {
         return resp;
@@ -359,7 +339,7 @@ pub(crate) async fn create_room(
     if let Err(resp) = guard_guest(&state, &caller, None, "create").await {
         return resp;
     }
-    let bytes = match read_body(body).await {
+    let bytes = match super::read_body(body).await {
         Ok(bytes) => bytes,
         Err(err) => return err.into_response(),
     };
@@ -416,7 +396,7 @@ pub(crate) async fn patch_room(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let raw_id = raw_room_id(&uri);
+    let raw_id = super::raw_segment(&uri, "/v1/calendar/rooms/");
     let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "update").await {
         return resp;
@@ -426,7 +406,7 @@ pub(crate) async fn patch_room(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let bytes = match read_body(body).await {
+    let bytes = match super::read_body(body).await {
         Ok(bytes) => bytes,
         Err(err) => return err.into_response(),
     };
@@ -479,7 +459,7 @@ pub(crate) async fn archive_room(
     OrgCaller(caller): OrgCaller,
     uri: Uri,
 ) -> Response {
-    let raw_id = raw_room_id(&uri);
+    let raw_id = super::raw_segment(&uri, "/v1/calendar/rooms/");
     let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "archive").await {
         return resp;
@@ -515,7 +495,7 @@ pub(crate) async fn unarchive_room(
     OrgCaller(caller): OrgCaller,
     uri: Uri,
 ) -> Response {
-    let raw_id = raw_room_id(&uri);
+    let raw_id = super::raw_segment(&uri, "/v1/calendar/rooms/");
     let parsed_for_audit = Uuid::parse_str(raw_id).ok();
     if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unarchive").await {
         return resp;
