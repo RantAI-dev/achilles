@@ -6,7 +6,7 @@ use achilles_contacts::time_zones;
 use achilles_core::error::FieldError;
 use jiff::SignedDuration;
 use jiff::Timestamp;
-use jiff::civil::{Date, DateTime, Time};
+use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 
 use crate::date::{format_date, parse_date};
@@ -155,6 +155,19 @@ pub fn effective_time_zone(member_tz: Option<&str>, org_default_tz: Option<&str>
     TimeZone::get(DEFAULT_TIME_ZONE).unwrap_or(TimeZone::UTC)
 }
 
+/// Whether an instant lies in the inclusive window PostgreSQL `timestamptz` can store and the
+/// calendar domain accepts: `1900-01-01T00:00:00Z..=2200-01-01T00:00:00Z`. The bounds are exact
+/// UTC midnights, so any instant whose UTC year is `1900..=2199` is inside.
+#[must_use]
+pub fn instant_in_window_range(ts: Timestamp) -> bool {
+    let dt = ts.to_zoned(TimeZone::UTC).datetime();
+    match dt.year() {
+        1900..=2199 => true,
+        2200 => dt == DateTime::constant(2200, 1, 1, 0, 0, 0, 0),
+        _ => false,
+    }
+}
+
 /// Parses an RFC 3339 instant string.
 pub fn parse_rfc3339_instant(raw: &str) -> Result<Timestamp, &'static str> {
     // Reject bare dates or strings without a time/offset separator.
@@ -217,6 +230,31 @@ pub fn parse_window(
         },
     };
 
+    let from_ts = from_ts.filter(|ts| {
+        if instant_in_window_range(*ts) {
+            true
+        } else {
+            errors.push(FieldError {
+                field: from_field.to_owned(),
+                code: "out_of_range".to_owned(),
+                message: "fromAt must fall between 1900 and 2200.".to_owned(),
+            });
+            false
+        }
+    });
+    let to_ts = to_ts.filter(|ts| {
+        if instant_in_window_range(*ts) {
+            true
+        } else {
+            errors.push(FieldError {
+                field: to_field.to_owned(),
+                code: "out_of_range".to_owned(),
+                message: "toAt must fall between 1900 and 2200.".to_owned(),
+            });
+            false
+        }
+    });
+
     let (Some(from), Some(to)) = (from_ts, to_ts) else {
         return None;
     };
@@ -254,23 +292,62 @@ pub fn all_day_overlap_date_bounds(
     let min_clamp = Date::constant(2000, 1, 1);
     let max_clamp = Date::constant(2100, 1, 1);
 
-    let from_date = from_at
-        .to_zoned(tz.clone())
-        .date()
-        .clamp(min_clamp, max_clamp);
-    let to_zoned = to_at.to_zoned(tz.clone());
-    let to_date_raw = to_zoned.date();
-    let max_start = if to_zoned.time() == Time::MIN {
-        to_date_raw.yesterday().unwrap_or(min_clamp)
-    } else {
-        to_date_raw
-    };
+    // Projected start of a date in `tz` (compatible disambiguation, as `project_all_day`).
+    fn start_of_day(date: Date, tz: &TimeZone) -> Result<Timestamp, jiff::Error> {
+        date.at(0, 0, 0, 0)
+            .to_zoned(tz.clone())
+            .map(|z| z.timestamp())
+    }
+
+    // `max_start`: the largest date whose projected start lies before `to_at`.
+    let mut max_start = to_at.to_zoned(tz.clone()).date();
+    for _ in 0..4 {
+        let Ok(start) = start_of_day(max_start, tz) else {
+            break;
+        };
+        if start < to_at {
+            break;
+        }
+        max_start = max_start.yesterday().unwrap_or(min_clamp);
+    }
+    for _ in 0..4 {
+        let Ok(next) = max_start.tomorrow().and_then(|d| start_of_day(d, tz)) else {
+            break;
+        };
+        if next < to_at {
+            max_start = max_start.tomorrow().unwrap_or(max_clamp);
+        } else {
+            break;
+        }
+    }
+
+    // `min_end`: the smallest date whose following day starts after `from_at`.
+    let mut min_end = from_at.to_zoned(tz.clone()).date();
+    for _ in 0..4 {
+        let next_start = min_end.tomorrow().and_then(|d| start_of_day(d, tz));
+        if next_start.is_ok_and(|s| s > from_at) {
+            break;
+        }
+        min_end = min_end.tomorrow().unwrap_or(max_clamp);
+    }
+    for _ in 0..4 {
+        let Ok(start) = start_of_day(min_end, tz) else {
+            break;
+        };
+        if start > from_at {
+            min_end = min_end.yesterday().unwrap_or(min_clamp);
+        } else {
+            break;
+        }
+    }
+
+    let min_end = min_end.clamp(min_clamp, max_clamp);
     let max_start = max_start.clamp(min_clamp, max_clamp);
 
-    if max_start < from_date {
+    if max_start < min_end {
         return None;
     }
-    Some((format_date(from_date), format_date(max_start)))
+    Some((format_date(min_end), format_date(max_start)))
 }
 
 #[cfg(test)]
@@ -338,6 +415,146 @@ mod tests {
         );
         assert_eq!(bad_err.len(), 1);
         assert_eq!(bad_err.first().map(|e| e.field.as_str()), Some("toAt"));
+    }
+
+    #[test]
+    fn window_rejects_instants_outside_1900_to_2200_on_their_field() {
+        let mut errs = Vec::new();
+        assert!(
+            parse_window(
+                Some("0000-01-01T00:00:00.000Z"),
+                Some("0000-01-02T00:00:00.000Z"),
+                "fromAt",
+                "toAt",
+                &mut errs,
+            )
+            .is_none()
+        );
+        assert_eq!(errs.first().map(|e| e.field.as_str()), Some("fromAt"));
+
+        let mut errs = Vec::new();
+        assert!(
+            parse_window(
+                Some("1899-12-31T23:59:59.000Z"),
+                Some("1900-01-02T00:00:00.000Z"),
+                "/fromAt",
+                "/toAt",
+                &mut errs,
+            )
+            .is_none()
+        );
+        assert_eq!(errs.first().map(|e| e.field.as_str()), Some("/fromAt"));
+
+        let mut errs = Vec::new();
+        assert!(
+            parse_window(
+                Some("2199-12-31T00:00:00.000Z"),
+                Some("2200-01-02T00:00:00.000Z"),
+                "/fromAt",
+                "/toAt",
+                &mut errs,
+            )
+            .is_none()
+        );
+        assert_eq!(errs.first().map(|e| e.field.as_str()), Some("/toAt"));
+
+        let mut errs = Vec::new();
+        assert!(
+            parse_window(
+                Some("2200-01-01T00:00:01.000Z"),
+                Some("2200-01-02T00:00:00.000Z"),
+                "fromAt",
+                "toAt",
+                &mut errs,
+            )
+            .is_none()
+        );
+        assert_eq!(errs.first().map(|e| e.field.as_str()), Some("fromAt"));
+
+        // The inclusive extremes themselves are accepted.
+        let mut errs = Vec::new();
+        assert!(
+            parse_window(
+                Some("1900-01-01T00:00:00.000Z"),
+                Some("1900-01-02T00:00:00.000Z"),
+                "fromAt",
+                "toAt",
+                &mut errs,
+            )
+            .is_some()
+        );
+        let mut errs = Vec::new();
+        assert!(
+            parse_window(
+                Some("2199-12-31T00:00:00.000Z"),
+                Some("2200-01-01T00:00:00.000Z"),
+                "fromAt",
+                "toAt",
+                &mut errs,
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn all_day_bounds_match_projected_overlap() {
+        for zone_name in [
+            "America/Santiago",
+            "America/Havana",
+            "Asia/Beirut",
+            "Asia/Jakarta",
+            "America/Asuncion",
+            "America/New_York",
+            "Australia/Sydney",
+        ] {
+            let tz = resolve_allowlisted_tz(zone_name).unwrap();
+            for anchor in [
+                "2026-09-05",
+                "2026-03-07",
+                "2026-04-04",
+                "2026-10-03",
+                "2026-12-14",
+            ] {
+                let base = parse_event_date(anchor).unwrap();
+                let mut dates = Vec::new();
+                let mut d = base;
+                for _ in 0..5 {
+                    d = d.yesterday().unwrap();
+                }
+                for _ in 0..11 {
+                    dates.push(d);
+                    d = d.tomorrow().unwrap();
+                }
+                // Windows anchored on a projected midnight, around it, and the Santiago example.
+                let mut windows: Vec<(Timestamp, Timestamp)> = dates
+                    .iter()
+                    .map(|&d| {
+                        let (s, _) = project_all_day(d, d, &tz).unwrap();
+                        (s, s + SignedDuration::from_secs(36 * 3600))
+                    })
+                    .collect();
+                windows.push((
+                    parse_rfc3339_instant("2026-09-05T00:00:00.000Z").unwrap(),
+                    parse_rfc3339_instant("2026-09-06T04:00:00.000Z").unwrap(),
+                ));
+                for (from, to) in windows {
+                    let bounds = all_day_overlap_date_bounds(from, to, &tz);
+                    for &d in &dates {
+                        let (s, e) = project_all_day(d, d, &tz).unwrap();
+                        let overlaps = s < to && e > from;
+                        let inside = bounds.as_ref().is_some_and(|(lo, hi)| {
+                            let lo = parse_date(lo).unwrap();
+                            let hi = parse_date(hi).unwrap();
+                            lo <= d && d <= hi
+                        });
+                        assert_eq!(
+                            inside, overlaps,
+                            "zone {zone_name} window {from:?}..{to:?} date {d}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
