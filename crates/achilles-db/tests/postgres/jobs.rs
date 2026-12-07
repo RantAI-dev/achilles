@@ -35,6 +35,11 @@ enum Act {
     SwallowError,
     /// Panics inside the handler.
     Panic,
+    /// Tells `started`, waits on `release`, then panics.
+    HoldThenPanic {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    },
     /// Writes a row that breaks a deferred foreign key, so the job's commit fails.
     DeferredViolation,
 }
@@ -62,6 +67,11 @@ impl ScheduledJobHandler for TestHandler {
                     return Ok(());
                 }
                 Act::Panic => panic!("the handler for job {} panicked", job.id),
+                Act::HoldThenPanic { started, release } => {
+                    started.notify_one();
+                    release.notified().await;
+                    panic!("the handler for job {} panicked", job.id);
+                }
                 Act::DeferredViolation => {
                     sqlx::query("INSERT INTO deferred_effects (parent_id) VALUES ($1)")
                         .bind(job.id)
@@ -403,6 +413,47 @@ async fn a_panicking_handler_records_an_attempt_and_the_sweeper_runs_the_next_or
     assert_eq!(status, "pending");
     assert!(attempts >= 1, "the panic recorded no attempt");
     assert!(has_error);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_that_fails_after_its_caller_is_dropped_still_records_an_attempt() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let poison = schedule(&db.pool, org_id, "test.poison", -1_000, None).await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let reg = registry(vec![(
+        "test.poison",
+        Act::HoldThenPanic {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        },
+    )]);
+    let pool = db.pool.clone();
+    let caller = tokio::spawn(async move { run_due_job(&pool, &reg).await });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+
+    // The sweeper or a request is dropped while the job runs; the job then fails.
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    release.notify_one();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (status, attempts, has_error, wait) = job_state(&db.pool, poison).await;
+        if attempts == 1 {
+            assert_eq!((status.as_str(), has_error), ("pending", true));
+            assert!(wait > 0.0);
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the failed run recorded no attempt"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     db.finish().await;
 }
 
