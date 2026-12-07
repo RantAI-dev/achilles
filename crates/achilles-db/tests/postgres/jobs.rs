@@ -28,6 +28,8 @@ enum Act {
         release: Arc<Notify>,
     },
     Retry,
+    /// Sleeps 1.5 s, longer than the first 1 s backoff, then asks for a retry.
+    SlowRetry,
     Permanent,
     /// Records an effect and schedules the same dedupe key again, 60 s after `ctx.now_ms`.
     Reschedule,
@@ -81,6 +83,10 @@ impl ScheduledJobHandler for TestHandler {
                     return Ok(());
                 }
                 Act::Retry => return Err(JobError::Retry("try later".to_owned())),
+                Act::SlowRetry => {
+                    tokio::time::sleep(Duration::from_millis(1_500)).await;
+                    return Err(JobError::Retry("try later".to_owned()));
+                }
                 Act::Permanent => return Err(JobError::Permanent("never".to_owned())),
                 _ => {}
             }
@@ -344,6 +350,25 @@ async fn a_retryable_error_backs_off_and_fails_at_ten_attempts() {
     );
     let (status, attempts, _, _) = job_state(&db.pool, id).await;
     assert_eq!((status.as_str(), attempts), ("failed", 10));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_retry_waits_its_backoff_from_when_the_handler_finished() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let job = schedule(&db.pool, org_id, "test.slow", -1_000, None).await;
+    let reg = registry(vec![("test.slow", Act::SlowRetry)]);
+
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Retried)
+    );
+    let (status, attempts, _, wait) = job_state(&db.pool, job).await;
+    assert_eq!((status.as_str(), attempts), ("pending", 1));
+    // Measured from the claim instead, the 1 s backoff would already be over.
+    assert!(wait > 0.5, "the retry is due {wait} s from now");
+    assert_eq!(run_due_job(&db.pool, &reg).await.unwrap(), None);
     db.finish().await;
 }
 
