@@ -52,8 +52,9 @@ web_fast() { (cd apps/web && bun run sync-docs && bun run typecheck); }
 rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$'
 rust_full() {
   [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
-  # Compiling runs under nice: at full priority it starved the web tests beside it into bun's 5 s
-  # per-test timeout. The tests themselves run at normal priority, since some of them time things.
+  # Compiling runs under nice, so it yields the CPU to the contract phase's PostgreSQL tests beside
+  # it, some of which time things; it once starved the web unit tests too, which now run after the
+  # parallel group. The tests themselves run at normal priority.
   cargo fmt --all --check && nice -n 10 cargo clippy --workspace --all-targets -- -D warnings \
     && nice -n 10 cargo test --workspace --no-run && cargo test --workspace
 }
