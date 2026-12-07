@@ -10,6 +10,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use crate::calls::queries::conversation_membership_from;
 use crate::error::MeetingError;
 use crate::types::{
     AdmissionState, EndReason, Meeting, MeetingDetail, MeetingKind, MeetingParticipant,
@@ -315,7 +316,7 @@ pub(crate) async fn list_meetings_page(
     let cursor_ca = cursor.map(|c| c.ca.as_str());
     let cursor_id = cursor.map(|c| c.id);
 
-    let rows = sqlx::query(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT m.id, m.kind, m.status, m.title, m.host_user_id, m.calendar_event_id, \
                 m.conversation_id, m.is_lobby_enabled, m.is_locked, \
                 to_char(m.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
@@ -335,35 +336,14 @@ pub(crate) async fn list_meetings_page(
                m.kind <> 'call' \
                OR ( \
                    m.conversation_id IS NOT NULL \
-                   AND EXISTS ( \
-                       SELECT 1 \
-                       FROM conversations c \
-                       JOIN conversation_members cm ON cm.conversation_id = c.id \
-                       JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
-                       JOIN users u ON u.id = cm.user_id \
-                       WHERE c.id = m.conversation_id \
-                         AND c.dissolved_at IS NULL \
-                         AND cm.org_id = $2 \
-                         AND cm.user_id = $3 \
-                         AND om.deactivated_at IS NULL \
-                         AND u.status = 'active' \
-                         AND EXISTS ( \
-                             SELECT 1 FROM permission_tuples pt \
-                             WHERE pt.org_id = cm.org_id \
-                               AND pt.object_type = 'conversation' \
-                               AND pt.object_id = cm.conversation_id \
-                               AND pt.relation = 'member' \
-                               AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
-                               AND pt.subject_id = cm.user_id \
-                               AND pt.subject_relation IS NULL \
-                         ) \
-                   ) \
+                   AND EXISTS (SELECT 1 {}) \
                ) \
            ) \
            AND ($4::text IS NULL OR (m.created_at, m.id) < ($4::timestamptz, $5::uuid)) \
          ORDER BY m.created_at DESC, m.id DESC \
          LIMIT $6",
-    )
+        conversation_membership_from("m.conversation_id", "$2", Some("$3"))
+    )))
     .bind(perm_ids)
     .bind(org_id)
     .bind(user_id)
