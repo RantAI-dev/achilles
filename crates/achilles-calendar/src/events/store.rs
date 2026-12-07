@@ -53,6 +53,7 @@ pub(super) struct EventRow {
     pub rrule: Option<String>,
     pub series_id: Option<Uuid>,
     pub recurrence_instance_start: Option<String>,
+    pub reminder_minutes: Option<i32>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -85,6 +86,7 @@ pub(super) fn is_no_op(row: &EventRow, valid: &ValidatedEvent, attendees_changed
         && row.duration_minutes == valid.duration_minutes
         && row.start_on == valid.start_on
         && row.end_on == valid.end_on
+        && row.reminder_minutes == valid.reminder_minutes
 }
 
 pub(super) async fn ensure_team_access(
@@ -306,7 +308,7 @@ pub(super) fn is_booking_conflict(err: &sqlx::Error) -> bool {
     )
 }
 
-pub(super) async fn load_caller_tz(
+pub(crate) async fn load_caller_tz(
     conn: &mut PgConnection,
     org_id: Uuid,
     user_id: Uuid,
@@ -374,9 +376,11 @@ macro_rules! select_event_sql {
                     to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                     to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                     e.rrule, e.series_id, \
-                    to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start \
+                    to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
+                    COALESCE(e.reminder_minutes, m.reminder_minutes) AS reminder_minutes \
              FROM calendar_events e \
              JOIN users u ON u.id = e.organizer_id \
+             LEFT JOIN calendar_events m ON m.id = e.series_id AND m.org_id = e.org_id \
              WHERE e.org_id = $1 AND e.id = $2",
             $suffix
         )
@@ -516,7 +520,7 @@ pub(super) fn row_to_domain(
         rrule: row.rrule,
         series_id: row.series_id,
         recurrence_instance_start: row.recurrence_instance_start,
-        reminder_minutes: None,
+        reminder_minutes: row.reminder_minutes,
     })
 }
 

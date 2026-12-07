@@ -241,6 +241,7 @@ fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 e.rrule, e.series_id, \
                 to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
+                e.reminder_minutes, \
                 {owner_expr} \
          {from_sql} \
          WHERE e.org_id = $1 \
@@ -288,9 +289,11 @@ pub(crate) async fn list_events_with_recurrence(
                 to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 e.rrule, e.series_id, \
-                to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start \
+                to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
+                COALESCE(e.reminder_minutes, m.reminder_minutes) AS reminder_minutes \
          FROM calendar_events e \
          JOIN users u ON u.id = e.organizer_id \
+         LEFT JOIN calendar_events m ON m.id = e.series_id AND m.org_id = e.org_id \
          WHERE e.org_id = $1 \
            AND e.cancelled_at IS NULL \
            AND e.rrule IS NULL \
@@ -435,7 +438,7 @@ fn occurrence_to_domain(
                 rrule: master.rrule.clone(),
                 series_id: Some(master.id),
                 recurrence_instance_start: Some(key_str),
-                reminder_minutes: None,
+                reminder_minutes: master.reminder_minutes,
             },
         )),
         Occurrence::AllDay { start_on, end_on } => {
@@ -477,7 +480,7 @@ fn occurrence_to_domain(
                     rrule: master.rrule.clone(),
                     series_id: Some(master.id),
                     recurrence_instance_start: Some(key_str),
-                    reminder_minutes: None,
+                    reminder_minutes: master.reminder_minutes,
                 },
             ))
         }

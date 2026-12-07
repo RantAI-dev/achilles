@@ -194,10 +194,10 @@ impl EventService {
                 (id, org_id, organizer_id, layer, team_id, kind, show_as, visibility, title, \
                  description, location, color, room_id, conference, agenda_doc_id, is_all_day, \
                  start_local, time_zone, duration_minutes, start_at, end_at, start_on, end_on, \
-                 sort_at, rrule, recurrence_end_at) \
+                 sort_at, rrule, recurrence_end_at, reminder_minutes) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
                      $17::timestamp, $18, $19, $20::timestamptz, $21::timestamptz, $22::date, \
-                     $23::date, $24::timestamptz, $25, $26::timestamptz)",
+                     $23::date, $24::timestamptz, $25, $26::timestamptz, $27)",
         )
         .bind(id)
         .bind(caller.org_id)
@@ -225,6 +225,7 @@ impl EventService {
         .bind(&sort_at_str)
         .bind(&rrule_canonical)
         .bind(&recurrence_end_at)
+        .bind(valid.reminder_minutes)
         .execute(&mut *tx)
         .await?;
 
@@ -272,6 +273,8 @@ impl EventService {
                 json!({}),
             )
             .await?;
+
+        crate::reminders::recompute_event_reminder(&mut tx, caller.org_id, id).await?;
 
         let caller_tz = load_caller_tz(&mut tx, caller.org_id, caller.user_id).await?;
         let event = load_event_by_id(&mut tx, caller.org_id, id, &caller_tz)

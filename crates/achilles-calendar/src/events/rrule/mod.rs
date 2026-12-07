@@ -8,7 +8,8 @@ use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 
-pub use expand::expand;
+pub(crate) use expand::occurrence_at_key;
+pub use expand::{expand, next_occurrence_after};
 pub use parse::{parse_rule, parse_stored_rule};
 
 /// Start and duration/span of a recurring event series.

@@ -161,6 +161,35 @@ pub(super) fn validate_attendee_ids(
     if had_err { None } else { Some(out) }
 }
 
+pub(super) fn validate_reminder_minutes(
+    raw: Option<i64>,
+    kind: &str,
+    errors: &mut Vec<FieldError>,
+) -> Option<Option<i32>> {
+    match raw {
+        None => Some(None),
+        Some(v) if !(0..=40_320).contains(&v) => {
+            push_err(
+                errors,
+                "/reminderMinutes",
+                "out_of_range",
+                "reminderMinutes must be between 0 and 40320.",
+            );
+            None
+        }
+        Some(_) if kind == "ooo" => {
+            push_err(
+                errors,
+                "/reminderMinutes",
+                "invalid",
+                "Out-of-office events cannot have a reminder.",
+            );
+            None
+        }
+        Some(v) => Some(Some(v as i32)),
+    }
+}
+
 pub(super) fn push_err(errors: &mut Vec<FieldError>, field: &str, code: &str, message: &str) {
     if !errors.iter().any(|e| e.field == field) {
         errors.push(FieldError {

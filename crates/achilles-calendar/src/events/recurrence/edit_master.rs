@@ -203,6 +203,8 @@ pub(super) async fn update_master_all(
         )
         .await?;
 
+    crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, master.id).await?;
+
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
     Ok(
         load_event_by_id(&mut *tx, caller.org_id, master.id, &caller_tz)
@@ -344,6 +346,8 @@ pub(super) async fn update_master_this(
             }),
         )
         .await?;
+
+    crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, master.id).await?;
 
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
     Ok(
@@ -562,6 +566,9 @@ pub(super) async fn update_master_following(
         )
         .await?;
 
+    crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, master.id).await?;
+    crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, new_master_id).await?;
+
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
     Ok(
         load_event_by_id(&mut *tx, caller.org_id, new_master_id, &caller_tz)
@@ -652,7 +659,7 @@ fn shifted_occurrence_view(
             rrule: master.rrule.clone(),
             series_id: Some(master.id),
             recurrence_instance_start: Some(key_str),
-            reminder_minutes: None,
+            reminder_minutes: master.reminder_minutes,
         }),
         Occurrence::AllDay { start_on, end_on } => {
             let (s_ts, e_ts) = project_all_day(*start_on, *end_on, caller_tz).map_err(|_| {
@@ -689,7 +696,7 @@ fn shifted_occurrence_view(
                 rrule: master.rrule.clone(),
                 series_id: Some(master.id),
                 recurrence_instance_start: Some(key_str),
-                reminder_minutes: None,
+                reminder_minutes: master.reminder_minutes,
             })
         }
     }
@@ -720,6 +727,7 @@ fn validated_matches_existing(valid: &ValidatedEvent, existing: &ExistingEventVa
         && existing.duration_minutes == valid.duration_minutes
         && existing.start_on == valid.start_on
         && existing.end_on == valid.end_on
+        && existing.reminder_minutes == valid.reminder_minutes
 }
 
 #[cfg(test)]

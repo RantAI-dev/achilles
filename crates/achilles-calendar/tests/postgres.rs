@@ -20,6 +20,9 @@ mod all_keeps_tombstones;
 #[path = "postgres/split_keeps_tombstones.rs"]
 mod split_keeps_tombstones;
 
+#[path = "postgres/reminders.rs"]
+mod reminders;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,

@@ -1,8 +1,9 @@
 use jiff::civil::{Date, Weekday};
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan as _};
 
 use super::{Freq, Occurrence, Rule, SeriesStart, Until, Window};
-use crate::events::time::resolve_timed;
+use crate::events::time::{project_all_day, resolve_timed};
 
 const MAX_EXPAND_DATE: Date = Date::constant(2099, 12, 31);
 
@@ -55,8 +56,79 @@ pub(crate) fn index_of_instance_key(
     found
 }
 
-fn expand_with<F>(rule: &Rule, start: &SeriesStart, window: Option<&Window>, mut on_occurrence: F)
+/// Returns the first non-replaced occurrence of `(rule, start)` whose start instant is strictly
+/// after `after`, using `all_day_tz` to project all-day dates to midnight.
+pub fn next_occurrence_after<F>(
+    rule: &Rule,
+    start: &SeriesStart,
+    after: Timestamp,
+    all_day_tz: &TimeZone,
+    mut is_replaced: F,
+) -> Option<Occurrence>
 where
+    F: FnMut(Timestamp) -> bool,
+{
+    let earliest_ts = after - SignedDuration::from_hours(48);
+    let earliest_date = match start {
+        SeriesStart::Timed { tz, .. } => earliest_ts.to_zoned(tz.clone()).date(),
+        SeriesStart::AllDay { .. } => earliest_ts.to_zoned(all_day_tz.clone()).date(),
+    };
+    let mut found = None;
+    expand_with_skip(rule, start, None, Some(earliest_date), |_, occ| {
+        let start_ts = match &occ {
+            Occurrence::Timed { start, .. } => *start,
+            Occurrence::AllDay { start_on, end_on } => {
+                let Ok((s, _)) = project_all_day(*start_on, *end_on, all_day_tz) else {
+                    return true;
+                };
+                s
+            }
+        };
+        if start_ts > after && !is_replaced(occ.instance_key()) {
+            found = Some(occ);
+            return false;
+        }
+        true
+    });
+    found
+}
+
+pub(crate) fn occurrence_at_key(
+    rule: &Rule,
+    start: &SeriesStart,
+    instance_key: Timestamp,
+) -> Option<Occurrence> {
+    let earliest_ts = instance_key - SignedDuration::from_hours(48);
+    let earliest_date = match start {
+        SeriesStart::Timed { tz, .. } => earliest_ts.to_zoned(tz.clone()).date(),
+        SeriesStart::AllDay { .. } => earliest_ts.to_zoned(TimeZone::UTC).date(),
+    };
+    let mut found = None;
+    expand_with_skip(rule, start, None, Some(earliest_date), |_, occ| {
+        let key = occ.instance_key();
+        if key == instance_key {
+            found = Some(occ);
+            return false;
+        }
+        key < instance_key
+    });
+    found
+}
+
+fn expand_with<F>(rule: &Rule, start: &SeriesStart, window: Option<&Window>, on_occurrence: F)
+where
+    F: FnMut(usize, Occurrence) -> bool,
+{
+    expand_with_skip(rule, start, window, None, on_occurrence);
+}
+
+fn expand_with_skip<F>(
+    rule: &Rule,
+    start: &SeriesStart,
+    window: Option<&Window>,
+    skip_to_date_override: Option<Date>,
+    mut on_occurrence: F,
+) where
     F: FnMut(usize, Occurrence) -> bool,
 {
     let dtstart_date = match start {
@@ -103,7 +175,7 @@ where
             // Mismatched Window variant for SeriesStart kind.
             return;
         }
-        (_, None) => (None, None),
+        (_, None) => (skip_to_date_override, None),
     };
 
     let mut period: i64 = match (rule.count, skip_to_date) {
@@ -436,5 +508,62 @@ pub(crate) fn nth_weekday_in_month(
         }
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use std::collections::HashSet;
+    use std::time::Instant;
+
+    use super::*;
+    use crate::events::rrule::parse_rule;
+
+    #[test]
+    fn next_occurrence_after_skips_replaced_and_jumps_unbounded_series() {
+        let tz = TimeZone::get("UTC").unwrap();
+        let start = SeriesStart::Timed {
+            start_local: "2000-01-01T09:00:00".parse().unwrap(),
+            tz: tz.clone(),
+            duration_minutes: 30,
+        };
+        let rule = parse_rule("FREQ=DAILY", &start, false).unwrap();
+        let after: Timestamp = "2099-06-15T09:00:00Z".parse().unwrap();
+        let skip_first: Timestamp = "2099-06-16T09:00:00Z".parse().unwrap();
+        let replaced = HashSet::from([skip_first]);
+
+        let t0 = Instant::now();
+        let next = next_occurrence_after(&rule, &start, after, &tz, |k| replaced.contains(&k))
+            .expect("unbounded rule must yield an occurrence in 2099");
+        assert!(
+            t0.elapsed().as_millis() < 250,
+            "initial_period should jump without scanning from 2000"
+        );
+        assert_eq!(
+            next.instance_key(),
+            "2099-06-17T09:00:00Z".parse::<Timestamp>().unwrap()
+        );
+    }
+
+    #[test]
+    fn next_occurrence_after_respects_all_day_zone_and_count() {
+        let tz = TimeZone::get("Asia/Jakarta").unwrap();
+        let start = SeriesStart::AllDay {
+            start_on: "2027-01-10".parse().unwrap(),
+            end_on: "2027-01-10".parse().unwrap(),
+        };
+        let rule = parse_rule("FREQ=DAILY;COUNT=2", &start, false).unwrap();
+        // 2027-01-10 00:00 Asia/Jakarta is 2027-01-09T17:00:00Z.
+        // At 2027-01-09T17:00:00Z, 2027-01-10 is not strictly after `after`, so 2027-01-11 is next.
+        let after: Timestamp = "2027-01-09T17:00:00Z".parse().unwrap();
+        let next = next_occurrence_after(&rule, &start, after, &tz, |_| false).unwrap();
+        assert_eq!(
+            next.instance_key(),
+            "2027-01-11T00:00:00Z".parse::<Timestamp>().unwrap()
+        );
+
+        let past_end: Timestamp = "2027-01-10T17:00:00Z".parse().unwrap();
+        assert!(next_occurrence_after(&rule, &start, past_end, &tz, |_| false).is_none());
     }
 }
