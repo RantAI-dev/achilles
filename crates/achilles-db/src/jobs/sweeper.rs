@@ -266,11 +266,23 @@ async fn execute_claimed_job(
     .execute(&mut *tx)
     .await?;
 
-    match handler.run(&mut tx, &job, &ctx).await {
+    // A handler that returns Ok after swallowing an SQL error leaves the transaction aborted, so the
+    // release fails. That counts as a retryable failure: left pending with no attempt recorded, the
+    // job would be claimed first again on every sweep and hold up every other org's due jobs.
+    let result = match handler.run(&mut tx, &job, &ctx).await {
+        Ok(()) => sqlx::raw_sql("RELEASE SAVEPOINT scheduled_job_run")
+            .execute(&mut *tx)
+            .await
+            .map(|_| ())
+            .map_err(|err| {
+                JobError::Retry(format!("the handler left its transaction unusable: {err}"))
+            }),
+        Err(err) => Err(err),
+    };
+
+    match result {
         Ok(()) => {
-            sqlx::raw_sql("RELEASE SAVEPOINT scheduled_job_run")
-                .execute(&mut *tx)
-                .await?;
+            // A failed commit rolls the claim back like a crash: the job is pending again.
             tx.commit().await?;
             Ok(JobOutcome::Succeeded)
         }
