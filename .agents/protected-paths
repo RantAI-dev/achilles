@@ -104,3 +104,7 @@
 # W3-5 acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-core/tests/media_config\.rs$
 ^crates/achilles-meetings/tests/livekit_tokens\.rs$
+
+# The gate's own runners: which files and binaries run, and how a run that did not test fails.
+^scripts/web-test\.sh$
+^scripts/lib/contract-files\.sh$
