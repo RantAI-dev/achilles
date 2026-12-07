@@ -2,8 +2,9 @@
 # (stg_compose), which passes the project name `achilles-staging`, the root-only env file with the
 # secrets, and state/release.env with ACHILLES_IMAGE_TAG=sha-<commit>.
 #
-# Only Caddy publishes ports, on the LAN address only: the app origin and the S3 origin. PostgreSQL,
-# SeaweedFS and the server publish nothing.
+# Only Caddy and LiveKit publish ports, on the LAN address only: Caddy the app origin and the S3
+# origin, LiveKit its media ports (TCP 7881, UDP 7882). PostgreSQL, SeaweedFS and the server publish
+# nothing. LiveKit's signal port 7880 stays inside the network; Caddy proxies /rtc to it.
 
 x-logging: &logging
   driver: json-file
@@ -120,6 +121,32 @@ services:
     logging: *logging
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    # Non-root; install.sh renders livekit.yaml mode 600 owned by this uid.
+    user: "${ACHILLES_LIVEKIT_UID:-10003}:${ACHILLES_LIVEKIT_UID:-10003}"
+    command: ["--config", "/etc/livekit/livekit.yaml"]
+    volumes:
+      - ${ACHILLES_STAGING_ETC:-/etc/achilles-staging}/livekit.yaml:/etc/livekit/livekit.yaml:ro
+    # The ports must match rtc.tcp_port and rtc.udp_port in livekit.yaml (install.sh); firewall.sh
+    # filters both at the address below.
+    ports:
+      - "${ACHILLES_STAGING_HOST}:7881:7881/tcp"
+      - "${ACHILLES_STAGING_HOST}:7882:7882/udp"
+    networks:
+      achilles:
+        ipv4_address: 10.203.71.240
+    restart: unless-stopped
+    logging: *logging
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
 
 networks:
   achilles:

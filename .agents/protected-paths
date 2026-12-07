@@ -97,3 +97,6 @@
 
 # W3-0a acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-db/tests/postgres(\.rs|/)
+
+# W3-0c acceptance test, written by the lead before the build.
+^apps/web/src/api/__tests__/viteRtcProxy\.test\.ts$

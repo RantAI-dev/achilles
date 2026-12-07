@@ -1,0 +1,14 @@
+# Local-only LiveKit config for docker-compose.yml. The key and secret are public test values;
+# staging renders its own from /etc/achilles-staging/staging.env (deploy/staging/bin/install.sh).
+port: 7880
+rtc:
+  node_ip: 127.0.0.1
+  use_external_ip: false
+  tcp_port: 7881
+  udp_port: 7882
+keys:
+  achilles-local-livekit-key: achilles-local-livekit-secret-not-for-staging
+webhook:
+  api_key: achilles-local-livekit-key
+  urls:
+    - http://server:8080/internal/webhooks/livekit
