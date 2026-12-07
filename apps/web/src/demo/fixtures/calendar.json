@@ -86,5 +86,89 @@
       "isApprovalRequired": false,
       "notes": ""
     }
+  ],
+  "events": [
+    {
+      "id": "fae482c0-88e3-5705-ad40-20512fea3bc8",
+      "organizerId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "title": "Sprint planning",
+      "layer": "rooms",
+      "roomId": "d8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4",
+      "color": "amber",
+      "description": "Pick the stories for the next two weeks.",
+      "attendeeIds": [
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "784de967-6af3-5f40-9bb5-287dd2f528e8"
+      ],
+      "isAllDay": false,
+      "startLocal": "2026-12-14T10:00:00",
+      "timeZone": "Asia/Jakarta",
+      "durationMinutes": 60
+    },
+    {
+      "id": "e81d5762-fc20-53ca-bbbb-ee937c704ef0",
+      "organizerId": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+      "title": "Onboarding design review",
+      "roomId": "6d763044-f20f-57bb-b062-1223a31350fd",
+      "color": "blue",
+      "location": "Room B",
+      "attendeeIds": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "1e061d35-5269-5635-b4d2-b8f0f04352ba"
+      ],
+      "isAllDay": false,
+      "startLocal": "2026-12-15T14:00:00",
+      "timeZone": "Asia/Jakarta",
+      "durationMinutes": 60
+    },
+    {
+      "id": "142a0827-4651-5ac1-8aeb-b24c09d7582a",
+      "organizerId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "title": "Release 2.4 cutover",
+      "layer": "team",
+      "teamId": "abba459e-8f2d-5ac3-900c-5b961a21b6ff",
+      "color": "emerald",
+      "attendeeIds": [
+        "ac096b88-e5d9-5f54-b911-206c27aecfd2"
+      ],
+      "isAllDay": false,
+      "startLocal": "2026-12-16T16:00:00",
+      "timeZone": "Asia/Jakarta",
+      "durationMinutes": 90
+    },
+    {
+      "id": "488db541-570a-5588-bde9-dc0502a84e00",
+      "organizerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "title": "Northstar partner check-in",
+      "color": "sky",
+      "attendeeIds": [
+        "fa369b35-6fe9-5689-bddb-96773dfb0a6c"
+      ],
+      "isAllDay": false,
+      "startLocal": "2026-12-16T10:00:00",
+      "timeZone": "Asia/Singapore",
+      "durationMinutes": 30
+    },
+    {
+      "id": "0f8fc30b-ae2f-5d0e-ac37-df52fa70e23d",
+      "organizerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "title": "Roadmap writing",
+      "visibility": "private",
+      "showAs": "busy",
+      "isAllDay": false,
+      "startLocal": "2026-12-17T09:00:00",
+      "timeZone": "Asia/Jakarta",
+      "durationMinutes": 120
+    },
+    {
+      "id": "8053bc7a-3f88-5e3d-a336-1138388ff372",
+      "organizerId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "title": "Year-end leave",
+      "kind": "ooo",
+      "isAllDay": true,
+      "startOn": "2026-12-21",
+      "endOn": "2026-12-24"
+    }
   ]
 }

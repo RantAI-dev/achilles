@@ -116,3 +116,8 @@
 
 # W3-6 acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-meetings/tests/postgres/conference\.rs$
+
+# Calendar events, bookings and free/busy acceptance tests, written by the lead before the build
+# (contract tests, the seed fixture and the migration are under tests/contract/, the fixtures line
+# above and migrations/).
+^crates/achilles-calendar/tests/postgres/events\.rs$
