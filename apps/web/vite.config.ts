@@ -56,6 +56,13 @@ function demoBoundary(includeDemo: boolean): Plugin {
           ws: true,
           changeOrigin: false,
         },
+        // LiveKit signalling from docker-compose.yml: /rtc and /rtc/* only, as Caddy routes it on
+        // staging. A plain '/rtc' key would be a prefix and also catch paths such as /rtcx.
+        '^/rtc(?:[/?]|$)': {
+          target: 'http://localhost:7880',
+          ws: true,
+          changeOrigin: false,
+        },
       },
     },
     build: {

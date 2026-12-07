@@ -6,13 +6,21 @@
 	default_sni {$ACHILLES_STAGING_HOST}
 }
 
-# App origin: reverse-proxies API and WebSocket traffic to the server and serves the SPA.
+# App origin: reverse-proxies API and WebSocket traffic to the server, LiveKit signalling to
+# LiveKit, and serves the SPA.
 https://{$ACHILLES_STAGING_HOST}:8443 {
 	tls internal
 
 	@api path /v1/* /health /ready
 	handle @api {
 		reverse_proxy server:8080
+	}
+
+	# LiveKit signalling (WebSocket at /rtc, plus /rtc/validate and /rtc/v1). Its Twirp API and
+	# the server's /internal/* stay off this origin.
+	@rtc path /rtc /rtc/*
+	handle @rtc {
+		reverse_proxy livekit:7880
 	}
 
 	handle {
