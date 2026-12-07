@@ -22,7 +22,7 @@ export function api(
   target: ContractTarget,
   method: string,
   path: string,
-  opts: { cookie?: string; body?: unknown } = {},
+  opts: { cookie?: string; body?: unknown; rawBody?: string } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = { "x-forwarded-for": freshIp(), origin: WEB_ORIGIN };
   if (opts.cookie !== undefined) headers.cookie = `${COOKIE}=${opts.cookie}`;
@@ -30,6 +30,11 @@ export function api(
   if (opts.body !== undefined) {
     headers["content-type"] = "application/json";
     body = JSON.stringify(opts.body);
+  }
+  // Sent as is, so a test can send malformed JSON.
+  if (opts.rawBody !== undefined) {
+    headers["content-type"] = "application/json";
+    body = opts.rawBody;
   }
   return target.fetch(path, { method, headers, body });
 }

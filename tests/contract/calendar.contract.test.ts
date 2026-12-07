@@ -58,6 +58,7 @@ setDefaultTimeout(30_000);
 
 describeContract("calendar.settings", (target) => {
   const call = (caller: Person, method: string, path: string, body?: unknown) => api(target(), method, path, { cookie: caller.cookie, body });
+  const raw = (caller: Person, method: string, path: string, rawBody: string) => api(target(), method, path, { cookie: caller.cookie, rawBody });
 
   async function fieldsOf(res: Response): Promise<string[]> {
     return ((await expectErrorEnvelope(res, "invalid_request")).error.errors?.map((e) => e.field) ?? []).sort();
@@ -476,6 +477,33 @@ describeContract("calendar.settings", (target) => {
     await expectErrorEnvelope(await call(org.admin, "PATCH", `/v1/calendar/holidays/${h.id}`, { name: big }), "payload_too_large");
     expect(await fieldsOf(await call(org.admin, "DELETE", "/v1/calendar/holidays/%FF"))).toEqual(["holidayId"]);
     expect(await fieldsOf(await call(org.admin, "PATCH", "/v1/calendar/holidays/%FF", { name: "Fine" }))).toEqual(["holidayId"]);
+  });
+
+  test("members: room, settings and holiday writes are 403 before a path id or an oversized or malformed body is read", async () => {
+    const org = await orgWithRoles(target());
+    const room = await createRoom(org.admin);
+    const h = await createHoliday(org.admin, "2027-08-03");
+    const big = JSON.stringify({ name: unique("Room"), capacity: 2, notes: "x".repeat(20_000) });
+    for (const [method, path] of [
+      ["POST", "/v1/calendar/rooms"],
+      ["PATCH", `/v1/calendar/rooms/${room.id}`],
+      ["PATCH", "/v1/calendar/settings"],
+      ["POST", "/v1/calendar/holidays"],
+      ["PATCH", `/v1/calendar/holidays/${h.id}`],
+    ]) {
+      for (const text of [big, "{not json"]) {
+        await expectErrorEnvelope(await raw(org.member, method, path, text), "permission_denied");
+      }
+    }
+    for (const [method, path] of [
+      ["PATCH", "/v1/calendar/rooms/%FF"],
+      ["POST", "/v1/calendar/rooms/%FF/archive"],
+      ["POST", "/v1/calendar/rooms/%FF/unarchive"],
+    ]) {
+      await expectErrorEnvelope(await call(org.member, method, path, { capacity: 3 }), "permission_denied");
+    }
+    await expectErrorEnvelope(await raw(org.admin, "POST", "/v1/calendar/rooms", "{not json"), "invalid_request");
+    await expectErrorEnvelope(await raw(org.admin, "PATCH", `/v1/calendar/rooms/${room.id}`, big), "payload_too_large");
   });
 
   // Tenancy
