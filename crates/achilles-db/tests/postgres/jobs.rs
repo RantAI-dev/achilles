@@ -33,6 +33,10 @@ enum Act {
     Reschedule,
     /// Runs a failing statement, ignores its error and returns Ok (a buggy handler).
     SwallowError,
+    /// Panics inside the handler.
+    Panic,
+    /// Writes a row that breaks a deferred foreign key, so the job's commit fails.
+    DeferredViolation,
 }
 
 struct TestHandler {
@@ -55,6 +59,15 @@ impl ScheduledJobHandler for TestHandler {
             match &self.act {
                 Act::SwallowError => {
                     let _ = sqlx::query("SELECT 1 / 0").execute(&mut *conn).await;
+                    return Ok(());
+                }
+                Act::Panic => panic!("the handler for job {} panicked", job.id),
+                Act::DeferredViolation => {
+                    sqlx::query("INSERT INTO deferred_effects (parent_id) VALUES ($1)")
+                        .bind(job.id)
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(|e| JobError::Retry(e.to_string()))?;
                     return Ok(());
                 }
                 Act::Retry => return Err(JobError::Retry("try later".to_owned())),
@@ -351,6 +364,101 @@ async fn a_handler_that_swallows_an_sql_error_is_retried_and_does_not_block_othe
         Some(JobOutcome::Succeeded)
     );
     assert_eq!(effects(&db.pool, fine).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_panicking_handler_records_an_attempt_and_the_sweeper_runs_the_next_org() {
+    let db = setup().await;
+    let (a, b) = (org(&db.pool).await, org(&db.pool).await);
+    let poison = schedule(&db.pool, a, "test.poison", -2_000, None).await;
+    let fine = schedule(&db.pool, b, "test.record", -1_000, None).await;
+    let reg = registry(vec![
+        ("test.poison", Act::Panic),
+        ("test.record", Act::Record),
+    ]);
+    let (stop, shutdown) = watch::channel(false);
+    let sweeper = tokio::spawn(run_sweeper_every(
+        db.pool.clone(),
+        Arc::new(reg),
+        Arc::new(Notify::new()),
+        Duration::from_millis(50),
+        shutdown,
+    ));
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while effects(&db.pool, fine).await == 0 {
+        assert!(!sweeper.is_finished(), "the sweeper task ended");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "org B's job never ran"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    stop.send(true).unwrap();
+    sweeper.await.unwrap();
+
+    // The 1 s backoff may already have let the sweeper run the poison job a second time.
+    let (status, attempts, has_error, _) = job_state(&db.pool, poison).await;
+    assert_eq!(status, "pending");
+    assert!(attempts >= 1, "the panic recorded no attempt");
+    assert!(has_error);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_whose_commit_fails_records_an_attempt_and_does_not_block_other_orgs() {
+    let db = setup().await;
+    sqlx::raw_sql(
+        "CREATE TABLE deferred_parents (id uuid PRIMARY KEY); \
+         CREATE TABLE deferred_effects (parent_id uuid NOT NULL \
+             REFERENCES deferred_parents (id) DEFERRABLE INITIALLY DEFERRED);",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (a, b) = (org(&db.pool).await, org(&db.pool).await);
+    let poison = schedule(&db.pool, a, "test.poison", -2_000, None).await;
+    let fine = schedule(&db.pool, b, "test.record", -1_000, None).await;
+    let reg = registry(vec![
+        ("test.poison", Act::DeferredViolation),
+        ("test.record", Act::Record),
+    ]);
+
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Retried)
+    );
+    let (status, attempts, has_error, wait) = job_state(&db.pool, poison).await;
+    assert_eq!((status.as_str(), attempts, has_error), ("pending", 1, true));
+    assert!(
+        wait > 0.0,
+        "the retry waits, so the next claim is another job"
+    );
+
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Succeeded)
+    );
+    assert_eq!(effects(&db.pool, fine).await, 1);
+
+    // At the last attempt a lost commit fails the job instead of retrying it.
+    sqlx::query("UPDATE scheduled_jobs SET attempts = 9, run_at = now() WHERE id = $1")
+        .bind(poison)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Failed)
+    );
+    let (status, attempts, has_error, _) = job_state(&db.pool, poison).await;
+    assert_eq!((status.as_str(), attempts, has_error), ("failed", 10, true));
+    let leaked: i64 = sqlx::query_scalar("SELECT count(*) FROM deferred_effects")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(leaked, 0);
     db.finish().await;
 }
 
