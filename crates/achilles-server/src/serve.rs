@@ -230,6 +230,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     }
     let job_registry = achilles_meetings::register_job_handlers(job_registry, media.clone())?;
     let job_registry = register_call_job_handlers(job_registry, media)?;
+    let job_registry = achilles_calendar::reminders::register_job_handlers(job_registry)?;
     let job_registry = Arc::new(job_registry);
     let test_jobs = (config.env == AppEnv::Test).then(|| {
         TestJobsState::new(

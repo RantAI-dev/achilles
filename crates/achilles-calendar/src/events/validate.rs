@@ -13,7 +13,7 @@ use super::time::{
 use super::types::{CreateEvent, UpdateEvent};
 use super::validate_fields::{
     parse_opt_uuid, push_err, validate_attendee_ids, validate_conference, validate_description,
-    validate_location, validate_title,
+    validate_location, validate_reminder_minutes, validate_title,
 };
 
 pub const MAX_TITLE_LEN: usize = 200;
@@ -46,6 +46,7 @@ pub struct ValidatedEvent {
     pub start_on: Option<String>,
     pub end_on: Option<String>,
     pub sort_at: Timestamp,
+    pub reminder_minutes: Option<i32>,
 }
 
 #[derive(Clone, Debug)]
@@ -69,6 +70,7 @@ pub struct ExistingEventValues {
     pub duration_minutes: Option<i32>,
     pub start_on: Option<String>,
     pub end_on: Option<String>,
+    pub reminder_minutes: Option<i32>,
 }
 
 /// Validates a `CreateEvent` input, reporting all failing fields together (at most one error per
@@ -101,6 +103,7 @@ pub fn validate_create_event(
         duration_minutes: input.duration_minutes,
         start_on: input.start_on.as_deref(),
         end_on: input.end_on.as_deref(),
+        reminder_minutes: input.reminder_minutes,
     };
 
     let valid = validate_merged(organizer_id, &raw, &mut errors)?;
@@ -342,6 +345,12 @@ pub fn validate_patch_event(
         Some(Some(v)) => Some(v.clone()),
     };
 
+    let reminder_minutes = match patch.reminder_minutes {
+        None => existing.reminder_minutes.map(i64::from),
+        Some(None) => None,
+        Some(Some(v)) => Some(v),
+    };
+
     let raw = RawMergedEvent {
         title,
         layer,
@@ -362,6 +371,7 @@ pub fn validate_patch_event(
         duration_minutes,
         start_on: start_on_owned.as_deref(),
         end_on: end_on_owned.as_deref(),
+        reminder_minutes,
     };
 
     validate_merged(organizer_id, &raw, &mut errors)
@@ -387,6 +397,7 @@ struct RawMergedEvent<'a> {
     duration_minutes: Option<i64>,
     start_on: Option<&'a str>,
     end_on: Option<&'a str>,
+    reminder_minutes: Option<i64>,
 }
 
 fn validate_merged(
@@ -451,6 +462,7 @@ fn validate_merged(
     let agenda_doc_id = parse_opt_uuid(raw.agenda_doc_id, "/agendaDocId", errors);
     let conference = validate_conference(raw.conference, errors);
     let attendee_ids = validate_attendee_ids(organizer_id, raw.attendee_ids, errors);
+    let reminder_minutes = validate_reminder_minutes(raw.reminder_minutes, raw.kind, errors);
 
     // Combination rules.
     if kind_ok && raw.kind == "ooo" {
@@ -745,6 +757,7 @@ fn validate_merged(
         Some(conference),
         Some(attendee_ids),
         Some(timing),
+        Some(reminder_minutes),
     ) = (
         title,
         description,
@@ -755,6 +768,7 @@ fn validate_merged(
         conference,
         attendee_ids,
         timing,
+        reminder_minutes,
     )
     else {
         return Err(ContactsError::Invalid(std::mem::take(errors)));
@@ -817,6 +831,7 @@ fn validate_merged(
         start_on,
         end_on,
         sort_at,
+        reminder_minutes,
     })
 }
 
@@ -912,6 +927,7 @@ mod tests {
             duration_minutes: Some(30),
             start_on: None,
             end_on: None,
+            reminder_minutes: None,
         };
 
         let missing_dates = validate_patch_event(

@@ -119,6 +119,8 @@ pub(crate) async fn cancel_scoped_once(
             )
             .await?;
 
+        crate::reminders::recompute_event_reminder(&mut tx, caller.org_id, master_row.id).await?;
+
         tx.commit().await?;
         return Ok(());
     }
@@ -148,6 +150,8 @@ pub(crate) async fn cancel_scoped_once(
                 json!({}),
             )
             .await?;
+
+        crate::reminders::cancel_event_reminder(&mut tx, caller.org_id, row.id).await?;
 
         tx.commit().await?;
         return Ok(());
@@ -305,6 +309,8 @@ pub(crate) async fn cancel_scoped_once(
             )
             .await?;
 
+        crate::reminders::recompute_event_reminder(&mut tx, caller.org_id, master_row.id).await?;
+
         tx.commit().await?;
         return Ok(());
     }
@@ -364,6 +370,8 @@ pub(crate) async fn cancel_scoped_once(
         )
         .await?;
 
+    crate::reminders::recompute_event_reminder(&mut tx, caller.org_id, master_row.id).await?;
+
     tx.commit().await?;
     Ok(())
 }
@@ -391,6 +399,8 @@ async fn cancel_master_all(
         .bind(&all_ids)
         .execute(&mut *tx)
         .await?;
+
+    crate::reminders::cancel_event_reminder(tx, caller.org_id, master.id).await?;
 
     caller
         .audit(

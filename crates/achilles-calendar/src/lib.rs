@@ -6,6 +6,7 @@
 pub mod date;
 pub mod events;
 pub mod holidays;
+pub mod reminders;
 pub mod rooms;
 pub mod settings;
 

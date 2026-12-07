@@ -267,6 +267,8 @@ async fn update_single_event(
         )
         .await?;
 
+    crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, row.id).await?;
+
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
     Ok(
         load_event_by_id(&mut *tx, caller.org_id, row.id, &caller_tz)
@@ -307,6 +309,13 @@ async fn update_exception_in_place(
             "/rrule",
             "invalid",
             "rrule cannot be set on an exception event.",
+        ));
+    }
+    if patch.reminder_minutes.is_some() {
+        errs.push(field_err(
+            "/reminderMinutes",
+            "invalid",
+            "reminderMinutes cannot be set on an exception event.",
         ));
     }
     if !errs.is_empty() {
@@ -383,6 +392,8 @@ async fn update_exception_in_place(
         )
         .await?;
 
+    crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, master_row.id).await?;
+
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
     Ok(
         load_event_by_id(&mut *tx, caller.org_id, row.id, &caller_tz)
@@ -457,6 +468,13 @@ async fn update_master(
             "/rrule",
             "invalid",
             "rrule cannot be changed with editScope \"this\".",
+        ));
+    }
+    if scope == "this" && patch.reminder_minutes.is_some() {
+        errs.push(field_err(
+            "/reminderMinutes",
+            "invalid",
+            "reminderMinutes cannot be changed with editScope \"this\".",
         ));
     }
     if scope == "following" && matches!(patch.rrule, Some(None)) {
@@ -584,6 +602,7 @@ pub(super) async fn update_event_row(
              start_at = $19::timestamptz, end_at = $20::timestamptz, \
              start_on = $21::date, end_on = $22::date, sort_at = $23::timestamptz, \
              rrule = $24, recurrence_end_at = $25::timestamptz, \
+             reminder_minutes = CASE WHEN series_id IS NULL THEN $26 ELSE NULL END, \
              updated_at = now() \
          WHERE org_id = $1 AND id = $2",
     )
@@ -612,6 +631,7 @@ pub(super) async fn update_event_row(
     .bind(sort_at_str)
     .bind(rrule)
     .bind(recurrence_end_at)
+    .bind(valid.reminder_minutes)
     .execute(&mut *tx)
     .await?;
     Ok(())
@@ -634,15 +654,22 @@ pub(super) async fn insert_event_row(
     let end_at_str = valid.end_at.map(format_timestamp_ms);
     let sort_at_str = format_timestamp_ms(valid.sort_at);
 
+    let reminder_minutes = if series_id.is_some() {
+        None
+    } else {
+        valid.reminder_minutes
+    };
+
     sqlx::query(
         "INSERT INTO calendar_events \
             (id, org_id, organizer_id, layer, team_id, kind, show_as, visibility, title, \
              description, location, color, room_id, conference, agenda_doc_id, is_all_day, \
              start_local, time_zone, duration_minutes, start_at, end_at, start_on, end_on, \
-             sort_at, rrule, series_id, recurrence_instance_start, recurrence_end_at, cancelled_at) \
+             sort_at, rrule, series_id, recurrence_instance_start, recurrence_end_at, cancelled_at, \
+             reminder_minutes) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
                  $17::timestamp, $18, $19, $20::timestamptz, $21::timestamptz, $22::date, \
-                 $23::date, $24::timestamptz, $25, $26, $27::timestamptz, $28::timestamptz, $29::timestamptz)",
+                 $23::date, $24::timestamptz, $25, $26, $27::timestamptz, $28::timestamptz, $29::timestamptz, $30)",
     )
     .bind(event_id)
     .bind(org_id)
@@ -673,6 +700,7 @@ pub(super) async fn insert_event_row(
     .bind(recurrence_instance_start)
     .bind(recurrence_end_at)
     .bind(cancelled_at)
+    .bind(reminder_minutes)
     .execute(&mut *tx)
     .await?;
     Ok(())
