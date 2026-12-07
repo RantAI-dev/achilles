@@ -117,6 +117,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         CAPABILITIES.iter().map(|name| (*name).to_owned()).collect();
     if config.media.is_some() {
         capabilities.push("meetings".to_owned());
+        capabilities.push("meetings.host".to_owned());
     }
     let auth = AuthState::new(
         auth_service,

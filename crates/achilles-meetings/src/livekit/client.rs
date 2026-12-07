@@ -211,6 +211,23 @@ impl MediaPlane for LiveKitMediaPlane {
         })
     }
 
+    // W3-6 slice B replaces these with GetParticipant / ListParticipants and MutePublishedTrack.
+    fn mute_participant<'a>(
+        &'a self,
+        _room: &'a str,
+        _identity: &'a str,
+    ) -> BoxFuture<'a, Result<(), MediaError>> {
+        Box::pin(async { Err(MediaError::Transport("mute is not built yet".to_owned())) })
+    }
+
+    fn mute_all<'a>(
+        &'a self,
+        _room: &'a str,
+        _keep_identity: &'a str,
+    ) -> BoxFuture<'a, Result<(), MediaError>> {
+        Box::pin(async { Err(MediaError::Transport("mute is not built yet".to_owned())) })
+    }
+
     fn issue_join_token(
         &self,
         room: &str,
@@ -265,6 +282,22 @@ impl MediaPlane for NoopMediaPlane {
         &'a self,
         _room: &'a str,
         _identity: &'a str,
+    ) -> BoxFuture<'a, Result<(), MediaError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mute_participant<'a>(
+        &'a self,
+        _room: &'a str,
+        _identity: &'a str,
+    ) -> BoxFuture<'a, Result<(), MediaError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mute_all<'a>(
+        &'a self,
+        _room: &'a str,
+        _keep_identity: &'a str,
     ) -> BoxFuture<'a, Result<(), MediaError>> {
         Box::pin(async { Ok(()) })
     }

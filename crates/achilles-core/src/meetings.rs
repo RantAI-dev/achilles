@@ -9,13 +9,16 @@ use uuid::Uuid;
 /// Boxed future so the ports stay object-safe without `async-trait` or a runtime in this crate.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// What "Add Achilles Meeting" on a calendar event asks for.
+/// What "Add Achilles Meeting" on a calendar event asks for. Provisioning the same `calendar_event_id`
+/// again (a recurring series passes its series id) returns the same meeting and makes its roster match
+/// `attendee_user_ids`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvisionConferenceRequest {
     pub org_id: Uuid,
     pub host_user_id: Uuid,
     pub calendar_event_id: Uuid,
     pub title: String,
+    pub attendee_user_ids: Vec<Uuid>,
 }
 
 /// The meeting a calendar event links to.
@@ -30,6 +33,10 @@ pub enum ConferenceError {
     /// No media plane is configured, so no meeting can be made.
     #[error("conferencing is unavailable")]
     Unavailable,
+    /// The request cannot be provisioned as given: a guest or inactive host, a blank title, a nil id, or a
+    /// host other than the existing meeting's.
+    #[error("conference request is invalid: {0}")]
+    Invalid(String),
     #[error("conference provisioning failed: {0}")]
     Internal(String),
 }
@@ -122,6 +129,7 @@ mod tests {
             host_user_id: Uuid::nil(),
             calendar_event_id: Uuid::nil(),
             title: "Quarterly planning".to_owned(),
+            attendee_user_ids: Vec::new(),
         };
         assert_eq!(
             ready(port.provision(request)),

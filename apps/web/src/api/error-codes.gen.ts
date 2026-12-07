@@ -22,6 +22,7 @@ export const ERROR_CODES = {
   meeting_ended: { status: 409, message: "This meeting has ended. Start a new meeting to meet again." },
   meeting_locked: { status: 409, message: "The host has locked this meeting. Ask the host to unlock it." },
   meeting_not_admitted: { status: 409, message: "The host has not admitted you to this meeting yet. Wait for the host to admit you." },
+  meeting_rejected: { status: 409, message: "The host has not let you into this meeting. Ask the host to admit you." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
