@@ -17,6 +17,8 @@ export type FeatureKey =
   // The department tree and user groups in Contacts (W2-7).
   | 'contacts.departments'
   | 'contacts.groups'
+  // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
+  | 'calendar.settings'
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */

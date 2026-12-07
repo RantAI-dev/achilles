@@ -1,0 +1,92 @@
+import { create } from 'zustand';
+import {
+  DEFAULT_PRIMARY_TIMEZONE,
+  DEFAULT_SECONDARY_TIMEZONE,
+  getTodayIso,
+  type SecondaryTimezoneId,
+  type TimezoneId,
+} from '../lib/schedule';
+import type { CalendarLayer, CalendarViewMode } from '../types/achilles';
+import { registerStoreReset } from './resetRegistry';
+import type { StateUpdater } from './uiStore';
+
+/** What a caller outside the Calendar can preset in the "New event" form. */
+export interface CreateEventPrefill {
+  date?: string;
+  startHour?: number;
+  roomId?: string;
+  title?: string;
+  attendeeIds?: string[];
+}
+
+/**
+ * The Calendar's view state, out of AchillesContext (W3-2w). Calendar data lives in the query hooks
+ * of apps/web/src/api/queries/useCalendar.ts; this store holds only what the views show and where.
+ * `primaryTimezone`, `secondaryTimezone` and `showNonWorkingDays` are the persisted preferences.
+ */
+export interface CalendarUiState {
+  layers: Record<CalendarLayer, boolean>;
+  selectedDate: string;
+  viewMode: CalendarViewMode;
+  showNonWorkingDays: boolean;
+  primaryTimezone: TimezoneId;
+  secondaryTimezone: SecondaryTimezoneId;
+  createEventModalOpen: boolean;
+  createEventPrefill: CreateEventPrefill | null;
+  toggleLayer: (layer: CalendarLayer) => void;
+  setSelectedDate: (value: StateUpdater<string>) => void;
+  setViewMode: (value: StateUpdater<CalendarViewMode>) => void;
+  setShowNonWorkingDays: (value: StateUpdater<boolean>) => void;
+  setPrimaryTimezone: (value: TimezoneId) => void;
+  setSecondaryTimezone: (value: SecondaryTimezoneId) => void;
+  openCreateEventModal: (prefill?: CreateEventPrefill) => void;
+  setCreateEventModalOpen: (open: boolean) => void;
+}
+
+function resolveUpdate<T>(next: StateUpdater<T>, prev: T): T {
+  return typeof next === 'function' ? (next as (prev: T) => T)(prev) : next;
+}
+
+function viewDefaults() {
+  return {
+    layers: { personal: true, team: true, rooms: true } as Record<CalendarLayer, boolean>,
+    selectedDate: getTodayIso(),
+    viewMode: 'week' as CalendarViewMode,
+    createEventModalOpen: false,
+    createEventPrefill: null,
+  };
+}
+
+export const useCalendarUiStore = create<CalendarUiState>()((set) => ({
+  ...viewDefaults(),
+  showNonWorkingDays: false,
+  primaryTimezone: DEFAULT_PRIMARY_TIMEZONE,
+  secondaryTimezone: DEFAULT_SECONDARY_TIMEZONE,
+  toggleLayer: (layer) => set((s) => ({ layers: { ...s.layers, [layer]: !s.layers[layer] } })),
+  setSelectedDate: (value) => set((s) => ({ selectedDate: resolveUpdate(value, s.selectedDate) })),
+  setViewMode: (value) => set((s) => ({ viewMode: resolveUpdate(value, s.viewMode) })),
+  setShowNonWorkingDays: (value) => set((s) => ({ showNonWorkingDays: resolveUpdate(value, s.showNonWorkingDays) })),
+  setPrimaryTimezone: (primaryTimezone) => set({ primaryTimezone }),
+  setSecondaryTimezone: (secondaryTimezone) => set({ secondaryTimezone }),
+  openCreateEventModal: (prefill) => set({ createEventModalOpen: true, createEventPrefill: prefill ?? null }),
+  setCreateEventModalOpen: (open) =>
+    set((s) => ({ createEventModalOpen: open, createEventPrefill: open ? s.createEventPrefill : null })),
+}));
+
+/** Loads the persisted preferences once at start (the provider reads them from storage). */
+export function initCalendarUiStore(prefs: {
+  primaryTimezone?: TimezoneId;
+  secondaryTimezone?: SecondaryTimezoneId;
+  showNonWorkingDays?: boolean;
+}): void {
+  useCalendarUiStore.setState({
+    primaryTimezone: prefs.primaryTimezone ?? DEFAULT_PRIMARY_TIMEZONE,
+    secondaryTimezone: prefs.secondaryTimezone ?? DEFAULT_SECONDARY_TIMEZONE,
+    showNonWorkingDays: prefs.showNonWorkingDays ?? false,
+  });
+}
+
+// A persona switch or demo reset returns to today's week; the preferences stay.
+registerStoreReset(() => {
+  useCalendarUiStore.setState(viewDefaults());
+});
