@@ -420,3 +420,138 @@ async fn webhook_for_deleted_participant_row_in_live_room_schedules_removal() {
 
     db.finish().await;
 }
+
+/// A media plane whose `delete_room` checks, from another connection, whether the meeting row is
+/// still locked by the job. Every other call is unused by the delete_room handler.
+struct LockProbeMedia {
+    pool: sqlx::PgPool,
+    meeting_id: Uuid,
+    row_locked_during_rpc: std::sync::Mutex<Option<bool>>,
+}
+
+impl MediaPlane for LockProbeMedia {
+    fn create_room<'a>(
+        &'a self,
+        _room: &'a str,
+        _config: achilles_meetings::RoomConfig,
+    ) -> achilles_meetings::BoxFuture<'a, Result<(), achilles_meetings::MediaError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn delete_room<'a>(
+        &'a self,
+        _room: &'a str,
+    ) -> achilles_meetings::BoxFuture<'a, Result<(), achilles_meetings::MediaError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.unwrap();
+            sqlx::query("SET LOCAL lock_timeout = '200ms'")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            let probe = sqlx::query("SELECT 1 FROM meetings WHERE id = $1 FOR UPDATE")
+                .bind(self.meeting_id)
+                .execute(&mut *tx)
+                .await;
+            let locked = match probe {
+                Ok(_) => false,
+                Err(sqlx::Error::Database(err)) if err.code().as_deref() == Some("55P03") => true,
+                Err(err) => panic!("lock probe failed: {err}"),
+            };
+            *self.row_locked_during_rpc.lock().unwrap() = Some(locked);
+            Ok(())
+        })
+    }
+
+    fn remove_participant<'a>(
+        &'a self,
+        _room: &'a str,
+        _identity: &'a str,
+    ) -> achilles_meetings::BoxFuture<'a, Result<(), achilles_meetings::MediaError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mute_participant<'a>(
+        &'a self,
+        _room: &'a str,
+        _identity: &'a str,
+    ) -> achilles_meetings::BoxFuture<'a, Result<(), achilles_meetings::MediaError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mute_all<'a>(
+        &'a self,
+        _room: &'a str,
+        _keep_identity: &'a str,
+    ) -> achilles_meetings::BoxFuture<'a, Result<(), achilles_meetings::MediaError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn issue_join_token(
+        &self,
+        _room: &str,
+        _grant: &achilles_meetings::JoinGrant,
+        _now_secs: i64,
+    ) -> Result<achilles_meetings::JoinToken, achilles_meetings::MediaError> {
+        Err(achilles_meetings::MediaError::Transport(
+            "unused".to_owned(),
+        ))
+    }
+}
+
+// The first session keeps the room name `m_{id}`, so a join that turns the meeting live between the
+// job's read and its DeleteRoom call would lose its room. The job must hold the row through the call.
+#[tokio::test]
+async fn delete_room_holds_the_meeting_row_through_the_rpc() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let svc = make_service(
+        db.pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    );
+    let host_c = caller(org, host, OrgRole::Member);
+
+    let created = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Supplier contract review".to_owned(),
+                participant_ids: vec![],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    let mid = created.meeting.id;
+
+    // What the webhook writes after a stale join to the idle room.
+    sqlx::query(
+        "INSERT INTO scheduled_jobs (id, org_id, kind, dedupe_key, payload, run_at) \
+         VALUES ($1, $2, $3, NULL, $4, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(KIND_DELETE_ROOM)
+    .bind(json!({ "meetingId": mid, "roomName": format!("m_{mid}") }))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let probe = Arc::new(LockProbeMedia {
+        pool: db.pool.clone(),
+        meeting_id: mid,
+        row_locked_during_rpc: std::sync::Mutex::new(None),
+    });
+    run_due_jobs(
+        &db,
+        org,
+        KIND_DELETE_ROOM,
+        Arc::clone(&probe) as Arc<dyn MediaPlane>,
+    )
+    .await;
+
+    assert_eq!(*probe.row_locked_during_rpc.lock().unwrap(), Some(true));
+
+    db.finish().await;
+}
