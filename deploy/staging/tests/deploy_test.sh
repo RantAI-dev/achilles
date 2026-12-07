@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Acceptance tests for the staging updater and rollback (plan W1-10, items E1-E3, F1).
-# Runs deploy.sh and rollback.sh against fake docker, git and curl (tests/fakebin/fake) in a
-# temporary directory, and checks the state files and the order of steps. No Docker needed.
+# Acceptance tests for the staging updater, rollback, firewall and installer re-run (plan W1-10,
+# items E1-E3, F1; W3-0b). Runs the scripts against fake docker, git, curl, iptables, systemctl and
+# ufw (tests/fakebin/fake) in a temporary directory, and checks the state files and the order of
+# steps. No Docker and no root needed.
 #
 #   deploy/staging/tests/deploy_test.sh        exit 0 when every case passes
 set -uo pipefail
@@ -345,15 +346,28 @@ fw_env() { # the settings an existing host has in staging.env, iface included
 }
 fw_jump_lines() { grep -E -- '^-A DOCKER-USER .*-j ACHILLES-STAGING$' "$FAKE_DIR/iptables" || true; }
 
-setup "the firewall jump covers every interface, not only the LAN NIC"
+# The DOCKER-USER jumps firewall.sh keeps, in order: Caddy's two published TCP ports, then LiveKit's
+# TCP and UDP media ports on its fixed compose address.
+FW_CADDY='-d 10.203.71.10 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING'
+FW_LK_TCP='-d 10.203.71.240 -p tcp -m multiport --dports 7881 -j ACHILLES-STAGING'
+FW_LK_UDP='-d 10.203.71.240 -p udp -m multiport --dports 7882 -j ACHILLES-STAGING'
+fw_want_jumps() { printf -- '-A DOCKER-USER %s\n' "$FW_CADDY" "$FW_LK_TCP" "$FW_LK_UDP"; }
+# The first three DOCKER-USER rules must be exactly the three jumps, in order, and no other rule in
+# DOCKER-USER may jump to the chain.
+fw_expect_jumps() {
+  local first
+  first="$(grep -E -- '^-A DOCKER-USER( |$)' "$FAKE_DIR/iptables" | head -n3)"
+  [ "$first" = "$(fw_want_jumps)" ] \
+    || fail "DOCKER-USER does not start with the three jumps: $(grep -E -- '^-A DOCKER-USER' "$FAKE_DIR/iptables" | tr '\n' '|')"
+  [ "$(fw_jump_lines | wc -l)" -eq 3 ] || fail "want exactly three jump rules, got: $(fw_jump_lines | tr '\n' '|')"
+  grep -q -- '-i ' <<<"$(fw_jump_lines)" && fail "a jump is scoped to an interface: $(fw_jump_lines | tr '\n' '|')"
+}
+
+setup "the firewall jumps cover every interface, Caddy first, then LiveKit TCP and UDP"
 printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
 fw_env; run firewall.sh
 expect_rc 0
-j="$(fw_jump_lines)"
-[ "$(printf '%s\n' "$j" | wc -l)" -eq 1 ] || fail "want exactly one jump rule, got: $(printf '%s' "$j" | tr '\n' '|')"
-grep -q -- '-i eth0' <<<"$j" && fail "the jump is scoped to the LAN interface: $j"
-grep -q -- '-d 10.203.71.10' <<<"$j" || fail "the jump does not target caddy: $j"
-grep -q -- '--dports 8443,8444' <<<"$j" || fail "the jump does not target only the published ports: $j"
+fw_expect_jumps
 grep -qF -- '-A ACHILLES-STAGING -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN' "$FAKE_DIR/iptables" \
   || fail "established/related traffic is not returned: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
 grep -qF -- '-A ACHILLES-STAGING -s 192.168.18.0/24 -j RETURN' "$FAKE_DIR/iptables" \
@@ -362,15 +376,15 @@ grep -qF -- '-A ACHILLES-STAGING -s 10.203.71.0/24 -j RETURN' "$FAKE_DIR/iptable
   || fail "the compose network subnet is not returned: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
 grep -qF -- '-A ACHILLES-STAGING -j DROP' "$FAKE_DIR/iptables" \
   || fail "everything else is not dropped: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
+[ "$(grep -c -- '^-A ACHILLES-STAGING ' "$FAKE_DIR/iptables")" -eq 4 ] \
+  || fail "the chain has rules beyond the four expected: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
 teardown
 
 setup "the firewall replaces a jump scoped to the LAN interface"
 printf -- '-N DOCKER-USER\n-A DOCKER-USER -i eth0 -d 10.203.71.10 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
 fw_env; run firewall.sh
 expect_rc 0
-j="$(fw_jump_lines)"
-[ "$(printf '%s\n' "$j" | wc -l)" -eq 1 ] || fail "want exactly one jump rule, got: $(printf '%s' "$j" | tr '\n' '|')"
-grep -q -- '-i eth0' <<<"$j" && fail "the scoped jump survived: $j"
+fw_expect_jumps
 teardown
 
 setup "--check rejects the scoped jump until apply reconciles it"
@@ -379,6 +393,211 @@ fw_env
 run firewall.sh --check; expect_rc_nonzero
 run firewall.sh; expect_rc 0
 run firewall.sh --check; expect_rc 0
+teardown
+
+setup "a host with only the Caddy jump fails --check until apply adds the LiveKit jumps"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -d 10.203.71.10/32 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING\n-A DOCKER-USER -j RETURN\n-N ACHILLES-STAGING\n-A ACHILLES-STAGING -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n-A ACHILLES-STAGING -s 192.168.18.0/24 -j RETURN\n-A ACHILLES-STAGING -s 10.203.71.0/24 -j RETURN\n-A ACHILLES-STAGING -j DROP\n' >"$FAKE_DIR/iptables"
+fw_env
+run firewall.sh --check; expect_rc_nonzero
+run firewall.sh; expect_rc 0
+fw_expect_jumps
+grep -q -- '-A DOCKER-USER -j RETURN$' "$FAKE_DIR/iptables" || fail "Docker's own RETURN rule was removed"
+run firewall.sh --check; expect_rc 0
+teardown
+
+setup "the firewall never leaves DOCKER-USER without a jump while it reconciles"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -d 10.203.71.10/32 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
+fw_env; run firewall.sh
+expect_rc 0
+first_insert="$(grep -n -- '^iptables -I DOCKER-USER' "$FAKE_DIR/log" | head -1 | cut -d: -f1)"
+first_delete="$(grep -n -- '^iptables -D DOCKER-USER' "$FAKE_DIR/log" | head -1 | cut -d: -f1)"
+[ -n "$first_insert" ] || fail "no jump was inserted: $(tr '\n' '|' <"$FAKE_DIR/log")"
+if [ -n "$first_delete" ] && [ -n "$first_insert" ] && [ "$first_delete" -lt "$first_insert" ]; then
+  fail "a jump was deleted before the new jumps were in place: $(tr '\n' '|' <"$FAKE_DIR/log")"
+fi
+fw_expect_jumps
+teardown
+
+setup "a second apply on a reconciled host changes no rule"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
+fw_env; run firewall.sh; expect_rc 0
+: >"$FAKE_DIR/log"; cp "$FAKE_DIR/iptables" "$T/rules-before"
+run firewall.sh; expect_rc 0
+lacks '^iptables -[NFXAID] '
+cmp -s "$T/rules-before" "$FAKE_DIR/iptables" || fail "the rules changed on a second apply"
+teardown
+
+setup "firewall.sh --print lists every target"
+run firewall.sh --print --cidr 192.168.18.0/24
+expect_rc 0
+for want in "$FW_CADDY" "$FW_LK_TCP" "$FW_LK_UDP"; do
+  grep -qF -- "$want" <<<"$(grep -E -- '^iptables -w -I DOCKER-USER [0-9]+ ' "$T/out")" \
+    || fail "--print has no insert for '$want': $(tr '\n' '|' <"$T/out")"
+done
+teardown
+
+# --- install.sh, re-run on an installed VM -----------------------------------------------------
+
+LK_NAMES="ACHILLES_LIVEKIT_API_KEY ACHILLES_LIVEKIT_API_SECRET ACHILLES_LIVEKIT_UID"
+REAL_INSTALL="$(command -v install)"
+REAL_JQ="$(command -v jq)"
+# The staging.env an installed VM has from before this change: no LiveKit names.
+installed_env() {
+  cat >"$T/etc/staging.env" <<'EOF'
+POSTGRES_PASSWORD=pg0000000000000000000000000000000000000000000000000000000000000000
+ACHILLES_S3_ACCESS_KEY_ID=s3id0000000000000000000000000000
+ACHILLES_S3_SECRET_ACCESS_KEY=s3secret00000000000000000000000000000000000000000000000000000000
+ACHILLES_S3_BUCKET=achilles-staging
+ACHILLES_S3_REGION=us-east-1
+ACHILLES_STAGING_HOST=192.168.18.171
+ACHILLES_APP_PORT=8443
+ACHILLES_S3_PORT=8444
+ACHILLES_WEB_ORIGIN=https://192.168.18.171:8443
+ACHILLES_S3_PUBLIC_ENDPOINT=https://192.168.18.171:8444
+ACHILLES_LAN_CIDR=192.168.18.0/24
+ACHILLES_LAN_IFACE=eth0
+ACHILLES_SEAWEEDFS_UID=10002
+EOF
+  chmod 600 "$T/etc/staging.env"
+}
+install_setup() {
+  setup "$1"
+  for n in install chown systemctl ufw ip jq; do ln -s "$here/fakebin/fake" "$T/fakebin/$n"; done
+  export FAKE_REAL_INSTALL="$REAL_INSTALL" FAKE_REAL_JQ="$REAL_JQ" ACHILLES_SYSTEMD_DIR="$T/systemd"
+  installed_env
+}
+env_val() { sed -n "s/^$1=//p" "$T/etc/staging.env"; }
+env_count() { grep -c -- "^$1=" "$T/etc/staging.env"; }
+lk_yaml() { jq -r "$1" "$T/etc/livekit.yaml"; }
+
+install_setup "a re-run keeps every existing env byte and appends the LiveKit names once"
+cp "$T/etc/staging.env" "$T/env-before"
+run install.sh
+expect_rc 0
+size="$(stat -c %s "$T/env-before")"
+cmp -s "$T/env-before" <(head -c "$size" "$T/etc/staging.env") || fail "the existing env bytes changed"
+for n in $LK_NAMES; do [ "$(env_count "$n")" = 1 ] || fail "$n appears $(env_count "$n") times, want 1"; done
+[ "$(tail -n +14 "$T/etc/staging.env" | wc -l)" -eq 3 ] || fail "more than the three LiveKit lines were added: $(tail -n +14 "$T/etc/staging.env")"
+[[ "$(env_val ACHILLES_LIVEKIT_API_KEY)" =~ ^API[0-9a-f]{24}$ ]] || fail "API key is not API + 24 hex: $(env_val ACHILLES_LIVEKIT_API_KEY)"
+[[ "$(env_val ACHILLES_LIVEKIT_API_SECRET)" =~ ^[0-9a-f]{64}$ ]] || fail "API secret is not 64 hex chars"
+[ "$(env_val ACHILLES_LIVEKIT_UID)" = 10003 ] || fail "LiveKit uid is '$(env_val ACHILLES_LIVEKIT_UID)', want 10003"
+[ "$(stat -c %a "$T/etc/staging.env")" = 600 ] || fail "staging.env mode is $(stat -c %a "$T/etc/staging.env"), want 600"
+teardown
+
+install_setup "a second re-run leaves staging.env byte-identical"
+run install.sh; expect_rc 0
+cp "$T/etc/staging.env" "$T/env-first"
+run install.sh; expect_rc 0
+cmp -s "$T/env-first" "$T/etc/staging.env" || fail "the second run changed staging.env: $(diff "$T/env-first" "$T/etc/staging.env")"
+teardown
+
+install_setup "a re-run keeps an existing LiveKit key and appends only the missing names"
+printf 'ACHILLES_LIVEKIT_API_KEY=APIexisting\n' >>"$T/etc/staging.env"
+run install.sh
+expect_rc 0
+[ "$(env_val ACHILLES_LIVEKIT_API_KEY)" = APIexisting ] || fail "the existing key changed to $(env_val ACHILLES_LIVEKIT_API_KEY)"
+for n in $LK_NAMES; do [ "$(env_count "$n")" = 1 ] || fail "$n appears $(env_count "$n") times, want 1"; done
+teardown
+
+install_setup "an env file without a final newline gets the names on lines of their own"
+printf 'ACHILLES_EXTRA=kept' >>"$T/etc/staging.env"
+run install.sh
+expect_rc 0
+[ "$(env_val ACHILLES_EXTRA)" = kept ] || fail "the last line without a newline was changed: $(tail -4 "$T/etc/staging.env")"
+for n in $LK_NAMES; do [ "$(env_count "$n")" = 1 ] || fail "$n is not on a line of its own: $(tail -4 "$T/etc/staging.env")"; done
+teardown
+
+install_setup "an empty LiveKit secret line stops the install and changes nothing"
+printf 'ACHILLES_LIVEKIT_API_SECRET=\n' >>"$T/etc/staging.env"
+cp "$T/etc/staging.env" "$T/env-before"
+run install.sh
+expect_rc_nonzero
+cmp -s "$T/env-before" "$T/etc/staging.env" || fail "staging.env changed although the install failed"
+[ ! -e "$T/etc/livekit.yaml" ] || fail "livekit.yaml was rendered with an empty secret"
+teardown
+
+install_setup "livekit.yaml is rendered from staging.env, mode 600, owned by the LiveKit uid"
+run install.sh
+expect_rc 0
+[ -f "$T/etc/livekit.yaml" ] || fail "no livekit.yaml"
+[ "$(stat -c %a "$T/etc/livekit.yaml" 2>/dev/null)" = 600 ] || fail "livekit.yaml mode is $(stat -c %a "$T/etc/livekit.yaml" 2>/dev/null), want 600"
+key="$(env_val ACHILLES_LIVEKIT_API_KEY)"; secret="$(env_val ACHILLES_LIVEKIT_API_SECRET)"
+[ "$(lk_yaml .rtc.node_ip)" = 192.168.18.171 ] || fail "rtc.node_ip is $(lk_yaml .rtc.node_ip)"
+[ "$(lk_yaml .rtc.use_external_ip)" = false ] || fail "rtc.use_external_ip is $(lk_yaml .rtc.use_external_ip)"
+[ "$(lk_yaml .rtc.tcp_port)" = 7881 ] || fail "rtc.tcp_port is $(lk_yaml .rtc.tcp_port)"
+[ "$(lk_yaml .rtc.udp_port)" = 7882 ] || fail "rtc.udp_port is $(lk_yaml .rtc.udp_port)"
+[ "$(lk_yaml '.keys | keys | length')" = 1 ] || fail "keys does not hold exactly one pair"
+[ "$(jq -r --arg k "$key" '.keys[$k]' "$T/etc/livekit.yaml")" = "$secret" ] || fail "keys does not map the env key to the env secret"
+[ "$(lk_yaml .webhook.api_key)" = "$key" ] || fail "webhook.api_key is not the env key"
+[ "$(jq -c .webhook.urls "$T/etc/livekit.yaml")" = '["http://server:8080/internal/webhooks/livekit"]' ] \
+  || fail "webhook.urls is $(jq -c .webhook.urls "$T/etc/livekit.yaml")"
+grep -qE -- '^chown 10003:10003 .*livekit\.yaml' "$FAKE_DIR/log" || fail "livekit.yaml was not given to uid 10003: $(grep chown "$FAKE_DIR/log" | tr '\n' '|')"
+teardown
+
+install_setup "the LiveKit secret never reaches a command line or the output"
+run install.sh
+expect_rc 0
+secret="$(env_val ACHILLES_LIVEKIT_API_SECRET)"
+[ -n "$secret" ] || fail "no secret was generated"
+if [ -n "$secret" ]; then
+  # The harness check: the jq wrapper really records argv.
+  PATH="$T/fakebin:$PATH" jq -n 'argv-probe-jq' >/dev/null 2>&1 || :
+  grep -qF argv-probe-jq "$FAKE_DIR/argv" || fail "the fake recorder missed jq"
+  for f in "$FAKE_DIR/argv" "$FAKE_DIR/log" "$T/out"; do
+    grep -qF -- "$secret" "$f" && fail "the LiveKit secret is in $f"
+  done
+fi
+teardown
+
+install_setup "a re-run re-applies the firewall without removing it first"
+run install.sh
+expect_rc 0
+has "systemctl enable achilles-staging-firewall.service"
+has "systemctl reload-or-restart achilles-staging-firewall.service"
+before "systemctl daemon-reload" "systemctl reload-or-restart achilles-staging-firewall.service"
+before "systemctl enable achilles-staging-firewall.service" "systemctl reload-or-restart achilles-staging-firewall.service"
+lacks "^systemctl enable --now achilles-staging-firewall"
+lacks "^systemctl restart achilles-staging-firewall"
+grep -qx 'ExecReload=/opt/achilles-staging/bin/firewall.sh' "$T/systemd/achilles-staging-firewall.service" \
+  || fail "the installed firewall unit has no ExecReload that applies the rules"
+teardown
+
+install_setup "a re-run allows the LiveKit ports from the LAN in ufw"
+run install.sh
+expect_rc 0
+has "ufw allow from 192.168.18.0/24 to any port 8443,8444 proto tcp"
+has "ufw allow from 192.168.18.0/24 to any port 7881 proto tcp"
+has "ufw allow from 192.168.18.0/24 to any port 7882 proto udp"
+teardown
+
+install_setup "a dry run on an installed VM writes nothing and names what it would do"
+cp "$T/etc/staging.env" "$T/env-before"
+run install.sh --dry-run
+expect_rc 0
+cmp -s "$T/env-before" "$T/etc/staging.env" || fail "a dry run changed staging.env"
+[ ! -e "$T/etc/livekit.yaml" ] || fail "a dry run wrote livekit.yaml"
+for n in $LK_NAMES; do grep -qF -- "$n" "$T/out" || fail "the dry run does not name $n: $(tr '\n' '|' <"$T/out")"; done
+grep -qF -- "livekit.yaml" "$T/out" || fail "the dry run does not mention livekit.yaml"
+lacks "^systemctl"; lacks "^ufw"
+teardown
+
+install_setup "a dry run on a fresh host writes nothing and names the LiveKit settings"
+rm -f "$T/etc/staging.env"
+run install.sh --dry-run --host 192.168.18.171 --lan-cidr 192.168.18.0/24 --lan-iface eth0
+expect_rc 0
+[ ! -e "$T/etc/staging.env" ] || fail "a dry run wrote staging.env"
+[ ! -e "$T/etc/livekit.yaml" ] || fail "a dry run wrote livekit.yaml"
+for n in $LK_NAMES; do grep -qF -- "$n" "$T/out" || fail "the dry run does not name $n: $(tr '\n' '|' <"$T/out")"; done
+grep -qF -- "livekit.yaml" "$T/out" || fail "the dry run does not mention livekit.yaml"
+grep -qF -- "7882" "$T/out" || fail "the dry run does not show the ufw rule for 7882: $(tr '\n' '|' <"$T/out")"
+teardown
+
+install_setup "a fresh install writes the LiveKit names with the other secrets"
+rm -f "$T/etc/staging.env"
+run install.sh --host 192.168.18.171 --lan-cidr 192.168.18.0/24 --lan-iface eth0
+expect_rc 0
+for n in POSTGRES_PASSWORD $LK_NAMES; do [ "$(env_count "$n")" = 1 ] || fail "$n appears $(env_count "$n") times, want 1"; done
+[ "$(lk_yaml .rtc.node_ip)" = 192.168.18.171 ] || fail "rtc.node_ip is $(lk_yaml .rtc.node_ip)"
 teardown
 
 # --- rollback.sh -----------------------------------------------------------------------------

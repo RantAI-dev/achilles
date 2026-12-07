@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stands in for docker, git, curl, id, iptables, grep, date, sed, awk, cat and mv in deploy_test.sh
+# Stands in for docker, git, curl, id, iptables, grep, date, sed, awk, cat, mv, install, chown,
+# systemctl, ufw, ip and jq in deploy_test.sh
 # (dispatch on the name it is called by). Every call appends one event line to $FAKE_DIR/log. A
 # step fails when its name is a word in $FAKE_DIR/fail (for example "migrate" or "pull").
 set -uo pipefail
@@ -267,8 +268,28 @@ fake_iptables() {
   esac
 }
 
+# install(1) for install.sh as a non-root test: drops -o/-g (only root may set an owner), logs
+# the rest, then runs the real install by the absolute path the test captured.
+fake_install() {
+  local args=() a skip=0
+  for a in "$@"; do
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case "$a" in -o|-g) skip=1 ;; *) args+=("$a") ;; esac
+  done
+  log "install ${args[*]}"
+  exec "${FAKE_REAL_INSTALL:?FAKE_REAL_INSTALL must name the real install}" "${args[@]}"
+}
+
 case "$(basename "$0")" in
   docker) fake_docker "$@" ;;
+  install) fake_install "$@" ;;
+  # Ownership is root's business; the test records the owner and path a script asked for.
+  chown) log "chown $*"; exit 0 ;;
+  systemctl) log "systemctl $*"; fails systemctl && exit 1; exit 0 ;;
+  ufw) log "ufw $*"; exit 0 ;;
+  # No default route and no addresses: install.sh must take the network from flags or staging.env.
+  ip) exit 0 ;;
+  jq) fake_record jq "$@" ;;
   git) fake_git "$@" ;;
   curl) fake_curl "$@" ;;
   id) [ "${1:-}" = -u ] && { echo 0; exit 0; }; echo "uid=0(root)"; exit 0 ;;
