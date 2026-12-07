@@ -66,6 +66,7 @@ function setup(opts: { canEdit?: boolean; rooms?: RoomResponse[] } = {}) {
       'PATCH /v1/calendar/rooms/0193b2c4-0000-7000-8000-000000000301': (body) => {
         const b = body as Partial<RoomResponse>;
         const idx = rooms.findIndex((r) => r.id === '0193b2c4-0000-7000-8000-000000000301');
+        if (rooms[idx].archivedAt !== null) return envelope(409, 'conflict');
         rooms[idx] = { ...rooms[idx], ...b, updatedAt: AT };
         return Response.json(rooms[idx]);
       },
@@ -184,6 +185,20 @@ describe('RoomsSection', () => {
     const unarchiveBtn = await screen.findByRole('button', { name: 'Unarchive Room A · Boardroom' });
     await user.click(unarchiveBtn);
     expect(await screen.findByRole('button', { name: 'Archive Room A · Boardroom' })).toBeTruthy();
+  });
+
+  it('says the room was archived when a save meets an archive made meanwhile', async () => {
+    const user = userEvent.setup();
+    const { rooms } = setup({ rooms: [makeRoom()] });
+    await user.click(await screen.findByRole('button', { name: 'Edit Room A · Boardroom' }));
+    const editDialog = await screen.findByRole('dialog');
+    rooms[0] = { ...rooms[0], archivedAt: AT };
+    const capInput = within(editDialog).getByLabelText('Capacity');
+    await user.clear(capInput);
+    await user.type(capInput, '8');
+    await user.click(within(editDialog).getByRole('button', { name: 'Save Room' }));
+    const alert = await within(editDialog).findByRole('alert');
+    expect(alert.textContent).toBe('This room was archived. Unarchive it before editing.');
   });
 
   it('renders rooms read-only for members', async () => {
