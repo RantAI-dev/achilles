@@ -180,9 +180,10 @@ describe("seed-dev calendar (server binary)", () => {
         (c.rooms[0] as Record<string, unknown>).unknownField = true;
       },
     ];
+    // A rejected fixture writes nothing, so one database serves every case.
+    const db = await freshDatabase();
+    const before = await snapshot(db);
     for (const edit of bad) {
-      const db = await freshDatabase();
-      const before = await snapshot(db);
       const dir = fixturesCopy((d) => {
         const copy = structuredClone(CALENDAR);
         edit(copy);
@@ -194,7 +195,7 @@ describe("seed-dev calendar (server binary)", () => {
       expect(out.stderr.split("\n").filter((line) => line.startsWith("seed-dev error: ")).length).toBe(1);
       expect(await snapshot(db)).toEqual(before);
     }
-  }, SLOW * 3);
+  }, SLOW * 2);
 
   test("rows that conflict with calendar.json stop the seed before any write", async () => {
     const room = CALENDAR.rooms[0];
@@ -221,9 +222,10 @@ describe("seed-dev calendar (server binary)", () => {
          VALUES (gen_random_uuid(), '${ORG.id}', 1, 0, 60, 'sunday', 'UTC')`,
     ];
     const without = fixturesCopy((dir) => rmSync(join(dir, "calendar.json")));
+    // One seeded database; each case adds its conflicting row, checks the refusal, then removes it.
+    const db = await freshDatabase();
+    expectQuietSuccess(seedFrom(db, without));
     for (const sql of conflicts) {
-      const db = await freshDatabase();
-      expectQuietSuccess(seedFrom(db, without));
       await query(db, sql);
       const before = await snapshot(db);
       const out = seed(db);
@@ -231,6 +233,10 @@ describe("seed-dev calendar (server binary)", () => {
       expect(out.stdout).toBe("");
       expect(out.stderr.split("\n").filter((line) => line.startsWith("seed-dev error: ")).length).toBe(1);
       expect(await snapshot(db)).toEqual(before);
+      await query(db, `DELETE FROM meeting_rooms WHERE org_id = $1`, ORG.id);
+      await query(db, `DELETE FROM org_holidays WHERE org_id = $1`, ORG.id);
+      await query(db, `DELETE FROM org_calendar_settings WHERE org_id = $1`, ORG.id);
+      expect(await rowCounts(db)).toEqual({ org_calendar_settings: 0, org_holidays: 0, meeting_rooms: 0 });
     }
-  }, SLOW * 4);
+  }, SLOW * 2);
 });

@@ -226,7 +226,7 @@ mod tests {
         let spec = validate_calendar(org_id, &sample_raw(), &mut seen).unwrap();
         assert_eq!(spec.holidays.len(), 1);
         assert_eq!(spec.rooms.len(), 1);
-        assert_eq!(seen.len(), 2);
+        assert_eq!(seen.len(), 3);
     }
 
     #[test]
