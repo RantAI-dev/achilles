@@ -11,11 +11,11 @@ use uuid::Uuid;
 
 use super::router::{ClaimedOutboxRow, Delivery, OutboxRouter};
 use super::{DeliveryMode, Fanout, OutboxError, RealtimeEvent};
+use crate::retry::retry_backoff_secs;
 
 const DISPATCH_BATCH_LIMIT: usize = 100;
 const DISPATCH_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_OUTBOX_ATTEMPTS: i32 = 10;
-const MAX_BACKOFF_SECS: i64 = 60;
 
 /// Runs the background outbox dispatcher until `shutdown` becomes `true`.
 ///
@@ -266,28 +266,4 @@ async fn record_outbox_retry(
     }
 
     Ok(())
-}
-
-/// `min(2^attempts, 60)` seconds.
-pub(crate) fn retry_backoff_secs(attempts: i32) -> i64 {
-    let exp = u32::try_from(attempts.max(0)).unwrap_or(6).min(6);
-    1_i64
-        .checked_shl(exp)
-        .unwrap_or(MAX_BACKOFF_SECS)
-        .min(MAX_BACKOFF_SECS)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn backoff_scales_exponentially_and_caps_at_60_seconds() {
-        assert_eq!(retry_backoff_secs(0), 1);
-        assert_eq!(retry_backoff_secs(1), 2);
-        assert_eq!(retry_backoff_secs(2), 4);
-        assert_eq!(retry_backoff_secs(5), 32);
-        assert_eq!(retry_backoff_secs(6), 60);
-        assert_eq!(retry_backoff_secs(9), 60);
-    }
 }
