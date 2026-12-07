@@ -16,7 +16,8 @@ pub struct TestDb {
 }
 
 impl TestDb {
-    /// Creates `achilles_test_<uuid>` next to `TEST_DATABASE_URL` and migrates it. Panics, so the
+    /// Creates `achilles_test_<uuid>` next to `TEST_DATABASE_URL` as a copy of a database with every
+    /// migration applied (see `migrated_template`). Panics, so the
     /// test fails, when the variable is unset: a pg test never passes without a database.
     pub async fn new() -> Self {
         let url = std::env::var("TEST_DATABASE_URL").expect(
@@ -28,22 +29,24 @@ impl TestDb {
             .connect_with(options.clone())
             .await
             .expect("connect to TEST_DATABASE_URL");
+        let template = migrated_template(&admin, &options).await;
         let name = format!("achilles_test_{}", Uuid::now_v7().simple());
-        sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
-            .execute(&admin)
-            .await
-            .expect("create the test database");
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "CREATE DATABASE \"{name}\" TEMPLATE \"{template}\""
+        )))
+        .execute(&admin)
+        .await
+        .expect("create the test database");
         let pool = PgPoolOptions::new()
             .max_connections(4)
-            .connect_with(options.database(&name))
+            // A commit need not wait for the WAL flush: a test database never outlives a crash.
+            .connect_with(
+                options
+                    .database(&name)
+                    .options([("synchronous_commit", "off")]),
+            )
             .await
             .expect("connect to the test database");
-        for (file, sql) in migrations() {
-            sqlx::raw_sql(AssertSqlSafe(sql))
-                .execute(&pool)
-                .await
-                .unwrap_or_else(|err| panic!("migration {file} failed: {err}"));
-        }
         Self { pool, admin, name }
     }
 
@@ -59,6 +62,89 @@ impl TestDb {
         .await
         .expect("drop the test database");
     }
+}
+
+/// A database with every migration applied, named for a digest of the migrations' names and
+/// contents, built once and copied by every test: applying the migrations took about 5 s per test,
+/// a copy takes under 1 s. Test processes start at once, so an advisory lock lets one build it under
+/// a temporary name and rename it when done; nobody ever copies a half-built template. The lock is
+/// per database, so every process must reach the server through the same TEST_DATABASE_URL database. A template
+/// left by older migrations stays until someone drops it, like a database a panicking test leaves.
+async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> String {
+    let files = migrations();
+    let mut text = String::new();
+    for (file, sql) in &files {
+        text.push_str(file);
+        text.push('\u{1}'); // PostgreSQL text cannot hold NUL
+        text.push_str(sql);
+        text.push('\u{1}'); // PostgreSQL text cannot hold NUL
+    }
+    let digest: String = sqlx::query_scalar("SELECT md5($1)")
+        .bind(&text)
+        .fetch_one(admin)
+        .await
+        .expect("digest the migrations");
+    let name = format!("achilles_tmpl_{digest}");
+    let building = format!("{name}_building");
+    // A session lock, so lock, check, build and unlock must use one connection.
+    let mut conn = admin.acquire().await.expect("acquire the admin connection");
+    sqlx::query("SELECT pg_advisory_lock(hashtext('achilles_tmpl'))")
+        .execute(&mut *conn)
+        .await
+        .expect("take the template lock");
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
+            .bind(&name)
+            .fetch_one(&mut *conn)
+            .await
+            .expect("look for the template");
+    if !exists {
+        // A process that died mid-build leaves this behind.
+        for sql in [
+            format!("DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"),
+            format!("CREATE DATABASE \"{building}\""),
+        ] {
+            sqlx::raw_sql(AssertSqlSafe(sql))
+                .execute(&mut *conn)
+                .await
+                .expect("start building the template");
+        }
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone().database(&building))
+            .await
+            .expect("connect to the template");
+        for (file, sql) in files {
+            sqlx::raw_sql(AssertSqlSafe(sql))
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|err| panic!("migration {file} failed: {err}"));
+        }
+        // A rename, and every copy, fails while anyone is connected to the database. Closing the
+        // pool does not wait for its backend to exit, so wait for that, and refuse new connections.
+        pool.close().await;
+        sqlx::query(
+            "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = $1",
+        )
+        .bind(&building)
+        .execute(&mut *conn)
+        .await
+        .expect("end the template's connections");
+        for sql in [
+            format!("ALTER DATABASE \"{building}\" ALLOW_CONNECTIONS false"),
+            format!("ALTER DATABASE \"{building}\" RENAME TO \"{name}\""),
+        ] {
+            sqlx::raw_sql(AssertSqlSafe(sql))
+                .execute(&mut *conn)
+                .await
+                .expect("publish the template");
+        }
+    }
+    sqlx::query("SELECT pg_advisory_unlock(hashtext('achilles_tmpl'))")
+        .execute(&mut *conn)
+        .await
+        .expect("release the template lock");
+    name
 }
 
 /// Every `YYYYMMDDHHMMSS_name.sql` in the repository's `migrations/`, sorted by name.
