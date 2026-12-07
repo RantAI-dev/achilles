@@ -276,3 +276,69 @@ async fn following_at_the_first_occurrence_runs_all_and_keeps_the_tombstone() {
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn following_split_that_moves_the_time_deletes_a_tombstone_the_new_series_no_longer_has() {
+    let db = TestDb::new().await;
+    let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let room_a = room(&db.pool, &owner, "Borobudur").await;
+    let service = EventService::new(db.pool.clone());
+
+    let master = service
+        .create(&owner, weekly_standup(room_a))
+        .await
+        .unwrap();
+    service
+        .cancel_scoped(&owner, master.id, target("this", K[4]))
+        .await
+        .unwrap();
+
+    // The new series moves from 10:00 to 11:00, so K[4] (10:00 on 2027-02-01) is no longer one of
+    // its occurrences: the tombstone has nothing left to hide and goes, and 11:00 that day is held.
+    let mut later = patch("following", Some(K[3]));
+    later.start_local = Some(Some("2027-01-25T11:00:00".to_owned()));
+    let new_master = service.update(&owner, master.id, later).await.unwrap();
+    assert_ne!(new_master.id, master.id, "the split creates a new series");
+    assert_eq!(new_master.start_at, "2027-01-25T04:00:00.000Z");
+
+    assert!(
+        exception_rows(&db.pool, master.id).await.is_empty(),
+        "no exception is left under the old series"
+    );
+    assert!(
+        exception_rows(&db.pool, new_master.id).await.is_empty(),
+        "the stale tombstone is not moved to the new series"
+    );
+    assert_eq!(
+        holds_of(&db.pool, &[new_master.id]).await,
+        vec![
+            (
+                new_master.id,
+                Some("2027-01-25T04:00:00.000Z".to_owned()),
+                room_a
+            ),
+            (
+                new_master.id,
+                Some("2027-02-01T04:00:00.000Z".to_owned()),
+                room_a
+            ),
+            (
+                new_master.id,
+                Some("2027-02-08T04:00:00.000Z".to_owned()),
+                room_a
+            ),
+        ],
+        "the new series holds every one of its occurrences"
+    );
+    assert_eq!(
+        holds_of(&db.pool, &[master.id]).await,
+        vec![
+            (master.id, Some(K[0].to_owned()), room_a),
+            (master.id, Some(K[1].to_owned()), room_a),
+            (master.id, Some(K[2].to_owned()), room_a),
+        ],
+        "the old series keeps the holds before the split"
+    );
+
+    db.finish().await;
+}
