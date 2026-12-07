@@ -2,8 +2,8 @@
 
 use achilles_calendar::events::validate::validate_create_event;
 use achilles_calendar::{
-    CalendarEvent, Caller, ContactsError, CreateEvent, EditTarget, EventService, ListEventsQuery,
-    RoomService, UpdateEvent,
+    CalendarEvent, Caller, ContactsError, CreateEvent, EditTarget, ListEventsQuery, RoomService,
+    UpdateEvent,
 };
 use achilles_contacts::teams::parse_path_uuid;
 use achilles_core::error::{ApiError, FieldError};
@@ -78,6 +78,11 @@ pub(crate) struct EventAttendeeResponse {
     pub user_id: String,
     pub display_name: String,
     pub rsvp: String,
+    /// The time this attendee proposed instead, as RFC 3339 instants; both null or both set.
+    #[schema(required = true)]
+    pub proposed_start_at: Option<String>,
+    #[schema(required = true)]
+    pub proposed_end_at: Option<String>,
 }
 
 /// A single calendar event.
@@ -127,6 +132,10 @@ pub(crate) struct EventResponse {
     pub series_id: Option<String>,
     #[schema(required = true)]
     pub recurrence_instance_start: Option<String>,
+    /// Minutes before each occurrence that its reminder fires; null for no reminder. Occurrences and
+    /// exception rows carry their series master's value.
+    #[schema(required = true)]
+    pub reminder_minutes: Option<i32>,
 }
 
 impl From<CalendarEvent> for EventResponse {
@@ -162,6 +171,8 @@ impl From<CalendarEvent> for EventResponse {
                     user_id: a.user_id.to_string(),
                     display_name: a.display_name,
                     rsvp: a.rsvp,
+                    proposed_start_at: a.proposed_start_at,
+                    proposed_end_at: a.proposed_end_at,
                 })
                 .collect(),
             cancelled_at: e.cancelled_at,
@@ -170,6 +181,7 @@ impl From<CalendarEvent> for EventResponse {
             rrule: e.rrule,
             series_id: e.series_id.map(|id| id.to_string()),
             recurrence_instance_start: e.recurrence_instance_start,
+            reminder_minutes: e.reminder_minutes,
         }
     }
 }
@@ -237,6 +249,9 @@ pub(crate) struct CreateEventRequest {
     pub end_on: Option<String>,
     #[serde(default)]
     pub rrule: Option<String>,
+    /// Minutes before each occurrence that its reminder fires (0 to 40320); null or absent for none.
+    #[serde(default)]
+    pub reminder_minutes: Option<i64>,
 }
 
 /// Partial update to a calendar event.
@@ -303,6 +318,11 @@ pub(crate) struct PatchEventRequest {
     #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub rrule: Option<Option<String>>,
+    /// Minutes before each occurrence that its reminder fires (0 to 40320), or null for none. A whole
+    /// series setting: rejected with `editScope: "this"` and on an exception id.
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
+    #[schema(value_type = Option<i64>, required = false)]
+    pub reminder_minutes: Option<Option<i64>>,
     /// Which part of a recurring series to edit: "this", "following", or "all".
     #[serde(default)]
     pub edit_scope: Option<String>,
@@ -397,7 +417,7 @@ pub(crate) async fn list_events(
         Err(err) => return ApiError::from(err).into_response(),
     };
 
-    let service = EventService::new(state.pool().clone());
+    let service = state.event_service();
     match service.list(&caller, query).await {
         Ok(page) => (
             StatusCode::OK,
@@ -463,7 +483,7 @@ pub(crate) async fn create_event(
         return ApiError::invalid(combined).into_response();
     }
 
-    let service = EventService::new(state.pool().clone());
+    let service = state.event_service();
     match service.create(&caller, input).await {
         Ok(ev) => (StatusCode::CREATED, Json(EventResponse::from(ev))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -493,7 +513,7 @@ pub(crate) async fn get_event(
         Err(err) => return ApiError::from(err).into_response(),
     };
 
-    let service = EventService::new(state.pool().clone());
+    let service = state.event_service();
     match service.get(&caller, event_id).await {
         Ok(ev) => (StatusCode::OK, Json(EventResponse::from(ev))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -546,7 +566,7 @@ pub(crate) async fn patch_event(
         Err(err) => return err.into_response(),
     };
 
-    let service = EventService::new(state.pool().clone());
+    let service = state.event_service();
     match service.update(&caller, event_id, req.into()).await {
         Ok(ev) => (StatusCode::OK, Json(EventResponse::from(ev))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -586,7 +606,7 @@ pub(crate) async fn delete_event(
         instance_start: query_param(&uri, "instanceStart"),
     };
 
-    let service = EventService::new(state.pool().clone());
+    let service = state.event_service();
     match service.cancel_scoped(&caller, event_id, target).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -668,6 +688,7 @@ fn normalize_create_request(req: CreateEventRequest) -> (CreateEvent, Vec<FieldE
         start_on: req.start_on,
         end_on: req.end_on,
         rrule: req.rrule,
+        reminder_minutes: req.reminder_minutes,
     };
     (input, errors)
 }
@@ -711,6 +732,7 @@ impl From<PatchEventRequest> for UpdateEvent {
             start_on: r.start_on,
             end_on: r.end_on,
             rrule: r.rrule,
+            reminder_minutes: r.reminder_minutes,
             edit_scope: r.edit_scope,
             instance_start: r.instance_start,
         }

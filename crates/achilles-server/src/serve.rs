@@ -166,6 +166,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_gateway(Arc::clone(&gateway))
         .with_live_meetings(meetings.live_meeting_availability())
+        .with_conference(meetings.conference_provisioner(), meetings.has_media())
+        .with_outbox_wake(Arc::clone(&notify))
         .with_membership_hook(Arc::new(
             CompositeMembershipHook::new()
                 .with(Arc::new(achilles_message::ChatMembershipHook::with_wake(

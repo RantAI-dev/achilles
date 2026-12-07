@@ -9,6 +9,8 @@ export interface Attendee {
   userId: string;
   displayName: string;
   rsvp: "needs_action" | "accepted" | "declined" | "tentative";
+  proposedStartAt: string | null;
+  proposedEndAt: string | null;
 }
 
 export interface CalendarEvent {
@@ -42,6 +44,7 @@ export interface CalendarEvent {
   rrule: string | null;
   seriesId: string | null;
   recurrenceInstanceStart: string | null;
+  reminderMinutes: number | null;
 }
 
 export interface BusyRow {
@@ -77,10 +80,10 @@ export interface RoomAvailability {
 export const EVENT_KEYS = [
   "agendaDocId", "attendees", "cancelledAt", "color", "conference", "createdAt", "description", "durationMinutes",
   "endAt", "endOn", "id", "isAllDay", "kind", "layer", "location", "organizerDisplayName", "organizerId",
-  "recurrenceInstanceStart", "roomId", "rrule", "seriesId", "showAs", "startAt", "startLocal", "startOn", "teamId", "timeZone",
+  "recurrenceInstanceStart", "reminderMinutes", "roomId", "rrule", "seriesId", "showAs", "startAt", "startLocal", "startOn", "teamId", "timeZone",
   "title", "updatedAt", "visibility",
 ];
-export const ATTENDEE_KEYS = ["displayName", "rsvp", "userId"];
+export const ATTENDEE_KEYS = ["displayName", "proposedEndAt", "proposedStartAt", "rsvp", "userId"];
 export const BUSY_KEYS = ["endAt", "ownerDisplayName", "ownerId", "showAs", "startAt"];
 export const FREE_BUSY_KEYS = ["busy", "userId", "visibility"];
 export const TIMELINE_KEYS = ["bookedByDisplayName", "bookedById", "endAt", "eventId", "roomId", "startAt", "title"];

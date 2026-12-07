@@ -27,6 +27,8 @@ pub struct CreateEvent {
     pub start_on: Option<String>,
     pub end_on: Option<String>,
     pub rrule: Option<String>,
+    /// Minutes before an occurrence starts that its reminder fires; `None` means no reminder.
+    pub reminder_minutes: Option<i64>,
 }
 
 /// Partial update to a single calendar event: `None` is absent, `Some(None)` is explicit `null`.
@@ -52,6 +54,7 @@ pub struct UpdateEvent {
     pub start_on: Option<Option<String>>,
     pub end_on: Option<Option<String>>,
     pub rrule: Option<Option<String>>,
+    pub reminder_minutes: Option<Option<i64>>,
     pub edit_scope: Option<String>,
     pub instance_start: Option<String>,
 }
@@ -69,6 +72,8 @@ pub struct EventAttendee {
     pub user_id: Uuid,
     pub display_name: String,
     pub rsvp: String,
+    pub proposed_start_at: Option<String>,
+    pub proposed_end_at: Option<String>,
 }
 
 /// A single calendar event projected for a caller.
@@ -104,6 +109,8 @@ pub struct CalendarEvent {
     pub rrule: Option<String>,
     pub series_id: Option<Uuid>,
     pub recurrence_instance_start: Option<String>,
+    /// The series master's value on an occurrence or exception row.
+    pub reminder_minutes: Option<i32>,
 }
 
 /// Query parameters for `GET /v1/calendar/events`.

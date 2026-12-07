@@ -425,6 +425,10 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'admin.groups',
     'calendar.events',
     'calendar.recurrence',
+    // calendar.rsvp: RSVP, propose time, reminders and the conference routes; calendar.notifications:
+    // the calendar notification kinds. Listed always, like the server.
+    'calendar.rsvp',
+    'calendar.notifications',
     'calendar.settings',
     // W3-7: in-org calls, listed exactly when meetings is.
     'calls',

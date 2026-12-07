@@ -61,6 +61,8 @@ struct AttendeeRow {
     user_id: Uuid,
     display_name: String,
     rsvp: String,
+    proposed_start_at: Option<String>,
+    proposed_end_at: Option<String>,
 }
 
 pub(super) fn is_no_op(row: &EventRow, valid: &ValidatedEvent, attendees_changed: bool) -> bool {
@@ -404,7 +406,9 @@ pub(super) async fn fetch_event_attendees(
     event_id: Uuid,
 ) -> Result<Vec<EventAttendee>, sqlx::Error> {
     let rows: Vec<AttendeeRow> = sqlx::query_as(
-        "SELECT a.event_id, a.user_id, u.display_name, a.rsvp \
+        "SELECT a.event_id, a.user_id, u.display_name, a.rsvp, \
+                to_char(a.proposed_start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS proposed_start_at, \
+                to_char(a.proposed_end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS proposed_end_at \
          FROM calendar_event_attendees a \
          JOIN users u ON u.id = a.user_id \
          WHERE a.event_id = $1 \
@@ -420,6 +424,8 @@ pub(super) async fn fetch_event_attendees(
             user_id: r.user_id,
             display_name: r.display_name,
             rsvp: r.rsvp,
+            proposed_start_at: r.proposed_start_at,
+            proposed_end_at: r.proposed_end_at,
         })
         .collect())
 }
@@ -432,7 +438,9 @@ pub(super) async fn fetch_attendees_batch(
         return Ok(HashMap::new());
     }
     let rows: Vec<AttendeeRow> = sqlx::query_as(
-        "SELECT a.event_id, a.user_id, u.display_name, a.rsvp \
+        "SELECT a.event_id, a.user_id, u.display_name, a.rsvp, \
+                to_char(a.proposed_start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS proposed_start_at, \
+                to_char(a.proposed_end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS proposed_end_at \
          FROM calendar_event_attendees a \
          JOIN users u ON u.id = a.user_id \
          WHERE a.event_id = ANY($1) \
@@ -448,6 +456,8 @@ pub(super) async fn fetch_attendees_batch(
             user_id: r.user_id,
             display_name: r.display_name,
             rsvp: r.rsvp,
+            proposed_start_at: r.proposed_start_at,
+            proposed_end_at: r.proposed_end_at,
         });
     }
     Ok(map)
@@ -506,6 +516,7 @@ pub(super) fn row_to_domain(
         rrule: row.rrule,
         series_id: row.series_id,
         recurrence_instance_start: row.recurrence_instance_start,
+        reminder_minutes: None,
     })
 }
 

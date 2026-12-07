@@ -1,10 +1,14 @@
 //! `EventService`: create, read, list, update, cancel and seed-dev creation for single events.
 
+use std::sync::Arc;
+
 use achilles_audit::{AuditEvent, Outcome};
 use achilles_contacts::{Caller, ContactsError, Page};
 use achilles_core::error::FieldError;
+use achilles_core::meetings::{ConferenceProvisioner, NoopConferenceProvisioner};
 use serde_json::json;
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::error::CalendarError;
@@ -86,12 +90,41 @@ impl ListEventsQuery {
 #[derive(Clone)]
 pub struct EventService {
     pub(super) pool: PgPool,
+    /// Makes the meeting behind "Add Achilles Meeting"; the no-op answers `Unavailable`.
+    pub(crate) conference: Arc<dyn ConferenceProvisioner>,
+    /// The shared dispatcher wake, notified after a commit that wrote outbox rows.
+    pub(crate) outbox_wake: Option<Arc<Notify>>,
 }
 
 impl EventService {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            conference: Arc::new(NoopConferenceProvisioner),
+            outbox_wake: None,
+        }
+    }
+
+    /// Binds the conference provisioner that "Add Achilles Meeting" and its follow-ups call.
+    #[must_use]
+    pub fn with_conference(mut self, conference: Arc<dyn ConferenceProvisioner>) -> Self {
+        self.conference = conference;
+        self
+    }
+
+    /// Binds the dispatcher wake that every outbox writer shares.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
+    }
+
+    /// Wakes the outbox dispatcher; call it after a commit that wrote outbox rows.
+    pub fn wake_outbox(&self) {
+        if let Some(wake) = &self.outbox_wake {
+            wake.notify_one();
+        }
     }
 
     /// Creates a new single calendar event.

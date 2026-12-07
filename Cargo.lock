@@ -67,6 +67,7 @@ dependencies = [
  "achilles-auth",
  "achilles-contacts",
  "achilles-core",
+ "achilles-db",
  "base64ct",
  "jiff",
  "serde_json",
