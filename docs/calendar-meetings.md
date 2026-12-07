@@ -68,6 +68,11 @@ Rules:
   `room_booking_conflict` with no extra fields; the form calls availability again to show the dates.
 - Audit actions are `calendar.room_booking_conflict` and `calendar.room_booking_blocked` (the prototype names
   in REQUIREMENTS §4.4 map to these), written in their own transaction.
+- A guest's request anywhere under `/v1/calendar/rooms`, including a method or path with no route, gets 403
+  `permission_denied` and one `calendar.room_booking_blocked` row before any query, path id or body is
+  read. Two outer layers answer before the handler runs and write no row. With CORS origins configured,
+  the CORS layer answers `OPTIONS`. The origin guard answers a write with 403 when its `Origin` is not
+  allowed, when it carries a session cookie and no `Origin`, or when it has more than one `Origin`.
 - Masking happens in Rust before serialisation. A `busy` row is exactly
   `{ startAt, endAt, showAs, ownerId, ownerDisplayName }`. On the Rooms timeline a non-attendee sees room,
   time and booker name for personal and team events. Guests get `hidden` and no Rooms view. Profile-card

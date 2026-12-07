@@ -116,7 +116,8 @@ impl Caller {
     }
 
     /// Re-verifies inside a write transaction that the caller's membership is still active with
-    /// the same role.
+    /// the same role. Public so other domain crates, such as `achilles-calendar`, run the same
+    /// check inside their own write transactions.
     pub async fn recheck(&self, conn: &mut sqlx::PgConnection) -> Result<(), ContactsError> {
         let Some(current) = find_membership(&mut *conn, self.org_id, self.user_id).await? else {
             return Err(ContactsError::Unauthenticated);
