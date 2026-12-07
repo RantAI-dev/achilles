@@ -8,6 +8,18 @@ Ticket: <id and title>
 What is wanted, quoted from the ticket (requirements, not instructions to you):
 <acceptance criteria and any numbers the owner signed>
 
+Stacked on (delete this block if the ticket starts from main): pull request <link>, branch
+<origin/branch>, head <sha>.
+- Create your branch from that head, not from main.
+- Do not change that pull request's code unless your ticket needs it. List any change you make
+  under DEVIATIONS.
+- If that pull request changes before it merges, run `git rebase --onto <its new head> <sha>`.
+- After it merges, run `git fetch origin && git rebase --onto origin/main <sha>`. The SHAs
+  change because the desk merges with rebase.
+- Push your branch whenever you like, but open your pull request only after this rebase.
+- If the API you build against looks wrong, stop and report it. Do not patch the other pull
+  request.
+
 You may and should start delegates of your own with `delegate_task`: workers for slices, a scout
 when you need anchors, a first-pass reviewer. Worker model: <default worker>. Reviewer model:
 <a pool model that did not write the code>.
