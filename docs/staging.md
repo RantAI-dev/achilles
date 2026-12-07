@@ -269,6 +269,11 @@ Check it end to end with:
 sudo /opt/achilles-staging/bin/smoke-livekit.sh
 ```
 
+The script and the firewall unit without `ExecStop` reach the VM only when `install.sh` runs again
+from `repo/` (see "Changing the stack"); `compose.yaml` and the `Caddyfile` arrive with the deploy.
+If `livekit.yaml` is missing, the LiveKit container does not start and the deploy fails at `up`;
+run `install.sh` to render it.
+
 It pulls the pinned LiveKit CLI image (`livekit/livekit-cli`) and runs it on the host network. One
 publisher and one subscriber join a new room through `wss://192.168.18.171:8443/rtc`, trusting
 Caddy's CA, and exchange video for 10 seconds. The script passes when the subscriber received the
