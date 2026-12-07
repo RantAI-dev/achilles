@@ -37,6 +37,21 @@ pub enum MeetingError {
     /// Action conflicts with the target participant's role or meeting state.
     #[error("conflict: {0}")]
     Conflict(&'static str),
+    /// The call was answered on another device of the same person.
+    #[error("call already answered")]
+    CallAlreadyAnswered,
+    /// The call no longer rings for the caller (or the caller is its initiator).
+    #[error("call not ringing")]
+    CallNotRinging,
+    /// The call has ended.
+    #[error("call ended")]
+    CallEnded,
+    /// The conversation has people from another organization.
+    #[error("cross-org call unsupported")]
+    CallCrossOrgUnsupported,
+    /// The conversation is archived.
+    #[error("conversation archived")]
+    ConversationArchived,
     /// LiveKit returned an error or could not be reached.
     #[error("upstream failed: {0}")]
     UpstreamFailed(String),
@@ -73,6 +88,11 @@ impl From<MeetingError> for ApiError {
             MeetingError::MeetingLocked => Self::new(ErrorCode::MeetingLocked),
             MeetingError::MeetingNotAdmitted => Self::new(ErrorCode::MeetingNotAdmitted),
             MeetingError::MeetingRejected => Self::new(ErrorCode::MeetingRejected),
+            MeetingError::CallAlreadyAnswered => Self::new(ErrorCode::CallAlreadyAnswered),
+            MeetingError::CallNotRinging => Self::new(ErrorCode::CallNotRinging),
+            MeetingError::CallEnded => Self::new(ErrorCode::CallEnded),
+            MeetingError::CallCrossOrgUnsupported => Self::new(ErrorCode::CallCrossOrgUnsupported),
+            MeetingError::ConversationArchived => Self::new(ErrorCode::ConversationArchived),
             MeetingError::Conflict(msg) => Self::new(ErrorCode::Conflict).with_message(msg),
             MeetingError::UpstreamFailed(cause) => {
                 Self::new(ErrorCode::UpstreamFailed).with_cause(cause)
@@ -159,6 +179,26 @@ mod tests {
             ApiError::from(MeetingError::MeetingRejected).code(),
             ErrorCode::MeetingRejected
         );
+        for (err, code) in [
+            (
+                MeetingError::CallAlreadyAnswered,
+                ErrorCode::CallAlreadyAnswered,
+            ),
+            (MeetingError::CallNotRinging, ErrorCode::CallNotRinging),
+            (MeetingError::CallEnded, ErrorCode::CallEnded),
+            (
+                MeetingError::CallCrossOrgUnsupported,
+                ErrorCode::CallCrossOrgUnsupported,
+            ),
+            (
+                MeetingError::ConversationArchived,
+                ErrorCode::ConversationArchived,
+            ),
+        ] {
+            let api = ApiError::from(err);
+            assert_eq!(api.code(), code);
+            assert_eq!(api.status(), 409);
+        }
         let conflict = ApiError::from(MeetingError::Conflict("host cannot be kicked"));
         assert_eq!(conflict.code(), ErrorCode::Conflict);
         assert_eq!(conflict.status(), 409);

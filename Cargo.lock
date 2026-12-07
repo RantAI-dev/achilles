@@ -125,6 +125,8 @@ dependencies = [
  "achilles-auth",
  "achilles-core",
  "achilles-db",
+ "achilles-message",
+ "achilles-notify",
  "achilles-perm",
  "base64ct",
  "bytes",

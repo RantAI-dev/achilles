@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
+use achilles_core::calls::{ActiveCallReader, NoopActiveCallReader};
 use achilles_core::error::FieldError;
 use achilles_perm::{ObjectRef, ObjectType, PermissionService, Relation};
 use sqlx::PgPool;
@@ -35,6 +36,7 @@ use uuid::Uuid;
 use crate::caller::Caller;
 use crate::cards::CardRegistry;
 use crate::error::MessageError;
+use crate::lifecycle::{ConversationLifecycleHook, NoopConversationLifecycleHook};
 use crate::queries::{active_org_members_map, is_ext_dm_send_allowed};
 use crate::types::ConversationKind;
 use crate::validation::field_error;
@@ -50,6 +52,10 @@ pub struct MessageService {
     pub(super) perm: Arc<dyn PermissionService>,
     pub(super) notify: Arc<Notify>,
     pub(super) cards: Arc<CardRegistry>,
+    /// Told about leaves, removals and closes inside their transaction (W3-7 calls).
+    pub(super) lifecycle: Arc<dyn ConversationLifecycleHook>,
+    /// Fills `Conversation.active_call` (W3-7 calls).
+    pub(super) active_calls: Arc<dyn ActiveCallReader>,
 }
 
 impl std::fmt::Debug for MessageService {
@@ -68,7 +74,23 @@ impl MessageService {
             perm,
             notify,
             cards: Arc::new(CardRegistry::with_builtins()),
+            lifecycle: Arc::new(NoopConversationLifecycleHook),
+            active_calls: Arc::new(NoopActiveCallReader),
         }
+    }
+
+    /// Replaces the no-op lifecycle hook, for servers with calls.
+    #[must_use]
+    pub fn with_lifecycle_hook(mut self, hook: Arc<dyn ConversationLifecycleHook>) -> Self {
+        self.lifecycle = hook;
+        self
+    }
+
+    /// Replaces the no-op active-call reader, for servers with calls.
+    #[must_use]
+    pub fn with_active_call_reader(mut self, reader: Arc<dyn ActiveCallReader>) -> Self {
+        self.active_calls = reader;
+        self
     }
 
     /// Replaces the card registry, for servers that register extra card types.

@@ -1,9 +1,10 @@
 //! Meetings (W3-5, W3-6): the `MediaPlane` port and its LiveKit and noop adapters, 60 s join tokens, the
 //! signed LiveKit webhook, the meeting lifecycle, the reaper and eviction jobs, the lobby and host
-//! controls, and the calendar conference hook.
+//! controls, the calendar conference hook, and in-org calls (W3-7, the `calls` module).
 //! docs/calendar-meetings.md "Meetings" is the spec.
 
 mod caller;
+pub mod calls;
 mod conference;
 mod error;
 mod host_controls;

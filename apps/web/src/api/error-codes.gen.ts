@@ -24,6 +24,10 @@ export const ERROR_CODES = {
   meeting_not_admitted: { status: 409, message: "The host has not admitted you to this meeting yet. Wait for the host to admit you." },
   meeting_rejected: { status: 409, message: "The host has not let you into this meeting. Ask the host to admit you." },
   room_booking_conflict: { status: 409, message: "The room is already booked for part of that time. Check its availability and pick another slot." },
+  call_already_answered: { status: 409, message: "This call was already answered on another device." },
+  call_not_ringing: { status: 409, message: "This call is no longer ringing." },
+  call_ended: { status: 409, message: "This call has ended. Start a new call to talk again." },
+  call_cross_org_unsupported: { status: 409, message: "Calls with people from other organizations are not available yet." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
