@@ -118,7 +118,8 @@ async fn evict_deactivated_member(
         }
 
         let identity = participant_id.hyphenated().to_string();
-        schedule_remove_participant(tx, meeting_id, host_org_id, &room_name, &identity).await?;
+        schedule_remove_participant(tx, meeting_id, host_org_id, &room_name, &identity, false)
+            .await?;
     }
 
     Ok(())

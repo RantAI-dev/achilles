@@ -31,6 +31,12 @@ pub enum MeetingError {
     /// The caller is not admitted to this meeting.
     #[error("meeting not admitted")]
     MeetingNotAdmitted,
+    /// The caller was denied or kicked from this meeting.
+    #[error("meeting rejected")]
+    MeetingRejected,
+    /// Action conflicts with the target participant's role or meeting state.
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
     /// LiveKit returned an error or could not be reached.
     #[error("upstream failed: {0}")]
     UpstreamFailed(String),
@@ -66,6 +72,8 @@ impl From<MeetingError> for ApiError {
             MeetingError::MeetingEnded => Self::new(ErrorCode::MeetingEnded),
             MeetingError::MeetingLocked => Self::new(ErrorCode::MeetingLocked),
             MeetingError::MeetingNotAdmitted => Self::new(ErrorCode::MeetingNotAdmitted),
+            MeetingError::MeetingRejected => Self::new(ErrorCode::MeetingRejected),
+            MeetingError::Conflict(msg) => Self::new(ErrorCode::Conflict).with_message(msg),
             MeetingError::UpstreamFailed(cause) => {
                 Self::new(ErrorCode::UpstreamFailed).with_cause(cause)
             }
@@ -147,6 +155,13 @@ mod tests {
             ApiError::from(MeetingError::MeetingNotAdmitted).code(),
             ErrorCode::MeetingNotAdmitted
         );
+        assert_eq!(
+            ApiError::from(MeetingError::MeetingRejected).code(),
+            ErrorCode::MeetingRejected
+        );
+        let conflict = ApiError::from(MeetingError::Conflict("host cannot be kicked"));
+        assert_eq!(conflict.code(), ErrorCode::Conflict);
+        assert_eq!(conflict.status(), 409);
 
         let upstream = ApiError::from(MeetingError::UpstreamFailed("500 from livekit".to_owned()));
         assert_eq!(upstream.code(), ErrorCode::UpstreamFailed);

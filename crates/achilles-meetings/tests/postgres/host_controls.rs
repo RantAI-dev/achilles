@@ -1,0 +1,361 @@
+//! PostgreSQL service tests for W3-6: kick/end job writes, room rotation, session reset,
+//! guarded remove_participant/delete_room handlers, and webhook handling for deleted rows.
+
+use std::sync::Arc;
+
+use achilles_auth::OrgRole;
+use achilles_db::jobs::{JobRegistry, run_due_jobs_for_org};
+use achilles_meetings::{
+    AdmissionState, CreateMeetingInput, KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT,
+    MediaPlane, MeetingStatus, UpdateMeetingSettingsInput, WebhookOutcome, apply_livekit_webhook,
+    register_job_handlers,
+};
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::pg::TestDb;
+use crate::support::{FakeMediaPlane, MediaCall, caller, insert_member, insert_org, make_service};
+
+async fn run_due_jobs(db: &TestDb, org_id: Uuid, kind: &str, media: Arc<dyn MediaPlane>) {
+    let registry = register_job_handlers(JobRegistry::new(), Some(media)).unwrap();
+    let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    run_due_jobs_for_org(&db.pool, &registry, org_id, Some(kind), now_ms + 1_000, 50)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn kick_on_idle_vs_live_and_skip_if_admitted_guard() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org, "Bob", OrgRole::Member).await;
+    let carol = insert_member(&db.pool, org, "Carol", OrgRole::Member).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_service(
+        db.pool.clone(),
+        Some(Arc::clone(&media) as Arc<dyn MediaPlane>),
+    );
+    let host_c = caller(org, host, OrgRole::Member);
+
+    let m = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Kick Jobs".to_owned(),
+                participant_ids: vec![alice.to_string(), bob.to_string(), carol.to_string()],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    let mid = m.meeting.id;
+
+    // Kick on idle writes no remove_participant job.
+    let kicked_idle = svc.kick_participant(&host_c, mid, alice).await.unwrap();
+    assert_eq!(
+        kicked_idle
+            .participants
+            .iter()
+            .find(|p| p.user_id == alice)
+            .unwrap()
+            .admission_state,
+        AdmissionState::Rejected
+    );
+    let idle_jobs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scheduled_jobs WHERE org_id = $1 AND kind = $2")
+            .bind(org)
+            .bind(KIND_REMOVE_PARTICIPANT)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(idle_jobs, 0);
+
+    // Go live, re-admit Alice, kick Bob (not connected) and Carol (connected).
+    svc.admit_participant(&host_c, mid, alice).await.unwrap();
+    svc.join_meeting(&host_c, mid).await.unwrap();
+    let carol_pid: Uuid = sqlx::query_scalar(
+        "SELECT id FROM meeting_participants WHERE meeting_id = $1 AND user_id = $2",
+    )
+    .bind(mid)
+    .bind(carol)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let room = format!("m_{mid}");
+    let joined_evt = json!({
+        "id": "evt-carol-join",
+        "event": "participant_joined",
+        "room": { "name": room },
+        "participant": { "identity": carol_pid.hyphenated().to_string(), "sid": "PA_carol" }
+    });
+    assert_eq!(
+        apply_livekit_webhook(&db.pool, joined_evt.to_string().as_bytes())
+            .await
+            .unwrap(),
+        WebhookOutcome::Handled
+    );
+
+    // Kick Bob while not connected: writes one remove_participant with skipIfAdmitted: true.
+    svc.kick_participant(&host_c, mid, bob).await.unwrap();
+    // Kick Carol while connected (last connected): writes remove_participant + restarts empty timer.
+    svc.kick_participant(&host_c, mid, carol).await.unwrap();
+
+    let rows = sqlx::query(
+        "SELECT payload FROM scheduled_jobs WHERE org_id = $1 AND kind = $2 AND status = 'pending' ORDER BY id ASC",
+    )
+    .bind(org)
+    .bind(KIND_REMOVE_PARTICIPANT)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        let payload: Value = row.try_get("payload").unwrap();
+        assert_eq!(payload["skipIfAdmitted"], json!(true));
+    }
+
+    let empty_since_set: bool =
+        sqlx::query_scalar("SELECT empty_since IS NOT NULL FROM meetings WHERE id = $1")
+            .bind(mid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(empty_since_set);
+
+    let pending_reap: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scheduled_jobs WHERE org_id = $1 AND kind = $2 AND status = 'pending'",
+    )
+    .bind(org)
+    .bind(KIND_REAP)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(pending_reap, 1);
+
+    // Re-admit Bob before the job runs: Bob's guarded job skips RPC.
+    // Deactivate Carol's membership after re-admitting Carol: Carol's guarded job STILL removes!
+    svc.admit_participant(&host_c, mid, bob).await.unwrap();
+    svc.admit_participant(&host_c, mid, carol).await.unwrap();
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
+        .bind(org)
+        .bind(carol)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let _ = media.take_calls();
+    run_due_jobs(
+        &db,
+        org,
+        KIND_REMOVE_PARTICIPANT,
+        Arc::clone(&media) as Arc<dyn MediaPlane>,
+    )
+    .await;
+    let calls = media.take_calls();
+    assert_eq!(
+        calls,
+        vec![MediaCall::RemoveParticipant {
+            room: room.clone(),
+            identity: carol_pid.hyphenated().to_string(),
+        }]
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn end_rotates_room_resets_session_and_delete_room_guard_runs_old_room() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let guest = insert_member(&db.pool, org, "Guest", OrgRole::Guest).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_service(
+        db.pool.clone(),
+        Some(Arc::clone(&media) as Arc<dyn MediaPlane>),
+    );
+    let host_c = caller(org, host, OrgRole::Member);
+
+    // Idle instant meeting end writes no delete_room job.
+    let instant = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "instant".to_owned(),
+                title: "Idle Instant".to_owned(),
+                participant_ids: vec![],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    let ended_idle = svc.end_meeting(&host_c, instant.meeting.id).await.unwrap();
+    assert_eq!(ended_idle.meeting.status, MeetingStatus::Ended);
+    let del_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scheduled_jobs WHERE org_id = $1 AND kind = $2")
+            .bind(org)
+            .bind(KIND_DELETE_ROOM)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(del_count, 0);
+
+    // Scheduled meeting with lobby on: start session 1, lock + deny guest, then end.
+    let sched = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Weekly".to_owned(),
+                participant_ids: vec![guest.to_string()],
+                is_lobby_enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+    let mid = sched.meeting.id;
+    let first_join = svc.join_meeting(&host_c, mid).await.unwrap();
+    assert_eq!(first_join.room_name, format!("m_{mid}"));
+    svc.deny_participant(&host_c, mid, guest).await.unwrap();
+    svc.update_settings(
+        &host_c,
+        mid,
+        UpdateMeetingSettingsInput {
+            is_locked: Some(true),
+            is_lobby_enabled: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let closed = svc.end_meeting(&host_c, mid).await.unwrap();
+    assert_eq!(closed.meeting.status, MeetingStatus::Idle);
+    assert!(!closed.meeting.is_locked);
+    assert!(closed.meeting.is_lobby_enabled);
+    assert_eq!(
+        closed
+            .participants
+            .iter()
+            .find(|p| p.user_id == guest)
+            .unwrap()
+            .admission_state,
+        AdmissionState::Pending
+    );
+
+    // Start session 2 BEFORE running the delete_room job for session 1!
+    let second_join = svc.join_meeting(&host_c, mid).await.unwrap();
+    assert_ne!(second_join.room_name, first_join.room_name);
+    assert!(second_join.room_name.starts_with(&format!("m_{mid}_")));
+
+    // Also enqueue a delete_room job targeting the CURRENT live room (should be skipped by guard).
+    sqlx::query(
+        "INSERT INTO scheduled_jobs (id, org_id, kind, dedupe_key, payload, run_at) \
+         VALUES ($1, $2, $3, NULL, $4, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(KIND_DELETE_ROOM)
+    .bind(json!({ "meetingId": mid, "roomName": second_join.room_name }))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let _ = media.take_calls();
+    run_due_jobs(
+        &db,
+        org,
+        KIND_DELETE_ROOM,
+        Arc::clone(&media) as Arc<dyn MediaPlane>,
+    )
+    .await;
+    let calls = media.take_calls();
+    assert_eq!(
+        calls,
+        vec![MediaCall::DeleteRoom {
+            room: first_join.room_name,
+        }]
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn webhook_for_deleted_participant_row_in_live_room_schedules_removal() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let guest = insert_member(&db.pool, org, "Guest", OrgRole::Member).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let host_c = caller(org, host, OrgRole::Member);
+
+    let m = svc
+        .create_meeting(
+            &host_c,
+            CreateMeetingInput {
+                kind: "scheduled".to_owned(),
+                title: "Deleted Row".to_owned(),
+                participant_ids: vec![guest.to_string()],
+                is_lobby_enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+    let mid = m.meeting.id;
+    let joined = svc.join_meeting(&host_c, mid).await.unwrap();
+
+    let guest_pid: Uuid = sqlx::query_scalar(
+        "SELECT id FROM meeting_participants WHERE meeting_id = $1 AND user_id = $2",
+    )
+    .bind(mid)
+    .bind(guest)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM meeting_participants WHERE id = $1")
+        .bind(guest_pid)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let evt = json!({
+        "id": "evt-deleted-row",
+        "event": "participant_joined",
+        "room": { "name": joined.room_name },
+        "participant": { "identity": guest_pid.hyphenated().to_string(), "sid": "PA_gone" }
+    });
+    assert_eq!(
+        apply_livekit_webhook(&db.pool, evt.to_string().as_bytes())
+            .await
+            .unwrap(),
+        WebhookOutcome::Handled
+    );
+
+    let rows = sqlx::query(
+        "SELECT payload FROM scheduled_jobs WHERE org_id = $1 AND kind = $2 AND status = 'pending'",
+    )
+    .bind(org)
+    .bind(KIND_REMOVE_PARTICIPANT)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    let payload: Value = rows[0].try_get("payload").unwrap();
+    assert_eq!(
+        payload["identity"],
+        json!(guest_pid.hyphenated().to_string())
+    );
+    assert!(payload.get("skipIfAdmitted").is_none());
+
+    db.finish().await;
+}

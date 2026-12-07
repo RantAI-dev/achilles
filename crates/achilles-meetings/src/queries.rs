@@ -100,8 +100,23 @@ pub(crate) async fn schedule_remove_participant(
     host_org_id: Uuid,
     room_name: &str,
     identity: &str,
+    skip_if_admitted: bool,
 ) -> Result<(), sqlx::Error> {
     let run_at_ms = db_now_ms(conn).await?;
+    let payload = if skip_if_admitted {
+        json!({
+            "meetingId": meeting_id.hyphenated().to_string(),
+            "roomName": room_name,
+            "identity": identity,
+            "skipIfAdmitted": true,
+        })
+    } else {
+        json!({
+            "meetingId": meeting_id.hyphenated().to_string(),
+            "roomName": room_name,
+            "identity": identity,
+        })
+    };
     schedule_job(
         conn,
         &NewScheduledJob {
@@ -109,11 +124,7 @@ pub(crate) async fn schedule_remove_participant(
             org_id: host_org_id,
             kind: KIND_REMOVE_PARTICIPANT.to_owned(),
             run_at_ms,
-            payload: json!({
-                "meetingId": meeting_id.hyphenated().to_string(),
-                "roomName": room_name,
-                "identity": identity,
-            }),
+            payload,
             dedupe_key: None,
         },
     )
@@ -140,13 +151,30 @@ pub(crate) async fn close_meeting_in_tx(
     .await?;
 
     if kind == MeetingKind::Scheduled {
-        sqlx::query(
+        let new_epoch = old_epoch.saturating_add(1);
+        let next_room_name = format!("m_{meeting_id}_{new_epoch}");
+        let is_lobby_enabled: bool = sqlx::query_scalar(
             "UPDATE meetings \
              SET status = 'idle', started_at = NULL, empty_since = NULL, end_reason = NULL, \
-                 reap_epoch = reap_epoch + 1, updated_at = now() \
-             WHERE id = $1",
+                 is_locked = false, livekit_room_name = $2, \
+                 reap_epoch = $3, updated_at = now() \
+             WHERE id = $1 \
+             RETURNING is_lobby_enabled",
         )
         .bind(meeting_id)
+        .bind(&next_room_name)
+        .bind(new_epoch)
+        .fetch_one(&mut *conn)
+        .await?;
+
+        sqlx::query(
+            "UPDATE meeting_participants \
+             SET admission_state = CASE WHEN $2 THEN 'pending' ELSE 'admitted' END, \
+                 updated_at = now() \
+             WHERE meeting_id = $1 AND role <> 'host'",
+        )
+        .bind(meeting_id)
+        .bind(is_lobby_enabled)
         .execute(&mut *conn)
         .await?;
     } else {

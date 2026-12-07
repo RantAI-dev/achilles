@@ -4,6 +4,8 @@
 
 #[path = "postgres/conference.rs"]
 mod conference;
+#[path = "postgres/host_controls.rs"]
+mod host_controls;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "postgres/service_tests.rs"]

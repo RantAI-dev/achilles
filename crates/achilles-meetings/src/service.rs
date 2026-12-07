@@ -36,9 +36,9 @@ struct JoinTokenMetadata {
 
 /// Service for managing meetings, participant rosters, and LiveKit join tokens.
 pub struct MeetingService {
-    pool: PgPool,
-    perm: Arc<dyn PermissionService>,
-    media: Option<Arc<dyn MediaPlane>>,
+    pub(crate) pool: PgPool,
+    pub(crate) perm: Arc<dyn PermissionService>,
+    pub(crate) media: Option<Arc<dyn MediaPlane>>,
     public_url: String,
 }
 
@@ -138,6 +138,7 @@ impl MeetingService {
             host_participant_id,
             kind,
             &title,
+            input.is_lobby_enabled,
             &participants,
         )
         .await?;
@@ -235,9 +236,10 @@ impl MeetingService {
         let media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
         self.require_participant(caller, meeting_id).await?;
 
-        // Pre-lock check in the exact order: ended -> locked -> not_admitted.
+        // Pre-lock check in the exact order: ended -> locked -> rejected -> not_admitted.
+        // Only enter the transaction for a pending non-host when lobby is enabled so it moves to waiting.
         let pre_row = sqlx::query(
-            "SELECT m.status, m.is_locked, mp.role, mp.admission_state \
+            "SELECT m.status, m.is_locked, m.is_lobby_enabled, mp.role, mp.admission_state \
              FROM meetings m \
              JOIN meeting_participants mp ON mp.meeting_id = m.id \
              WHERE m.id = $1 AND m.org_id = $2 \
@@ -252,16 +254,23 @@ impl MeetingService {
         let Some(pre) = pre_row else {
             return Err(MeetingError::NotFound);
         };
-        check_join_eligible(
-            &pre.try_get::<String, _>("status")?,
-            pre.try_get::<bool, _>("is_locked")?,
-            &pre.try_get::<String, _>("role")?,
-            &pre.try_get::<String, _>("admission_state")?,
-        )?;
+        let pre_status: String = pre.try_get("status")?;
+        let pre_locked: bool = pre.try_get("is_locked")?;
+        let pre_lobby: bool = pre.try_get("is_lobby_enabled")?;
+        let pre_role: String = pre.try_get("role")?;
+        let pre_adm: String = pre.try_get("admission_state")?;
+        if !(pre_lobby
+            && pre_role != ParticipantRole::Host.as_str()
+            && pre_adm == AdmissionState::Pending.as_str()
+            && pre_status != MeetingStatus::Ended.as_str()
+            && !pre_locked)
+        {
+            check_join_eligible(&pre_status, pre_locked, &pre_role, &pre_adm)?;
+        }
 
         let mut tx = self.pool.begin().await?;
         let meeting_row = sqlx::query(
-            "SELECT host_org_id, status, is_locked, livekit_room_name, reap_epoch, \
+            "SELECT host_org_id, status, is_locked, is_lobby_enabled, livekit_room_name, reap_epoch, \
                     trunc(extract(epoch FROM now()))::bigint AS now_secs, \
                     trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
                     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
@@ -280,6 +289,7 @@ impl MeetingService {
         let host_org_id: Uuid = m_row.try_get("host_org_id")?;
         let status_str: String = m_row.try_get("status")?;
         let is_locked: bool = m_row.try_get("is_locked")?;
+        let is_lobby_enabled: bool = m_row.try_get("is_lobby_enabled")?;
         let room_name: String = m_row.try_get("livekit_room_name")?;
         let old_epoch: i32 = m_row.try_get("reap_epoch")?;
         let now_secs: i64 = m_row.try_get("now_secs")?;
@@ -306,6 +316,24 @@ impl MeetingService {
         let role_str: String = p_row.try_get("role")?;
         let adm_str: String = p_row.try_get("admission_state")?;
         let display_name: String = p_row.try_get("display_name")?;
+
+        if is_lobby_enabled
+            && role_str != ParticipantRole::Host.as_str()
+            && adm_str == AdmissionState::Pending.as_str()
+            && status_str != MeetingStatus::Ended.as_str()
+            && !is_locked
+        {
+            sqlx::query(
+                "UPDATE meeting_participants \
+                 SET admission_state = 'waiting', updated_at = now() \
+                 WHERE id = $1",
+            )
+            .bind(participant_id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Err(MeetingError::MeetingNotAdmitted);
+        }
 
         check_join_eligible(&status_str, is_locked, &role_str, &adm_str)?;
 
@@ -444,6 +472,7 @@ impl MeetingService {
             input.host_participant_id,
             input.kind,
             &input.title,
+            false,
             &participants,
         )
         .await?;
@@ -453,7 +482,7 @@ impl MeetingService {
             .ok_or_else(|| MeetingError::Internal("seeded meeting missing".to_owned()))
     }
 
-    async fn require_participant(
+    pub(crate) async fn require_participant(
         &self,
         caller: &Caller,
         meeting_id: Uuid,
@@ -475,6 +504,24 @@ impl MeetingService {
         }
         Ok(())
     }
+
+    pub(crate) async fn require_host(
+        &self,
+        caller: &Caller,
+        meeting_id: Uuid,
+    ) -> Result<(), MeetingError> {
+        let meeting_type = ObjectType::new("meeting")?;
+        let meeting_obj = ObjectRef::new(meeting_type, meeting_id)?;
+        let host_rel = Relation::new("host")?;
+        let allowed = self
+            .perm
+            .check(caller.org()?, &caller.subject()?, &host_rel, &meeting_obj)
+            .await?;
+        if !allowed {
+            return Err(MeetingError::PermissionDenied);
+        }
+        Ok(())
+    }
 }
 
 fn check_join_eligible(
@@ -490,8 +537,13 @@ fn check_join_eligible(
     if is_locked && !is_host {
         return Err(MeetingError::MeetingLocked);
     }
-    if !is_host && admission_state != AdmissionState::Admitted.as_str() {
-        return Err(MeetingError::MeetingNotAdmitted);
+    if !is_host {
+        if admission_state == AdmissionState::Rejected.as_str() {
+            return Err(MeetingError::MeetingRejected);
+        }
+        if admission_state != AdmissionState::Admitted.as_str() {
+            return Err(MeetingError::MeetingNotAdmitted);
+        }
     }
     Ok(())
 }
@@ -548,6 +600,7 @@ async fn revert_idle_after_create_failure(
     tx.commit().await
 }
 
+#[allow(clippy::too_many_arguments, reason = "internal helper")]
 async fn insert_meeting_and_tuples(
     tx: &mut Transaction<'_, Postgres>,
     caller: &Caller,
@@ -555,18 +608,21 @@ async fn insert_meeting_and_tuples(
     host_participant_id: Uuid,
     kind: MeetingKind,
     title: &str,
+    is_lobby_enabled: bool,
     participants: &[(Uuid, Uuid, achilles_auth::OrgRole)],
 ) -> Result<(), MeetingError> {
     let room_name = format!("m_{meeting_id}");
     sqlx::query(
-        "INSERT INTO meetings (id, org_id, host_org_id, host_user_id, kind, status, title, livekit_room_name) \
-         VALUES ($1, $2, $2, $3, $4, 'idle', $5, $6)",
+        "INSERT INTO meetings \
+             (id, org_id, host_org_id, host_user_id, kind, status, title, is_lobby_enabled, livekit_room_name) \
+         VALUES ($1, $2, $2, $3, $4, 'idle', $5, $6, $7)",
     )
     .bind(meeting_id)
     .bind(caller.org_id)
     .bind(caller.user_id)
     .bind(kind.as_str())
     .bind(title)
+    .bind(is_lobby_enabled)
     .bind(&room_name)
     .execute(&mut **tx)
     .await?;
@@ -583,16 +639,22 @@ async fn insert_meeting_and_tuples(
     .execute(&mut **tx)
     .await?;
 
+    let invitee_state = if is_lobby_enabled {
+        AdmissionState::Pending.as_str()
+    } else {
+        AdmissionState::Admitted.as_str()
+    };
     for (participant_id, user_id, _) in participants {
         sqlx::query(
             "INSERT INTO meeting_participants \
                  (id, meeting_id, participant_org_id, user_id, role, admission_state) \
-             VALUES ($1, $2, $3, $4, 'participant', 'admitted')",
+             VALUES ($1, $2, $3, $4, 'participant', $5)",
         )
         .bind(participant_id)
         .bind(meeting_id)
         .bind(caller.org_id)
         .bind(user_id)
+        .bind(invitee_state)
         .execute(&mut **tx)
         .await?;
     }

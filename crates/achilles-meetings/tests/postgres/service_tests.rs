@@ -30,6 +30,7 @@ async fn unavailable_without_media_plane_and_guest_cannot_create() {
                     kind: "instant".to_owned(),
                     title: "Standup".to_owned(),
                     participant_ids: vec![],
+                    is_lobby_enabled: false,
                 }
             )
             .await,
@@ -58,6 +59,7 @@ async fn unavailable_without_media_plane_and_guest_cannot_create() {
                 kind: "instant".to_owned(),
                 title: "Guest tries".to_owned(),
                 participant_ids: vec![],
+                is_lobby_enabled: false,
             }
         )
         .await,
@@ -93,6 +95,7 @@ async fn create_validates_all_fields_and_permits_guest_invitee_and_isolates_orgs
                     bob_guest.to_string(),
                     bob_guest.to_string(),
                 ],
+                is_lobby_enabled: false,
             },
         )
         .await
@@ -116,6 +119,7 @@ async fn create_validates_all_fields_and_permits_guest_invitee_and_isolates_orgs
                 kind: "scheduled".to_owned(),
                 title: "  Design Review  ".to_owned(),
                 participant_ids: vec![bob_guest.to_string()],
+                is_lobby_enabled: false,
             },
         )
         .await
@@ -171,6 +175,7 @@ async fn join_check_order_resets_empty_timer_and_reverts_on_create_room_failure(
                 kind: "instant".to_owned(),
                 title: "Check Order".to_owned(),
                 participant_ids: vec![guest_p.to_string()],
+                is_lobby_enabled: false,
             },
         )
         .await

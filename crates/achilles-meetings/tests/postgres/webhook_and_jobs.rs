@@ -35,6 +35,7 @@ async fn webhook_handles_join_leave_stale_sid_replay_deactivated_and_invalid() {
                 kind: "instant".to_owned(),
                 title: "Webhook Test".to_owned(),
                 participant_ids: vec![p2.to_string(), p3_deact.to_string()],
+                is_lobby_enabled: false,
             },
         )
         .await
@@ -253,6 +254,7 @@ async fn reaper_boundaries_old_epoch_delete_room_skip_and_rpc_retries() {
                 kind: "instant".to_owned(),
                 title: "Reaper Test".to_owned(),
                 participant_ids: vec![],
+                is_lobby_enabled: false,
             },
         )
         .await
@@ -365,6 +367,7 @@ async fn reaper_boundaries_old_epoch_delete_room_skip_and_rpc_retries() {
                 kind: "scheduled".to_owned(),
                 title: "Sched".to_owned(),
                 participant_ids: vec![],
+                is_lobby_enabled: false,
             },
         )
         .await
@@ -454,6 +457,7 @@ async fn membership_hook_evicts_connected_participant_and_schedules_remove() {
                 kind: "instant".to_owned(),
                 title: "Hook Test".to_owned(),
                 participant_ids: vec![p2.to_string()],
+                is_lobby_enabled: false,
             },
         )
         .await
