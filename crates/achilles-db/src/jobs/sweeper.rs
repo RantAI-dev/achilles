@@ -459,6 +459,8 @@ async fn execute_claimed_job(
     }
 }
 
+/// `run_at` counts from `clock_timestamp()`, not `now()`: inside the claiming transaction `now()` is
+/// when the claim began, so a handler slower than its backoff would leave the job due at once.
 async fn schedule_retry(
     conn: &mut sqlx::PgConnection,
     job_id: Uuid,
@@ -469,7 +471,7 @@ async fn schedule_retry(
     sqlx::query(
         "UPDATE scheduled_jobs \
          SET attempts = $2, \
-             run_at = now() + ($3 * interval '1 second'), \
+             run_at = clock_timestamp() + ($3 * interval '1 second'), \
              last_error = $4, \
              updated_at = now() \
          WHERE id = $1",
