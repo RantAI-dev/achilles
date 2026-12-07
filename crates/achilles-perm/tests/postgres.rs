@@ -455,33 +455,44 @@ async fn assert_same_answers(pg: &Postgres, mem: &MemoryPermissionService, seed:
 
 #[tokio::test]
 async fn postgres_and_memory_agree_on_random_tuple_sets() {
-    for seed in [1_u64, 7, 42, 1_000_003] {
-        let pg = Postgres::new().await;
-        let mem = MemoryPermissionService::new();
-        let mut rng = Lcg(seed);
-        let mut written = Vec::new();
-        for _ in 0..40 {
-            let o = org(ORGS[rng.next(ORGS.len())]);
-            let tuple = random_tuple(&mut rng);
-            let a = suite::Harness::write(&pg, o, std::slice::from_ref(&tuple)).await;
-            let b = mem.write(o, std::slice::from_ref(&tuple));
-            assert_eq!(
-                format!("{:?}", a.as_ref().err()),
-                format!("{:?}", b.as_ref().err()),
-                "seed {seed}: write {tuple:?}"
-            );
-            if a.is_ok() {
-                written.push((o, tuple));
-            }
+    // Each seed has its own database and its own memory service, so the seeds run side by side.
+    let runs: Vec<_> = [1_u64, 7, 42, 1_000_003]
+        .into_iter()
+        .map(|seed| tokio::spawn(agree_on_random_tuple_set(seed)))
+        .collect();
+    for run in runs {
+        if let Err(err) = run.await {
+            std::panic::resume_unwind(err.into_panic());
         }
-        assert_same_answers(&pg, &mem, seed, "after writes").await;
-        for (o, tuple) in written.iter().step_by(3) {
-            suite::Harness::delete(&pg, *o, std::slice::from_ref(tuple))
-                .await
-                .unwrap();
-            mem.delete(*o, std::slice::from_ref(tuple)).unwrap();
-        }
-        assert_same_answers(&pg, &mem, seed, "after deletes").await;
-        pg.finish().await;
     }
+}
+
+async fn agree_on_random_tuple_set(seed: u64) {
+    let pg = Postgres::new().await;
+    let mem = MemoryPermissionService::new();
+    let mut rng = Lcg(seed);
+    let mut written = Vec::new();
+    for _ in 0..40 {
+        let o = org(ORGS[rng.next(ORGS.len())]);
+        let tuple = random_tuple(&mut rng);
+        let a = suite::Harness::write(&pg, o, std::slice::from_ref(&tuple)).await;
+        let b = mem.write(o, std::slice::from_ref(&tuple));
+        assert_eq!(
+            format!("{:?}", a.as_ref().err()),
+            format!("{:?}", b.as_ref().err()),
+            "seed {seed}: write {tuple:?}"
+        );
+        if a.is_ok() {
+            written.push((o, tuple));
+        }
+    }
+    assert_same_answers(&pg, &mem, seed, "after writes").await;
+    for (o, tuple) in written.iter().step_by(3) {
+        suite::Harness::delete(&pg, *o, std::slice::from_ref(tuple))
+            .await
+            .unwrap();
+        mem.delete(*o, std::slice::from_ref(tuple)).unwrap();
+    }
+    assert_same_answers(&pg, &mem, seed, "after deletes").await;
+    pg.finish().await;
 }
