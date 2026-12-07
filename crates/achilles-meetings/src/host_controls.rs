@@ -46,9 +46,7 @@ impl MeetingService {
         };
         let kind: String = m_row.try_get("kind")?;
         if kind == MeetingKind::Call.as_str() {
-            return Err(MeetingError::Conflict(
-                "Call meetings cannot be controlled through meetings host controls.",
-            ));
+            return Err(MeetingError::call_meeting_conflict());
         }
         let host_org_id: Uuid = m_row.try_get("host_org_id")?;
         let status: String = m_row.try_get("status")?;
@@ -157,9 +155,7 @@ impl MeetingService {
         let kind = MeetingKind::parse(&kind_str)
             .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {kind_str}")))?;
         if kind == MeetingKind::Call {
-            return Err(MeetingError::Conflict(
-                "Call meetings cannot be controlled through meetings host controls.",
-            ));
+            return Err(MeetingError::call_meeting_conflict());
         }
         let status = MeetingStatus::parse(&status_str)
             .ok_or_else(|| MeetingError::Internal(format!("unknown status: {status_str}")))?;
@@ -224,9 +220,7 @@ impl MeetingService {
         };
         let kind: String = m_row.try_get("kind")?;
         if kind == MeetingKind::Call.as_str() {
-            return Err(MeetingError::Conflict(
-                "Call meetings cannot be controlled through meetings host controls.",
-            ));
+            return Err(MeetingError::call_meeting_conflict());
         }
         let status: String = m_row.try_get("status")?;
         let room_name: String = m_row.try_get("livekit_room_name")?;
@@ -279,9 +273,7 @@ impl MeetingService {
         };
         let kind: String = m_row.try_get("kind")?;
         if kind == MeetingKind::Call.as_str() {
-            return Err(MeetingError::Conflict(
-                "Call meetings cannot be controlled through meetings host controls.",
-            ));
+            return Err(MeetingError::call_meeting_conflict());
         }
         let status: String = m_row.try_get("status")?;
         let room_name: String = m_row.try_get("livekit_room_name")?;

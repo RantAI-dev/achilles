@@ -38,9 +38,7 @@ impl MeetingService {
         };
         let kind: String = m_row.try_get("kind")?;
         if kind == crate::types::MeetingKind::Call.as_str() {
-            return Err(MeetingError::Conflict(
-                "Call meetings cannot be controlled through meetings host controls.",
-            ));
+            return Err(MeetingError::call_meeting_conflict());
         }
         let status: String = m_row.try_get("status")?;
         if status == MeetingStatus::Ended.as_str() {
@@ -122,9 +120,7 @@ impl MeetingService {
         };
         let kind: String = m_row.try_get("kind")?;
         if kind == crate::types::MeetingKind::Call.as_str() {
-            return Err(MeetingError::Conflict(
-                "Call meetings cannot be controlled through meetings host controls.",
-            ));
+            return Err(MeetingError::call_meeting_conflict());
         }
         let status: String = m_row.try_get("status")?;
         if status == MeetingStatus::Ended.as_str() {
@@ -196,9 +192,7 @@ impl MeetingService {
         };
         let kind: String = m_row.try_get("kind")?;
         if kind == crate::types::MeetingKind::Call.as_str() {
-            return Err(MeetingError::Conflict(
-                "Call meetings cannot be controlled through meetings host controls.",
-            ));
+            return Err(MeetingError::call_meeting_conflict());
         }
         let status: String = m_row.try_get("status")?;
         if status == MeetingStatus::Ended.as_str() {

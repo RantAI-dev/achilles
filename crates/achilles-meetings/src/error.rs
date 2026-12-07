@@ -67,6 +67,12 @@ pub enum MeetingError {
 }
 
 impl MeetingError {
+    /// Meetings host controls never apply to a `call` meeting.
+    #[must_use]
+    pub fn call_meeting_conflict() -> Self {
+        Self::Conflict("Call meetings cannot be controlled through meetings host controls.")
+    }
+
     /// Builds an `invalid_request` error with a single [`FieldError`].
     #[must_use]
     pub fn field(field: &str, code: &str, message: &str) -> Self {
