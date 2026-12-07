@@ -3,12 +3,14 @@
 use achilles_calendar::{CalendarSettings, SettingsService, UpdateCalendarSettings};
 use achilles_contacts::profile::WorkingHours as DomainWorkingHours;
 use achilles_core::error::ApiError;
+use axum::body::Body;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::chat::{deserialize_value, parse_json_value};
 use crate::middleware::ErrorEnvelope;
 use crate::org::profile::WorkingHours;
 use crate::org::{OrgCaller, OrgState};
@@ -105,8 +107,25 @@ pub(crate) async fn get_calendar_settings(
 pub(crate) async fn patch_calendar_settings(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
-    Json(request): Json<PatchCalendarSettingsRequest>,
+    headers: HeaderMap,
+    body: Body,
 ) -> Response {
+    if let Err(err) = caller.require_org_admin() {
+        return ApiError::from(err).into_response();
+    }
+    let bytes = match super::read_body(body).await {
+        Ok(bytes) => bytes,
+        Err(err) => return err.into_response(),
+    };
+    let value = match parse_json_value(&headers, &bytes) {
+        Ok(v) => v,
+        Err(err) => return err.into_response(),
+    };
+    let request: PatchCalendarSettingsRequest = match deserialize_value(value) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
+
     let input = UpdateCalendarSettings {
         working_hours: request
             .working_hours
