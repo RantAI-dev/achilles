@@ -654,6 +654,8 @@ pub(crate) enum SystemMessageType {
     MembersAdded,
     MemberRemoved,
     MemberLeft,
+    CallEnded,
+    CallMissed,
 }
 
 impl From<DomainSystemMessageType> for SystemMessageType {
@@ -662,6 +664,8 @@ impl From<DomainSystemMessageType> for SystemMessageType {
             DomainSystemMessageType::MembersAdded => Self::MembersAdded,
             DomainSystemMessageType::MemberRemoved => Self::MemberRemoved,
             DomainSystemMessageType::MemberLeft => Self::MemberLeft,
+            DomainSystemMessageType::CallEnded => Self::CallEnded,
+            DomainSystemMessageType::CallMissed => Self::CallMissed,
         }
     }
 }
