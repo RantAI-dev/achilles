@@ -470,6 +470,7 @@ async fn sync_existing_roster(
                 org_id,
                 &meeting.livekit_room_name,
                 &p.id.hyphenated().to_string(),
+                false,
             )
             .await
             .map_err(db_err)?;
