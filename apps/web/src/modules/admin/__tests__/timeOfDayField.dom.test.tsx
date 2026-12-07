@@ -182,6 +182,47 @@ describe('TimeOfDayField', () => {
     expect(seen).toEqual(['soon']);
   });
 
+  // A slow render blocks the main thread while React renders, so Base UI's selection and this field's
+  // own handlers interleave the way they do under load; the busy wait below is that block.
+  function SlowForm({ seen }: { seen: string[] }) {
+    const [value, setValue] = useState('09:00');
+    const until = Date.now() + 60;
+    while (Date.now() < until) {}
+    return (
+      <>
+        <TimeOfDayField
+          id="start"
+          value={value}
+          onChange={(next) => {
+            seen.push(next);
+            setValue(next);
+          }}
+        />
+        <button type="button">elsewhere</button>
+      </>
+    );
+  }
+
+  it('calls onChange exactly once for one Enter under a slow render (W2-31)', async () => {
+    const seen: string[] = [];
+    render(<SlowForm seen={seen} />);
+    const input = screen.getByRole('combobox');
+    await userEvent.clear(input);
+    await userEvent.type(input, '9:30');
+    await userEvent.keyboard('{Enter}');
+    expect(seen).toEqual(['09:30']);
+  });
+
+  it('calls onChange exactly once for one blur under a slow render (W2-31)', async () => {
+    const seen: string[] = [];
+    render(<SlowForm seen={seen} />);
+    const input = screen.getByRole('combobox');
+    await userEvent.clear(input);
+    await userEvent.type(input, '9:30');
+    await userEvent.click(screen.getByText('elsewhere'));
+    expect(seen).toEqual(['09:30']);
+  });
+
   it('commits once for an Enter that selects the highlighted step, even after a tick, and a later pick still commits (W2-15)', async () => {
     const seen: string[] = [];
     render(
