@@ -79,10 +79,11 @@ async fn handle_member_left(
         return Ok(());
     };
 
+    // Plain reads: the rows are locked again in `meetings` before
+    // `meeting_participants` order inside `revoke_meeting_access`.
     let cp_row = sqlx::query(
         "SELECT id, state FROM call_participants \
-         WHERE call_id = $1 AND org_id = $2 AND user_id = $3 \
-         FOR UPDATE",
+         WHERE call_id = $1 AND org_id = $2 AND user_id = $3",
     )
     .bind(call.id)
     .bind(org_id)
@@ -94,8 +95,7 @@ async fn handle_member_left(
     let mp_row = sqlx::query(
         "SELECT id, admission_state, (connected_at IS NOT NULL) AS was_connected \
          FROM meeting_participants \
-         WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3 \
-         FOR UPDATE",
+         WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3",
     )
     .bind(call.meeting_id)
     .bind(org_id)
