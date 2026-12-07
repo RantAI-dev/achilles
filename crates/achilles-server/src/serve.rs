@@ -185,7 +185,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         perm,
         media.clone(),
         public_url,
-    );
+    )
+    .with_web_origin(config.web.web_origin.clone());
     let webhook = LiveKitWebhookState::new(db.pool().clone(), webhook_verifier);
     let ws = WsState::new(
         auth,

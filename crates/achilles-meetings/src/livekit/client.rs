@@ -15,6 +15,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -22,7 +23,9 @@ use super::jwt;
 use crate::{BoxFuture, JoinGrant, JoinToken, MediaError, MediaPlane, RoomConfig};
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(5);
+const MUTE_ALL_DEADLINE: Duration = Duration::from_secs(15);
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 
 static NOOP_FALLBACK_KEYS: OnceLock<LiveKitKeys> = OnceLock::new();
 
@@ -37,6 +40,7 @@ pub struct LiveKitMediaPlane {
     url: String,
     keys: LiveKitKeys,
     rpc_timeout: Duration,
+    mute_all_deadline: Duration,
 }
 
 impl fmt::Debug for LiveKitMediaPlane {
@@ -51,13 +55,23 @@ impl fmt::Debug for LiveKitMediaPlane {
 impl LiveKitMediaPlane {
     /// Builds a LiveKit client targeting `url` with an explicit ring TLS provider.
     pub fn new(url: &str, keys: LiveKitKeys) -> Result<Self, MediaError> {
-        Self::with_timeout(url, keys, RPC_TIMEOUT)
+        Self::with_timeouts(url, keys, RPC_TIMEOUT, MUTE_ALL_DEADLINE)
     }
 
-    fn with_timeout(
+    #[cfg(test)]
+    pub(super) fn with_timeout(
         url: &str,
         keys: LiveKitKeys,
         rpc_timeout: Duration,
+    ) -> Result<Self, MediaError> {
+        Self::with_timeouts(url, keys, rpc_timeout, rpc_timeout)
+    }
+
+    pub(super) fn with_timeouts(
+        url: &str,
+        keys: LiveKitKeys,
+        rpc_timeout: Duration,
+        mute_all_deadline: Duration,
     ) -> Result<Self, MediaError> {
         let trimmed = url.trim_end_matches('/').to_owned();
         let uri: Uri = trimmed
@@ -91,15 +105,50 @@ impl LiveKitMediaPlane {
             url: trimmed,
             keys,
             rpc_timeout,
+            mute_all_deadline,
         })
     }
 
-    async fn post_twirp(
+    pub(super) fn mute_all_deadline(&self) -> Duration {
+        self.mute_all_deadline
+    }
+
+    pub(super) async fn post_twirp(
         &self,
         method_name: &str,
         body_json: serde_json::Value,
         video_grant: serde_json::Value,
     ) -> Result<(), MediaError> {
+        self.post_twirp_raw(method_name, body_json, video_grant, None)
+            .await
+            .map(|_| ())
+    }
+
+    pub(super) async fn post_twirp_json<T: DeserializeOwned>(
+        &self,
+        method_name: &str,
+        body_json: serde_json::Value,
+        video_grant: serde_json::Value,
+    ) -> Result<T, MediaError> {
+        let bytes = self
+            .post_twirp_raw(
+                method_name,
+                body_json,
+                video_grant,
+                Some(MAX_RESPONSE_BODY_BYTES),
+            )
+            .await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|err| MediaError::Transport(format!("twirp response parse: {err}")))
+    }
+
+    async fn post_twirp_raw(
+        &self,
+        method_name: &str,
+        body_json: serde_json::Value,
+        video_grant: serde_json::Value,
+        max_success_bytes: Option<usize>,
+    ) -> Result<Vec<u8>, MediaError> {
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs().cast_signed())
@@ -122,12 +171,16 @@ impl LiveKitMediaPlane {
             .body(Full::new(Bytes::from(body_bytes)))
             .map_err(|err| MediaError::Transport(format!("build request: {err}")))?;
 
-        tokio::time::timeout(self.rpc_timeout, self.send_and_check(req))
+        tokio::time::timeout(self.rpc_timeout, self.send_and_read(req, max_success_bytes))
             .await
             .map_err(|_| MediaError::Timeout)?
     }
 
-    async fn send_and_check(&self, req: Request<Full<Bytes>>) -> Result<(), MediaError> {
+    async fn send_and_read(
+        &self,
+        req: Request<Full<Bytes>>,
+        max_success_bytes: Option<usize>,
+    ) -> Result<Vec<u8>, MediaError> {
         let resp = self
             .client
             .request(req)
@@ -135,7 +188,23 @@ impl LiveKitMediaPlane {
             .map_err(|err| MediaError::Transport(err.to_string()))?;
         let status = resp.status();
         if status.is_success() {
-            return Ok(());
+            let Some(limit) = max_success_bytes else {
+                return Ok(Vec::new());
+            };
+            let mut body = resp.into_body();
+            let mut buf = Vec::new();
+            while let Some(frame) = body.frame().await {
+                let frame = frame.map_err(|err| MediaError::Transport(err.to_string()))?;
+                if let Ok(data) = frame.into_data() {
+                    if buf.len().saturating_add(data.len()) > limit {
+                        return Err(MediaError::Transport(
+                            "twirp response body exceeded 1 MiB".to_owned(),
+                        ));
+                    }
+                    buf.extend_from_slice(&data);
+                }
+            }
+            return Ok(buf);
         }
         if status == StatusCode::NOT_FOUND {
             return Err(MediaError::NotFound);
@@ -211,21 +280,20 @@ impl MediaPlane for LiveKitMediaPlane {
         })
     }
 
-    // W3-6 slice B replaces these with GetParticipant / ListParticipants and MutePublishedTrack.
     fn mute_participant<'a>(
         &'a self,
-        _room: &'a str,
-        _identity: &'a str,
+        room: &'a str,
+        identity: &'a str,
     ) -> BoxFuture<'a, Result<(), MediaError>> {
-        Box::pin(async { Err(MediaError::Transport("mute is not built yet".to_owned())) })
+        Box::pin(super::mute::mute_participant(self, room, identity))
     }
 
     fn mute_all<'a>(
         &'a self,
-        _room: &'a str,
-        _keep_identity: &'a str,
+        room: &'a str,
+        keep_identity: &'a str,
     ) -> BoxFuture<'a, Result<(), MediaError>> {
-        Box::pin(async { Err(MediaError::Transport("mute is not built yet".to_owned())) })
+        Box::pin(super::mute::mute_all(self, room, keep_identity))
     }
 
     fn issue_join_token(

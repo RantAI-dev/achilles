@@ -2,6 +2,7 @@
 
 mod client;
 mod jwt;
+mod mute;
 mod webhook;
 
 pub use client::{LiveKitMediaPlane, NoopMediaPlane};

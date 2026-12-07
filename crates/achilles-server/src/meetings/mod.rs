@@ -8,8 +8,14 @@ use std::sync::Arc;
 
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
+use achilles_core::meetings::{
+    ConferenceProvisioner, LiveMeetingAvailability, NoopConferenceProvisioner,
+    NoopLiveMeetingAvailability,
+};
 use achilles_core::request_id::RequestId;
-use achilles_meetings::{Caller, MediaPlane, MeetingService};
+use achilles_meetings::{
+    Caller, MediaPlane, MeetingService, MeetingsConferenceProvisioner, PgLiveMeetingAvailability,
+};
 use achilles_perm::PermissionService;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts};
@@ -31,6 +37,7 @@ pub struct MeetingsState {
     perm: Arc<dyn PermissionService>,
     media: Option<Arc<dyn MediaPlane>>,
     public_url: String,
+    web_origin: String,
 }
 
 impl MeetingsState {
@@ -49,6 +56,37 @@ impl MeetingsState {
             perm,
             media,
             public_url: public_url.into(),
+            web_origin: String::new(),
+        }
+    }
+
+    /// Sets `ACHILLES_WEB_ORIGIN` used to build conference join URLs.
+    #[must_use]
+    pub fn with_web_origin(mut self, web_origin: impl Into<String>) -> Self {
+        self.web_origin = web_origin.into();
+        self
+    }
+
+    /// Binds the calendar conference provisioner: real when a media plane is configured, else no-op.
+    #[must_use]
+    pub fn conference_provisioner(&self) -> Arc<dyn ConferenceProvisioner> {
+        if self.has_media() {
+            Arc::new(MeetingsConferenceProvisioner::new(
+                self.pool.clone(),
+                self.web_origin.clone(),
+            ))
+        } else {
+            Arc::new(NoopConferenceProvisioner)
+        }
+    }
+
+    /// Binds the live meeting availability reader: real when a media plane is configured, else no-op.
+    #[must_use]
+    pub fn live_meeting_availability(&self) -> Arc<dyn LiveMeetingAvailability> {
+        if self.has_media() {
+            Arc::new(PgLiveMeetingAvailability::new(self.pool.clone()))
+        } else {
+            Arc::new(NoopLiveMeetingAvailability)
         }
     }
 
@@ -103,4 +141,70 @@ pub(crate) fn router() -> Router<MeetingsState> {
 pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
     handlers::MeetingsDoc::openapi()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use std::time::Duration;
+
+    use achilles_auth::{AuthService, AuthSettings, LogOnly};
+    use achilles_core::config::{DbConfig, WebConfig};
+    use achilles_core::meetings::{ConferenceError, ProvisionConferenceRequest};
+    use achilles_db::Db;
+    use achilles_perm::PgPermissionService;
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn without_media_plane_conference_ports_use_noops() {
+        let db = Db::connect_lazy(&DbConfig {
+            url: "postgres://u:p@127.0.0.1:1/db".to_owned(),
+            max_connections: 1,
+            acquire_timeout: Duration::from_millis(100),
+        })
+        .unwrap();
+        let auth_svc = Arc::new(AuthService::new(
+            db.pool().clone(),
+            Arc::new(LogOnly),
+            AuthSettings {
+                web_origin: "http://web.allowed.test".to_owned(),
+                session_ttl: Duration::from_secs(3600),
+                session_idle_timeout: Duration::from_secs(1800),
+            },
+        ));
+        let auth = AuthState::new(
+            auth_svc,
+            WebConfig {
+                cors_allowed_origins: Vec::new(),
+                web_origin: "http://web.allowed.test".to_owned(),
+                trusted_proxies: Vec::new(),
+            },
+            true,
+            Duration::from_secs(3600),
+        );
+        let perm = Arc::new(PgPermissionService::new(db.pool().clone()));
+        let state = MeetingsState::new(auth, db.pool().clone(), perm, None, "")
+            .with_web_origin("http://web.allowed.test");
+
+        let prov = state.conference_provisioner();
+        let res = prov
+            .provision(ProvisionConferenceRequest {
+                org_id: Uuid::now_v7(),
+                host_user_id: Uuid::now_v7(),
+                calendar_event_id: Uuid::now_v7(),
+                title: "Standup".to_owned(),
+                attendee_user_ids: Vec::new(),
+            })
+            .await;
+        assert_eq!(res, Err(ConferenceError::Unavailable));
+
+        let avail = state.live_meeting_availability();
+        let in_meeting = avail
+            .users_in_meeting(Uuid::now_v7(), &[Uuid::now_v7()])
+            .await
+            .unwrap();
+        assert!(in_meeting.is_empty());
+    }
 }
