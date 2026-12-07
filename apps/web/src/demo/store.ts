@@ -1,4 +1,5 @@
 import type { components } from '../api/schema.gen';
+import { CalendarStore } from './calendarStore';
 import { ChatStore } from './chatStore';
 import { DirectoryStore } from './directoryStore';
 import { DemoEventBus } from './eventBus';
@@ -165,6 +166,7 @@ export class DemoStore {
   readonly chat = new ChatStore();
   readonly notifications = new NotificationsStore();
   readonly directory = new DirectoryStore();
+  readonly calendar = new CalendarStore();
   readonly eventBus = new DemoEventBus();
 
   private seq = 0;
@@ -173,6 +175,7 @@ export class DemoStore {
     this.seedFixtures();
     this.chat.reset(this);
     this.directory.reset(this);
+    this.calendar.reset(this);
   }
 
   nowIso(): string {
@@ -202,6 +205,7 @@ export class DemoStore {
     this.seedFixtures();
     this.chat.reset(this);
     this.directory.reset(this);
+    this.calendar.reset(this);
   }
 
   private seedFixtures(): void {
