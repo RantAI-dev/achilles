@@ -314,6 +314,9 @@ impl ScheduledJobHandler for MeetingsRemoveParticipantHandler {
                     JobError::Permanent(format!("invalid remove_participant payload: {err}"))
                 })?;
 
+            // Skip only when the person was re-admitted and has reconnected since the kick (the
+            // kick cleared connected_at). A re-admitted person still on the pre-kick connection is
+            // removed, or the database would call them disconnected while LiveKit keeps them in.
             if payload.skip_if_admitted
                 && let Ok(participant_id) = Uuid::parse_str(&payload.identity)
             {
@@ -330,6 +333,7 @@ impl ScheduledJobHandler for MeetingsRemoveParticipantHandler {
                            AND m.livekit_room_name = $2 \
                            AND mp.id = $3 \
                            AND mp.admission_state = 'admitted' \
+                           AND mp.connected_at IS NOT NULL \
                            AND om.deactivated_at IS NULL \
                            AND u.status = 'active' \
                      )",

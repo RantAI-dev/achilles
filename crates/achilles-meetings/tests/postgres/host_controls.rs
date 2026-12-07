@@ -36,6 +36,7 @@ async fn kick_on_idle_vs_live_and_skip_if_admitted_guard() {
     let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
     let bob = insert_member(&db.pool, org, "Bob", OrgRole::Member).await;
     let carol = insert_member(&db.pool, org, "Carol", OrgRole::Member).await;
+    let dave = insert_member(&db.pool, org, "Dave", OrgRole::Member).await;
 
     let media = FakeMediaPlane::new();
     let svc = make_service(
@@ -50,7 +51,12 @@ async fn kick_on_idle_vs_live_and_skip_if_admitted_guard() {
             CreateMeetingInput {
                 kind: "scheduled".to_owned(),
                 title: "Kick Jobs".to_owned(),
-                participant_ids: vec![alice.to_string(), bob.to_string(), carol.to_string()],
+                participant_ids: vec![
+                    alice.to_string(),
+                    bob.to_string(),
+                    carol.to_string(),
+                    dave.to_string(),
+                ],
                 is_lobby_enabled: false,
             },
         )
@@ -140,9 +146,50 @@ async fn kick_on_idle_vs_live_and_skip_if_admitted_guard() {
     .unwrap();
     assert_eq!(pending_reap, 1);
 
-    // Re-admit Bob before the job runs: Bob's guarded job skips RPC.
+    // Dave is connected, kicked and re-admitted without reconnecting: LiveKit still holds his
+    // pre-kick connection while the database says disconnected, so his job must still remove him.
+    let pid = |user: Uuid| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM meeting_participants WHERE meeting_id = $1 AND user_id = $2",
+            )
+            .bind(mid)
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let dave_pid = pid(dave).await;
+    let bob_pid = pid(bob).await;
+    let joined = |id: &str, identity: Uuid, sid: &str| {
+        json!({
+            "id": id,
+            "event": "participant_joined",
+            "room": { "name": format!("m_{mid}") },
+            "participant": { "identity": identity.hyphenated().to_string(), "sid": sid }
+        })
+        .to_string()
+    };
+    apply_livekit_webhook(
+        &db.pool,
+        joined("evt-dave-join", dave_pid, "PA_dave").as_bytes(),
+    )
+    .await
+    .unwrap();
+    svc.kick_participant(&host_c, mid, dave).await.unwrap();
+    svc.admit_participant(&host_c, mid, dave).await.unwrap();
+
+    // Re-admit Bob and let him reconnect before the job runs: Bob's guarded job skips RPC.
     // Deactivate Carol's membership after re-admitting Carol: Carol's guarded job STILL removes!
     svc.admit_participant(&host_c, mid, bob).await.unwrap();
+    apply_livekit_webhook(
+        &db.pool,
+        joined("evt-bob-join", bob_pid, "PA_bob").as_bytes(),
+    )
+    .await
+    .unwrap();
     svc.admit_participant(&host_c, mid, carol).await.unwrap();
     sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
         .bind(org)
@@ -162,11 +209,25 @@ async fn kick_on_idle_vs_live_and_skip_if_admitted_guard() {
     let calls = media.take_calls();
     assert_eq!(
         calls,
-        vec![MediaCall::RemoveParticipant {
-            room: room.clone(),
-            identity: carol_pid.hyphenated().to_string(),
-        }]
+        vec![
+            MediaCall::RemoveParticipant {
+                room: room.clone(),
+                identity: carol_pid.hyphenated().to_string(),
+            },
+            MediaCall::RemoveParticipant {
+                room: room.clone(),
+                identity: dave_pid.hyphenated().to_string(),
+            },
+        ]
     );
+    let dave_connected: bool = sqlx::query_scalar(
+        "SELECT connected_at IS NOT NULL FROM meeting_participants WHERE id = $1",
+    )
+    .bind(dave_pid)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert!(!dave_connected);
 
     db.finish().await;
 }
