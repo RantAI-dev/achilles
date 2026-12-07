@@ -18,13 +18,23 @@ achilles-core.workspace = true
 achilles-db.workspace = true
 achilles-perm.workspace = true
 base64ct.workspace = true
+bytes.workspace = true
+hmac.workspace = true
+http-body-util.workspace = true
+http.workspace = true
+hyper-rustls.workspace = true
+hyper-util.workspace = true
+hyper.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2_011.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+webpki-roots.workspace = true
 
 [[test]]
 name = "postgres"

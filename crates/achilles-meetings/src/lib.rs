@@ -5,6 +5,7 @@
 mod caller;
 mod error;
 mod jobs;
+pub mod livekit;
 mod media;
 mod membership;
 mod queries;

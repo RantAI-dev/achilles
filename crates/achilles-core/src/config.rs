@@ -18,6 +18,10 @@ pub struct Config {
     pub ws: WsConfig,
     /// `None` when no `ACHILLES_S3_*` variable is set: blob storage is off.
     pub s3: Option<S3Config>,
+    /// `None` when media is unconfigured or partially configured; see `media_incomplete`.
+    pub media: Option<MediaConfig>,
+    /// Missing required `ACHILLES_LIVEKIT_*` variables when partially configured.
+    pub media_incomplete: Vec<&'static str>,
     /// `ACHILLES_ENV`; production when unset.
     pub env: AppEnv,
 }
@@ -92,6 +96,7 @@ pub struct WsConfig {
 
 /// Re-exported so `config` names the whole config surface in one place.
 pub use crate::ip_cidr::IpCidr;
+pub use crate::media_config::{LiveKitKeys, MediaConfig, MediaPlaneMode};
 pub use crate::s3_config::S3Config;
 
 /// Session lifetime bounds in seconds: 5 minutes to 90 days.
@@ -291,6 +296,7 @@ impl Config {
         };
         let s3 = crate::s3_config::parse(&non_empty, &web)?;
         let env = AppEnv::parse(non_empty("ACHILLES_ENV").as_deref())?;
+        let parsed_media = crate::media_config::parse(&non_empty, &web, env)?;
 
         Ok(Self {
             host,
@@ -315,6 +321,8 @@ impl Config {
                 allowed_origins: ws_allowed_origins,
             },
             s3,
+            media: parsed_media.media,
+            media_incomplete: parsed_media.media_incomplete,
             env,
         })
     }

@@ -8,6 +8,7 @@ pub mod error;
 pub mod error_codes;
 pub mod ip_cidr;
 pub mod mail;
+pub mod media_config;
 pub mod meetings;
 pub mod request_id;
 pub mod s3_config;
