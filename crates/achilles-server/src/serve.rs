@@ -146,8 +146,17 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let notify = Arc::new(Notify::new());
     // Wakes the notification consumer each time the dispatcher claims a committed row.
     let consumer_wake = Arc::new(Notify::new());
+    let meetings = MeetingsState::new(
+        auth.clone(),
+        db.pool().clone(),
+        Arc::clone(&perm),
+        media.clone(),
+        public_url,
+    )
+    .with_web_origin(config.web.web_origin.clone());
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_gateway(Arc::clone(&gateway))
+        .with_live_meetings(meetings.live_meeting_availability())
         .with_membership_hook(Arc::new(
             CompositeMembershipHook::new()
                 .with(Arc::new(achilles_message::ChatMembershipHook::with_wake(
@@ -179,14 +188,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         Arc::clone(&registry),
         Arc::clone(&publisher),
     );
-    let meetings = MeetingsState::new(
-        auth.clone(),
-        db.pool().clone(),
-        perm,
-        media.clone(),
-        public_url,
-    )
-    .with_web_origin(config.web.web_origin.clone());
     let webhook = LiveKitWebhookState::new(db.pool().clone(), webhook_verifier);
     let ws = WsState::new(
         auth,
