@@ -147,26 +147,26 @@ impl EventService {
         // after the "is an occurrence of this rule" check. A tombstone keeps the master-based
         // checks below, so the caller still gets 404 before the 409.
         let mut live_exception: Option<EventRow> = None;
-        if event_id == master_id && row.rrule.is_some() {
-            if let Some(ts) = instance_ts {
-                let master_start = series_start_from_row(&master_row)?;
-                let master_rule = parse_row_rule(&master_row, &master_start)?;
-                if index_of_instance_key(&master_rule, &master_start, ts).is_none() {
-                    return Err(ContactsError::field(
-                        "/instanceStart",
-                        "not_an_occurrence",
-                        "instanceStart is not an occurrence of this series.",
-                    )
-                    .into());
-                }
-                if let Some(ex) = exceptions
-                    .iter()
-                    .find(|e| parse_row_instance_key(e).ok().flatten() == Some(ts))
-                {
-                    if ex.cancelled_at.is_none() {
-                        live_exception = Some(ex.clone());
-                    }
-                }
+        if event_id == master_id
+            && row.rrule.is_some()
+            && let Some(ts) = instance_ts
+        {
+            let master_start = series_start_from_row(&master_row)?;
+            let master_rule = parse_row_rule(&master_row, &master_start)?;
+            if index_of_instance_key(&master_rule, &master_start, ts).is_none() {
+                return Err(ContactsError::field(
+                    "/instanceStart",
+                    "not_an_occurrence",
+                    "instanceStart is not an occurrence of this series.",
+                )
+                .into());
+            }
+            if let Some(ex) = exceptions
+                .iter()
+                .find(|e| parse_row_instance_key(e).ok().flatten() == Some(ts))
+                && ex.cancelled_at.is_none()
+            {
+                live_exception = Some(ex.clone());
             }
         }
         let answered_row = live_exception.as_ref().unwrap_or(&row);
