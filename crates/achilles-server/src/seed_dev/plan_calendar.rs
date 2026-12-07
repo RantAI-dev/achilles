@@ -134,7 +134,7 @@ async fn classify_holiday(
     spec: &HolidaySpec,
 ) -> Result<CalendarAction, String> {
     let by_id: Option<ExistingHolidayRow> = sqlx::query_as(
-        "SELECT org_id, occurs_on::text AS occurs_on, name, kind \
+        "SELECT org_id, to_char(occurs_on, 'YYYY-MM-DD') AS occurs_on, name, kind \
          FROM org_holidays WHERE id = $1",
     )
     .bind(spec.id)
