@@ -38,7 +38,19 @@ pub(crate) struct RoomAvailabilityRequestBody {
     pub time_zone: String,
     pub duration_minutes: i64,
     #[serde(default)]
+    pub is_all_day: Option<bool>,
+    #[serde(default)]
     pub exclude_event_id: Option<String>,
+    #[serde(default)]
+    pub rrule: Option<String>,
+    /// Which part of a recurring series is being edited when excludeEventId is set: "this",
+    /// "following", or "all".
+    #[serde(default)]
+    pub edit_scope: Option<String>,
+    /// RFC 3339 instant equal to the occurrence's instance key (start instant for timed series,
+    /// never zone-projected).
+    #[serde(default)]
+    pub instance_start: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -150,6 +162,15 @@ pub(crate) async fn room_availability(
         Err(err) => return err.into_response(),
     };
 
+    if req.is_all_day == Some(true) {
+        return ApiError::invalid(vec![achilles_core::error::FieldError {
+            field: "/isAllDay".to_owned(),
+            code: "invalid".to_owned(),
+            message: "All-day events cannot book a meeting room.".to_owned(),
+        }])
+        .into_response();
+    }
+
     let service = EventService::new(state.pool().clone());
     match service
         .room_availability(
@@ -160,6 +181,9 @@ pub(crate) async fn room_availability(
                 time_zone: req.time_zone,
                 duration_minutes: req.duration_minutes,
                 exclude_event_id: req.exclude_event_id,
+                rrule: req.rrule,
+                edit_scope: req.edit_scope,
+                instance_start: req.instance_start,
             },
         )
         .await

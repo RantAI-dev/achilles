@@ -33,6 +33,7 @@ pub const CAPABILITIES: &[&str] = &[
     "admin.chats",
     "calendar.settings",
     "calendar.events",
+    "calendar.recurrence",
 ];
 
 /// Everything the auth endpoints and their middleware need.
