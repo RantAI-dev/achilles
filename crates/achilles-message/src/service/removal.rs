@@ -140,6 +140,18 @@ impl MessageService {
         )
         .await?;
 
+        let audit = caller.audit_context()?;
+        self.lifecycle
+            .member_left(
+                &mut tx,
+                &audit,
+                conversation_id,
+                target.org_id,
+                target.user_id,
+            )
+            .await
+            .map_err(|err| MessageError::Internal(err.to_string()))?;
+
         tx.commit().await?;
         self.notify.notify_one();
         Ok(())

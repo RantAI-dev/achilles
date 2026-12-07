@@ -70,6 +70,12 @@ impl MessageService {
         if matches!(outcome, ConversationOutcome::Created(_)) {
             self.notify.notify_one();
         }
+        let outcome = match outcome {
+            ConversationOutcome::Created(conv) => ConversationOutcome::Created(conv),
+            ConversationOutcome::Existing(conv) => {
+                ConversationOutcome::Existing(self.attach_active_call(caller, conv).await?)
+            }
+        };
         Ok(outcome)
     }
 
@@ -208,6 +214,12 @@ impl MessageService {
         if matches!(outcome, ConversationOutcome::Created(_)) {
             self.notify.notify_one();
         }
+        let outcome = match outcome {
+            ConversationOutcome::Created(conv) => ConversationOutcome::Created(conv),
+            ConversationOutcome::Existing(conv) => {
+                ConversationOutcome::Existing(self.attach_active_call(caller, conv).await?)
+            }
+        };
         Ok(outcome)
     }
 

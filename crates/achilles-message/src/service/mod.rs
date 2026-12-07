@@ -4,7 +4,7 @@ mod admin_chats;
 mod admin_list;
 mod archive;
 mod buzz;
-mod cards;
+pub(crate) mod cards;
 mod conversations;
 mod dissolve;
 mod dm;
@@ -19,7 +19,7 @@ mod reactions;
 mod read;
 mod removal;
 mod roles;
-mod system_messages;
+pub(crate) mod system_messages;
 mod threads;
 
 use std::collections::{HashMap, HashSet};
@@ -38,7 +38,7 @@ use crate::cards::CardRegistry;
 use crate::error::MessageError;
 use crate::lifecycle::{ConversationLifecycleHook, NoopConversationLifecycleHook};
 use crate::queries::{active_org_members_map, is_ext_dm_send_allowed};
-use crate::types::ConversationKind;
+use crate::types::{Conversation, ConversationKind};
 use crate::validation::field_error;
 
 pub use conversations::PreparedChannel;
@@ -98,6 +98,39 @@ impl MessageService {
     pub fn with_card_registry(mut self, cards: Arc<CardRegistry>) -> Self {
         self.cards = cards;
         self
+    }
+
+    /// Fills `Conversation.active_call` from `self.active_calls` for a slice of conversations.
+    /// Must only be called after `tx.commit()` or on a read with no open transaction, because the
+    /// reader acquires its own pool connection.
+    pub(super) async fn attach_active_calls(
+        &self,
+        caller: &Caller,
+        conversations: &mut [Conversation],
+    ) -> Result<(), MessageError> {
+        if conversations.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = conversations.iter().map(|c| c.id).collect();
+        let mut active = self
+            .active_calls
+            .active_calls(caller.org_id, caller.user_id, &ids)
+            .await
+            .map_err(|err| MessageError::Internal(err.to_string()))?;
+        for conv in conversations {
+            conv.active_call = active.remove(&conv.id);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn attach_active_call(
+        &self,
+        caller: &Caller,
+        mut conversation: Conversation,
+    ) -> Result<Conversation, MessageError> {
+        self.attach_active_calls(caller, std::slice::from_mut(&mut conversation))
+            .await?;
+        Ok(conversation)
     }
 
     /// Verifies caller access, non-guest role, and channel kind before body validation on

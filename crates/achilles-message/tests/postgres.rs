@@ -32,6 +32,9 @@ mod admin_chats;
 #[path = "postgres/quote_reply.rs"]
 mod quote_reply;
 
+#[path = "postgres/calls_hooks.rs"]
+mod calls_hooks;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};

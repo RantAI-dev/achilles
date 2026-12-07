@@ -12,6 +12,7 @@ use super::leave::ConversationLeftPayload;
 use super::{MessageService, conversation_object_ref, member_relation};
 use crate::caller::Caller;
 use crate::error::MessageError;
+use crate::lifecycle::ConversationCloseReason;
 use crate::outbox::{NewOutboxEvent, insert_outbox_event};
 use crate::role_queries::{fetch_roster_entry, lock_roster};
 use crate::roles::GroupRole;
@@ -179,6 +180,18 @@ impl MessageService {
             )
             .await?;
         }
+
+        let audit = caller.audit_context()?;
+        self.lifecycle
+            .conversation_closed(
+                &mut tx,
+                &audit,
+                conversation_id,
+                ConversationCloseReason::Dissolved,
+                None,
+            )
+            .await
+            .map_err(|err| MessageError::Internal(err.to_string()))?;
 
         tx.commit().await?;
         self.notify.notify_one();

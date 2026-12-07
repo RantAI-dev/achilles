@@ -2,11 +2,20 @@
 //! `call_ended` system message and the "Call ended" rewrite of a large-group call card. Both take a
 //! bare connection, because the calls job handlers only get one, and neither touches the roster.
 
-use sqlx::PgConnection;
+use serde_json::Value;
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::error::MessageError;
-use crate::types::Message;
+use crate::hydrate::hydrate_one_message;
+use crate::outbox::insert_message_updated_event;
+use crate::queries::{check_payload_database_limit, fetch_message_by_id};
+use crate::service::cards::{check_card_limits, stored_card};
+use crate::service::system_messages::{display_name, write_system_message_in_tx};
+use crate::types::{Message, SystemInfo, SystemMessageType};
+
+const CALL_CARD_TYPE: &str = "calls.call";
+const CALL_ENDED_TEXT: &str = "Call ended";
 
 /// A call's end, as the system message reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,12 +35,81 @@ pub struct CallSystemMessage {
 /// `conversation_members`. Returns `None`, writing nothing, when the conversation is archived or
 /// dissolved.
 pub async fn insert_call_system_message(
-    _conn: &mut PgConnection,
-    _input: CallSystemMessage,
+    conn: &mut PgConnection,
+    input: CallSystemMessage,
 ) -> Result<Option<Message>, MessageError> {
-    Err(MessageError::Internal(
-        "call system messages are not implemented yet".to_owned(),
-    ))
+    let conv = sqlx::query(
+        "SELECT org_id, archived_at IS NOT NULL AS archived, dissolved_at IS NOT NULL AS dissolved \
+         FROM conversations \
+         WHERE id = $1 \
+         FOR SHARE",
+    )
+    .bind(input.conversation_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let Some(row) = conv else {
+        return Ok(None);
+    };
+    let archived: bool = row.try_get("archived")?;
+    let dissolved: bool = row.try_get("dissolved")?;
+    if archived || dissolved {
+        return Ok(None);
+    }
+    let conv_org_id: Option<Uuid> = row.try_get("org_id")?;
+
+    let (media_lower, media_title) = match input.media_kind {
+        "audio" => ("audio", "Audio"),
+        "video" => ("video", "Video"),
+        other => {
+            return Err(MessageError::Internal(format!(
+                "unsupported call media kind: {other}"
+            )));
+        }
+    };
+
+    let (body, info) = match input.duration_seconds {
+        None => {
+            let actor_name = display_name(conn, input.initiator_id).await?;
+            let body = format!("Missed {media_lower} call from {actor_name}.");
+            let info = SystemInfo {
+                r#type: SystemMessageType::CallMissed,
+                actor_id: input.initiator_id,
+                user_ids: Vec::new(),
+                media_kind: Some(media_lower.to_owned()),
+                duration_seconds: None,
+            };
+            (body, info)
+        }
+        Some(secs) => {
+            let clamped = secs.max(0);
+            let body = format!(
+                "{media_title} call ended ({}).",
+                format_call_duration(clamped)
+            );
+            let info = SystemInfo {
+                r#type: SystemMessageType::CallEnded,
+                actor_id: input.initiator_id,
+                user_ids: Vec::new(),
+                media_kind: Some(media_lower.to_owned()),
+                duration_seconds: Some(clamped),
+            };
+            (body, info)
+        }
+    };
+
+    let message = write_system_message_in_tx(
+        conn,
+        conv_org_id,
+        input.conversation_id,
+        input.initiator_org_id,
+        input.initiator_id,
+        &body,
+        info,
+        false,
+    )
+    .await?;
+    Ok(Some(message))
 }
 
 /// Rewrites the `calls.call` card `message_id` to its ended view: locks only that `messages` row,
@@ -39,10 +117,93 @@ pub async fn insert_call_system_message(
 /// `message.updated`. Works on archived conversations. Returns `false`, writing nothing, when the
 /// message is gone, deleted, already ended or its conversation is dissolved.
 pub async fn mark_call_card_ended(
-    _conn: &mut PgConnection,
-    _message_id: Uuid,
+    conn: &mut PgConnection,
+    message_id: Uuid,
 ) -> Result<bool, MessageError> {
-    Err(MessageError::Internal(
-        "call cards are not implemented yet".to_owned(),
-    ))
+    let row = sqlx::query(
+        "SELECT m.conversation_id, m.kind, m.payload, c.org_id, \
+                c.dissolved_at IS NOT NULL AS dissolved \
+         FROM messages m \
+         JOIN conversations c ON c.id = m.conversation_id \
+         WHERE m.id = $1 \
+         FOR UPDATE OF m",
+    )
+    .bind(message_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let dissolved: bool = row.try_get("dissolved")?;
+    if dissolved {
+        return Ok(false);
+    }
+    let kind: String = row.try_get("kind")?;
+    if kind != "card" {
+        return Ok(false);
+    }
+
+    let conversation_id: Uuid = row.try_get("conversation_id")?;
+    let conv_org_id: Option<Uuid> = row.try_get("org_id")?;
+    let payload: Option<Value> = row.try_get("payload")?;
+    let (card_type, state, mut view) = stored_card(payload)?;
+    if card_type != CALL_CARD_TYPE {
+        return Ok(false);
+    }
+    if view.status.as_deref() == Some("ended") {
+        return Ok(false);
+    }
+
+    view.status = Some("ended".to_owned());
+    view.title = CALL_ENDED_TEXT.to_owned();
+    view.actions.clear();
+
+    let updated_payload = check_card_limits(&card_type, &state, &view)?;
+    check_payload_database_limit(&mut *conn, &updated_payload).await?;
+
+    sqlx::query(
+        "UPDATE messages \
+         SET payload = $2, body = $3, rev = rev + 1, updated_at = clock_timestamp() \
+         WHERE id = $1",
+    )
+    .bind(message_id)
+    .bind(updated_payload)
+    .bind(CALL_ENDED_TEXT)
+    .execute(&mut *conn)
+    .await?;
+
+    let raw = fetch_message_by_id(&mut *conn, conversation_id, message_id, 0)
+        .await?
+        .ok_or_else(|| MessageError::Internal("updated call card missing".to_owned()))?;
+    let message = hydrate_one_message(conn, raw, 0).await?;
+    insert_message_updated_event(&mut *conn, conv_org_id, conversation_id, &message, false).await?;
+    Ok(true)
+}
+
+fn format_call_duration(seconds: i64) -> String {
+    let total = seconds.max(0);
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let secs = total % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes}:{secs:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_call_duration;
+
+    #[test]
+    fn duration_formats_minutes_and_hours() {
+        assert_eq!(format_call_duration(0), "0:00");
+        assert_eq!(format_call_duration(7), "0:07");
+        assert_eq!(format_call_duration(65), "1:05");
+        assert_eq!(format_call_duration(3599), "59:59");
+        assert_eq!(format_call_duration(3600), "1:00:00");
+        assert_eq!(format_call_duration(3909), "1:05:09");
+    }
 }

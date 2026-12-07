@@ -2,6 +2,8 @@
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! PostgreSQL integration tests for `achilles-notify` (`--features pg-tests`).
 
+#[path = "postgres/dnd.rs"]
+mod dnd;
 #[path = "postgres/held_rows.rs"]
 mod held_rows;
 #[path = "postgres/long_transactions.rs"]
