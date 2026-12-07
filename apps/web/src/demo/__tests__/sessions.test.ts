@@ -94,7 +94,7 @@ describe('contract target', () => {
     expect((await contractFetch('/v1/auth/me')).status).toBe(401);
   });
 
-  it('names admin, chat, contacts, meetings, notifications and the W2-7 directory capabilities, like the server', async () => {
+  it('names admin, calendar settings, chat, contacts, meetings, notifications and the W2-7 directory capabilities, like the server', async () => {
     const user = await contractFixtures.createUser({ role: 'member' });
     const cookie = await login(contractFetch, user.email, user.password);
     const me = (await (await meAs(contractFetch, cookie)).json()) as { capabilities: string[]; organization: { id: string } };
@@ -103,6 +103,7 @@ describe('contract target', () => {
       'admin.chats',
       'admin.departments',
       'admin.groups',
+      'calendar.settings',
       'chat',
       'contacts',
       'contacts.departments',
