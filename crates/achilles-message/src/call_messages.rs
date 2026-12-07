@@ -14,7 +14,8 @@ use crate::service::cards::{check_card_limits, stored_card};
 use crate::service::system_messages::{display_name, write_system_message_in_tx};
 use crate::types::{Message, SystemInfo, SystemMessageType};
 
-const CALL_CARD_TYPE: &str = "calls.call";
+/// Card type of the "Join call" card a non-ringing group call posts.
+pub const CALL_CARD_TYPE: &str = "calls.call";
 const CALL_ENDED_TEXT: &str = "Call ended";
 
 /// A call's end, as the system message reports it.
@@ -115,7 +116,8 @@ pub async fn insert_call_system_message(
 /// Rewrites the `calls.call` card `message_id` to its ended view: locks only that `messages` row,
 /// sets status `ended`, title and body "Call ended", no actions, bumps `rev` and writes
 /// `message.updated`. Works on archived conversations. Returns `false`, writing nothing, when the
-/// message is gone, deleted, already ended or its conversation is dissolved.
+/// message is gone, deleted, already ended, its conversation is dissolved, or its stored payload
+/// cannot be read.
 pub async fn mark_call_card_ended(
     conn: &mut PgConnection,
     message_id: Uuid,
@@ -147,7 +149,18 @@ pub async fn mark_call_card_ended(
     let conversation_id: Uuid = row.try_get("conversation_id")?;
     let conv_org_id: Option<Uuid> = row.try_get("org_id")?;
     let payload: Option<Value> = row.try_get("payload")?;
-    let (card_type, state, mut view) = stored_card(payload)?;
+    let (card_type, state, mut view) = match stored_card(payload) {
+        Ok(card) => card,
+        Err(err) => {
+            // A stored card we cannot read will not fix itself; do not retry the job.
+            tracing::warn!(
+                message_id = %message_id,
+                error = %err,
+                "call card payload unreadable; leaving the card unchanged"
+            );
+            return Ok(false);
+        }
+    };
     if card_type != CALL_CARD_TYPE {
         return Ok(false);
     }
