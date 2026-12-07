@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use achilles_contacts::{Caller, ContactsError, Page};
 use jiff::SignedDuration;
 use jiff::Timestamp;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -56,6 +57,200 @@ pub(crate) async fn fetch_replaced_instances(
         replaced.insert((row.series_id, ts));
     }
     Ok(replaced)
+}
+
+/// Whose recurring masters are visible, one variant per caller of [`load_expanded_masters`].
+pub(crate) enum MasterOwnerFilter<'a> {
+    /// Window read: the caller sees their own masters, ones they attend, and visible team
+    /// masters; the guest flag governs the team branch.
+    Caller { user_id: Uuid, is_guest: bool },
+    /// Free/busy: one row per (owner, master) for owners in the list.
+    Owners(&'a [Uuid]),
+    /// Profile availability: owners' own masters and ones they attend with RSVP <> `declined`.
+    Single { user_id: Uuid },
+}
+
+#[derive(sqlx::FromRow)]
+struct MasterSelectRow {
+    #[sqlx(flatten)]
+    row: EventRow,
+    owner_id: Uuid,
+}
+
+/// One master's window occurrences with replaced instances already dropped.
+pub(super) struct ExpandedSeries {
+    pub row: EventRow,
+    pub owner_id: Uuid,
+    pub occurrences: Vec<Occurrence>,
+}
+
+/// The one occurrence loader for window reads, free/busy, and profile availability: selects
+/// live masters whose `[sort_at, recurrence_end_at)` can touch `[from_ts, to_ts)` (2-day slack),
+/// expands each over the window, and drops occurrences replaced by an exception or tombstone.
+/// `busy_only` adds `show_as <> 'free'`; `all_day_window` bounds all-day masters (`None` skips
+/// them). Timed masters' timing columns are read strictly, as the window read has always done: a
+/// stored master whose timing cannot be read is an error, never a defaulted guess.
+pub(super) async fn load_expanded_masters(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    from_ts: Timestamp,
+    to_ts: Timestamp,
+    filter: &MasterOwnerFilter<'_>,
+    busy_only: bool,
+    all_day_window: Option<(Date, Date)>,
+) -> Result<Vec<ExpandedSeries>, CalendarError> {
+    let two_days = SignedDuration::from_hours(48);
+    let slack_from = format_timestamp_ms(from_ts - two_days);
+    let slack_to = format_timestamp_ms(to_ts + two_days);
+
+    let sql = master_sql(filter, busy_only);
+    let rows: Vec<MasterSelectRow> = match filter {
+        MasterOwnerFilter::Caller { user_id, is_guest } => {
+            sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(org_id)
+                .bind(user_id)
+                .bind(is_guest)
+                .bind(&slack_from)
+                .bind(&slack_to)
+                .fetch_all(&mut *conn)
+                .await?
+        }
+        MasterOwnerFilter::Owners(user_ids) => {
+            sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(org_id)
+                .bind(user_ids)
+                .bind(&slack_from)
+                .bind(&slack_to)
+                .fetch_all(&mut *conn)
+                .await?
+        }
+        MasterOwnerFilter::Single { user_id } => {
+            sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(org_id)
+                .bind(user_id)
+                .bind(&slack_from)
+                .bind(&slack_to)
+                .fetch_all(&mut *conn)
+                .await?
+        }
+    };
+
+    let master_ids: Vec<Uuid> = rows.iter().map(|r| r.row.id).collect();
+    let replaced = fetch_replaced_instances(conn, org_id, &master_ids).await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for selected in rows {
+        let series_start = series_start_from_row(&selected.row)?;
+        let rule = parse_row_rule(&selected.row, &series_start)?;
+        let window = if selected.row.is_all_day {
+            let Some((from_on, to_on)) = all_day_window else {
+                continue;
+            };
+            Window::Dates(from_on, to_on)
+        } else {
+            Window::Instants(from_ts, to_ts)
+        };
+        let occurrences = expand(&rule, &series_start, Some(&window))
+            .into_iter()
+            .filter(|occ| !replaced.contains(&(selected.row.id, occ.instance_key())))
+            .collect();
+        out.push(ExpandedSeries {
+            owner_id: selected.owner_id,
+            row: selected.row,
+            occurrences,
+        });
+    }
+    Ok(out)
+}
+
+/// Builds the one master SELECT; only the owner predicate, its placeholder numbers, and the
+/// free/busy owner projection differ per caller.
+fn master_sql(filter: &MasterOwnerFilter<'_>, busy_only: bool) -> String {
+    let (owner_sql, from_sql, slack_from_ph, slack_to_ph): (&str, String, char, char) = match filter
+    {
+        MasterOwnerFilter::Caller { .. } => (
+            "AND (e.organizer_id = $2 \
+             OR EXISTS ( \
+                 SELECT 1 FROM calendar_event_attendees a \
+                 WHERE a.event_id = e.id AND a.user_id = $2 \
+             ) \
+             OR ( \
+                 NOT $3::bool \
+                 AND e.layer = 'team' \
+                 AND e.visibility = 'default' \
+                 AND EXISTS ( \
+                     SELECT 1 FROM team_members tm \
+                     WHERE tm.org_id = e.org_id AND tm.team_id = e.team_id AND tm.user_id = $2 \
+                 ) \
+             ))",
+            "FROM calendar_events e JOIN users u ON u.id = e.organizer_id".to_owned(),
+            '4',
+            '5',
+        ),
+        MasterOwnerFilter::Owners(_) => (
+            "",
+            "FROM calendar_events e \
+             JOIN users u ON u.id = e.organizer_id \
+             CROSS JOIN LATERAL ( \
+                 SELECT e.organizer_id AS owner_id \
+                 WHERE e.organizer_id = ANY($2) \
+                 UNION \
+                 SELECT a.user_id AS owner_id \
+                 FROM calendar_event_attendees a \
+                 WHERE a.event_id = e.id AND a.rsvp <> 'declined' AND a.user_id = ANY($2) \
+             ) owners"
+                .to_owned(),
+            '3',
+            '4',
+        ),
+        MasterOwnerFilter::Single { .. } => (
+            "AND (e.organizer_id = $2 \
+             OR EXISTS ( \
+                 SELECT 1 FROM calendar_event_attendees a \
+                 WHERE a.event_id = e.id AND a.user_id = $2 AND a.rsvp <> 'declined' \
+             ))",
+            "FROM calendar_events e JOIN users u ON u.id = e.organizer_id".to_owned(),
+            '3',
+            '4',
+        ),
+    };
+    let owner_expr = if matches!(filter, MasterOwnerFilter::Owners(_)) {
+        "owners.owner_id AS owner_id"
+    } else {
+        "e.organizer_id AS owner_id"
+    };
+    let busy_sql = if busy_only {
+        "AND e.show_as <> 'free'"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT e.id, e.organizer_id, u.display_name AS organizer_display_name, \
+                e.layer, e.team_id, e.kind, e.show_as, e.visibility, e.title, \
+                e.description, e.location, e.color, e.room_id, e.conference, \
+                e.agenda_doc_id, e.is_all_day, \
+                to_char(e.start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
+                e.time_zone, e.duration_minutes, \
+                to_char(e.start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS start_at, \
+                to_char(e.end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS end_at, \
+                to_char(e.start_on, 'YYYY-MM-DD') AS start_on, \
+                to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
+                to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
+                to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
+                to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+                to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+                e.rrule, e.series_id, \
+                to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
+                {owner_expr} \
+         {from_sql} \
+         WHERE e.org_id = $1 \
+           AND e.cancelled_at IS NULL \
+           AND e.rrule IS NOT NULL \
+           AND e.sort_at < ${slack_to_ph}::timestamptz \
+           AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at > ${slack_from_ph}::timestamptz) \
+           {busy_sql} \
+           {owner_sql}",
+    )
 }
 
 /// Lists live single events, live exceptions, and expanded master occurrences in `[fromAt, toAt)`.
@@ -141,66 +336,28 @@ pub(crate) async fn list_events_with_recurrence(
     .fetch_all(&mut *conn)
     .await?;
 
-    // Query 2: masters whose [sort_at, recurrence_end_at) can touch the window (2-day slack).
-    let two_days = SignedDuration::from_hours(48);
-    let slack_from = format_timestamp_ms(query.from_ts - two_days);
-    let slack_to = format_timestamp_ms(query.to_ts + two_days);
-
-    let master_rows: Vec<EventRow> = sqlx::query_as(
-        "SELECT e.id, e.organizer_id, u.display_name AS organizer_display_name, \
-                e.layer, e.team_id, e.kind, e.show_as, e.visibility, e.title, \
-                e.description, e.location, e.color, e.room_id, e.conference, \
-                e.agenda_doc_id, e.is_all_day, \
-                to_char(e.start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
-                e.time_zone, e.duration_minutes, \
-                to_char(e.start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS start_at, \
-                to_char(e.end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS end_at, \
-                to_char(e.start_on, 'YYYY-MM-DD') AS start_on, \
-                to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
-                to_char(e.sort_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS sort_at, \
-                to_char(e.cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS cancelled_at, \
-                to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-                e.rrule, e.series_id, \
-                to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start \
-         FROM calendar_events e \
-         JOIN users u ON u.id = e.organizer_id \
-         WHERE e.org_id = $1 \
-           AND e.cancelled_at IS NULL \
-           AND e.rrule IS NOT NULL \
-           AND e.sort_at < $5::timestamptz \
-           AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at > $4::timestamptz) \
-           AND ( \
-               e.organizer_id = $2 \
-               OR EXISTS ( \
-                   SELECT 1 FROM calendar_event_attendees a \
-                   WHERE a.event_id = e.id AND a.user_id = $2 \
-               ) \
-               OR ( \
-                   NOT $3::bool \
-                   AND e.layer = 'team' \
-                   AND e.visibility = 'default' \
-                   AND EXISTS ( \
-                       SELECT 1 FROM team_members tm \
-                       WHERE tm.org_id = e.org_id AND tm.team_id = e.team_id AND tm.user_id = $2 \
-                   ) \
-               ) \
-           )",
+    // Query 2: masters, loaded and expanded by the one shared loader.
+    let all_day_window = all_day_overlap_date_bounds(query.from_ts, query.to_ts, caller_tz)
+        .and_then(|(s, e)| Some((parse_event_date(&s).ok()?, parse_event_date(&e).ok()?)));
+    let expanded = load_expanded_masters(
+        conn,
+        caller.org_id,
+        query.from_ts,
+        query.to_ts,
+        &MasterOwnerFilter::Caller {
+            user_id: caller.user_id,
+            is_guest: caller.is_guest(),
+        },
+        false,
+        all_day_window,
     )
-    .bind(caller.org_id)
-    .bind(caller.user_id)
-    .bind(caller.is_guest())
-    .bind(&slack_from)
-    .bind(&slack_to)
-    .fetch_all(&mut *conn)
     .await?;
 
     let mut all_ids: Vec<Uuid> = single_rows.iter().map(|r| r.id).collect();
-    let master_ids: Vec<Uuid> = master_rows.iter().map(|r| r.id).collect();
+    let master_ids: Vec<Uuid> = expanded.iter().map(|s| s.row.id).collect();
     all_ids.extend_from_slice(&master_ids);
 
     let mut attendees_map = fetch_attendees_batch(conn, &all_ids).await?;
-    let replaced = fetch_replaced_instances(conn, caller.org_id, &master_ids).await?;
 
     let mut items: Vec<(Timestamp, CalendarEvent)> = Vec::with_capacity(single_rows.len());
     for row in single_rows {
@@ -210,29 +367,12 @@ pub(crate) async fn list_events_with_recurrence(
         items.push((sort_ts, row_to_domain(row, attendees, caller_tz)?));
     }
 
-    let all_day_window = all_day_overlap_date_bounds(query.from_ts, query.to_ts, caller_tz)
-        .and_then(|(s, e)| Some((parse_event_date(&s).ok()?, parse_event_date(&e).ok()?)));
-
-    for master in master_rows {
+    for series in &expanded {
+        let master = &series.row;
         let attendees = attendees_map.remove(&master.id).unwrap_or_default();
-        let series_start = series_start_from_row(&master)?;
-        let rule = parse_row_rule(&master, &series_start)?;
-
-        let window = if master.is_all_day {
-            let Some((from_on, to_on)) = all_day_window else {
-                continue;
-            };
-            Window::Dates(from_on, to_on)
-        } else {
-            Window::Instants(query.from_ts, query.to_ts)
-        };
-
-        for occ in expand(&rule, &series_start, Some(&window)) {
+        for occ in &series.occurrences {
             let key = occ.instance_key();
-            if replaced.contains(&(master.id, key)) {
-                continue;
-            }
-            let (sort_ts, ev) = occurrence_to_domain(&master, &attendees, &occ, key, caller_tz)?;
+            let (sort_ts, ev) = occurrence_to_domain(master, &attendees, occ, key, caller_tz)?;
             items.push((sort_ts, ev));
         }
     }
@@ -371,20 +511,6 @@ pub(crate) fn merge_and_page_events(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct FreeBusyMasterRow {
-    owner_id: Uuid,
-    id: Uuid,
-    show_as: String,
-    is_all_day: bool,
-    start_local: Option<String>,
-    time_zone: Option<String>,
-    duration_minutes: Option<i32>,
-    start_on: Option<String>,
-    end_on: Option<String>,
-    rrule: String,
-}
-
 /// Expands recurring masters into `busy_by_owner` for `free_busy`, applying the same masking and
 /// un-filtered exception replacement set.
 pub(crate) async fn load_expanded_free_busy(
@@ -400,85 +526,38 @@ pub(crate) async fn load_expanded_free_busy(
         return Ok(());
     }
 
-    let two_days = SignedDuration::from_hours(48);
-    let slack_from = format_timestamp_ms(from_ts - two_days);
-    let slack_to = format_timestamp_ms(to_ts + two_days);
-
-    let rows: Vec<FreeBusyMasterRow> = sqlx::query_as(
-        "SELECT DISTINCT owner_id, e.id, e.show_as, e.is_all_day, \
-                to_char(e.start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
-                e.time_zone, e.duration_minutes, \
-                to_char(e.start_on, 'YYYY-MM-DD') AS start_on, \
-                to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
-                e.rrule \
-         FROM calendar_events e \
-         CROSS JOIN LATERAL ( \
-             SELECT e.organizer_id AS owner_id \
-             WHERE e.organizer_id = ANY($2) \
-             UNION \
-             SELECT a.user_id AS owner_id \
-             FROM calendar_event_attendees a \
-             WHERE a.event_id = e.id AND a.rsvp <> 'declined' AND a.user_id = ANY($2) \
-         ) owners \
-         WHERE e.org_id = $1 \
-           AND e.cancelled_at IS NULL \
-           AND e.rrule IS NOT NULL \
-           AND e.show_as <> 'free' \
-           AND e.sort_at < $4::timestamptz \
-           AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at > $3::timestamptz)",
-    )
-    .bind(org_id)
-    .bind(visible_ids)
-    .bind(&slack_from)
-    .bind(&slack_to)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    let master_ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
-    let replaced = fetch_replaced_instances(conn, org_id, &master_ids).await?;
-
     let min_utc_date = from_ts
         .to_zoned(TimeZone::UTC)
         .date()
         .yesterday()
-        .unwrap_or(jiff::civil::Date::constant(2000, 1, 1));
+        .unwrap_or(Date::constant(2000, 1, 1));
     let max_utc_date = to_ts
         .to_zoned(TimeZone::UTC)
         .date()
         .tomorrow()
-        .unwrap_or(jiff::civil::Date::constant(2100, 1, 1));
+        .unwrap_or(Date::constant(2100, 1, 1));
 
-    for row in rows {
-        let Some(profile) = profiles.get(&row.owner_id) else {
+    let expanded = load_expanded_masters(
+        conn,
+        org_id,
+        from_ts,
+        to_ts,
+        &MasterOwnerFilter::Owners(visible_ids),
+        true,
+        Some((min_utc_date, max_utc_date)),
+    )
+    .await?;
+
+    for series in expanded {
+        let Some(profile) = profiles.get(&series.owner_id) else {
             continue;
         };
-        let series_start = series_start_from_fb_row(
-            row.is_all_day,
-            row.start_local.as_deref(),
-            row.time_zone.as_deref(),
-            row.duration_minutes,
-            row.start_on.as_deref(),
-            row.end_on.as_deref(),
-        )?;
-        let rule = super::super::rrule::parse_stored_rule(&row.rrule, &series_start, false)
-            .map_err(|_| ContactsError::Conflict("Stored rrule is invalid."))?;
-
-        let window = if row.is_all_day {
-            Window::Dates(min_utc_date, max_utc_date)
-        } else {
-            Window::Instants(from_ts, to_ts)
-        };
-
         let owner_tz = super::super::time::effective_time_zone(
             profile.member_tz.as_deref(),
             profile.org_default_tz.as_deref(),
         );
 
-        for occ in expand(&rule, &series_start, Some(&window)) {
-            let key = occ.instance_key();
-            if replaced.contains(&(row.id, key)) {
-                continue;
-            }
+        for occ in series.occurrences {
             let (start_at, end_at) = match occ {
                 Occurrence::Timed { start, end, .. } => {
                     (format_timestamp_ms(start), format_timestamp_ms(end))
@@ -495,32 +574,19 @@ pub(crate) async fn load_expanded_free_busy(
                 }
             };
             busy_by_owner
-                .entry(row.owner_id)
+                .entry(series.owner_id)
                 .or_default()
                 .push(BusyRow {
                     start_at,
                     end_at,
-                    show_as: row.show_as.clone(),
-                    owner_id: row.owner_id,
+                    show_as: series.row.show_as.clone(),
+                    owner_id: series.owner_id,
                     owner_display_name: profile.display_name.clone(),
                 });
         }
     }
 
     Ok(())
-}
-
-#[derive(sqlx::FromRow)]
-struct AvailabilityMasterRow {
-    id: Uuid,
-    show_as: String,
-    is_all_day: bool,
-    start_local: Option<String>,
-    time_zone: Option<String>,
-    duration_minutes: Option<i32>,
-    start_on: Option<String>,
-    end_on: Option<String>,
-    rrule: String,
 }
 
 /// Checks recurring masters for `AvailabilityService::status` over `[now, now + 1s)`.
@@ -533,75 +599,23 @@ pub(crate) async fn load_expanded_availability(
     has_ooo: &mut bool,
     has_busy: &mut bool,
 ) -> Result<(), CalendarError> {
-    let two_days = SignedDuration::from_hours(48);
-    let slack_from = format_timestamp_ms(now - two_days);
-    let slack_to = format_timestamp_ms(now + two_days);
-
-    let rows: Vec<AvailabilityMasterRow> = sqlx::query_as(
-        "SELECT e.id, e.show_as, e.is_all_day, \
-                to_char(e.start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
-                e.time_zone, e.duration_minutes, \
-                to_char(e.start_on, 'YYYY-MM-DD') AS start_on, \
-                to_char(e.end_on, 'YYYY-MM-DD') AS end_on, \
-                e.rrule \
-         FROM calendar_events e \
-         WHERE e.org_id = $1 \
-           AND e.cancelled_at IS NULL \
-           AND e.rrule IS NOT NULL \
-           AND e.show_as <> 'free' \
-           AND e.sort_at < $4::timestamptz \
-           AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at > $3::timestamptz) \
-           AND ( \
-               e.organizer_id = $2 \
-               OR EXISTS ( \
-                   SELECT 1 FROM calendar_event_attendees a \
-                   WHERE a.event_id = e.id AND a.user_id = $2 AND a.rsvp <> 'declined' \
-               ) \
-           )",
-    )
-    .bind(org_id)
-    .bind(user_id)
-    .bind(&slack_from)
-    .bind(&slack_to)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    if rows.is_empty() {
-        return Ok(());
-    }
-
-    let master_ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
-    let replaced = fetch_replaced_instances(conn, org_id, &master_ids).await?;
-
     let now_plus_1s = now + SignedDuration::from_secs(1);
     let all_day_window = all_day_overlap_date_bounds(now, now_plus_1s, owner_tz)
         .and_then(|(s, e)| Some((parse_event_date(&s).ok()?, parse_event_date(&e).ok()?)));
 
-    for row in rows {
-        let series_start = series_start_from_fb_row(
-            row.is_all_day,
-            row.start_local.as_deref(),
-            row.time_zone.as_deref(),
-            row.duration_minutes,
-            row.start_on.as_deref(),
-            row.end_on.as_deref(),
-        )?;
-        let rule = super::super::rrule::parse_stored_rule(&row.rrule, &series_start, false)
-            .map_err(|_| ContactsError::Conflict("Stored rrule is invalid."))?;
+    let expanded = load_expanded_masters(
+        conn,
+        org_id,
+        now,
+        now_plus_1s,
+        &MasterOwnerFilter::Single { user_id },
+        true,
+        all_day_window,
+    )
+    .await?;
 
-        let window = if row.is_all_day {
-            let Some((from_on, to_on)) = all_day_window else {
-                continue;
-            };
-            Window::Dates(from_on, to_on)
-        } else {
-            Window::Instants(now, now_plus_1s)
-        };
-
-        for occ in expand(&rule, &series_start, Some(&window)) {
-            if replaced.contains(&(row.id, occ.instance_key())) {
-                continue;
-            }
+    for series in expanded {
+        for occ in series.occurrences {
             let active = match occ {
                 Occurrence::Timed { start, end, .. } => start <= now && now < end,
                 Occurrence::AllDay { start_on, end_on } => {
@@ -613,9 +627,9 @@ pub(crate) async fn load_expanded_availability(
                 }
             };
             if active {
-                if row.show_as == "ooo" {
+                if series.row.show_as == "ooo" {
                     *has_ooo = true;
-                } else if matches!(row.show_as.as_str(), "busy" | "tentative") {
+                } else if matches!(series.row.show_as.as_str(), "busy" | "tentative") {
                     *has_busy = true;
                 }
             }
@@ -623,37 +637,6 @@ pub(crate) async fn load_expanded_availability(
     }
 
     Ok(())
-}
-
-fn series_start_from_fb_row(
-    is_all_day: bool,
-    start_local: Option<&str>,
-    time_zone: Option<&str>,
-    duration_minutes: Option<i32>,
-    start_on: Option<&str>,
-    end_on: Option<&str>,
-) -> Result<super::super::rrule::SeriesStart, CalendarError> {
-    if is_all_day {
-        let s = parse_event_date(start_on.unwrap_or("2000-01-01"))
-            .map_err(|_| ContactsError::Conflict("Stored event date is invalid."))?;
-        let e = parse_event_date(end_on.unwrap_or("2000-01-01"))
-            .map_err(|_| ContactsError::Conflict("Stored event date is invalid."))?;
-        Ok(super::super::rrule::SeriesStart::AllDay {
-            start_on: s,
-            end_on: e,
-        })
-    } else {
-        let (dt, _) = super::super::time::parse_wall_clock(start_local.unwrap_or(""))
-            .map_err(|_| ContactsError::Conflict("Stored startLocal is invalid."))?;
-        let tz = super::super::time::resolve_allowlisted_tz(time_zone.unwrap_or(""))
-            .map_err(|_| ContactsError::Conflict("Stored timeZone is invalid."))?;
-        let dur = duration_minutes.unwrap_or(60);
-        Ok(super::super::rrule::SeriesStart::Timed {
-            start_local: dt,
-            tz,
-            duration_minutes: i64::from(dur),
-        })
-    }
 }
 
 #[cfg(test)]
