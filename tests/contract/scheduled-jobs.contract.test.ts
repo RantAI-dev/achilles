@@ -18,11 +18,11 @@ async function scheduleFor(who: Person, kind: string, offsetSeconds = HOUR): Pro
   const id = Bun.randomUUIDv7();
   await exec(
     `INSERT INTO scheduled_jobs (id, org_id, kind, payload, run_at)
-     VALUES ($1, $2, $3, $4::jsonb, now() + make_interval(secs => $5))`,
+     VALUES ($1, $2, $3, jsonb_build_object('userId', $4::text), now() + make_interval(secs => $5))`,
     id,
     who.orgId,
     kind,
-    JSON.stringify({ userId: who.userId }),
+    who.userId,
     offsetSeconds,
   );
   return id;
