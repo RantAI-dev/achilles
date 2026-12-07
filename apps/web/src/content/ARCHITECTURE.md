@@ -3,7 +3,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Product** | **Achilles** (All-in-One AI-Native Workspace Suite) |
-| **Document Status** | Draft v1.6 (Aligned with `REQUIREMENTS.md` v1.6 — Chat Engine, Decoupled Email Track & 6-Wave + 3-Track Roadmap) |
+| **Document Status** | Draft v1.7 (Aligned with `REQUIREMENTS.md` v1.7 — Chat Engine, Decoupled Email Track & 8-Wave + 2-Track Roadmap) |
 | **Architecture Style** | **Rust Modular Monolith** (Single-Binary Ready → Microservice Splittable) + **Modular React SPA** |
 | **Core Tech Stack** | **Frontend:** Vite, React, TypeScript, WASM (`IronCalc`) · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `yrs`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
 | **Deployment Target** | *Cloud-First, Self-Host Ready* (1-Node Minimal hingga Multi-Node Enterprise Cluster) |
@@ -54,7 +54,7 @@ flowchart TB
         PG[("PostgreSQL 16+ (Core Data + Outbox + Base + pgvector)")]
         S3[("Object Storage (Local FS / SeaweedFS / S3 / R2)")]
         Broker[("NATS Apache-2.0 / Valkey BSD-3 (Optional: Multi-Node Cluster)")]
-        Media["Meetings Media Plane (Track M: LiveKit Apache-2.0 / str0m)"]
+        Media["Meetings Media Plane (W3: LiveKit Apache-2.0 / str0m)"]
         Mail["Email Transport (Track E: LogOnly -> AWS SES / BYOC / Stalwart)"]
         LLM["LLM & STT Providers (Cloud API / BYOK / Private Ollama-vLLM)"]
     end
@@ -127,29 +127,29 @@ achilles/
 ├── crates/
 │   ├── achilles-server/            # Main executable binary (wires Axum router, WS, workers) [W1]
 │   ├── achilles-core/              # Config, Errors, Tenant Context, Traits (Storage, Bus, MailTransport, PolicyGate, Media, LLM) [W1]
-│   ├── achilles-db/                # PostgreSQL pool, migrations, outbox_events, RLS helpers [W1]
-│   ├── achilles-auth/              # Argon2id, Opaque Session, Invite-Only Guard, user_emails; SAML/OIDC SSO & SCIM [W1 -> W6]
-│   ├── achilles-perm/              # Centralized ReBAC/RBAC Engine (check/list_objects trait + tuple schema W1; hierarchical W3) [W1]
+│   ├── achilles-db/                # PostgreSQL pool, migrations, outbox_events, RLS helpers; outbox routing & scheduled_jobs (W3) [W1 -> W3]
+│   ├── achilles-auth/              # Argon2id, Opaque Session, Invite-Only Guard, user_emails; SAML/OIDC SSO & SCIM [W1 -> W8]
+│   ├── achilles-perm/              # Centralized ReBAC/RBAC Engine (check/list_objects trait + tuple schema W1; hierarchical W5) [W1]
 │   ├── achilles-contacts/          # Org Chart, Teams (auto_space), manager_id, External Contacts [W1]
 │   ├── achilles-realtime/          # Axum WebSocket Gateway, One-Time Ticket, Screen-Scoped Presence, RealtimeBus [W1]
-│   ├── achilles-message/           # channel/dm/ext_dm, seq/resync; W2 polish: threads, reactions, CardHandler [W1 -> W2]
+│   ├── achilles-message/           # channel/dm/ext_dm, seq/resync; W2 polish: threads, reactions, CardHandler; W3 call lifecycle hooks [W1 -> W3]
 │   ├── achilles-blobs/             # Shared S3 Presigned Object Storage (Chat attachments W1; Email .eml Track E) [W1]
-│   ├── achilles-audit/             # Immutable Append-Only Audit Log emission (W1); retention & SIEM exporter (W6) [W1 -> W6]
+│   ├── achilles-audit/             # Immutable Append-Only Audit Log emission (W1); retention & SIEM exporter (W8) [W1 -> W8]
 │   ├── achilles-notify/            # Notification Center + NotificationSource registry [W2]
-│   ├── achilles-calendar/          # Personal/Team/Room Calendars, RRULE, Free/Busy, generic conference field [W2]
-│   ├── achilles-tasks/             # My Tasks (TaskSource registry), Triage, Agile Projects & Sprints [W2]
-│   ├── achilles-home/              # Home Overview read composition [W2]
-│   ├── achilles-search/            # SearchBackend trait (PG FTS W2 -> Tantivy + pgvector W5), ACL-aware via perm [W2 -> W5]
-│   ├── achilles-workspace/         # Drive, Flat Spaces, My Drive privacy, Sharing, Guest Links, asset_project_links [W3]
-│   ├── achilles-crdt/              # Y-Rust (yrs) real-time collaboration & snapshot compaction [W3]
-│   ├── achilles-docs/              # Docs helpers, relative-position comments & mentions [W3]
-│   ├── achilles-base/              # Unified Engine for Multi-Table Relational Base, Forms, Schema, Rollups & aggregate API [W4]
-│   ├── achilles-flow/              # Unified Workflow Engine: Automation Runner + Approvals State Machine [W4]
-│   ├── achilles-ai/                # Rig LLM Orchestrator, Permission-Aware RAG, Agents, AI Fields, AI Minutes [W5]
-│   ├── achilles-base-apps/         # Built-in App Studio Runtime, Prompt/Manual Schema & Published App Routing [W5]
-│   ├── achilles-policy/            # Enterprise DLP PolicyGate implementation & Dynamic Watermark [W6]
+│   ├── achilles-calendar/          # Personal/Team/Room Calendars, RRULE, Free/Busy, generic conference field [W3]
+│   ├── achilles-tasks/             # My Tasks (TaskSource registry), Triage, Agile Projects & Sprints [W4]
+│   ├── achilles-home/              # Home Overview read composition [W4]
+│   ├── achilles-search/            # SearchBackend trait (PG FTS W4 -> Tantivy + pgvector W7), ACL-aware via perm [W4 -> W7]
+│   ├── achilles-workspace/         # Drive, Flat Spaces, My Drive privacy, Sharing, Guest Links, asset_project_links [W5]
+│   ├── achilles-crdt/              # Y-Rust (yrs) real-time collaboration & snapshot compaction [W5]
+│   ├── achilles-docs/              # Docs helpers, relative-position comments & mentions [W5]
+│   ├── achilles-base/              # Unified Engine for Multi-Table Relational Base, Forms, Schema, Rollups & aggregate API [W6]
+│   ├── achilles-flow/              # Unified Workflow Engine: Automation Runner + Approvals State Machine [W6]
+│   ├── achilles-ai/                # Rig LLM Orchestrator, Permission-Aware RAG, Agents, AI Fields, AI Minutes [W7]
+│   ├── achilles-base-apps/         # Built-in App Studio Runtime, Prompt/Manual Schema & Published App Routing [W7]
+│   ├── achilles-policy/            # Enterprise DLP PolicyGate implementation & Dynamic Watermark [W8]
 │   ├── achilles-mail/              # [Track E — Decoupled] MailTransport AWS SES (Jakarta/SG), mail-parser, BYOC/Stalwart
-│   ├── achilles-meetings/          # [Track M — Decoupled] Room Signaling, MediaPlane (LiveKit/str0m), Recording -> blobs
+│   ├── achilles-meetings/          # Room Signaling, MediaPlane (LiveKit/str0m), Calls, Recording -> blobs [W3]
 │   └── achilles-office/            # [Track O — Decoupled] IronCalc Sheets backend, Slides, .docx/.xlsx/.pptx I/O
 │
 └── infra/
@@ -163,7 +163,7 @@ achilles/
 
 ### 4.1 Multi-Tenant Isolation, Wave 1 Auth, External Contacts & 3-Pillar Model (`achilles-auth`, `achilles-contacts`, `achilles-core`)
 - **Wave 1 Identity & Auth (Email sebagai Login Dulu, Verifikasi Ditunda Aman):**
-  - **Entitas Terpisah:** `users` (identitas global lintas org), `user_emails` (email login terpisah dengan **`UNIQUE (email_normalized)` penuh** — `trim + lowercase + NFKC`), `sessions` (token opaque ter-hash di DB, dikirim lewat cookie `HttpOnly; Secure; SameSite=Lax` agar logout/revoke instan; **bukan** JWT untuk web session; siap diperluas ke `session_org_grants` saat SSO/timeout org aktif di W6), dan `org_members`. Password di-hash menggunakan **`argon2id`** dengan rate limit per IP dan per email sejak W1.
+  - **Entitas Terpisah:** `users` (identitas global lintas org), `user_emails` (email login terpisah dengan **`UNIQUE (email_normalized)` penuh** — `trim + lowercase + NFKC`), `sessions` (token opaque ter-hash di DB, dikirim lewat cookie `HttpOnly; Secure; SameSite=Lax` agar logout/revoke instan; **bukan** JWT untuk web session; siap diperluas ke `session_org_grants` saat SSO/timeout org aktif di W8), dan `org_members`. Password di-hash menggunakan **`argon2id`** dengan rate limit per IP dan per email sejak W1.
   - **Config Guard Anti Pre-Hijacking:** Dua konfigurasi eksplisit: `auth.signup_mode = invite_only | open` dan `auth.email_verification = off | required`. **Server wajib menolak boot** apabila `signup_mode = open` sementara `email_verification = off`. Dengan demikian Wave 1 berjalan aman di mode **`invite_only`** (admin menerbitkan tautan invite & reset password lewat UI admin / `MailTransport::LogOnly`), tanpa risiko pengambilalihan email orang lain dan **nol migrasi skema** saat verifikasi dinyalakan di Track E Tahap A.
 - **Explicit Tenant Boundary:** Setiap request terautentikasi menghasilkan `RequestContext { user_id, org_id, org_role, team_ids[], is_guest, session_id }`.
 - **Model Kontak Eksternal ala Lark vs Role `guest`:**
@@ -174,8 +174,8 @@ achilles/
   2. **Teams (`teams`):** Grup manusia & RBAC (`@handle`, `lead_id`, `member_ids[]`, `auto_space`, `default_space_id?`) untuk routing Approvals, ownership Space, dan optional `owner_team_id` pada Projects. **Non-Admin Team Lead Self-Service:** Team Lead (`org_role = 'member'`) dapat mengelola anggota Tim mereka (`Contacts → Teams`) dan Space milik Tim mereka tanpa memperoleh akses ke **Enterprise Admin Console**, sementara perubahan `@handle`, penggantian `lead_id`, atau pembuatan/penghapusan Tim tetap dikunci khusus **Org Admin (`owner | admin`)**.
   3. **Workspace Spaces (`workspace_spaces`):** Kontainer konten datar (`visibility: 'company' | 'team' | 'private'`, `default_access: 'view' | 'edit'`, `team_id?`, `manager_ids[]`, `member_ids[]`) yang mengelompokkan aset (`workspace_assets.space_id`) tanpa *nested sub-spaces* berlebih. **Private Spaces** membatasi visibilitas hanya pada `manager_ids[]` dan `member_ids[]` (strict ABAC/membership isolation). Aset di dalam Space bersifat umum/unlinked secara bawaan dan dapat ditautkan secara opsional ke proyek.
   4. **Opt-In Project Scope (`task_projects` / `Project` & `asset_project_links`):**
-     - `TaskProject` / `Project` menyimpan `visibility: 'company' | 'team' | 'private'`, optional `owner_team_id?`, optional `default_space_id?` (kolom UUID opaque nullable sejak W2, divalidasi via trait `SpaceDirectory` saat W3 aktif), `description` / `instructions?` (konteks Copilot level proyek), serta `status: 'active' | 'archived'`.
-     - **Many-to-Many Asset Linking (`asset_project_links` di `achilles-workspace`):** Satu aset Workspace dapat ditautkan ke nol, satu, atau banyak Project melalui dialog **`Link to Project...`** sehingga `achilles-workspace` (W3) bergantung satu arah ke `achilles-tasks` (W2) tanpa *forward dependency*.
+     - `TaskProject` / `Project` menyimpan `visibility: 'company' | 'team' | 'private'`, optional `owner_team_id?`, optional `default_space_id?` (kolom UUID opaque nullable sejak W4, divalidasi via trait `SpaceDirectory` saat W5 aktif), `description` / `instructions?` (konteks Copilot level proyek), serta `status: 'active' | 'archived'`.
+     - **Many-to-Many Asset Linking (`asset_project_links` di `achilles-workspace`):** Satu aset Workspace dapat ditautkan ke nol, satu, atau banyak Project melalui dialog **`Link to Project...`** sehingga `achilles-workspace` (W5) bergantung satu arah ke `achilles-tasks` (W4) tanpa *forward dependency*.
      - **Global `activeProjectScope` & RBAC-Safe Navigation Snapshots:** `TopBar` mengatur `activeProjectScope` (`null` = *All Projects* vs `projectId`) yang memfilter **Home**, **Workspace**, **Tasks**, **Copilot (`⌘J`)**, dan **Global Search (`⌘K`)** secara sinkron. Baik `restoreSnapshot` (Back/Forward History `Alt+←`/`Alt+→`) maupun `switchCurrentUser` melakukan sanitasi otomatis terhadap state navigasi aktif agar perubahan persona atau traversal history tidak pernah menyisakan state tanpa izin.
 
 ---
@@ -185,8 +185,8 @@ Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / 
 
 - **Kontrak Anti-Rework Lintas Wave (`achilles-perm`):**
   - **Interface & Skema Final di W1:** Trait `PermissionService` (`check(subject, relation, object)` dan `list_objects(subject, relation, object_type)`), daftar subject types **`user | guest | bot | agent`**, serta tabel tuple (sudah mendukung `subject_set` / userset) dikunci sejak **W1**.
-  - **Evaluator Bertahap Tanpa Ubah Caller:** Di W1–W2, internal `achilles-perm` menjalankan **evaluator flat/1-hop** (ringan untuk org, team, conversation, contact, calendar, tasks). Di W3, evaluator internal diperluas ke **recursive/hierarchical traversal** (`team → space → asset`) **tanpa mengubah 1 baris pun signature trait atau kode caller** — dikunci oleh *contract test* yang sama, dan seluruh caller dilarang bypass via SQL JOIN langsung ke tabel membership.
-  - **PolicyGate Hook sejak W1:** Trait `PolicyGate` (*pre-write* & *pre-share*) dipasang sejak W1 sebagai *no-op*, lalu diisi oleh `achilles-policy` (DLP & Dynamic Watermark) di W6 sehingga seluruh modul otomatis terlindungi tanpa refactor.
+  - **Evaluator Bertahap Tanpa Ubah Caller:** Di W1–W4, internal `achilles-perm` menjalankan **evaluator flat/1-hop** (ringan untuk org, team, conversation, contact, calendar, meetings, calls, tasks, search, home). Di W5, evaluator internal diperluas ke **recursive/hierarchical traversal** (`team → space → asset`) **tanpa mengubah 1 baris pun signature trait atau kode caller** — dikunci oleh *contract test* yang sama, dan seluruh caller dilarang bypass via SQL JOIN langsung ke tabel membership.
+  - **PolicyGate Hook sejak W1:** Trait `PolicyGate` (*pre-write* & *pre-share*) dipasang sejak W1 sebagai *no-op*, lalu diisi oleh `achilles-policy` (DLP & Dynamic Watermark) di W8 sehingga seluruh modul otomatis terlindungi tanpa refactor.
 - **Kontrak Fungsi Otorisasi Terpusat (`permissions.ts` → Rust `achilles-perm`):**
   1. **Spaces & Content:**
      - `canCreateSpace(user, teams, policy)` → mengikuti `SpaceCreationPolicy` (`admins_only | admins_and_leads | all_members`; ditolak untuk `guest`).
@@ -224,7 +224,7 @@ Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / 
   - (org1, space, sp_product, editor, team, team_eng, member)
   - (org1, doc, d_99, parent, space, sp_product, NULL)
   - (org1, team, team_eng, member, user, u_42, NULL)
-  → Evaluasi W1–W2: flat/1-hop | Evaluasi W3+: recursive CTE / userset + LRU cache
+  → Evaluasi W1–W4: flat/1-hop | Evaluasi W5+: recursive CTE / userset + LRU cache
   ```
 - **Caching & Invalidation:** Cache keputusan permission berbasis TTL pendek + invalidasi instan lewat `EventBus` setiap kali ada perubahan role/sharing/membership.
 - **Peran untuk Search & AI RAG:** Menyediakan fungsi `list_objects` / `filter_authorized_objects` agar `achilles-search` dan `achilles-ai` **tidak pernah mengembalikan dokumen tanpa izin**.
@@ -239,22 +239,22 @@ Achilles membangun **Chat Engine native di Rust** menggunakan pendekatan **Clean
   - **Pemisahan `RealtimeBus` vs `EventBus` (Durable Outbox):**
     - **Event Ephemeral** (`typing`, `presence`): langsung disiarkan via trait **`RealtimeBus`** (`tokio::sync::broadcast` di W1, zero Redis/broker).
     - **Event Durable Lintas Crate** (`message.created`, `team.created`, `user.invited`, dll.): ditulis ke tabel **`outbox_events`** di dalam transaksi PostgreSQL yang sama (`EventBus`), dibangunkan lewat `tokio::sync::Notify` pada single-node W1. Fan-out pesan baru ke WebSocket **hanya dijalankan pasca-commit** sehingga klien tidak pernah menerima *ghost message* dari transaksi yang rollback.
-  - **Jalur Scale-up:** 1-node `tokio::broadcast` + `Notify` (W1) → 2–3 node HA via PG `LISTEN/NOTIFY` (~60-byte `{c, s}` wakeup) → multi-node enterprise via **NATS (Apache-2.0)** (W6), dengan opsi edge gateway **Centrifugo (Apache-2.0)** bila skala koneksi WebSocket/mobile SDK membutuhkannya.
+  - **Jalur Scale-up:** 1-node `tokio::broadcast` + `Notify` (W1) → 2–3 node HA via PG `LISTEN/NOTIFY` (~60-byte `{c, s}` wakeup) → multi-node enterprise via **NATS (Apache-2.0)** (W8), dengan opsi edge gateway **Centrifugo (Apache-2.0)** bila skala koneksi WebSocket/mobile SDK membutuhkannya.
 - **Invarian Data & Protokol Chat:**
   - **Jenis Percakapan & Connected Channel:** `conversations.kind = 'channel' | 'dm' | 'ext_dm'` dengan kolom unik global `dm_key TEXT NULL` (`org:{org_id}:{min_u}:{max_u}` untuk DM internal; `ext:{min_u}:{max_u}` untuk DM eksternal 1:1 via `contact_connections`). External 1:1 DM tampil di inbox masing-masing pihak tanpa perlu pindah organisasi; external group chat (W2) memperluas kebijakan tanpa migrasi skema.
   - **Write Idempoten & Urutan Monotonik:** Pengiriman pesan lewat HTTP POST dengan constraint `UNIQUE(conversation_id, client_msg_id)`. Nomor urut `messages.seq BIGINT` per conversation dialokasikan secara atomik di dalam transaksi (`UPDATE chat_channel_counters SET last_seq = last_seq + 1 RETURNING last_seq`). Unread per user dihitung akurat lewat `conversation_members.last_read_seq`.
-  - **Skema W1 Siap Ekstensi W2:** Tabel `messages` sejak W1 menyertakan `thread_root_id UUID NULL` (dengan *partial index* `WHERE thread_root_id IS NOT NULL`), `kind TEXT NOT NULL DEFAULT 'text'` (`CHECK (kind IN ('text', 'system', 'card'))`), dan `payload JSONB NULL`. Di W2 ditambahkan tabel terpisah `message_reactions` serta registry **`CardHandler`** sehingga Approvals (W4) cukup mendaftarkan handler tanpa memodifikasi `achilles-message`.
+  - **Skema W1 Siap Ekstensi W2:** Tabel `messages` sejak W1 menyertakan `thread_root_id UUID NULL` (dengan *partial index* `WHERE thread_root_id IS NOT NULL`), `kind TEXT NOT NULL DEFAULT 'text'` (`CHECK (kind IN ('text', 'system', 'card'))`), dan `payload JSONB NULL`. Di W2 ditambahkan tabel terpisah `message_reactions` serta registry **`CardHandler`** sehingga Approvals (W6) cukup mendaftarkan handler tanpa memodifikasi `achilles-message`.
   - **Keamanan & Keandalan WebSocket:**
     - Autentikasi WS memakai **one-time ticket berumur 30 detik** (`POST /v1/ws-ticket`) + validasi header `Origin` (**tanpa** token di query string URL).
     - **User-Bound Fan-Out & Bounded Queue:** Setiap socket memiliki antrean terbatas; apabila penuh/lag atau reconnect, server mengirim sinyal `{"type":"resync"}` dan klien melakukan *catch-up* lewat `GET /v1/conversations/:id/messages?after_seq=N`.
     - **Screen-Scoped Presence:** Status online/typing hanya berlangganan pada pengguna/percakapan yang sedang tampil di layar aktif (menghindari *broadcast storm* `presence:{org_id}`).
   - **Attachment Bersama (`achilles-blobs`):** Lampiran file diunggah langsung lewat presigned S3 URL ke tabel `blobs` (`sha256`, `size`, `content_type`, `org_id`) yang juga dipakai ulang untuk `.eml` & lampiran Email di Track E.
   - **Tanpa E2EE (Sengaja, *By Design*):** Enkripsi mengandalkan TLS 1.3 (*in-transit*) + enkripsi *at-rest* server agar **Global Search**, **AI Copilot RAG**, **DLP**, dan **Immutable Audit Logs** dapat berfungsi penuh.
-- **Multiplexing Topik pada 1 Koneksi WSS (W1 → W4):**
+- **Multiplexing Topik pada 1 Koneksi WSS (W1 → W6):**
   - `user:{user_id}` → fan-out event chat (`message.new`, `message.updated`, `read.cursor`), `notify` fail-closed (W2), dan sinyal `resync`.
   - `screen:presence` → langganan *screen-scoped* untuk typing & status online.
-  - `crdt:{asset_id}` → binary frame Yjs/`yrs` untuk Docs, Slides, dan metadata Base (W3+).
-  - `base:{table_id}` → delta update baris/view Base secara real-time (W4+).
+  - `crdt:{asset_id}` → binary frame Yjs/`yrs` untuk Docs, Slides, dan metadata Base (W5+).
+  - `base:{table_id}` → delta update baris/view Base secara real-time (W6+).
 
 ---
 
@@ -270,29 +270,29 @@ Achilles membangun **Chat Engine native di Rust** menggunakan pendekatan **Clean
 ### 4.5 Unified Base, Flow (Approvals + Automation) & Agile Tasks (`achilles-base`, `achilles-flow`, `achilles-tasks`, `achilles-base-apps`)
 Sesuai keputusan PRD (**Pisah di UI, Satu di Engine**) dengan batas crate tanpa tumpang tindih:
 
-- **Relational Multi-Table Engine (`achilles-base` — W4):**
+- **Relational Multi-Table Engine (`achilles-base` — W6):**
   Pendekatan **Hybrid Typed-Metadata + Indexed JSONB** (lebih aman & ringan dari `ALTER TABLE` liar untuk multi-tenant, tapi jauh lebih cepat dari EAV murni):
-  - `bases` → `base_tables` (multi-tabel per Base, misal `accounts`, `initiatives`, `milestones`) → `base_fields` (definisi tipe kolom `PK`, `FK`, `Text`, `Select`, `Currency`, `Person`, `Date`, `Rollup`, `AI Field` via plugin `FieldComputer` di W5, formula AST) → `base_views` (gate W4: **Grid, Kanban, Calendar, Form** + API `aggregate(table, group_by, metric)` tetap; Gantt interaktif & custom Dashboard widget di W5).
+  - `bases` → `base_tables` (multi-tabel per Base, misal `accounts`, `initiatives`, `milestones`) → `base_fields` (definisi tipe kolom `PK`, `FK`, `Text`, `Select`, `Currency`, `Person`, `Date`, `Rollup`, `AI Field` via plugin `FieldComputer` di W7, formula AST) → `base_views` (gate W6: **Grid, Kanban, Calendar, Form** + API `aggregate(table, group_by, metric)` tetap; Gantt interaktif & custom Dashboard widget di W7).
   - `base_records` menyimpan `data JSONB` dengan **GIN index** + kolom *generated/indexed* untuk field yang sering di-filter/sort, serta tabel relasi khusus `base_record_links` dan index Foreign Key (`account_id`, `record_id`) untuk *1:N Relation / Lookup / Rollup* (count & sum agregasi lintas tabel) berkecepatan tinggi.
   - **Schema ER Introspection:** Endpoint metadata mengekspor graf relasi (`tables`, `fields`, `foreign_keys`, `rollups`) untuk merender **Visual Schema ER Diagram** dan validasi integritas di runtime.
   - *(Opsional Optimasi Skala Besar):* Tabel dengan >100.000 baris bisa dipromosikan otomatis ke partisi PostgreSQL khusus.
-- **Built-in App Studio Runtime (`achilles-base-apps` — W5):**
+- **Built-in App Studio Runtime (`achilles-base-apps` — W7):**
   - Menyimpan definisi aplikasi di tabel `base_apps` (`id`, `org_id`, `base_id`, `name`, `layout`, `source_tables[]`, `widgets_json`, `prompt_history[]`, `share_slug`, `published`).
   - **AI Prompt & Manual Compiler:** Request *Prompt AI* (`achilles-ai` via `Rig`) atau perubahan *Manual Builder* menghasilkan/memperbarui skema deklaratif aplikasi (*Client Portal*, *Delivery Pipeline*, *KPI Tracker*, *Intake Hub*) beserta preview kode TypeScript/React berbasis **`@achilles/base-sdk`** (`useBaseTable`, `createRecord`, `updateRecord`).
   - **Sandboxed Artifact Canvas & ReBAC CRUD API:** Seluruh operasi baca/tulis dari **Live App** melewati REST/WebSocket endpoint `achilles-base-apps` yang diverifikasi langsung oleh **`achilles-perm` (ReBAC)** sehingga aplikasi tidak pernah membocorkan baris/kolom di luar hak akses user.
   - **Published App Routing:** Aplikasi berstatus `published = true` dapat diakses melalui rute `/apps/:slug` (internal org atau scoped guest token sesuai kebijakan Admin).
-- **Forms (`achilles-base` — W4):** Saat user membuat Form baru (`+ New Form`), sistem otomatis membuat 1 `form_definition` (layout halaman, *branching logic*, branding, mode anonim/kuis) yang terikat 1:1 dengan 1 `base_table`. Setiap respons form langsung menjadi baris di `base_records`.
-- **Unified Flow Engine — Automation & Approvals (`achilles-flow` — W4):** Menggabungkan Automation Runner dan Approvals State Machine dalam satu engine agar tidak terjadi duplikasi mesin workflow. Sebuah `approval_template` mengikat 1 `form_definition` + 1 `approval_flow_graph` (node: *Direct Manager dari Contacts, Role/User spesifik, Parallel, Conditional Branch, Delegasi OOO dari Calendar*) + 1 `base_table` arsip. Saat diajukan, `achilles-flow` mengirim **Interactive Approval Card** ke **Message** melalui registry `CardHandler` (tanpa memodifikasi `achilles-message`), lalu mencatat keputusan ke `base_records` + `audit_logs`.
-- **Agile Sprint/Issue Engine, Triage Flow & My Tasks (`achilles-tasks` — W2):**
-  - **My Tasks Aggregator (`TaskSource` Registry) & UTC-Safe Date Engine:** Tabel `tasks` bertindak sebagai *Unified Action Hub* lintas modul lewat trait `TaskSource` (`personal | message | issues` di W2; `doc_checkbox`, `base_record`, `meeting_action`, `mail` mendaftarkan dirinya saat wave/track terkait aktif tanpa membuka ulang kode `achilles-tasks`). Tanggal jatuh tempo dinormalisasi dalam format ISO `YYYY-MM-DD` tanpa pergeseran timezone (`Today / Upcoming / Overdue / Completed`).
+- **Forms (`achilles-base` — W6):** Saat user membuat Form baru (`+ New Form`), sistem otomatis membuat 1 `form_definition` (layout halaman, *branching logic*, branding, mode anonim/kuis) yang terikat 1:1 dengan 1 `base_table`. Setiap respons form langsung menjadi baris di `base_records`.
+- **Unified Flow Engine — Automation & Approvals (`achilles-flow` — W6):** Menggabungkan Automation Runner dan Approvals State Machine dalam satu engine agar tidak terjadi duplikasi mesin workflow. Sebuah `approval_template` mengikat 1 `form_definition` + 1 `approval_flow_graph` (node: *Direct Manager dari Contacts, Role/User spesifik, Parallel, Conditional Branch, Delegasi OOO dari Calendar*) + 1 `base_table` arsip. Saat diajukan, `achilles-flow` mengirim **Interactive Approval Card** ke **Message** melalui registry `CardHandler` (tanpa memodifikasi `achilles-message`), lalu mencatat keputusan ke `base_records` + `audit_logs`.
+- **Agile Sprint/Issue Engine, Triage Flow & My Tasks (`achilles-tasks` — W4):**
+  - **My Tasks Aggregator (`TaskSource` Registry) & UTC-Safe Date Engine:** Tabel `tasks` bertindak sebagai *Unified Action Hub* lintas modul lewat trait `TaskSource` (`personal | message | issues` di W4; `doc_checkbox`, `base_record`, `meeting_action`, `mail` mendaftarkan dirinya saat wave/track terkait aktif tanpa membuka ulang kode `achilles-tasks`). Tanggal jatuh tempo dinormalisasi dalam format ISO `YYYY-MM-DD` tanpa pergeseran timezone (`Today / Upcoming / Overdue / Completed`).
   - **Issue Triage & Provenance Audit Trail:** Mendukung status `triage` (termasuk *General Triage Auto-route* serta intake dari **Chat** & **Mail**), status `declined`, view **Reported by Me**, serta `activity_log` dan *provenance* yang merekam pelapor, sumber asal, dan keputusan Accept/Decline.
-  - **Jira-Level Agile Projects (`task_projects`):** Mendukung `owner_team_id?` (kepemilikan opsional oleh satu `Team`, tetap lintas-fungsi untuk assignee), `default_space_id?` (UUID opaque nullable sejak W2, divalidasi via `SpaceDirectory` di W3), prefix key (`WEB`, `Q4L`, `ONB` + counter sequence untuk `issue_key` unik), `task_sprints` (`active | planned | completed`, *Sprint Goal*, rentang tanggal), hierarki `issue_type` (`epic | story | task | bug` dengan `epic_id`, `start_date`, `due_date` untuk **Multi-Month Segmented Epic Timeline**), `story_points`, `labels[]`, `task_subtasks`, `task_dependencies` (`blocked_by_key`), dan `task_comments`.
+  - **Jira-Level Agile Projects (`task_projects`):** Mendukung `owner_team_id?` (kepemilikan opsional oleh satu `Team`, tetap lintas-fungsi untuk assignee), `default_space_id?` (UUID opaque nullable sejak W4, divalidasi via `SpaceDirectory` di W5), prefix key (`WEB`, `Q4L`, `ONB` + counter sequence untuk `issue_key` unik), `task_sprints` (`active | planned | completed`, *Sprint Goal*, rentang tanggal), hierarki `issue_type` (`epic | story | task | bug` dengan `epic_id`, `start_date`, `due_date` untuk **Multi-Month Segmented Epic Timeline**), `story_points`, `labels[]`, `task_subtasks`, `task_dependencies` (`blocked_by_key`), dan `task_comments`.
 
 ---
 
-### 4.6 Office Engines (`achilles-docs` [W3] & `achilles-office` [Track O])
-1. **Docs (`achilles-docs` — W3):**
-   - **Frontend:** Custom Block Editor di atas **Tiptap Core / ProseMirror (MIT)** + `Yjs`. Node kustom untuk *Slash Menu*, *Callout*, *Mermaid*, *Checklist (sync ke My Tasks via `TaskSource`)*, dan *Live Embed* (Base View / Sheets Chart saat W4/Track O aktif).
+### 4.6 Office Engines (`achilles-docs` [W5] & `achilles-office` [Track O])
+1. **Docs (`achilles-docs` — W5):**
+   - **Frontend:** Custom Block Editor di atas **Tiptap Core / ProseMirror (MIT)** + `Yjs`. Node kustom untuk *Slash Menu*, *Callout*, *Mermaid*, *Checklist (sync ke My Tasks via `TaskSource`)*, dan *Live Embed* (Base View / Sheets Chart saat W6/Track O aktif).
    - **Backend (Rust):** `yrs` sync, komentar terikat *relative position* Yjs (tidak bergeser saat teks diedit), serta konversi Markdown/PDF (`.docx` I/O di Track O).
 2. **Sheets (`achilles-office` — Track O, `IronCalc` Pure Rust + WASM):**
    - **Frontend:** Custom **HTML5 Canvas Grid** (virtualized untuk ratusan ribu sel tanpa lag DOM) berkomunikasi dengan **`IronCalc` yang dikompilasi ke WebAssembly (WASM)** di dalam **Web Worker** — sehingga recalculation formula berjalan lokal secepat native tanpa memblokir UI thread.
@@ -303,8 +303,8 @@ Sesuai keputusan PRD (**Pisah di UI, Satu di Engine**) dengan batas crate tanpa 
 
 ---
 
-### 4.7 Meetings & Media Plane (`achilles-meetings` — Track M Decoupled)
-WebRTC SFU adalah bagian paling sensitif terhadap jaringan (NAT/TURN, simulcast, packet loss). Karena media plane tidak bergantung pada LLM, modul Meetings dipisahkan sebagai **Track M** (dapat diaktifkan kapan saja setelah W2 tanpa memblokir Core Spine). Interaksi media dibungkus dalam trait `MediaPlane`:
+### 4.7 Meetings, Calls & Media Plane (`achilles-meetings` — W3)
+WebRTC SFU adalah bagian paling sensitif terhadap jaringan (NAT/TURN, simulcast, packet loss). Karena media plane tidak bergantung pada LLM, modul Meetings semula dipisahkan sebagai **Track M**; sejak restrukturisasi wave v1.7 ia menjadi bagian **W3** bersama Calendar dan Calls (karena Calendar dan Meetings saling bergantung, dan wave tidak boleh bergantung pada track), dengan isolasi lewat trait `MediaPlane` tetap dipertahankan (tanpa memblokir Core Spine). Interaksi media dibungkus dalam trait `MediaPlane`:
 
 ```rust
 #[async_trait]
@@ -317,9 +317,9 @@ pub trait MediaPlane: Send + Sync {
 }
 ```
 
-- **Implementasi Opsi A (Pragmatis Cepat — Rekomendasi Track M):** Adapter ke **LiveKit Server (Apache-2.0)** khusus untuk *media routing (SFU)* dan *recording (`egress`)* yang menyimpan rekaman ke `achilles-blobs`. Seluruh auth, akses wajib akun, lobi, integrasi field `conference` Calendar, dan kontrol izin tetap dikuasai penuh oleh **Rust**.
+- **Implementasi Opsi A (Pragmatis Cepat — Rekomendasi W3):** Adapter ke **LiveKit Server (Apache-2.0)** khusus untuk *media routing (SFU)* dan *recording (`egress`)* yang menyimpan rekaman ke `achilles-blobs`. Seluruh auth, akses wajib akun, lobi, integrasi field `conference` Calendar, dan kontrol izin tetap dikuasai penuh oleh **Rust**.
 - **Implementasi Opsi B (Pure-Rust R&D):** Adapter ke SFU internal Rust berbasis **`str0m` (MIT/Apache-2.0)** jika di fase lanjut ingin *100% single-language stack*.
-- **Decoupled AI Minutes Event (`meeting.recording_ready`):** Track M tidak mengandung STT maupun LLM; ia hanya memancarkan event `meeting.recording_ready` lewat `outbox_events`. Saat **W5 (`achilles-ai`)** aktif, konsumen AI mengambil rekaman, menjalankan STT (*speaker diarization* per `user_id`), merangkum **Keputusan & Action Items**, dan mendorongnya ke Docs/Tasks/Base secara otomatis.
+- **Decoupled AI Minutes Event (`meeting.recording_ready`):** `achilles-meetings` tidak mengandung STT maupun LLM; ia hanya memancarkan event `meeting.recording_ready` lewat `outbox_events`. Saat **W7 (`achilles-ai`)** aktif, konsumen AI mengambil rekaman, menjalankan STT (*speaker diarization* per `user_id`), merangkum **Keputusan & Action Items**, dan mendorongnya ke Docs/Tasks/Base secara otomatis.
 
 ---
 
@@ -330,8 +330,8 @@ flowchart LR
     Q["User Prompt / Search Query"] --> Auth["1. Resolve User Scopes (achilles-perm)"]
     Auth --> Hybrid["2. Hybrid Retrieval (Org + Allowed Scopes Only)"]
     subgraph Retrieval
-        Tantivy["SearchBackend: PG FTS W2 -> Tantivy W5"]
-        Vec["PostgreSQL pgvector (Semantic W5)"]
+        Tantivy["SearchBackend: PG FTS W4 -> Tantivy W7"]
+        Vec["PostgreSQL pgvector (Semantic W7)"]
     end
     Hybrid --> Tantivy
     Hybrid --> Vec
@@ -342,7 +342,7 @@ flowchart LR
     Rig --> Out["6. Streaming Answer + Clickable Citations + Action Proposal (HITL)"]
 ```
 
-- **Unified Search Trait & Event-Driven Indexing:** `achilles-search` mengekspos satu trait **`SearchBackend`** yang mengonsumsi event langsung dari `outbox_events` (bukan kode indexing tersebar per modul). Di **W2** memakai backend **PostgreSQL FTS** (`simple + unaccent + pg_trgm`) agar zero infra tambahan; di **W5** menambahkan backend **Tantivy** + **PostgreSQL `pgvector`** secara transparan. Seluruh filter ACL wajib melewati `achilles-perm::list_objects` (dengan pengecualian `ai_excluded = true`).
+- **Unified Search Trait & Event-Driven Indexing:** `achilles-search` mengekspos satu trait **`SearchBackend`** yang mengonsumsi event langsung dari `outbox_events` (bukan kode indexing tersebar per modul). Di **W4** memakai backend **PostgreSQL FTS** (`simple + unaccent + pg_trgm`) agar zero infra tambahan; di **W7** menambahkan backend **Tantivy** + **PostgreSQL `pgvector`** secara transparan. Seluruh filter ACL wajib melewati `achilles-perm::list_objects` (dengan pengecualian `ai_excluded = true`).
 - **Zero-Leak Security Guarantee (`canAiRetrieveAsset` & `filterCitations`):**
   1. **Pre-filter:** Query Tantivy & `pgvector` hanya mencari pada `org_id` yang sama, `space_id` yang diizinkan user (`canViewSpace`), kepemilikan pribadi (`My Drive` tanpa bypass Admin), serta aset/folder yang tidak bertanda `ai_excluded`. Bila **Opt-In Project Scope** aktif (`activeProjectScope`), retrieval memfilter aset (`projectIds`) dan task (`projectId`) sesuai proyek aktif.
   2. **Post-filter Verification & Zero-Leak Refusal:** Sebelum potongan teks (*chunk*) masuk ke prompt LLM, `achilles-perm` memverifikasi ulang hak akses objek secara real-time. Jika prompt menyasar dokumen yang ditolak oleh `canAiRetrieveAsset` (karena Private Space, Team Space lain, `My Drive` pengguna lain, atau `ai_excluded`), sistem **menolak tanpa membocorkan judul, angka anggaran, ataupun sitasi**, dan langsung mencatat event audit **`COPILOT_RETRIEVAL_BLOCKED`** (`outcome: BLOCKED`).
@@ -412,10 +412,10 @@ Arsitektur yang sama persis dapat berjalan dalam dua mode hanya lewat konfiguras
 | **Database** | 1 PostgreSQL 16 (`pgvector`, `outbox_events`) | Managed HA PostgreSQL (Primary + Read Replicas + PgBouncer) |
 | **Realtime / Event Bus / Cache** | In-process Rust (`tokio::sync::broadcast` + `Notify` + `moka` cache) — **Zero Broker** *(2–3 node HA: PG `LISTEN/NOTIFY`)* | **NATS JetStream (Apache-2.0)** + **Valkey (BSD-3)** *(opsional **Centrifugo Apache-2.0** di edge WS)* |
 | **Object Storage** | Local Volume atau single **SeaweedFS (Apache-2.0)** | AWS S3 / Cloudflare R2 / SeaweedFS / Enterprise S3 |
-| **Search Index** | PG FTS (W2) → `Tantivy` local disk volume (W5) | Sharded `Tantivy` / Quickwit (Pure Rust S3-backed search) |
+| **Search Index** | PG FTS (W4) → `Tantivy` local disk volume (W7) | Sharded `Tantivy` / Quickwit (Pure Rust S3-backed search) |
 | **Email Transport *(Track E)*** | `MailTransport::LogOnly` (W1) atau AWS SES / Stalwart single-tenant | **AWS SES** (`ap-southeast-3` Jakarta / `ap-southeast-1` Singapore) + SNS/SQS + `mail-parser` |
-| **Meetings Media *(Track M)*** | 1 container LiveKit Apache-2.0 (atau pure-Rust `str0m` SFU) | Multi-region LiveKit Mesh / SFU cluster |
-| **AI LLM *(W5)*** | Cloud API / BYOK / lokal Ollama | Multi-provider routing + Dedicated Private vLLM / Enterprise BYOK |
+| **Meetings Media *(W3)*** | 1 container LiveKit Apache-2.0 (atau pure-Rust `str0m` SFU) | Multi-region LiveKit Mesh / SFU cluster |
+| **AI LLM *(W7)*** | Cloud API / BYOK / lokal Ollama | Multi-provider routing + Dedicated Private vLLM / Enterprise BYOK |
 
 ---
 
@@ -423,11 +423,11 @@ Arsitektur yang sama persis dapat berjalan dalam dua mode hanya lewat konfiguras
 
 ### 6.1 Security Controls by Design
 - **Transport & Storage (No E2EE by Design):** TLS 1.3 wajib (*in-transit*) + enkripsi *at-rest* di storage; rahasia sensitif (BYOK LLM keys, OAuth tokens, Webhook secrets) dienkripsi per-tenant dengan *envelope encryption* (AES-256-GCM). E2EE sengaja tidak diterapkan agar **Global Search**, **AI Copilot RAG**, **DLP**, dan **Audit** berfungsi penuh.
-- **DLP & Dynamic Watermark (`PolicyGate` W1 no-op → `achilles-policy` W6):** Metadata kebijakan DLP (blokir download, blokir copy, tampilkan watermark) dikirim bersama payload dokumen dan ditegakkan di API (signed short-lived URL, tanpa `Content-Disposition: attachment` jika download diblokir) serta overlay UI non-removable.
-- **Immutable Audit Logs (`achilles-audit` — Emisi sejak W1, SIEM Exporter di W6):** Semua aksi sensitif (login, invite, perubahan permission/membership, Space governance policy changes, akses dokumen, ekspor data, serta pelanggaran/penolakan retrieval RAG **`COPILOT_RETRIEVAL_BLOCKED`** berstatus `BLOCKED`) ditulis ke tabel *append-only* `audit_logs` sejak W1, dengan exporter SIEM (Webhook / JSONL / OpenTelemetry) ditambahkan di W6.
+- **DLP & Dynamic Watermark (`PolicyGate` W1 no-op → `achilles-policy` W8):** Metadata kebijakan DLP (blokir download, blokir copy, tampilkan watermark) dikirim bersama payload dokumen dan ditegakkan di API (signed short-lived URL, tanpa `Content-Disposition: attachment` jika download diblokir) serta overlay UI non-removable.
+- **Immutable Audit Logs (`achilles-audit` — Emisi sejak W1, SIEM Exporter di W8):** Semua aksi sensitif (login, invite, perubahan permission/membership, Space governance policy changes, akses dokumen, ekspor data, serta pelanggaran/penolakan retrieval RAG **`COPILOT_RETRIEVAL_BLOCKED`** berstatus `BLOCKED`) ditulis ke tabel *append-only* `audit_logs` sejak W1, dengan exporter SIEM (Webhook / JSONL / OpenTelemetry) ditambahkan di W8.
 - **Production Backend Security Roadmap:**
   1. **PostgreSQL RLS + Rust Policy Engine Mirror:** Fungsi pure `src/lib/permissions.ts` dipetakan 1:1 ke crate `achilles-perm` (`check` / `list_objects`) dan kebijakan *Row-Level Security* Postgres (`current_setting('app.current_user_id')` & `app.current_org_id`) sebagai pertahanan lapis kedua.
-  2. **Automated SCIM / HRIS Team Membership Sync (W6):** Sinkronisasi otomatis keanggotaan `Team`, `lead_id`, dan pencabutan akses Private Space saat mutasi departemen atau *offboarding* dari Okta / Entra ID / HRIS.
+  2. **Automated SCIM / HRIS Team Membership Sync (W8):** Sinkronisasi otomatis keanggotaan `Team`, `lead_id`, dan pencabutan akses Private Space saat mutasi departemen atau *offboarding* dari Okta / Entra ID / HRIS.
   3. **30-Day Trash Retention & Break-Glass Audit:** Pemulihan aset terhapus berjangka 30 hari dengan isolasi Space, ditambah alur *Break-Glass Emergency Access* untuk Super Admin ke Private Space dengan notifikasi wajib dan catatan audit tak terhapuskan.
 
 ### 6.2 Observability
@@ -459,12 +459,12 @@ Modul Email **tidak terikat pada nomor wave** dan sengaja di-hold sampai dibutuh
 | ID | Keputusan | Alasan Utama | Trade-off |
 | :--- | :--- | :--- | :--- |
 | **ADR-001** | **Rust Modular Monolith** (bukan microservices sejak awal) | Sangat ringan (RAM kecil), mudah di-deploy untuk internal & self-host, zero network overhead antar modul, tapi tetap bisa dipecah per crate nanti. | Perlu disiplin batas crate (tidak boleh bypass domain trait / cross-table SQL). |
-| **ADR-002** | **PostgreSQL + `pgvector` + `SearchBackend` (`PG FTS` → `Tantivy`)** | W2 jalan tanpa infra search tambahan; W5 naik ke `Tantivy` + `pgvector` tanpa Elasticsearch/Qdrant terpisah dan tanpa duplikasi pipeline indexing. | Untuk skala sangat masif (>100M chunk), `SearchBackend` tetap dapat dipindah ke Quickwit/Qdrant. |
-| **ADR-003** | **Custom ReBAC Permission Engine (`achilles-perm`) dengan Interface Final di W1** | Satu sumber kebenaran ACL (`check` / `list_objects`) untuk seluruh modul & AI RAG tanpa sidecar eksternal; evaluator flat di W1 → hierarkis di W3 tanpa ubah caller. | Membutuhkan contract test & property testing ketat agar tidak ada bypass SQL JOIN maupun bug rekursi. |
+| **ADR-002** | **PostgreSQL + `pgvector` + `SearchBackend` (`PG FTS` → `Tantivy`)** | W4 jalan tanpa infra search tambahan; W7 naik ke `Tantivy` + `pgvector` tanpa Elasticsearch/Qdrant terpisah dan tanpa duplikasi pipeline indexing. | Untuk skala sangat masif (>100M chunk), `SearchBackend` tetap dapat dipindah ke Quickwit/Qdrant. |
+| **ADR-003** | **Custom ReBAC Permission Engine (`achilles-perm`) dengan Interface Final di W1** | Satu sumber kebenaran ACL (`check` / `list_objects`) untuk seluruh modul & AI RAG tanpa sidecar eksternal; evaluator flat di W1 → hierarkis di W5 tanpa ubah caller. | Membutuhkan contract test & property testing ketat agar tidak ada bypass SQL JOIN maupun bug rekursi. |
 | **ADR-004** | **`IronCalc` (Rust + WASM)** untuk Sheets (*Track O*) | 100% native Rust, lisensi MIT/Apache-2.0, formula & `.xlsx` identik di browser (WASM) dan server (Rust). | Perlu membangun UI Canvas Grid React sendiri (namun memberi kontrol UX & performa penuh). |
-| **ADR-005** | **Forms di atas Base (`achilles-base`) + Unified Automation & Approvals (`achilles-flow`) di W4** | Nol duplikasi penyimpanan dan nol duplikasi engine workflow; `achilles-tasks` dipisah sejak W2 sehingga satu crate hanya dimiliki satu wave. | Skema `achilles-base` dan kontrak `CardHandler` (W2) harus solid sebelum W4. |
-| **ADR-006** | **Trait `MediaPlane` untuk Meetings (*Track M* Decoupled)** | Mengisolasi kompleksitas WebRTC SFU agar tidak menahan Core Spine (mulai cepat dengan LiveKit Apache-2.0 atau pure-Rust `str0m`), sementara AI Minutes mengonsumsi `meeting.recording_ready` di W5. | Menambah 1 layer abstraksi tipis di `achilles-meetings`. |
+| **ADR-005** | **Forms di atas Base (`achilles-base`) + Unified Automation & Approvals (`achilles-flow`) di W6** | Nol duplikasi penyimpanan dan nol duplikasi engine workflow; `achilles-tasks` dipisah sejak W4 sehingga satu crate hanya dimiliki satu wave. | Skema `achilles-base` dan kontrak `CardHandler` (W2) harus solid sebelum W6. |
+| **ADR-006** | **Trait `MediaPlane` untuk Meetings (W3, Decoupled)** | Mengisolasi kompleksitas WebRTC SFU agar tidak menahan Core Spine (mulai cepat dengan LiveKit Apache-2.0 atau pure-Rust `str0m`), sementara AI Minutes mengonsumsi `meeting.recording_ready` di W7. | Menambah 1 layer abstraksi tipis di `achilles-meetings`. |
 | **ADR-007** | **Custom Rust Chat Engine (Axum WS + Postgres `seq/resync`, Clean-Room ATM, No E2EE)** | Menghindari konflik lisensi AGPL/GPL & dual RBAC server chat pihak ketiga; `seq` monotonik + post-commit outbox menjamin reliabilitas; tanpa E2EE agar Search, AI RAG, DLP, dan Audit berfungsi penuh. | Fitur chat canggih (threads, reactions, cards) dibangun bertahap W1 → W2 menggunakan skema yang sudah disiapkan sejak W1. |
 | **ADR-008** | **Permissive-Only Infra Defaults (NATS / Valkey / SeaweedFS, tanpa Redis / MinIO)** | Menghindari risiko lisensi komersial/AGPL (Redis RSALv2/SSPL, MinIO AGPL) baik untuk SaaS maupun Self-Host Enterprise. | Tim ops perlu membiasakan konfigurasi NATS & SeaweedFS/S3 untuk klaster multi-node. |
 | **ADR-009** | **Decoupled Email (`Track E` On-Hold) dengan 3 Hook W1 + AWS SES (Jakarta/SG) Default** | Tim bisa langsung merilis Login (`invite_only`) + Contacts + Chat di W1 tanpa beban operasional SMTP/port 25, namun aktivasi Email kapan saja berjalan dengan nol refactor. | Mode *open self-signup* ditahan sampai Track E Tahap A (`email_verification = required`) dinyalakan. |
-| **ADR-010** | **6 Core Waves + 3 Independent Tracks + Per-Wave Guest Release Gate** | Mencegah tumpang tindih kepemilikan crate, menghilangkan *forward dependency*, dan memungkinkan Email/Meetings/Office dikerjakan paralel atau di-hold tanpa menahan rilis inti. | Membutuhkan disiplin kontrak trait (`PermissionService`, `PolicyGate`, `EventBus`, dan registry traits) sejak W1. |
+| **ADR-010** | **8 Core Waves + 2 Independent Tracks + Per-Wave Guest Release Gate** | Mencegah tumpang tindih kepemilikan crate, menghilangkan *forward dependency*, dan memungkinkan Email/Office dikerjakan paralel atau di-hold tanpa menahan rilis inti. Meetings semula Track M dan menjadi W3 di v1.7 karena Calendar bergantung padanya. | Membutuhkan disiplin kontrak trait (`PermissionService`, `PolicyGate`, `EventBus`, dan registry traits) sejak W1. |

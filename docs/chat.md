@@ -789,7 +789,7 @@ A channel can be dissolved. Dissolving is a soft delete at the conversation leve
 the conversation row is marked. Messages, threads, pins, reactions, attachments and buzz rows stay as they are, and
 nobody can read them because every chat read goes through the roster. A restore brings the group back as it was.
 The ticket says "soft-deleting its messages"; this is the group-level reading. A dissolve writes the roster
-rows, their tuples and one conversation row, never one row per message. W6-3's purge hard-deletes groups whose `dissolved_at` is older than its
+rows, their tuples and one conversation row, never one row per message. W8-3's (was W6-3) purge hard-deletes groups whose `dissolved_at` is older than its
 retention period, and keys on `dissolved_at`.
 
 ### Shapes

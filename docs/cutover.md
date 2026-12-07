@@ -119,7 +119,7 @@ needs no code change. Vercel remains door 1.
 Wave 1 uses email and password with invites only. That means `signup_mode=invite_only` and
 `email_verification=off`. Invite and reset links are printed to the server log.
 
-Open signup needs TE-1, which adds email verification. Google and other SSO arrive with W6-1.
+Open signup needs TE-1, which adds email verification. Google and other SSO arrive with W8-1.
 
 ## Migrating a module
 
@@ -127,4 +127,4 @@ A backend row ships the endpoints and the contract tests. Its web row adds the h
 and the fixtures. It then rewires the views, gates whatever the server does not back yet, and deletes
 the module's slice from `AchillesContext.tsx` and `seedData.ts`.
 
-Lowering the size baseline is batched into sweeps. W6-6 deletes whatever remains.
+Lowering the size baseline is batched into sweeps. W8-6 deletes whatever remains.

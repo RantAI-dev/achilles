@@ -125,7 +125,7 @@ export const DocsViewerModule: React.FC = () => {
           {
             icon: Cpu,
             label: 'Execution Plan',
-            value: 'Phase 15 → Wave 5',
+            value: 'Phase 15 → Wave 8',
             sub: 'First-Class Agents & Enterprise RBAC → Rust Production',
           },
           {
