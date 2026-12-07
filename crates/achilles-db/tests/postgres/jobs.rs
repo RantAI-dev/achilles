@@ -297,7 +297,7 @@ async fn a_job_cut_off_before_commit_runs_once_after_a_restart_and_never_again()
     // First process: the handler writes its effect, then the process dies before the commit.
     let first = PgPoolOptions::new()
         .max_connections(2)
-        .connect_with(options.clone())
+        .connect_with(options.clone().application_name("first_process"))
         .await
         .unwrap();
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
@@ -305,7 +305,7 @@ async fn a_job_cut_off_before_commit_runs_once_after_a_restart_and_never_again()
         "test.record",
         Act::Hold {
             started: Arc::clone(&started),
-            release,
+            release: Arc::clone(&release),
         },
     )]);
     let (_stop, shutdown) = watch::channel(false);
@@ -321,7 +321,29 @@ async fn a_job_cut_off_before_commit_runs_once_after_a_restart_and_never_again()
         .unwrap();
     sweeper.abort();
     let _ = sweeper.await;
-    first.close().await;
+    // The run outlives the aborted sweeper in its own task, holding a connection until the
+    // handler's 30 s limit. A process that dies takes that task with it: the server drops its
+    // connections and rolls the transaction back. So end those connections (the 5 s argument waits
+    // until each backend has exited), close the pool so the orphaned task cannot record anything on
+    // a new connection, then release the orphaned handler: its commit fails on the dead connection,
+    // and the pool finishes closing at once instead of after 30 s.
+    let ended: Option<bool> = sqlx::query_scalar(
+        "SELECT bool_and(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity \
+         WHERE datname = current_database() AND application_name = 'first_process'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(ended, Some(true), "the first process's connections end");
+    let closing = tokio::spawn({
+        let first = first.clone();
+        async move { first.close().await }
+    });
+    while !first.is_closed() {
+        tokio::task::yield_now().await;
+    }
+    release.notify_one();
+    closing.await.unwrap();
 
     // Second process: the job is pending again and runs exactly once.
     let second = PgPoolOptions::new()
