@@ -355,7 +355,7 @@ async fn execute_claimed_job(
 
     let limit = handler.timeout();
     sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-        .bind(format!("{}ms", limit.as_millis().max(1)))
+        .bind(statement_timeout(limit))
         .execute(&mut *tx)
         .await?;
     sqlx::raw_sql("SAVEPOINT scheduled_job_run")
@@ -454,6 +454,13 @@ async fn execute_claimed_job(
     }
 }
 
+/// `limit` as a `statement_timeout` value: at least 1 ms (0 would turn it off) and at most
+/// `i32::MAX` ms, the largest value PostgreSQL accepts.
+fn statement_timeout(limit: Duration) -> String {
+    let ms = limit.as_millis().clamp(1, i32::MAX as u128);
+    format!("{ms}ms")
+}
+
 /// Rolls back what the handler wrote, keeping the claim and its lock.
 async fn undo_handler(
     tx: &mut Transaction<'static, Postgres>,
@@ -531,6 +538,13 @@ fn truncate_error(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statement_timeout_stays_within_what_postgres_accepts() {
+        assert_eq!(statement_timeout(Duration::from_secs(30)), "30000ms");
+        assert_eq!(statement_timeout(Duration::ZERO), "1ms");
+        assert_eq!(statement_timeout(Duration::MAX), "2147483647ms");
+    }
 
     #[test]
     fn truncate_error_caps_at_500_chars_on_utf8_boundaries() {
