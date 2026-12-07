@@ -432,6 +432,8 @@ describeContract("calendar.settings", (target) => {
       ["GET", "/v1/calendar/rooms/"],
       ["GET", `/v1/calendar/rooms/${room.id}/`],
       ["POST", `/v1/calendar/rooms/${room.id}/archive/`],
+      ["POST", "/v1/calendar/rooms//archive"],
+      ["GET", "/v1/calendar/rooms//"],
     ];
     for (const [method, path, body] of attempts) {
       await expectErrorEnvelope(await call(org.guest, method, path, body), "permission_denied");
