@@ -5,6 +5,7 @@
 //! The public surface below is the contract the server is built against; the bodies are filled in
 //! by the calls slice.
 
+mod card;
 mod types;
 
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+pub use card::CallCardHandler;
 pub use types::{
     Call, CallEndReason, CallMediaKind, CallParticipant, CallParticipantState, CallScope,
     CallSnapshot, CallState, StartCallInput, StartedCall,
