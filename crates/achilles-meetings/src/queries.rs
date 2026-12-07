@@ -331,6 +331,35 @@ pub(crate) async fn list_meetings_page(
                SELECT 1 FROM meeting_participants mp \
                WHERE mp.meeting_id = m.id AND mp.participant_org_id = $2 AND mp.user_id = $3 \
            ) \
+           AND ( \
+               m.kind <> 'call' \
+               OR ( \
+                   m.conversation_id IS NOT NULL \
+                   AND EXISTS ( \
+                       SELECT 1 \
+                       FROM conversations c \
+                       JOIN conversation_members cm ON cm.conversation_id = c.id \
+                       JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
+                       JOIN users u ON u.id = cm.user_id \
+                       WHERE c.id = m.conversation_id \
+                         AND c.dissolved_at IS NULL \
+                         AND cm.org_id = $2 \
+                         AND cm.user_id = $3 \
+                         AND om.deactivated_at IS NULL \
+                         AND u.status = 'active' \
+                         AND EXISTS ( \
+                             SELECT 1 FROM permission_tuples pt \
+                             WHERE pt.org_id = cm.org_id \
+                               AND pt.object_type = 'conversation' \
+                               AND pt.object_id = cm.conversation_id \
+                               AND pt.relation = 'member' \
+                               AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
+                               AND pt.subject_id = cm.user_id \
+                               AND pt.subject_relation IS NULL \
+                         ) \
+                   ) \
+               ) \
+           ) \
            AND ($4::text IS NULL OR (m.created_at, m.id) < ($4::timestamptz, $5::uuid)) \
          ORDER BY m.created_at DESC, m.id DESC \
          LIMIT $6",

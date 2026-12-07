@@ -1,0 +1,411 @@
+//! `POST /v1/calls`: starts a call or joins the conversation's live call (plan behaviours 1-4, D12, D15, D16, D18).
+
+use achilles_audit::AuditContext;
+use achilles_auth::OrgRole;
+use achilles_message::MessageService;
+use achilles_notify::dnd_active_user_ids;
+use achilles_perm::{ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Tuple};
+use serde_json::json;
+use sqlx::{Postgres, Row, Transaction};
+use uuid::Uuid;
+
+use super::answer::accept_in_tx;
+use super::events::{emit_call_ringing, emit_call_updated_aggregate};
+use super::queries::{
+    bump_idle_epoch_and_schedule, fetch_call_for_viewer, is_conversation_member, lock_counter,
+    lock_live_call_by_conversation, schedule_ring_timeout, subject_for_role,
+};
+use super::types::{CallMediaKind, CallScope, StartCallInput, StartedCall};
+use super::{CALL_CARD_TYPE, CallService, MAX_RINGING_GROUP_MEMBERS};
+use crate::caller::Caller;
+use crate::error::MeetingError;
+
+struct ActiveMember {
+    user_id: Uuid,
+    role: OrgRole,
+}
+
+impl CallService {
+    /// `POST /v1/calls`: starts a call, or joins the conversation's live call (`created = false`).
+    pub async fn start_call(
+        &self,
+        caller: &Caller,
+        input: StartCallInput,
+    ) -> Result<StartedCall, MeetingError> {
+        let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
+        if caller.is_guest() {
+            return Err(MeetingError::PermissionDenied);
+        }
+        if input.conversation_id.is_nil() {
+            return Err(MeetingError::field(
+                "/conversationId",
+                "required",
+                "conversationId is required.",
+            ));
+        }
+        if input.client_id.is_nil() {
+            return Err(MeetingError::field(
+                "/clientId",
+                "required",
+                "clientId is required.",
+            ));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        lock_counter(&mut tx, input.conversation_id).await?;
+
+        if !is_conversation_member(
+            &mut *tx,
+            input.conversation_id,
+            caller.org_id,
+            caller.user_id,
+        )
+        .await?
+        {
+            return Err(MeetingError::NotFound);
+        }
+
+        let conv_row = sqlx::query(
+            "SELECT kind, org_id, is_external, \
+                    (archived_at IS NOT NULL) AS is_archived, \
+                    (dissolved_at IS NOT NULL) AS is_dissolved \
+             FROM conversations WHERE id = $1",
+        )
+        .bind(input.conversation_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(conv_row) = conv_row else {
+            return Err(MeetingError::NotFound);
+        };
+        let conv_kind: String = conv_row.try_get("kind")?;
+        let conv_org_id: Option<Uuid> = conv_row.try_get("org_id")?;
+        let is_external: bool = conv_row.try_get("is_external")?;
+        let is_archived: bool = conv_row.try_get("is_archived")?;
+        let is_dissolved: bool = conv_row.try_get("is_dissolved")?;
+
+        if is_dissolved {
+            return Err(MeetingError::NotFound);
+        }
+        if is_archived {
+            return Err(MeetingError::ConversationArchived);
+        }
+        if conv_kind == "ext_dm" || is_external || conv_org_id != Some(caller.org_id) {
+            return Err(MeetingError::CallCrossOrgUnsupported);
+        }
+
+        if let Some(existing) =
+            lock_live_call_by_conversation(&mut tx, input.conversation_id).await?
+        {
+            let (call, emitted) = accept_in_tx(&mut tx, caller, &existing, input.client_id).await?;
+            tx.commit().await?;
+            if emitted {
+                self.notify.notify_one();
+            }
+            return Ok(StartedCall {
+                call,
+                created: false,
+            });
+        }
+
+        let scope = match conv_kind.as_str() {
+            "dm" => CallScope::Direct,
+            "channel" => CallScope::Group,
+            other => {
+                return Err(MeetingError::Internal(format!(
+                    "unexpected conversation kind for call: {other}"
+                )));
+            }
+        };
+
+        let member_rows = sqlx::query(
+            "SELECT cm.user_id, om.role, u.display_name \
+             FROM conversation_members cm \
+             JOIN org_members om ON om.org_id = cm.org_id AND om.user_id = cm.user_id \
+             JOIN users u ON u.id = cm.user_id \
+             WHERE cm.conversation_id = $1 \
+               AND cm.org_id = $2 \
+               AND om.deactivated_at IS NULL \
+               AND u.status = 'active' \
+               AND EXISTS ( \
+                   SELECT 1 FROM permission_tuples pt \
+                   WHERE pt.org_id = cm.org_id \
+                     AND pt.object_type = 'conversation' \
+                     AND pt.object_id = cm.conversation_id \
+                     AND pt.relation = 'member' \
+                     AND pt.subject_type = CASE WHEN om.role = 'guest' THEN 'guest' ELSE 'user' END \
+                     AND pt.subject_id = cm.user_id \
+                     AND pt.subject_relation IS NULL \
+               ) \
+             ORDER BY cm.user_id ASC",
+        )
+        .bind(input.conversation_id)
+        .bind(caller.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let mut members = Vec::with_capacity(member_rows.len());
+        let mut initiator_name = String::new();
+        for row in member_rows {
+            let user_id: Uuid = row.try_get("user_id")?;
+            let role_str: String = row.try_get("role")?;
+            let role: OrgRole = role_str
+                .parse()
+                .map_err(|_| MeetingError::Internal(format!("unknown org role: {role_str}")))?;
+            let display_name: String = row.try_get("display_name")?;
+            if user_id == caller.user_id {
+                initiator_name.clone_from(&display_name);
+            }
+            members.push(ActiveMember { user_id, role });
+        }
+
+        let callees: Vec<&ActiveMember> = members
+            .iter()
+            .filter(|m| m.user_id != caller.user_id)
+            .collect();
+
+        if scope == CallScope::Direct && callees.is_empty() {
+            return Err(MeetingError::Conflict("The other participant is inactive."));
+        }
+
+        let is_ringing = scope == CallScope::Direct
+            || (members.len() <= MAX_RINGING_GROUP_MEMBERS && !callees.is_empty());
+
+        let meeting_id = Uuid::now_v7();
+        let room_name = format!("m_{meeting_id}");
+        let title = match input.media_kind {
+            CallMediaKind::Audio => "Audio call",
+            CallMediaKind::Video => "Video call",
+        };
+
+        sqlx::query(
+            "INSERT INTO meetings \
+             (id, org_id, host_org_id, kind, status, title, host_user_id, conversation_id, \
+              is_lobby_enabled, is_locked, livekit_room_name) \
+             VALUES ($1, $2, $2, 'call', 'idle', $3, $4, $5, false, false, $6)",
+        )
+        .bind(meeting_id)
+        .bind(caller.org_id)
+        .bind(title)
+        .bind(caller.user_id)
+        .bind(input.conversation_id)
+        .bind(&room_name)
+        .execute(&mut *tx)
+        .await?;
+
+        // Insert initiator meeting_participant (host, admitted).
+        sqlx::query(
+            "INSERT INTO meeting_participants \
+             (id, meeting_id, participant_org_id, user_id, role, admission_state) \
+             VALUES ($1, $2, $3, $4, 'host', 'admitted')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(meeting_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .execute(&mut *tx)
+        .await?;
+
+        let audit = caller.audit_context()?;
+        write_start_meeting_tuples(
+            &mut tx,
+            caller.org_id,
+            meeting_id,
+            caller.user_id,
+            caller.role,
+            if is_ringing { &callees } else { &[] },
+            &audit,
+        )
+        .await?;
+
+        if is_ringing {
+            for callee in &callees {
+                sqlx::query(
+                    "INSERT INTO meeting_participants \
+                     (id, meeting_id, participant_org_id, user_id, role, admission_state) \
+                     VALUES ($1, $2, $3, $4, 'participant', 'pending')",
+                )
+                .bind(Uuid::now_v7())
+                .bind(meeting_id)
+                .bind(caller.org_id)
+                .bind(callee.user_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+
+        let call_id = Uuid::now_v7();
+        let now_ms: i64 = if is_ringing {
+            sqlx::query_scalar(
+                "INSERT INTO calls \
+                 (id, org_id, conversation_id, meeting_id, initiator_user_id, media_kind, scope, \
+                  is_ringing_group, state, ring_expires_at, answered_at, idle_epoch) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'ringing', \
+                         now() + interval '30 seconds', NULL, 0) \
+                 RETURNING trunc(extract(epoch FROM now()) * 1000)::bigint",
+            )
+            .bind(call_id)
+            .bind(caller.org_id)
+            .bind(input.conversation_id)
+            .bind(meeting_id)
+            .bind(caller.user_id)
+            .bind(input.media_kind.as_str())
+            .bind(scope.as_str())
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            sqlx::query_scalar(
+                "INSERT INTO calls \
+                 (id, org_id, conversation_id, meeting_id, initiator_user_id, media_kind, scope, \
+                  is_ringing_group, state, ring_expires_at, answered_at, idle_epoch) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, false, 'active', NULL, now(), 0) \
+                 RETURNING trunc(extract(epoch FROM now()) * 1000)::bigint",
+            )
+            .bind(call_id)
+            .bind(caller.org_id)
+            .bind(input.conversation_id)
+            .bind(meeting_id)
+            .bind(caller.user_id)
+            .bind(input.media_kind.as_str())
+            .bind(scope.as_str())
+            .fetch_one(&mut *tx)
+            .await?
+        };
+
+        // Insert initiator call_participant row (joined).
+        sqlx::query(
+            "INSERT INTO call_participants \
+             (id, call_id, org_id, user_id, state, is_silent, answered_client_id, joined_at) \
+             VALUES ($1, $2, $3, $4, 'joined', false, $5, now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(call_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .bind(input.client_id)
+        .execute(&mut *tx)
+        .await?;
+
+        let mut rung_callees: Vec<(Uuid, bool)> = Vec::new();
+        if is_ringing {
+            let callee_ids: Vec<Uuid> = callees.iter().map(|c| c.user_id).collect();
+            let silent_set = dnd_active_user_ids(&mut tx, caller.org_id, &callee_ids).await?;
+            for callee in &callees {
+                let is_silent = silent_set.contains(&callee.user_id);
+                sqlx::query(
+                    "INSERT INTO call_participants \
+                     (id, call_id, org_id, user_id, state, is_silent) \
+                     VALUES ($1, $2, $3, $4, 'ringing', $5)",
+                )
+                .bind(Uuid::now_v7())
+                .bind(call_id)
+                .bind(caller.org_id)
+                .bind(callee.user_id)
+                .bind(is_silent)
+                .execute(&mut *tx)
+                .await?;
+                rung_callees.push((callee.user_id, is_silent));
+            }
+            schedule_ring_timeout(&mut tx, call_id, caller.org_id, now_ms).await?;
+        } else {
+            bump_idle_epoch_and_schedule(&mut tx, call_id, caller.org_id, 0, now_ms).await?;
+            let msg_service =
+                MessageService::new(self.pool.clone(), self.perm.clone(), self.notify.clone())
+                    .with_card_registry(self.cards.clone());
+            let msg_caller = achilles_message::Caller {
+                user_id: caller.user_id,
+                org_id: caller.org_id,
+                role: caller.role,
+                request_id: caller.request_id.clone(),
+            };
+            let card_input = json!({
+                "callId": call_id.hyphenated().to_string(),
+                "mediaKind": input.media_kind.as_str(),
+                "initiatorName": initiator_name,
+            });
+            let card_msg = msg_service
+                .post_card_in_tx(
+                    &mut tx,
+                    &msg_caller,
+                    input.conversation_id,
+                    CALL_CARD_TYPE,
+                    card_input,
+                    Some(format!("call.{call_id}")),
+                )
+                .await
+                .map_err(|err| MeetingError::Internal(format!("post call card: {err}")))?;
+            sqlx::query("UPDATE calls SET card_message_id = $2 WHERE id = $1")
+                .bind(call_id)
+                .bind(card_msg.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        let call = fetch_call_for_viewer(&mut tx, call_id, caller.user_id).await?;
+        for (callee_id, is_silent) in rung_callees {
+            emit_call_ringing(
+                &mut tx,
+                caller.org_id,
+                input.conversation_id,
+                callee_id,
+                &call.snapshot,
+                is_silent,
+            )
+            .await?;
+        }
+        emit_call_updated_aggregate(
+            &mut tx,
+            caller.org_id,
+            input.conversation_id,
+            &call.snapshot,
+        )
+        .await?;
+
+        tx.commit().await?;
+        self.notify.notify_one();
+
+        Ok(StartedCall {
+            call,
+            created: true,
+        })
+    }
+}
+
+async fn write_start_meeting_tuples(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: Uuid,
+    meeting_id: Uuid,
+    initiator_id: Uuid,
+    initiator_role: OrgRole,
+    callees: &[&ActiveMember],
+    audit: &AuditContext,
+) -> Result<(), MeetingError> {
+    let org = OrgId::new(org_id)?;
+    let meeting_obj = ObjectRef::new(ObjectType::new("meeting")?, meeting_id)?;
+    let host_rel = Relation::new("host")?;
+    let participant_rel = Relation::new("participant")?;
+    let initiator_subj = subject_for_role(initiator_role, initiator_id)?;
+
+    let mut tuples = Vec::with_capacity(2 + callees.len());
+    tuples.push(Tuple {
+        object: meeting_obj.clone(),
+        relation: host_rel,
+        subject: initiator_subj.clone(),
+    });
+    tuples.push(Tuple {
+        object: meeting_obj.clone(),
+        relation: participant_rel.clone(),
+        subject: initiator_subj,
+    });
+    for callee in callees {
+        let subj = subject_for_role(callee.role, callee.user_id)?;
+        tuples.push(Tuple {
+            object: meeting_obj.clone(),
+            relation: participant_rel.clone(),
+            subject: subj,
+        });
+    }
+
+    PgTupleWriter::write(tx, org, audit, &tuples).await?;
+    Ok(())
+}

@@ -29,7 +29,7 @@ impl MeetingService {
 
         let mut tx = self.pool.begin().await?;
         let m_row = sqlx::query(
-            "SELECT host_org_id, status, livekit_room_name, reap_epoch, \
+            "SELECT kind, host_org_id, status, livekit_room_name, reap_epoch, \
                     trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
                     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
              FROM meetings \
@@ -44,6 +44,12 @@ impl MeetingService {
         let Some(m_row) = m_row else {
             return Err(MeetingError::NotFound);
         };
+        let kind: String = m_row.try_get("kind")?;
+        if kind == MeetingKind::Call.as_str() {
+            return Err(MeetingError::Conflict(
+                "Call meetings cannot be controlled through meetings host controls.",
+            ));
+        }
         let host_org_id: Uuid = m_row.try_get("host_org_id")?;
         let status: String = m_row.try_get("status")?;
         let room_name: String = m_row.try_get("livekit_room_name")?;
@@ -150,6 +156,11 @@ impl MeetingService {
 
         let kind = MeetingKind::parse(&kind_str)
             .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {kind_str}")))?;
+        if kind == MeetingKind::Call {
+            return Err(MeetingError::Conflict(
+                "Call meetings cannot be controlled through meetings host controls.",
+            ));
+        }
         let status = MeetingStatus::parse(&status_str)
             .ok_or_else(|| MeetingError::Internal(format!("unknown status: {status_str}")))?;
 
@@ -199,7 +210,7 @@ impl MeetingService {
         self.require_host(caller, meeting_id).await?;
 
         let m_row = sqlx::query(
-            "SELECT status, livekit_room_name \
+            "SELECT kind, status, livekit_room_name \
              FROM meetings \
              WHERE id = $1 AND org_id = $2",
         )
@@ -211,6 +222,12 @@ impl MeetingService {
         let Some(m_row) = m_row else {
             return Err(MeetingError::NotFound);
         };
+        let kind: String = m_row.try_get("kind")?;
+        if kind == MeetingKind::Call.as_str() {
+            return Err(MeetingError::Conflict(
+                "Call meetings cannot be controlled through meetings host controls.",
+            ));
+        }
         let status: String = m_row.try_get("status")?;
         let room_name: String = m_row.try_get("livekit_room_name")?;
 
@@ -248,7 +265,7 @@ impl MeetingService {
         self.require_host(caller, meeting_id).await?;
 
         let m_row = sqlx::query(
-            "SELECT status, livekit_room_name \
+            "SELECT kind, status, livekit_room_name \
              FROM meetings \
              WHERE id = $1 AND org_id = $2",
         )
@@ -260,6 +277,12 @@ impl MeetingService {
         let Some(m_row) = m_row else {
             return Err(MeetingError::NotFound);
         };
+        let kind: String = m_row.try_get("kind")?;
+        if kind == MeetingKind::Call.as_str() {
+            return Err(MeetingError::Conflict(
+                "Call meetings cannot be controlled through meetings host controls.",
+            ));
+        }
         let status: String = m_row.try_get("status")?;
         let room_name: String = m_row.try_get("livekit_room_name")?;
 
