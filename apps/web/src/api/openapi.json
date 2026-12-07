@@ -3335,11 +3335,11 @@
     "/v1/calls/active": {
       "get": {
         "tags": [],
-        "summary": "Lists all live calls in the caller's organization on conversations they are a member of.",
+        "summary": "Lists all live calls in the caller's organization on conversations they are a member of.\nWithout a media plane no call can be live, so the list is empty rather than 503: clients poll it\nafter a reload whether or not calls are enabled.",
         "operationId": "list_active_calls",
         "responses": {
           "200": {
-            "description": "Active calls",
+            "description": "Active calls; empty without a media plane",
             "content": {
               "application/json": {
                 "schema": {
@@ -3350,16 +3350,6 @@
           },
           "401": {
             "description": "No live session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Media plane not configured",
             "content": {
               "application/json": {
                 "schema": {

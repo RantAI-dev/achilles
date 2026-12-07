@@ -137,22 +137,20 @@ pub(crate) async fn start_call(
 }
 
 /// Lists all live calls in the caller's organization on conversations they are a member of.
+/// Without a media plane no call can be live, so the list is empty rather than 503: clients poll it
+/// after a reload whether or not calls are enabled.
 #[utoipa::path(
     get,
     path = "/v1/calls/active",
     responses(
-        (status = 200, description = "Active calls", body = ActiveCallListResponse),
+        (status = 200, description = "Active calls; empty without a media plane", body = ActiveCallListResponse),
         (status = 401, description = "No live session", body = ErrorEnvelope),
-        (status = 503, description = "Media plane not configured", body = ErrorEnvelope),
     )
 )]
 pub(crate) async fn list_active_calls(
     State(state): State<CallsState>,
     CallsCaller(caller): CallsCaller,
 ) -> Response {
-    if !state.has_media() {
-        return media_unavailable_error().into_response();
-    }
     match state.service().list_active(&caller).await {
         Ok(calls) => (
             StatusCode::OK,

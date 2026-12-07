@@ -41,7 +41,10 @@ impl CallService {
 
     /// `GET /v1/calls/active`: live calls on the caller's conversations, newest first.
     pub async fn list_active(&self, caller: &Caller) -> Result<Vec<Call>, MeetingError> {
-        let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
+        // Without a media plane no call can be live.
+        if self.media.is_none() {
+            return Ok(Vec::new());
+        }
 
         let call_ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT cl.id \
