@@ -10,6 +10,7 @@ pub mod store;
 pub mod time;
 pub mod types;
 pub mod validate;
+mod validate_fields;
 pub mod visibility;
 
 pub use error::CalendarError;
