@@ -88,6 +88,57 @@ run_action() {
   fi
 }
 
+ufw_allow_quiet() {
+  ufw "$@" >/dev/null
+}
+
+ensure_env_defaults() {
+  local names=(ACHILLES_LIVEKIT_API_KEY ACHILLES_LIVEKIT_API_SECRET ACHILLES_LIVEKIT_UID)
+  local missing=() name val
+  if [ ! -r "$STG_ENV_FILE" ]; then
+    if [ "$dry_run" -eq 1 ]; then
+      printf '[dry-run] append default env vars to %s: %s\n' "$STG_ENV_FILE" "${names[*]}"
+      return 0
+    fi
+    stg_die "$STG_ENV_FILE is missing or unreadable"
+  fi
+  for name in "${names[@]}"; do
+    if grep -q -- "^${name}=" "$STG_ENV_FILE"; then
+      val="$(env_get "$name")"
+      [ -n "$val" ] || stg_die "$name is empty in $STG_ENV_FILE"
+    else
+      missing+=("$name")
+    fi
+  done
+  [ "${#missing[@]}" -gt 0 ] || return 0
+  if [ "$dry_run" -eq 1 ]; then
+    printf '[dry-run] append missing env vars to %s: %s\n' "$STG_ENV_FILE" "${missing[*]}"
+    return 0
+  fi
+  (
+    umask 077
+    {
+      cat "$STG_ENV_FILE"
+      # Add a separating newline when the existing file is non-empty and lacks one.
+      if [ -s "$STG_ENV_FILE" ] && [ -n "$(tail -c1 "$STG_ENV_FILE")" ]; then
+        printf '\n'
+      fi
+      for name in "${missing[@]}"; do
+        case "$name" in
+          ACHILLES_LIVEKIT_API_KEY) val="API$(openssl rand -hex 12)" ;;
+          ACHILLES_LIVEKIT_API_SECRET) val="$(openssl rand -hex 32)" ;;
+          ACHILLES_LIVEKIT_UID) val="10003" ;;
+        esac
+        printf '%s=%s\n' "$name" "$val"
+      done
+    } >"$STG_ENV_FILE.tmp"
+    chmod 600 "$STG_ENV_FILE.tmp"
+    chown root:root "$STG_ENV_FILE.tmp"
+    mv -f "$STG_ENV_FILE.tmp" "$STG_ENV_FILE"
+  )
+  stg_log "appended missing env vars to $STG_ENV_FILE (${missing[*]})"
+}
+
 # Resolve network settings from CLI flags, existing env file, or the default-route interface.
 default_iface=""
 if [ -z "$opt_lan_iface" ] || [ -z "$opt_host" ] || [ -z "$opt_lan_cidr" ]; then
@@ -128,12 +179,13 @@ for script in "$SRC_DIR"/bin/*.sh; do
     install -m 755 -o root -g root "$script" "$STG_HOME/bin/$base"
 done
 
-# 4. Write staging.env only if absent
+# 4. Write staging.env only if absent, then ensure new defaults exist
 app_port="8443"
 s3_port="8444"
 s3_bucket="achilles-staging"
 s3_region="us-east-1"
 sw_uid="10002"
+lk_uid="10003"
 
 if [ -f "$STG_ENV_FILE" ]; then
   stg_log "env file already present at $STG_ENV_FILE (keeping existing secrets and config)"
@@ -143,6 +195,7 @@ if [ -f "$STG_ENV_FILE" ]; then
   app_port="$(env_get ACHILLES_APP_PORT)"; app_port="${app_port:-8443}"
   s3_port="$(env_get ACHILLES_S3_PORT)"; s3_port="${s3_port:-8444}"
   sw_uid="$(env_get ACHILLES_SEAWEEDFS_UID)"; sw_uid="${sw_uid:-10002}"
+  lk_uid="$(env_get ACHILLES_LIVEKIT_UID)"; lk_uid="${lk_uid:-10003}"
 else
   [ -n "$host" ] || stg_die "could not determine host IPv4 address; pass --host <ip>"
   [ -n "$lan_cidr" ] || stg_die "could not determine LAN CIDR; pass --lan-cidr <cidr>"
@@ -183,7 +236,9 @@ EOF
   fi
 fi
 
-# 5. Render seaweedfs-s3.json from staging.env
+ensure_env_defaults
+
+# 5. Render seaweedfs-s3.json and livekit.yaml from staging.env
 s3_cfg_file="$STG_ETC/seaweedfs-s3.json"
 if [ "$dry_run" -eq 1 ]; then
   printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$s3_cfg_file" "$sw_uid" "$sw_uid" "$STG_ENV_FILE"
@@ -213,6 +268,45 @@ else
     mv -f "$s3_cfg_file.tmp" "$s3_cfg_file"
   )
   stg_log "rendered $s3_cfg_file (600, owner ${sw_uid}:${sw_uid})"
+fi
+
+lk_cfg_file="$STG_ETC/livekit.yaml"
+if [ "$dry_run" -eq 1 ]; then
+  printf '[dry-run] render %s (600, owner %s:%s) from %s\n' "$lk_cfg_file" "$lk_uid" "$lk_uid" "$STG_ENV_FILE"
+else
+  lk_host="$(env_get ACHILLES_STAGING_HOST)"
+  lk_key="$(env_get ACHILLES_LIVEKIT_API_KEY)"
+  lk_secret="$(env_get ACHILLES_LIVEKIT_API_SECRET)"
+  lk_uid="$(env_get ACHILLES_LIVEKIT_UID)"
+  [ -n "$lk_host" ] || stg_die "ACHILLES_STAGING_HOST missing in $STG_ENV_FILE"
+  [ -n "$lk_key" ] || stg_die "ACHILLES_LIVEKIT_API_KEY missing in $STG_ENV_FILE"
+  [ -n "$lk_secret" ] || stg_die "ACHILLES_LIVEKIT_API_SECRET missing in $STG_ENV_FILE"
+  [ -n "$lk_uid" ] || stg_die "ACHILLES_LIVEKIT_UID missing in $STG_ENV_FILE"
+
+  (
+    umask 077
+    # Credentials reach jq through its environment, never its argv (visible in ps).
+    LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" jq -n '{
+      port: 7880,
+      rtc: {
+        node_ip: env.LK_HOST,
+        use_external_ip: false,
+        tcp_port: 7881,
+        udp_port: 7882
+      },
+      keys: {
+        (env.LK_KEY): env.LK_SECRET
+      },
+      webhook: {
+        api_key: env.LK_KEY,
+        urls: ["http://server:8080/internal/webhooks/livekit"]
+      }
+    }' >"$lk_cfg_file.tmp"
+    chmod 600 "$lk_cfg_file.tmp"
+    chown "${lk_uid}:${lk_uid}" "$lk_cfg_file.tmp"
+    mv -f "$lk_cfg_file.tmp" "$lk_cfg_file"
+  )
+  stg_log "rendered $lk_cfg_file (600, owner ${lk_uid}:${lk_uid})"
 fi
 
 # 6. Pre-create SeaweedFS data volume and chown to ACHILLES_SEAWEEDFS_UID
@@ -247,15 +341,21 @@ for unit in "$SRC_DIR"/systemd/*.service "$SRC_DIR"/systemd/*.timer; do
 done
 
 run_action "reload systemd daemon" systemctl daemon-reload
-run_action "enable and start achilles-staging-firewall.service" \
-  systemctl enable --now achilles-staging-firewall.service
+run_action "enable achilles-staging-firewall.service" \
+  systemctl enable achilles-staging-firewall.service
+run_action "reload or restart achilles-staging-firewall.service" \
+  systemctl reload-or-restart achilles-staging-firewall.service
 run_action "enable and start achilles-staging-backup.timer" \
   systemctl enable --now achilles-staging-backup.timer
 
 # 8. Add UFW rule for the record (Docker bypasses ufw; firewall.sh enforces DOCKER-USER)
 if command -v ufw >/dev/null 2>&1; then
   run_action "add ufw rule allowing ${lan_cidr} to tcp ${app_port},${s3_port}" \
-    ufw allow from "$lan_cidr" to any port "${app_port},${s3_port}" proto tcp >/dev/null
+    ufw_allow_quiet allow from "$lan_cidr" to any port "${app_port},${s3_port}" proto tcp
+  run_action "add ufw rule allowing ${lan_cidr} to tcp 7881" \
+    ufw_allow_quiet allow from "$lan_cidr" to any port 7881 proto tcp
+  run_action "add ufw rule allowing ${lan_cidr} to udp 7882" \
+    ufw_allow_quiet allow from "$lan_cidr" to any port 7882 proto udp
 else
   stg_log "ufw not installed; skipping ufw allow rule"
 fi

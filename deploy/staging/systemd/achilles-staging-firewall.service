@@ -7,6 +7,7 @@ PartOf=docker.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/opt/achilles-staging/bin/firewall.sh
+ExecReload=/opt/achilles-staging/bin/firewall.sh
 ExecStop=/opt/achilles-staging/bin/firewall.sh --remove
 StandardOutput=journal
 StandardError=journal

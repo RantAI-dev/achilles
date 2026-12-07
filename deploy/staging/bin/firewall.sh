@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# Reconciles iptables DOCKER-USER -> ACHILLES-STAGING rules for staging Caddy (plan W1-10, G2).
+# Reconciles iptables DOCKER-USER -> ACHILLES-STAGING rules for staging Caddy and LiveKit (plan W1-10, G2).
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 CHAIN="ACHILLES-STAGING"
-CADDY_IP="10.203.71.10"
 # The compose network's own subnet (compose.yaml); containers reach Caddy's published ports
 # through the host (the server dials the S3 public endpoint), so their traffic must RETURN too.
 BRIDGE_CIDR="10.203.71.0/24"
-PORTS="8443,8444"
+# Ordered jump targets as "ip proto ports"; Caddy first, then LiveKit TCP and UDP.
+TARGETS=(
+  "10.203.71.10 tcp 8443,8444"
+  "10.203.71.240 tcp 7881"
+  "10.203.71.240 udp 7882"
+)
 
 mode="apply"
 opt_cidr=""
@@ -49,6 +53,7 @@ require_cidr() {
 
 print_commands() {
   require_cidr
+  local i=0 target ip proto ports
   cat <<EOF
 iptables -w -N ${CHAIN} || true
 iptables -w -F ${CHAIN}
@@ -56,24 +61,34 @@ iptables -w -A ${CHAIN} -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 iptables -w -A ${CHAIN} -s ${lan_cidr} -j RETURN
 iptables -w -A ${CHAIN} -s ${BRIDGE_CIDR} -j RETURN
 iptables -w -A ${CHAIN} -j DROP
-# Remove any existing -j ${CHAIN} jumps from DOCKER-USER, then insert at position 1:
-iptables -w -I DOCKER-USER 1 -d ${CADDY_IP} -p tcp -m multiport --dports ${PORTS} -j ${CHAIN}
+# Insert the target jumps at positions 1..N, then remove any older -j ${CHAIN} jumps above N:
 EOF
+  for target in "${TARGETS[@]}"; do
+    i=$((i + 1))
+    read -r ip proto ports <<<"$target"
+    printf 'iptables -w -I DOCKER-USER %d -d %s -p %s -m multiport --dports %s -j %s\n' \
+      "$i" "$ip" "$proto" "$ports" "$CHAIN"
+  done
 }
 
 docker_user_jump_ok() {
-  local rules count first
+  local rules count i=0 target ip proto ports rule ip_re
   rules="$(iptables -w -S DOCKER-USER 2>/dev/null | grep -E '^-A DOCKER-USER ' || true)"
   count="$(printf '%s\n' "$rules" | grep -cE -- "-j ${CHAIN}(\$|[[:space:]])" || true)"
-  [ "$count" -eq 1 ] || return 1
-  first="$(printf '%s\n' "$rules" | head -n1)"
-  # The jump must not be scoped with -i: a rule on one NIC would let every other interface
-  # (a future VPN, Tailscale, a second NIC) bypass the chain entirely.
-  grep -qE -- "(^|[[:space:]])-i " <<<"$first" && return 1
-  grep -qE -- "(^|[[:space:]])-d ${CADDY_IP}(/32)?([[:space:]]|\$)" <<<"$first" || return 1
-  grep -qE -- "(^|[[:space:]])-p tcp([[:space:]]|\$)" <<<"$first" || return 1
-  grep -qE -- "(^|[[:space:]])-m multiport --dports ${PORTS}([[:space:]]|\$)" <<<"$first" || return 1
-  grep -qE -- "(^|[[:space:]])-j ${CHAIN}([[:space:]]|\$)" <<<"$first" || return 1
+  [ "$count" -eq "${#TARGETS[@]}" ] || return 1
+  for target in "${TARGETS[@]}"; do
+    i=$((i + 1))
+    read -r ip proto ports <<<"$target"
+    rule="$(printf '%s\n' "$rules" | sed -n "${i}p")"
+    # The jump must not be scoped with -i: a rule on one NIC would let every other interface
+    # (a future VPN, Tailscale, a second NIC) bypass the chain entirely.
+    grep -qE -- "(^|[[:space:]])-i " <<<"$rule" && return 1
+    ip_re="${ip//./\\.}"
+    grep -qE -- "(^|[[:space:]])-d ${ip_re}(/32)?([[:space:]]|\$)" <<<"$rule" || return 1
+    grep -qE -- "(^|[[:space:]])-p ${proto}([[:space:]]|\$)" <<<"$rule" || return 1
+    grep -qE -- "(^|[[:space:]])-m multiport --dports ${ports}([[:space:]]|\$)" <<<"$rule" || return 1
+    grep -qE -- "(^|[[:space:]])-j ${CHAIN}([[:space:]]|\$)" <<<"$rule" || return 1
+  done
 }
 
 chain_rules_ok() {
@@ -92,11 +107,11 @@ EOF
 
 delete_docker_user_jumps() {
   iptables -w -nL DOCKER-USER >/dev/null 2>&1 || return 0
-  local indices idx
-  indices="$(iptables -w -S DOCKER-USER | awk -v ch="$CHAIN" '
+  local floor="${1:-0}" indices idx
+  indices="$(iptables -w -S DOCKER-USER | awk -v ch="$CHAIN" -v floor="$floor" '
     /^-A DOCKER-USER / {
       n++
-      if ($0 ~ ("-j " ch "([[:space:]]|$)")) print n
+      if ($0 ~ ("-j " ch "([[:space:]]|$)") && n > floor) print n
     }' | sort -rn)"
   for idx in $indices; do
     iptables -w -D DOCKER-USER "$idx"
@@ -132,17 +147,25 @@ case "$mode" in
   apply)
     require_cidr
     iptables -w -nL DOCKER-USER >/dev/null 2>&1 || stg_die "DOCKER-USER chain missing; start docker first"
-    if ! iptables -w -nL "$CHAIN" >/dev/null 2>&1; then
-      iptables -w -N "$CHAIN"
+    if ! chain_rules_ok; then
+      if ! iptables -w -nL "$CHAIN" >/dev/null 2>&1; then
+        iptables -w -N "$CHAIN"
+      fi
+      iptables -w -F "$CHAIN"
+      iptables -w -A "$CHAIN" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+      iptables -w -A "$CHAIN" -s "$lan_cidr" -j RETURN
+      iptables -w -A "$CHAIN" -s "$BRIDGE_CIDR" -j RETURN
+      iptables -w -A "$CHAIN" -j DROP
     fi
-    iptables -w -F "$CHAIN"
-    iptables -w -A "$CHAIN" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-    iptables -w -A "$CHAIN" -s "$lan_cidr" -j RETURN
-    iptables -w -A "$CHAIN" -s "$BRIDGE_CIDR" -j RETURN
-    iptables -w -A "$CHAIN" -j DROP
     if ! docker_user_jump_ok; then
-      delete_docker_user_jumps
-      iptables -w -I DOCKER-USER 1 -d "$CADDY_IP" -p tcp -m multiport --dports "$PORTS" -j "$CHAIN"
+      i=0
+      for target in "${TARGETS[@]}"; do
+        i=$((i + 1))
+        read -r ip proto ports <<<"$target"
+        iptables -w -I DOCKER-USER "$i" -d "$ip" -p "$proto" -m multiport --dports "$ports" -j "$CHAIN"
+      done
+      # Delete stale jumps only after the new ones are in place so DOCKER-USER never has zero jumps.
+      delete_docker_user_jumps "${#TARGETS[@]}"
     fi
     stg_log "reconciled ${CHAIN} (${lan_cidr})"
     ;;
