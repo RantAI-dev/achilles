@@ -1,5 +1,6 @@
 //! Pure shared types for every Achilles crate. No I/O lives here.
 
+mod app_env;
 #[cfg(feature = "axum")]
 mod axum_response;
 pub mod config;
@@ -7,6 +8,7 @@ pub mod error;
 pub mod error_codes;
 pub mod ip_cidr;
 pub mod mail;
+pub mod meetings;
 pub mod request_id;
 pub mod s3_config;
 pub mod time;
