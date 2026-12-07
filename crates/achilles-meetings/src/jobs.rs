@@ -248,13 +248,16 @@ impl ScheduledJobHandler for MeetingsDeleteRoomHandler {
                     JobError::Permanent(format!("invalid delete_room payload: {err}"))
                 })?;
 
-            // No row lock: the sweeper's transaction stays open across the LiveKit call below, and a
-            // join must not wait on it. A rotated room name makes a stale read harmless.
-            let row = sqlx::query("SELECT status, livekit_room_name FROM meetings WHERE id = $1")
-                .bind(payload.meeting_id)
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(|err| JobError::Retry(err.to_string()))?;
+            // The lock stays held through the DeleteRoom call on purpose: the first session reuses the
+            // room name `m_{id}`, so a join that turned the meeting live between this read and the
+            // call would have its room deleted. A join waits for at most the call's timeout instead.
+            let row = sqlx::query(
+                "SELECT status, livekit_room_name FROM meetings WHERE id = $1 FOR UPDATE",
+            )
+            .bind(payload.meeting_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|err| JobError::Retry(err.to_string()))?;
 
             if let Some(row) = row {
                 let status: String = row
