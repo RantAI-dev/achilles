@@ -429,6 +429,9 @@ describeContract("calendar.settings", (target) => {
       ["GET", `/v1/calendar/rooms/${room.id}/archive`],
       ["POST", `/v1/calendar/rooms/${room.id}/archive/x`],
       ["GET", "/v1/calendar/rooms/%FF/x"],
+      ["GET", "/v1/calendar/rooms/"],
+      ["GET", `/v1/calendar/rooms/${room.id}/`],
+      ["POST", `/v1/calendar/rooms/${room.id}/archive/`],
     ];
     for (const [method, path, body] of attempts) {
       await expectErrorEnvelope(await call(org.guest, method, path, body), "permission_denied");
@@ -440,6 +443,8 @@ describeContract("calendar.settings", (target) => {
     await expectErrorEnvelope(await call(org.admin, "GET", `/v1/calendar/rooms/${room.id}/archive`), "method_not_allowed");
     await expectErrorEnvelope(await call(org.admin, "GET", `/v1/calendar/rooms/${room.id}/x`), "not_found");
     await expectErrorEnvelope(await call(org.member, "POST", `/v1/calendar/rooms/${room.id}/archive/x`), "not_found");
+    await expectErrorEnvelope(await call(org.member, "GET", "/v1/calendar/rooms/"), "not_found");
+    await expectErrorEnvelope(await call(org.member, "GET", `/v1/calendar/rooms/${room.id}/`), "not_found");
     expect(count(await auditActions(target(), org.orgId), BLOCKED)).toBe(attempts.length);
   });
 
@@ -503,6 +508,11 @@ describeContract("calendar.settings", (target) => {
       ["GET", "/v1/calendar/settings"],
       ["GET", "/v1/calendar/holidays"],
       ["GET", "/v1/calendar/rooms"],
+      ["PATCH", "/v1/calendar/settings"],
+      ["DELETE", "/v1/calendar/holidays/%FF"],
+      ["DELETE", `/v1/calendar/rooms/${Bun.randomUUIDv7()}`],
+      ["GET", `/v1/calendar/rooms/${Bun.randomUUIDv7()}/x`],
+      ["GET", "/v1/calendar/rooms/"],
     ]) {
       await expectErrorEnvelope(await api(target(), method, path), "unauthenticated");
     }
