@@ -3,7 +3,11 @@
 //! HTTP wiring only: every rule lives in `achilles-calendar`, and handlers map `ContactsError`
 //! through `ApiError::from`.
 
+mod availability;
+mod events;
+mod free_busy;
 mod holidays;
+mod room_bookings;
 mod rooms;
 mod settings;
 
@@ -20,11 +24,19 @@ const MAX_BODY_BYTES: usize = 16 * 1024;
 
 /// All calendar routes, still carrying `OrgState`; `router.rs` supplies the state and layers.
 pub(crate) fn router() -> Router<OrgState> {
-    Router::new()
+    let standard = Router::new()
         .merge(settings::router())
         .merge(holidays::router())
         .merge(rooms::router())
-        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .merge(free_busy::router())
+        .merge(availability::router())
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES));
+
+    let events_router = events::router().layer(axum::extract::DefaultBodyLimit::max(
+        events::MAX_EVENTS_BODY_BYTES,
+    ));
+
+    standard.merge(events_router)
 }
 
 /// The OpenAPI paths and schemas of every calendar area, merged into the server's document.
@@ -33,6 +45,10 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = settings::SettingsDoc::openapi();
     doc.merge(holidays::HolidaysDoc::openapi());
     doc.merge(rooms::RoomsDoc::openapi());
+    doc.merge(room_bookings::RoomBookingsDoc::openapi());
+    doc.merge(events::EventsDoc::openapi());
+    doc.merge(free_busy::FreeBusyDoc::openapi());
+    doc.merge(availability::AvailabilityDoc::openapi());
     doc
 }
 
@@ -51,7 +67,15 @@ pub(super) fn raw_segment<'a>(uri: &'a Uri, prefix: &str) -> &'a str {
 /// Reads the request body under the area's 16 KiB limit. Handlers take the raw `Body` so role
 /// checks run before the body is read; over-limit non-guests still get `413`.
 pub(super) async fn read_body(body: Body) -> Result<axum::body::Bytes, ApiError> {
-    axum::body::to_bytes(body, MAX_BODY_BYTES)
+    read_body_with_limit(body, MAX_BODY_BYTES).await
+}
+
+/// Reads the request body up to `limit` bytes.
+pub(super) async fn read_body_with_limit(
+    body: Body,
+    limit: usize,
+) -> Result<axum::body::Bytes, ApiError> {
+    axum::body::to_bytes(body, limit)
         .await
         .map_err(|_| ApiError::new(ErrorCode::PayloadTooLarge))
 }

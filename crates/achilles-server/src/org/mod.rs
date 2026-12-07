@@ -18,6 +18,7 @@ use std::sync::Arc;
 use achilles_auth::{AuthService, MembershipHook, NoopMembershipHook};
 use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
+use achilles_core::meetings::{LiveMeetingAvailability, NoopLiveMeetingAvailability};
 use achilles_core::request_id::RequestId;
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
@@ -37,6 +38,7 @@ pub struct OrgState {
     perm: Arc<dyn PermissionService>,
     gateway: Option<Arc<Gateway>>,
     membership_hook: Arc<dyn MembershipHook>,
+    live_meetings: Arc<dyn LiveMeetingAvailability>,
 }
 
 impl OrgState {
@@ -48,6 +50,7 @@ impl OrgState {
             perm,
             gateway: None,
             membership_hook: Arc::new(NoopMembershipHook),
+            live_meetings: Arc::new(NoopLiveMeetingAvailability),
         }
     }
 
@@ -62,6 +65,13 @@ impl OrgState {
     #[must_use]
     pub fn with_membership_hook(mut self, hook: Arc<dyn MembershipHook>) -> Self {
         self.membership_hook = hook;
+        self
+    }
+
+    /// Attaches the live-meeting availability lookup for profile-card availability.
+    #[must_use]
+    pub fn with_live_meetings(mut self, live: Arc<dyn LiveMeetingAvailability>) -> Self {
+        self.live_meetings = live;
         self
     }
 
@@ -86,6 +96,10 @@ impl OrgState {
 
     pub(crate) fn membership_hook(&self) -> &Arc<dyn MembershipHook> {
         &self.membership_hook
+    }
+
+    pub(crate) fn live_meetings(&self) -> &Arc<dyn LiveMeetingAvailability> {
+        &self.live_meetings
     }
 }
 

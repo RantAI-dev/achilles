@@ -42,6 +42,32 @@ pub(super) fn router() -> Router<OrgState> {
                 .fallback(rooms_method_not_allowed),
         )
         .route(
+            "/v1/calendar/rooms/availability",
+            axum::routing::post(super::room_bookings::room_availability)
+                .fallback(rooms_method_not_allowed),
+        )
+        .route(
+            "/v1/calendar/rooms/availability/",
+            axum::routing::any(rooms_not_found),
+        )
+        .route(
+            "/v1/calendar/rooms/availability/{*rest}",
+            axum::routing::any(rooms_not_found),
+        )
+        .route(
+            "/v1/calendar/rooms/timeline",
+            axum::routing::get(super::room_bookings::room_timeline)
+                .fallback(rooms_method_not_allowed),
+        )
+        .route(
+            "/v1/calendar/rooms/timeline/",
+            axum::routing::any(rooms_not_found),
+        )
+        .route(
+            "/v1/calendar/rooms/timeline/{*rest}",
+            axum::routing::any(rooms_not_found),
+        )
+        .route(
             "/v1/calendar/rooms/{roomId}",
             axum::routing::get(get_room)
                 .patch(patch_room)
@@ -189,7 +215,7 @@ pub(crate) struct PatchRoomRequest {
 
 /// Every rooms route blocks guests right after session check and before parsing query, path id
 /// or body, recording one `calendar.room_booking_blocked` audit row in its own transaction.
-async fn guard_guest(
+pub(super) async fn guard_guest(
     state: &OrgState,
     caller: &Caller,
     object_id: Option<Uuid>,

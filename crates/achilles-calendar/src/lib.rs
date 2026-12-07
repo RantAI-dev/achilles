@@ -11,8 +11,9 @@ pub mod settings;
 
 pub use achilles_contacts::{Caller, ContactsError, Page, PageRequest};
 pub use events::{
-    AvailabilityService, AvailabilityStatus, CalendarError, CalendarEvent, CreateEvent,
-    EventService, UpdateEvent,
+    AvailabilityService, AvailabilityStatus, BusyRow, CalendarError, CalendarEvent, CreateEvent,
+    EventService, FreeBusyEntry, FreeBusyRequest, ListEventsQuery, RoomAvailability,
+    RoomAvailabilityRequest, RoomConflict, RoomTimelineEntry, RoomTimelineQuery, UpdateEvent,
 };
 pub use holidays::{CreateHoliday, Holiday, HolidayService, ListHolidaysQuery, UpdateHoliday};
 pub use rooms::{CreateRoom, MeetingRoom, RoomService, UpdateRoom};
