@@ -14,6 +14,9 @@ mod room_swaps;
 #[path = "postgres/recurrence.rs"]
 mod recurrence;
 
+#[path = "postgres/all_keeps_tombstones.rs"]
+mod all_keeps_tombstones;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
