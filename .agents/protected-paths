@@ -121,3 +121,10 @@
 # (contract tests, the seed fixture and the migration are under tests/contract/, the fixtures line
 # above and migrations/).
 ^crates/achilles-calendar/tests/postgres/events\.rs$
+
+# Recurring events acceptance tests and the RRULE fixture both languages read, written by the lead
+# before the build (contract tests and the migration are under tests/contract/ and migrations/).
+^apps/web/src/lib/__tests__/fixtures/rrule-cases\.json$
+^apps/web/src/lib/__tests__/rrule\.test\.ts$
+^crates/achilles-calendar/tests/rrule_fixture\.rs$
+^crates/achilles-calendar/tests/postgres/recurrence\.rs$
