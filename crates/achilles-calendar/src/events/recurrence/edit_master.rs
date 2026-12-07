@@ -8,6 +8,9 @@ use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
+use super::super::conference::{
+    PostCommitConference, prepare_in_place_conference, prepare_split_conference,
+};
 use super::super::error::CalendarError;
 use super::super::rrule::{
     Occurrence, Rule, RuleError, SeriesStart, Window, expand, parse_rule, parse_stored_rule,
@@ -43,14 +46,14 @@ pub(super) async fn update_master_all(
     master_rule: &Rule,
     patch: &UpdateEvent,
     audit_meta: serde_json::Value,
-) -> Result<CalendarEvent, EditErr> {
+) -> Result<(CalendarEvent, PostCommitConference), EditErr> {
     let existing_non_org: Vec<Uuid> = master_attendees
         .iter()
         .filter(|a| a.user_id != master.organizer_id)
         .map(|a| a.user_id)
         .collect();
     let existing_values = existing_values_from_row(master, existing_non_org.clone());
-    let valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
+    let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
     svc.enforce_guest_event_rules(caller, &valid, "event_update")
         .await?;
 
@@ -81,12 +84,13 @@ pub(super) async fn update_master_all(
         && next_rrule_str == master.rrule
     {
         let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-        return Ok(row_to_domain(
-            master.clone(),
-            master_attendees.to_vec(),
-            &caller_tz,
-        )?);
+        return Ok((
+            row_to_domain(master.clone(), master_attendees.to_vec(), &caller_tz)?,
+            PostCommitConference::None,
+        ));
     }
+
+    let follow_up = prepare_in_place_conference(master, &mut valid, attendees_changed);
 
     if let Some(team_id) = valid.team_id
         && (valid.team_id != master.team_id || valid.layer != master.layer)
@@ -206,11 +210,10 @@ pub(super) async fn update_master_all(
     crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, master.id).await?;
 
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-    Ok(
-        load_event_by_id(&mut *tx, caller.org_id, master.id, &caller_tz)
-            .await?
-            .ok_or(ContactsError::NotFound)?,
-    )
+    let ev = load_event_by_id(&mut *tx, caller.org_id, master.id, &caller_tz)
+        .await?
+        .ok_or(ContactsError::NotFound)?;
+    Ok((ev, follow_up))
 }
 
 #[allow(clippy::too_many_arguments, reason = "internal helper")]
@@ -225,7 +228,7 @@ pub(super) async fn update_master_this(
     occ: &Occurrence,
     instance_ts: Timestamp,
     patch: &UpdateEvent,
-) -> Result<CalendarEvent, EditErr> {
+) -> Result<(CalendarEvent, PostCommitConference), EditErr> {
     let base_attendees = match existing_ex {
         Some(ex) => fetch_event_attendees(&mut *tx, ex.id).await?,
         None => master_attendees.to_vec(),
@@ -255,15 +258,15 @@ pub(super) async fn update_master_this(
     if is_noop {
         let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
         if let Some(ex) = existing_ex {
-            return Ok(row_to_domain(ex.clone(), base_attendees, &caller_tz)?);
+            return Ok((
+                row_to_domain(ex.clone(), base_attendees, &caller_tz)?,
+                PostCommitConference::None,
+            ));
         }
-        return Ok(shifted_occurrence_view(
-            master,
-            master_attendees,
-            occ,
-            instance_ts,
-            &caller_tz,
-        )?);
+        return Ok((
+            shifted_occurrence_view(master, master_attendees, occ, instance_ts, &caller_tz)?,
+            PostCommitConference::None,
+        ));
     }
 
     if let Some(team_id) = valid.team_id
@@ -350,11 +353,10 @@ pub(super) async fn update_master_this(
     crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, master.id).await?;
 
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-    Ok(
-        load_event_by_id(&mut *tx, caller.org_id, exception_id, &caller_tz)
-            .await?
-            .ok_or(ContactsError::NotFound)?,
-    )
+    let ev = load_event_by_id(&mut *tx, caller.org_id, exception_id, &caller_tz)
+        .await?
+        .ok_or(ContactsError::NotFound)?;
+    Ok((ev, PostCommitConference::None))
 }
 
 #[allow(clippy::too_many_arguments, reason = "internal helper")]
@@ -371,7 +373,7 @@ pub(super) async fn update_master_following(
     occ: &Occurrence,
     instance_ts: Timestamp,
     patch: &UpdateEvent,
-) -> Result<CalendarEvent, EditErr> {
+) -> Result<(CalendarEvent, PostCommitConference), EditErr> {
     let existing_non_org: Vec<Uuid> = master_attendees
         .iter()
         .filter(|a| a.user_id != master.organizer_id)
@@ -379,7 +381,7 @@ pub(super) async fn update_master_following(
         .collect();
     let master_values = existing_values_from_row(master, existing_non_org.clone());
     let base_values = shift_existing_values_to_occurrence(&master_values, occ);
-    let valid = validate_patch_event(caller.user_id, &base_values, patch)?;
+    let mut valid = validate_patch_event(caller.user_id, &base_values, patch)?;
     svc.enforce_guest_event_rules(caller, &valid, "event_update")
         .await?;
 
@@ -412,11 +414,10 @@ pub(super) async fn update_master_following(
         && patch.rrule.is_none()
     {
         let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-        return Ok(row_to_domain(
-            master.clone(),
-            master_attendees.to_vec(),
-            &caller_tz,
-        )?);
+        return Ok((
+            row_to_domain(master.clone(), master_attendees.to_vec(), &caller_tz)?,
+            PostCommitConference::None,
+        ));
     }
 
     if let Some(team_id) = valid.team_id
@@ -436,6 +437,7 @@ pub(super) async fn update_master_following(
             ))?;
     let old_rec_end = format_opt_ts(compute_recurrence_end_at(&capped_old_rule, master_start));
     let new_master_id = Uuid::now_v7();
+    let follow_up = prepare_split_conference(master, &mut valid, new_master_id);
     let new_rec_end = format_opt_ts(compute_recurrence_end_at(&new_rule, &new_start));
 
     // Tombstones at or after the split move to the new series when they still hide one of its
@@ -570,11 +572,10 @@ pub(super) async fn update_master_following(
     crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, new_master_id).await?;
 
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-    Ok(
-        load_event_by_id(&mut *tx, caller.org_id, new_master_id, &caller_tz)
-            .await?
-            .ok_or(ContactsError::NotFound)?,
-    )
+    let ev = load_event_by_id(&mut *tx, caller.org_id, new_master_id, &caller_tz)
+        .await?
+        .ok_or(ContactsError::NotFound)?;
+    Ok((ev, follow_up))
 }
 
 pub(super) fn inherited_following_rule(

@@ -12,8 +12,8 @@ use super::time::{
 };
 use super::types::{CreateEvent, UpdateEvent};
 use super::validate_fields::{
-    parse_opt_uuid, push_err, validate_attendee_ids, validate_conference, validate_description,
-    validate_location, validate_reminder_minutes, validate_title,
+    check_conference_forgery, parse_opt_uuid, push_err, validate_attendee_ids, validate_conference,
+    validate_description, validate_location, validate_reminder_minutes, validate_title,
 };
 
 pub const MAX_TITLE_LEN: usize = 200;
@@ -106,6 +106,7 @@ pub fn validate_create_event(
         reminder_minutes: input.reminder_minutes,
     };
 
+    check_conference_forgery(input.conference.as_ref(), None, &mut errors);
     let valid = validate_merged(organizer_id, &raw, &mut errors)?;
     if let Some(raw_rrule) = input.rrule.as_deref() {
         let start = super::recurrence::series_start_from_validated(&valid)?;
@@ -248,6 +249,16 @@ pub fn validate_patch_event(
         Some(None) => None,
         Some(Some(v)) => Some(v.clone()),
     };
+
+    let supplied_conference = match &patch.conference {
+        Some(Some(v)) => Some(v),
+        _ => None,
+    };
+    check_conference_forgery(
+        supplied_conference,
+        existing.conference.as_ref(),
+        &mut errors,
+    );
 
     let conference = match &patch.conference {
         None => existing.conference.as_ref(),

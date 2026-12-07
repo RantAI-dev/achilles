@@ -116,6 +116,28 @@ pub(super) fn validate_conference(
     }
 }
 
+pub(super) fn check_conference_forgery(
+    supplied: Option<&Value>,
+    existing: Option<&Value>,
+    errors: &mut Vec<FieldError>,
+) {
+    let Some(val) = supplied.filter(|v| !v.is_null()) else {
+        return;
+    };
+    if val
+        .as_object()
+        .is_some_and(|map| map.contains_key("meetingId"))
+        && existing != Some(val)
+    {
+        push_err(
+            errors,
+            "/conference",
+            "invalid",
+            "conference meetingId cannot be set directly.",
+        );
+    }
+}
+
 pub(super) fn contains_nul(val: &Value) -> bool {
     match val {
         Value::String(s) => s.contains('\0'),

@@ -20,6 +20,9 @@ mod all_keeps_tombstones;
 #[path = "postgres/split_keeps_tombstones.rs"]
 mod split_keeps_tombstones;
 
+#[path = "postgres/conference.rs"]
+mod conference;
+
 #[path = "postgres/reminders.rs"]
 mod reminders;
 

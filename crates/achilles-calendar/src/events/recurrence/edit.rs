@@ -7,6 +7,9 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::super::conference::{
+    PostCommitConference, prepare_in_place_conference, run_post_commit_conference,
+};
 use super::super::error::CalendarError;
 use super::super::rrule::{index_of_instance_key, parse_rule};
 use super::super::service::EventService;
@@ -143,9 +146,9 @@ pub(crate) async fn update_once(
     };
 
     match result {
-        Ok(ev) => {
+        Ok((ev, follow_up)) => {
             tx.commit().await?;
-            Ok(ev)
+            run_post_commit_conference(svc, caller, follow_up, ev).await
         }
         Err(EditErr::ConflictRoom(room_id)) => {
             tx.rollback().await?;
@@ -163,7 +166,7 @@ async fn update_single_event(
     row: &EventRow,
     attendees: &[EventAttendee],
     patch: &UpdateEvent,
-) -> Result<CalendarEvent, EditErr> {
+) -> Result<(CalendarEvent, PostCommitConference), EditErr> {
     let mut scope_errs = Vec::new();
     if patch.edit_scope.is_some() {
         scope_errs.push(field_err(
@@ -189,7 +192,7 @@ async fn update_single_event(
         .map(|a| a.user_id)
         .collect();
     let existing_values = existing_values_from_row(row, existing_non_org.clone());
-    let valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
+    let mut valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
     svc.enforce_guest_event_rules(caller, &valid, "event_update")
         .await?;
 
@@ -206,8 +209,13 @@ async fn update_single_event(
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
     if next_rule.is_none() && is_no_op(row, &valid, attendees_changed) {
         let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-        return Ok(row_to_domain(row.clone(), attendees.to_vec(), &caller_tz)?);
+        return Ok((
+            row_to_domain(row.clone(), attendees.to_vec(), &caller_tz)?,
+            PostCommitConference::None,
+        ));
     }
+
+    let follow_up = prepare_in_place_conference(row, &mut valid, attendees_changed);
 
     if let Some(team_id) = valid.team_id
         && (valid.team_id != row.team_id || valid.layer != row.layer)
@@ -270,11 +278,10 @@ async fn update_single_event(
     crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, row.id).await?;
 
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-    Ok(
-        load_event_by_id(&mut *tx, caller.org_id, row.id, &caller_tz)
-            .await?
-            .ok_or(ContactsError::NotFound)?,
-    )
+    let ev = load_event_by_id(&mut *tx, caller.org_id, row.id, &caller_tz)
+        .await?
+        .ok_or(ContactsError::NotFound)?;
+    Ok((ev, follow_up))
 }
 
 #[allow(clippy::too_many_arguments, reason = "internal helper")]
@@ -287,7 +294,7 @@ async fn update_exception_in_place(
     row: &EventRow,
     attendees: &[EventAttendee],
     patch: &UpdateEvent,
-) -> Result<CalendarEvent, EditErr> {
+) -> Result<(CalendarEvent, PostCommitConference), EditErr> {
     let mut errs = Vec::new();
     match patch.edit_scope.as_deref() {
         None | Some("this") => {}
@@ -335,7 +342,10 @@ async fn update_exception_in_place(
     let attendees_changed = attendees_differ(&valid.attendee_ids, &existing_non_org);
     if is_no_op(row, &valid, attendees_changed) {
         let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-        return Ok(row_to_domain(row.clone(), attendees.to_vec(), &caller_tz)?);
+        return Ok((
+            row_to_domain(row.clone(), attendees.to_vec(), &caller_tz)?,
+            PostCommitConference::None,
+        ));
     }
 
     if let Some(team_id) = valid.team_id
@@ -395,11 +405,10 @@ async fn update_exception_in_place(
     crate::reminders::recompute_event_reminder(&mut *tx, caller.org_id, master_row.id).await?;
 
     let caller_tz = load_caller_tz(&mut *tx, caller.org_id, caller.user_id).await?;
-    Ok(
-        load_event_by_id(&mut *tx, caller.org_id, row.id, &caller_tz)
-            .await?
-            .ok_or(ContactsError::NotFound)?,
-    )
+    let ev = load_event_by_id(&mut *tx, caller.org_id, row.id, &caller_tz)
+        .await?
+        .ok_or(ContactsError::NotFound)?;
+    Ok((ev, PostCommitConference::None))
 }
 
 async fn update_master(
@@ -410,7 +419,7 @@ async fn update_master(
     exceptions: &[EventRow],
     master_attendees: &[EventAttendee],
     patch: &UpdateEvent,
-) -> Result<CalendarEvent, EditErr> {
+) -> Result<(CalendarEvent, PostCommitConference), EditErr> {
     let scope = match patch.edit_scope.as_deref() {
         None => {
             return Err(ContactsError::field(
