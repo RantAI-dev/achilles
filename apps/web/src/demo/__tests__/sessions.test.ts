@@ -109,6 +109,7 @@ describe('contract target', () => {
       'contacts.departments',
       'contacts.groups',
       'meetings',
+      'meetings.host',
       'notifications',
     ]);
     expect(me.organization.id).toBe(user.orgId);

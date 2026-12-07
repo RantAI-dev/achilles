@@ -1,87 +1,24 @@
 // W3-5 acceptance: meetings on the noop media plane, the 60 s join token, the signed LiveKit webhook
-// and the reaper. scripts/contract.sh starts the server with ACHILLES_MEDIA_PLANE=noop and the
-// LiveKit key and secret below, so the server signs tokens and verifies webhooks with them.
+// and the reaper. The LiveKit keys and webhook helpers are in meetings-fixtures.ts.
 // Written by the lead before the build.
 import { expect, test } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
 
 import { exec } from "./fixtures.ts";
-import { describeContract, expectCamelCaseKeys, expectErrorEnvelope, type ContractTarget } from "./harness.ts";
-import { api, deactivateInDb, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
+import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
+import {
+  connected, create, event, join, LIVEKIT_KEY, LIVEKIT_SECRET, type MeetingDetail, postWebhook, read, send, webhookToken,
+} from "./meetings-fixtures.ts";
+import { api, deactivateInDb, json, orgWithRoles, person } from "./org-fixtures.ts";
 
-const LIVEKIT_KEY = "contract-livekit-key";
-const LIVEKIT_SECRET = "contract-livekit-secret-0123456789abcdef";
-const WEBHOOK_PATH = "/internal/webhooks/livekit";
 const INSTANT_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const TWELVE_HOURS = 12 * 3600;
-
-interface Participant { userId: string; role: string; admissionState: string; isConnected: boolean }
-interface MeetingDetail {
-  id: string; kind: string; status: string; title: string; hostId: string; endReason: string | null;
-  isLocked: boolean; isLobbyEnabled: boolean; participants: Participant[];
-}
-interface Join { token: string; serverUrl: string; roomName: string; identity: string; expiresAt: string }
-
-const b64url = (buf: Buffer | string) => Buffer.from(buf).toString("base64url");
 
 function decodeJwt(token: string): { header: Record<string, unknown>; claims: Record<string, unknown> } {
   const [h, c, s] = token.split(".");
   const expected = createHmac("sha256", LIVEKIT_SECRET).update(`${h}.${c}`).digest("base64url");
   expect(s).toBe(expected);
   return { header: JSON.parse(Buffer.from(h, "base64url").toString()), claims: JSON.parse(Buffer.from(c, "base64url").toString()) };
-}
-
-/** A LiveKit-style webhook JWT: HS256, `iss` the key, `sha256` the base64 SHA-256 of `body`. */
-function webhookToken(body: string, opts: { secret?: string; iss?: string; exp?: number; nbf?: number; alg?: string; sha?: string } = {}): string {
-  const now = Math.floor(Date.now() / 1000);
-  const header = b64url(JSON.stringify({ alg: opts.alg ?? "HS256", typ: "JWT" }));
-  const claims = b64url(JSON.stringify({
-    iss: opts.iss ?? LIVEKIT_KEY,
-    nbf: opts.nbf ?? now,
-    exp: opts.exp ?? now + 300,
-    sha256: opts.sha ?? createHash("sha256").update(body).digest("base64"),
-  }));
-  const sig = createHmac("sha256", opts.secret ?? LIVEKIT_SECRET).update(`${header}.${claims}`).digest("base64url");
-  return `${header}.${claims}.${sig}`;
-}
-
-function postWebhook(target: ContractTarget, body: string, token?: string, contentType = "application/webhook+json"): Promise<Response> {
-  const headers: Record<string, string> = { "content-type": contentType };
-  if (token !== undefined) headers.authorization = token;
-  return target.fetch(WEBHOOK_PATH, { method: "POST", headers, body });
-}
-
-function event(kind: string, roomName: string, participant?: { sid: string; identity: string }, id = `EV_${crypto.randomUUID()}`): string {
-  return JSON.stringify({
-    event: kind,
-    id,
-    createdAt: String(Math.floor(Date.now() / 1000)),
-    room: { sid: "RM_contract", name: roomName },
-    ...(participant ? { participant: { ...participant, state: "ACTIVE" } } : {}),
-  });
-}
-
-async function send(target: ContractTarget, body: string): Promise<void> {
-  const res = await postWebhook(target, body, webhookToken(body));
-  expect(res.status, await res.text()).toBe(204);
-}
-
-async function create(target: ContractTarget, host: Person, body: Record<string, unknown>): Promise<MeetingDetail> {
-  return json<MeetingDetail>(await api(target, "POST", "/v1/meetings", { cookie: host.cookie, body }), 201);
-}
-
-async function read(target: ContractTarget, who: Person, id: string): Promise<MeetingDetail> {
-  return json<MeetingDetail>(await api(target, "GET", `/v1/meetings/${id}`, { cookie: who.cookie }), 200);
-}
-
-async function join(target: ContractTarget, who: Person, id: string): Promise<Join> {
-  return json<Join>(await api(target, "POST", `/v1/meetings/${id}/join`, { cookie: who.cookie, body: {} }), 200);
-}
-
-function connected(m: MeetingDetail, userId: string): boolean {
-  const p = m.participants.find((row) => row.userId === userId);
-  if (!p) throw new Error(`${userId} is not a participant`);
-  return p.isConnected;
 }
 
 describeContract("meetings", (target) => {

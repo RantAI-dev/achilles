@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! PostgreSQL tests for achilles-meetings (W3-5). scripts/contract.sh runs them with `pg-tests`.
+//! PostgreSQL tests for achilles-meetings (W3-5, W3-6). scripts/contract.sh runs them with `pg-tests`.
 
+#[path = "postgres/conference.rs"]
+mod conference;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "postgres/service_tests.rs"]
