@@ -155,14 +155,18 @@ pub(super) async fn ensure_attendees_exist(
     }
 }
 
-pub(super) async fn lock_active_room_for_share(
+/// Takes the booking lock on `room_id` and checks it is active. `FOR NO KEY UPDATE` queues every
+/// writer of this room's holds behind one another (and behind an archive), so concurrent inserts
+/// never wait on each other inside the exclusion check, where they deadlock. `FOR SHARE` let them
+/// all through at once. Foreign-key checks take `FOR KEY SHARE`, which this lock does not block.
+pub(super) async fn lock_active_room_for_booking(
     tx: &mut PgConnection,
     org_id: Uuid,
     room_id: Uuid,
 ) -> Result<(), ContactsError> {
     let archived: Option<(bool,)> = sqlx::query_as(
         "SELECT (archived_at IS NOT NULL) AS is_archived \
-         FROM meeting_rooms WHERE org_id = $1 AND id = $2 FOR SHARE",
+         FROM meeting_rooms WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE",
     )
     .bind(org_id)
     .bind(room_id)
@@ -180,6 +184,21 @@ pub(super) async fn lock_active_room_for_share(
         )),
         Some((false,)) => Ok(()),
     }
+}
+
+/// Takes the booking lock on a hold's old room, archived or not. An edit that moves a hold to
+/// another room locks both rooms in id order, so two holds crossing rooms cannot wait on each other.
+pub(super) async fn lock_room_for_booking(
+    tx: &mut PgConnection,
+    org_id: Uuid,
+    room_id: Uuid,
+) -> Result<(), ContactsError> {
+    sqlx::query("SELECT 1 FROM meeting_rooms WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(org_id)
+        .bind(room_id)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
 }
 
 pub(super) async fn insert_attendees(
