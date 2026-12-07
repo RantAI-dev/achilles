@@ -1,0 +1,89 @@
+{
+  "settings": {
+    "workingHours": {
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "start": "09:00",
+      "end": "18:00"
+    },
+    "weekStartsOn": "monday",
+    "defaultTimeZone": "Asia/Jakarta"
+  },
+  "holidays": [
+    {
+      "id": "4fc5d287-e634-5f83-adea-9acdfabdede4",
+      "occursOn": "2026-12-18",
+      "name": "Company Recharge Day",
+      "kind": "company"
+    },
+    {
+      "id": "b17a1405-d128-53a7-bcae-080d6ace1839",
+      "occursOn": "2026-12-25",
+      "name": "National Holiday",
+      "kind": "public"
+    }
+  ],
+  "rooms": [
+    {
+      "id": "d8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4",
+      "name": "Room A · Boardroom",
+      "floor": "Floor 3",
+      "capacity": 12,
+      "equipment": [
+        "4K Display",
+        "Video Bar",
+        "Whiteboard",
+        "Conference Mic"
+      ],
+      "color": "amber",
+      "isApprovalRequired": false,
+      "notes": ""
+    },
+    {
+      "id": "6d763044-f20f-57bb-b062-1223a31350fd",
+      "name": "Room B · Product Studio",
+      "floor": "Floor 2",
+      "capacity": 6,
+      "equipment": [
+        "Video Bar",
+        "Whiteboard",
+        "Smart TV"
+      ],
+      "color": "blue",
+      "isApprovalRequired": false,
+      "notes": ""
+    },
+    {
+      "id": "42b13216-29cd-57cc-a8d5-02631f3f37c7",
+      "name": "Room C · Focus Pod",
+      "floor": "Floor 2",
+      "capacity": 4,
+      "equipment": [
+        "Acoustic Booth",
+        "Display"
+      ],
+      "color": "emerald",
+      "isApprovalRequired": false,
+      "notes": ""
+    },
+    {
+      "id": "4b9ec443-6bfd-5a33-b2bf-d737af8bf0b3",
+      "name": "Room D · Hybrid Lounge",
+      "floor": "Floor 4",
+      "capacity": 8,
+      "equipment": [
+        "4K Display",
+        "Video Bar",
+        "Dual Camera"
+      ],
+      "color": "sky",
+      "isApprovalRequired": false,
+      "notes": ""
+    }
+  ]
+}

@@ -100,3 +100,8 @@
 
 # W3-0c acceptance test, written by the lead before the build.
 ^apps/web/src/api/__tests__/viteRtcProxy\.test\.ts$
+
+# Calendar settings, holidays and rooms acceptance tests and the seed fixture they read, written by
+# the lead before the build (contract tests and the migration are under tests/contract/ and migrations/).
+^crates/achilles-calendar/tests/time_zones\.rs$
+^apps/web/src/demo/fixtures/calendar\.json$

@@ -12,6 +12,12 @@ pub fn is_valid(tz: &str) -> bool {
     TIME_ZONES.binary_search(&tz).is_ok()
 }
 
+/// Every allowlisted name, sorted, as in `data/time-zones.txt`.
+#[must_use]
+pub fn all() -> &'static [&'static str] {
+    &TIME_ZONES
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
