@@ -22,6 +22,7 @@ pub(super) struct RawCalendar {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RawCalendarSettings {
+    pub id: String,
     pub working_hours: RawWorkingHours,
     pub week_starts_on: String,
     pub default_time_zone: String,
@@ -72,6 +73,7 @@ pub(crate) struct CalendarSpec {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CalendarSettingsSpec {
+    pub id: Uuid,
     pub raw_working_hours: WorkingHours,
     pub validated: ValidatedSeedSettings,
 }
@@ -105,6 +107,13 @@ pub(super) fn validate_calendar(
         &raw.settings.default_time_zone,
     )
     .map_err(|err| FixtureError(format!("calendar.json /settings: {err}")))?;
+    let settings_id = Uuid::parse_str(&raw.settings.id)
+        .map_err(|_| FixtureError("calendar.json /settings/id: invalid UUID".to_owned()))?;
+    if !seen_ids.insert(settings_id) {
+        return Err(FixtureError(format!(
+            "calendar.json /settings/id: duplicate id {settings_id}"
+        )));
+    }
 
     let mut seen_days = HashSet::with_capacity(raw.holidays.len());
     let mut holidays = Vec::with_capacity(raw.holidays.len());
@@ -165,6 +174,7 @@ pub(super) fn validate_calendar(
     Ok(CalendarSpec {
         org_id: primary_org_id,
         settings: CalendarSettingsSpec {
+            id: settings_id,
             raw_working_hours: raw_wh,
             validated: validated_settings,
         },
@@ -181,6 +191,7 @@ mod tests {
     fn sample_raw() -> RawCalendar {
         RawCalendar {
             settings: RawCalendarSettings {
+                id: Uuid::now_v7().to_string(),
                 working_hours: RawWorkingHours {
                     days: vec![1, 2, 3, 4, 5],
                     start: "09:00".to_owned(),

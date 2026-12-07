@@ -22,7 +22,7 @@ import {
 } from "./seed-fixtures.ts";
 
 interface CalendarFixture {
-  settings: { workingHours: { days: number[]; start: string; end: string }; weekStartsOn: string; defaultTimeZone: string };
+  settings: { id: string; workingHours: { days: number[]; start: string; end: string }; weekStartsOn: string; defaultTimeZone: string };
   holidays: { id: string; occursOn: string; name: string; kind: string }[];
   rooms: {
     id: string;
@@ -90,11 +90,12 @@ describe("seed-dev calendar (server binary)", () => {
 
     const settings = await query<Record<string, unknown>>(
       db,
-      "SELECT org_id::text, work_days, work_start_min, work_end_min, week_starts_on, default_time_zone FROM org_calendar_settings",
+      "SELECT id::text, org_id::text, work_days, work_start_min, work_end_min, week_starts_on, default_time_zone FROM org_calendar_settings",
     );
     const s = CALENDAR.settings;
     expect(settings).toEqual([
       {
+        id: s.id,
         org_id: ORG.id,
         work_days: mask(s.workingHours.days),
         work_start_min: minutes(s.workingHours.start),
@@ -211,6 +212,10 @@ describe("seed-dev calendar (server binary)", () => {
       `INSERT INTO org_holidays (id, org_id, occurs_on, name, kind) VALUES (gen_random_uuid(), '${ORG.id}', '${holiday.occursOn}', 'Other', 'public')`,
       // Same holiday id, other content.
       `INSERT INTO org_holidays (id, org_id, occurs_on, name, kind) VALUES ('${holiday.id}', '${ORG.id}', '2030-01-02', '${holiday.name}', '${holiday.kind}')`,
+      // Settings saved with the fixture's values under another id.
+      `INSERT INTO org_calendar_settings (id, org_id, work_days, work_start_min, work_end_min, week_starts_on, default_time_zone)
+         VALUES (gen_random_uuid(), '${ORG.id}', ${mask(CALENDAR.settings.workingHours.days)}, ${minutes(CALENDAR.settings.workingHours.start)},
+                 ${minutes(CALENDAR.settings.workingHours.end)}, '${CALENDAR.settings.weekStartsOn}', '${CALENDAR.settings.defaultTimeZone}')`,
       // Settings already saved with other values.
       `INSERT INTO org_calendar_settings (id, org_id, work_days, work_start_min, work_end_min, week_starts_on, default_time_zone)
          VALUES (gen_random_uuid(), '${ORG.id}', 1, 0, 60, 'sunday', 'UTC')`,

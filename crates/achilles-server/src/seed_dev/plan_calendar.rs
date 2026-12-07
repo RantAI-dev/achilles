@@ -77,6 +77,7 @@ pub(super) async fn plan_calendar(
 
 #[derive(sqlx::FromRow)]
 struct ExistingSettingsRow {
+    id: Uuid,
     work_days: i16,
     work_start_min: i16,
     work_end_min: i16,
@@ -90,7 +91,7 @@ async fn classify_settings(
     spec: &CalendarSettingsSpec,
 ) -> Result<CalendarAction, String> {
     let existing: Option<ExistingSettingsRow> = sqlx::query_as(
-        "SELECT work_days, work_start_min, work_end_min, week_starts_on, default_time_zone \
+        "SELECT id, work_days, work_start_min, work_end_min, week_starts_on, default_time_zone \
          FROM org_calendar_settings \
          WHERE org_id = $1",
     )
@@ -104,7 +105,8 @@ async fn classify_settings(
     };
 
     let v = &spec.validated;
-    if row.work_days == v.working_hours.days_mask
+    if row.id == spec.id
+        && row.work_days == v.working_hours.days_mask
         && row.work_start_min == v.working_hours.start_min
         && row.work_end_min == v.working_hours.end_min
         && row.week_starts_on == v.week_starts_on
