@@ -271,17 +271,6 @@ pub(super) async fn insert_room_booking(
     Ok(())
 }
 
-/// Whether a failed create/update transaction hit a deadlock (`40P01`) or a serialization
-/// failure (`40001`) and may safely run again on a fresh transaction. A room exclusion
-/// violation (`23P01`) is never retryable: it maps to `RoomBookingConflict`.
-pub(super) fn is_retryable_tx_error(err: &CalendarError) -> bool {
-    matches!(
-        err,
-        CalendarError::Contacts(ContactsError::Database(sqlx::Error::Database(db)))
-            if matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
-    )
-}
-
 pub(super) fn is_booking_conflict(err: &sqlx::Error) -> bool {
     matches!(
         err,

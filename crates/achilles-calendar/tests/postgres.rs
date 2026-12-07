@@ -8,8 +8,8 @@ mod pg;
 #[path = "postgres/events.rs"]
 mod events;
 
-#[path = "postgres/fixes.rs"]
-mod fixes;
+#[path = "postgres/room_swaps.rs"]
+mod room_swaps;
 
 use achilles_auth::OrgRole;
 use achilles_calendar::{
