@@ -31,6 +31,37 @@ import {
   handleGetBlob,
 } from './handlers/blobs';
 import {
+  handleCreateEvent,
+  handleDeleteEvent,
+  handleGetEvent,
+  handleListEvents,
+  handlePatchEvent,
+} from './handlers/calendarEvents';
+import {
+  handleFreeBusy,
+  handleUserAvailability,
+} from './handlers/calendarFreeBusy';
+import {
+  handleRoomAvailability,
+  handleRoomTimeline,
+} from './handlers/calendarRoomBookings';
+import {
+  handleArchiveRoom,
+  handleCreateRoom,
+  handleGetRoom,
+  handleListRooms,
+  handlePatchRoom,
+  handleUnarchiveRoom,
+} from './handlers/calendarRooms';
+import {
+  handleCreateHoliday,
+  handleDeleteHoliday,
+  handleGetCalendarSettings,
+  handleListHolidays,
+  handlePatchCalendarSettings,
+  handlePatchHoliday,
+} from './handlers/calendarSettings';
+import {
   handleCreateConversation,
   handleGetConversation,
   handleListConversations,
@@ -238,6 +269,41 @@ const ROUTES: RouteEntry[] = [
     PUT: handlePutNotificationSettings,
   }),
   route('/v1/ws-ticket', true, { POST: handleWsTicket }),
+  route('/v1/calendar/settings', true, {
+    GET: handleGetCalendarSettings,
+    PATCH: handlePatchCalendarSettings,
+  }),
+  route('/v1/calendar/holidays', true, {
+    GET: handleListHolidays,
+    POST: handleCreateHoliday,
+  }),
+  route('/v1/calendar/holidays/:holidayId', true, {
+    PATCH: handlePatchHoliday,
+    DELETE: handleDeleteHoliday,
+  }),
+  route('/v1/calendar/rooms', true, {
+    GET: handleListRooms,
+    POST: handleCreateRoom,
+  }),
+  route('/v1/calendar/rooms/availability', true, { POST: handleRoomAvailability }),
+  route('/v1/calendar/rooms/timeline', true, { GET: handleRoomTimeline }),
+  route('/v1/calendar/rooms/:roomId', true, {
+    GET: handleGetRoom,
+    PATCH: handlePatchRoom,
+  }),
+  route('/v1/calendar/rooms/:roomId/archive', true, { POST: handleArchiveRoom }),
+  route('/v1/calendar/rooms/:roomId/unarchive', true, { POST: handleUnarchiveRoom }),
+  route('/v1/calendar/events', true, {
+    GET: handleListEvents,
+    POST: handleCreateEvent,
+  }),
+  route('/v1/calendar/events/:eventId', true, {
+    GET: handleGetEvent,
+    PATCH: handlePatchEvent,
+    DELETE: handleDeleteEvent,
+  }),
+  route('/v1/calendar/free-busy', true, { POST: handleFreeBusy }),
+  route('/v1/calendar/availability/:userId', true, { GET: handleUserAvailability }),
   route('/demo-uploads/:blobId', false, { PUT: handleDemoBlobUpload }),
   route('/demo-downloads/:blobId', false, { GET: handleDemoBlobDownload }),
 ];
@@ -348,6 +414,58 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
     const requestId = resolveRequestId(init.headers);
     const { pathname, rawQuery } = splitUrl(path);
     const method = (init.method ?? 'GET').toUpperCase();
+
+    if (pathname === '/v1/calendar' || pathname.startsWith('/v1/calendar/')) {
+      const originDenied = checkDemoOrigin(init.headers, method, requestId);
+      if (originDenied) return originDenied;
+
+      const auth = resolveCaller(env, init.headers, requestId);
+      if (!auth.ok) return auth.response;
+
+      if (auth.caller.role === 'guest') {
+        if (pathname === '/v1/calendar/rooms' || pathname.startsWith('/v1/calendar/rooms/')) {
+          store.audit(
+            auth.caller.orgId,
+            'calendar.room_booking_blocked',
+            'room',
+            '00000000-0000-0000-0000-000000000000'
+          );
+          return errorResponse('permission_denied', requestId);
+        }
+        if (
+          pathname === '/v1/calendar/free-busy' ||
+          pathname.startsWith('/v1/calendar/free-busy/') ||
+          pathname === '/v1/calendar/availability' ||
+          pathname.startsWith('/v1/calendar/availability/')
+        ) {
+          return errorResponse('permission_denied', requestId);
+        }
+      }
+
+      const matched = matchRoute(pathname);
+      if (!matched) {
+        return errorResponse('not_found', requestId);
+      }
+
+      const target = matched.entry.methods[method];
+      if (!target) {
+        return errorResponse('method_not_allowed', requestId, {
+          allow: Object.keys(matched.entry.methods),
+        });
+      }
+
+      return target.handler({
+        store,
+        browserSession,
+        capabilities,
+        pathname,
+        rawQuery,
+        method,
+        init,
+        requestId,
+        params: matched.params,
+      });
+    }
 
     const matched = matchRoute(pathname);
     if (!matched) {
