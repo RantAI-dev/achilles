@@ -1,0 +1,23 @@
+[package]
+name = "achilles-meetings"
+description = "Meetings (W3): the LiveKit media plane, join tokens, the signed webhook and the meeting lifecycle."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# PostgreSQL tests. scripts/contract.sh enables it where TEST_DATABASE_URL is set.
+pg-tests = []
+
+[dependencies]
+achilles-core.workspace = true
+thiserror.workspace = true
+
+[[test]]
+name = "postgres"
+required-features = ["pg-tests"]
+
+[lints]
+workspace = true
