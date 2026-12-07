@@ -223,7 +223,7 @@ run_file() {
 }
 export -f slot run_file
 export base runs
-# A file that creates or drops a database runs alone, after the others. DROP DATABASE holds a
+# A file that creates or drops a database runs after the pool, never beside it. DROP DATABASE holds a
 # transaction id for seconds, and the notification consumer reads only below the cluster-wide
 # pg_snapshot_xmin, so every other file's notifications would wait that long (measured: 10.8 s).
 pool=(); solo=()
@@ -233,8 +233,9 @@ done
 # Largest file first, so a long file does not start last while the other processes sit idle.
 for f in "${pool[@]}"; do printf '%s\t%s\n' "$(wc -c <"$f")" "$f"; done | sort -rn | cut -f2- \
   | tr '\n' '\0' | xargs -0 -r -n 1 -P "$jobs" bash -c 'run_file "$1"' _
-# The files that run alone after the pool use their own databases and servers and share nothing with
-# each other, so they run side by side.
+# Those files run side by side with each other. Each test in them makes its own database and starts
+# its own server on it, and none waits on a notification or a socket frame, so another file's
+# DROP DATABASE cannot hold them back.
 if [ "${#solo[@]}" -gt 0 ]; then
   printf '%s\0' "${solo[@]}" | xargs -0 -r -n 1 -P "$jobs" bash -c 'run_file "$1"' _
 fi
