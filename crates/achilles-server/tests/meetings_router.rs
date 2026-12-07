@@ -11,6 +11,7 @@ use std::time::Duration;
 use achilles_auth::{AuthService, AuthSettings, LogOnly};
 use achilles_core::config::{AppEnv, DbConfig, LiveKitKeys, WebConfig};
 use achilles_db::Db;
+use achilles_meetings::calls::CallService;
 use achilles_meetings::livekit::WebhookVerifier;
 use achilles_notify::{
     NotificationEvent, NotificationPublisher, NotificationRegistry, NotificationSource,
@@ -23,8 +24,8 @@ use achilles_realtime::gateway::{
 };
 use achilles_realtime::ticket::TicketSettings;
 use achilles_server::{
-    AppState, AuthState, ChatState, LiveKitWebhookState, MeetingsState, NotificationsState,
-    OrgState, ProbeError, ReadinessProbe, WsState, build_app_with_meetings,
+    AppState, AuthState, CallsState, ChatState, LiveKitWebhookState, MeetingsState,
+    NotificationsState, OrgState, ProbeError, ReadinessProbe, WsState, build_app_with_meetings,
 };
 use axum::Router;
 use axum::body::Body;
@@ -163,7 +164,18 @@ fn build_test_app(verifier: Option<WebhookVerifier>) -> Router {
         registry,
         Arc::new(NoopPublisher),
     );
-    let meetings = MeetingsState::new(auth, pool.clone(), perm, None, "");
+    let meetings = MeetingsState::new(auth.clone(), pool.clone(), Arc::clone(&perm), None, "");
+    let calls = CallsState::new(
+        auth,
+        Arc::new(CallService::new(
+            pool.clone(),
+            perm,
+            None,
+            Arc::new(Notify::new()),
+            Arc::new(achilles_message::CardRegistry::with_builtins()),
+        )),
+        None,
+    );
     let webhook = LiveKitWebhookState::new(pool, verifier);
     build_app_with_meetings(
         AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
@@ -173,6 +185,7 @@ fn build_test_app(verifier: Option<WebhookVerifier>) -> Router {
         chat,
         notifications,
         meetings,
+        calls,
         webhook,
         AppEnv::Production,
         None,

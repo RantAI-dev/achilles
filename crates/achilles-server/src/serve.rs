@@ -8,6 +8,10 @@ use achilles_core::config::{AppEnv, Config, MediaPlaneMode};
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
 use achilles_db::{Db, DbError};
+use achilles_meetings::calls::{
+    CallCardHandler, CallService, CallsLifecycleHook, PgActiveCallReader,
+    register_call_job_handlers,
+};
 use achilles_meetings::livekit::{LiveKitMediaPlane, NoopMediaPlane, WebhookVerifier};
 use achilles_meetings::{MediaError, MediaPlane, MeetingsMembershipHook};
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
@@ -20,10 +24,12 @@ use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
 use crate::auth::{AuthState, CAPABILITIES};
+use crate::calls::CallsState;
 use crate::chat::{ChatState, GatewayFanout};
 use crate::meetings::{LiveKitWebhookState, MeetingsState};
 use crate::notifications::{
-    ChatNotificationSource, GatewayNotificationPublisher, NotificationsState,
+    CallsNotificationSource, ChatNotificationSource, GatewayNotificationPublisher,
+    NotificationsState,
 };
 use crate::org::OrgState;
 use crate::ready::AppState;
@@ -50,6 +56,8 @@ pub enum ServerError {
     NotifyRegistry(#[from] RegistryError),
     #[error("outbox router error: {0}")]
     OutboxRouter(#[from] OutboxRouterError),
+    #[error("card registry error: {0}")]
+    CardRegistry(#[from] achilles_message::CardRegistryError),
     #[error("scheduled job registry error: {0}")]
     JobRegistry(#[from] JobRegistryError),
     #[error("failed to bind listener: {0}")]
@@ -169,18 +177,31 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let outbox_router = Arc::new(achilles_message::register_outbox_handlers(
         OutboxRouter::new(),
     )?);
-    let cards = Arc::new(achilles_message::CardRegistry::with_builtins());
-    let chat = ChatState::new(
+    let mut cards = achilles_message::CardRegistry::with_builtins();
+    if media.is_some() {
+        cards.register(Arc::new(CallCardHandler))?;
+    }
+    let cards = Arc::new(cards);
+    let mut chat = ChatState::new(
         auth.clone(),
         db.pool().clone(),
         Arc::clone(&perm),
         Arc::clone(&notify),
         blobs.clone(),
     )
-    .with_card_registry(cards);
-    let registry = Arc::new(NotificationRegistry::new().register(Arc::new(
+    .with_card_registry(Arc::clone(&cards));
+    if media.is_some() {
+        chat = chat
+            .with_lifecycle_hook(Arc::new(CallsLifecycleHook))
+            .with_active_call_reader(Arc::new(PgActiveCallReader::new(db.pool().clone())));
+    }
+    let mut registry = NotificationRegistry::new().register(Arc::new(
         ChatNotificationSource::new(Arc::clone(&perm), db.pool().clone()),
-    ))?);
+    ))?;
+    if media.is_some() {
+        registry = registry.register(Arc::new(CallsNotificationSource::new(Arc::clone(&perm))))?;
+    }
+    let registry = Arc::new(registry);
     let publisher: Arc<dyn NotificationPublisher> =
         Arc::new(GatewayNotificationPublisher::new(Arc::clone(&gateway)));
     let notifications = NotificationsState::new(
@@ -189,6 +210,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         Arc::clone(&registry),
         Arc::clone(&publisher),
     );
+    let call_service = Arc::new(CallService::new(
+        db.pool().clone(),
+        Arc::clone(&perm),
+        media.clone(),
+        Arc::clone(&notify),
+        cards,
+    ));
+    let calls = CallsState::new(auth.clone(), call_service, media.clone());
     let webhook = LiveKitWebhookState::new(db.pool().clone(), webhook_verifier);
     let ws = WsState::new(
         auth,
@@ -200,7 +229,12 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     if config.env == AppEnv::Test {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;
     }
-    let job_registry = achilles_meetings::register_job_handlers(job_registry, media)?;
+    let job_registry = achilles_meetings::register_job_handlers(job_registry, media.clone())?;
+    let job_registry = if media.is_some() {
+        register_call_job_handlers(job_registry, media)?
+    } else {
+        job_registry
+    };
     let job_registry = Arc::new(job_registry);
     let test_jobs = (config.env == AppEnv::Test).then(|| {
         TestJobsState::new(
@@ -217,6 +251,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         chat,
         notifications,
         meetings,
+        calls,
         webhook,
         config.env,
         test_jobs,

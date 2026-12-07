@@ -65,6 +65,8 @@ struct MessageCreatedInner {
     #[serde(default)]
     thread_root_id: Option<Uuid>,
     #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
     attachments: Vec<CreatedAttachment>,
 }
 
@@ -263,13 +265,9 @@ async fn on_message_created(
     conn: &mut PgConnection,
     event: &SourceEvent<'_>,
 ) -> Result<Vec<SourceAction>, SourceError> {
-    let payload: MessageCreatedPayload = parse_payload(event)?;
-    if payload.message.seq <= 0 {
-        return Err(SourceError::Payload {
-            event_type: event.event_type.to_owned(),
-            reason: "message.seq must be positive".to_owned(),
-        });
-    }
+    let Some(payload) = parse_non_system_message_created(event)? else {
+        return Ok(Vec::new());
+    };
 
     // A channel's reply notifies through message.replied, not here.
     let kind = roster::conversation_kind(&mut *conn, payload.conversation_id)
@@ -472,6 +470,22 @@ fn on_conversation_read(event: &SourceEvent<'_>) -> Result<Vec<SourceAction>, So
     ])
 }
 
+fn parse_non_system_message_created(
+    event: &SourceEvent<'_>,
+) -> Result<Option<MessageCreatedPayload>, SourceError> {
+    let payload: MessageCreatedPayload = parse_payload(event)?;
+    if payload.message.seq <= 0 {
+        return Err(SourceError::Payload {
+            event_type: event.event_type.to_owned(),
+            reason: "message.seq must be positive".to_owned(),
+        });
+    }
+    if payload.message.kind.as_deref() == Some("system") {
+        return Ok(None);
+    }
+    Ok(Some(payload))
+}
+
 /// The recipient lost sight of the conversation (left, removed or dissolved): recount their badge.
 fn on_conversation_left(event: &SourceEvent<'_>) -> Result<Vec<SourceAction>, SourceError> {
     let recipient = event.target.ok_or_else(|| SourceError::Payload {
@@ -480,4 +494,71 @@ fn on_conversation_left(event: &SourceEvent<'_>) -> Result<Vec<SourceAction>, So
     })?;
     let _: ConversationLeftPayload = parse_payload(event)?;
     Ok(vec![SourceAction::Recount { recipient }])
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn skips_system_messages_and_keeps_user_messages() {
+        let conv_id = Uuid::now_v7();
+        let msg_id = Uuid::now_v7();
+        let sender_id = Uuid::now_v7();
+
+        let sys_payload = json!({
+            "conversationId": conv_id,
+            "message": {
+                "id": msg_id,
+                "seq": 1,
+                "senderId": sender_id,
+                "kind": "system",
+                "body": "Missed audio call from Alice."
+            }
+        });
+        let sys_event = SourceEvent {
+            id: Uuid::now_v7(),
+            event_type: "message.created",
+            org_id: None,
+            aggregate_type: "conversation",
+            aggregate_id: conv_id,
+            payload: &sys_payload,
+            target: None,
+            occurred_at: std::time::SystemTime::UNIX_EPOCH,
+        };
+        assert!(
+            parse_non_system_message_created(&sys_event)
+                .unwrap()
+                .is_none()
+        );
+
+        let user_payload = json!({
+            "conversationId": conv_id,
+            "message": {
+                "id": msg_id,
+                "seq": 2,
+                "senderId": sender_id,
+                "kind": "user",
+                "body": "hello"
+            }
+        });
+        let user_event = SourceEvent {
+            id: Uuid::now_v7(),
+            event_type: "message.created",
+            org_id: None,
+            aggregate_type: "conversation",
+            aggregate_id: conv_id,
+            payload: &user_payload,
+            target: None,
+            occurred_at: std::time::SystemTime::UNIX_EPOCH,
+        };
+        assert!(
+            parse_non_system_message_created(&user_event)
+                .unwrap()
+                .is_some()
+        );
+    }
 }

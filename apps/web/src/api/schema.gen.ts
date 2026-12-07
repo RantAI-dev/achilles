@@ -640,6 +640,125 @@ export interface paths {
         patch: operations["patch_calendar_settings"];
         trace?: never;
     };
+    "/v1/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a call on a conversation, or joins its live call. */
+        post: operations["start_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists all live calls in the caller's organization on conversations they are a member of. */
+        get: operations["list_active_calls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetches a single call. */
+        get: operations["get_call"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accepts or joins a live call. */
+        post: operations["accept_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancels a ringing call (initiator only). */
+        post: operations["cancel_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Declines a ringing call. */
+        post: operations["decline_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Leaves a call. */
+        post: operations["leave_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/directory": {
         parameters: {
             query?: never;
@@ -1587,11 +1706,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Request body for `POST /v1/calls/{id}/accept`. */
+        AcceptCallRequest: {
+            clientId: string;
+        };
         /** @description The invite-acceptance body. `displayName`, when given, replaces the invite's name after trim. */
         AcceptInviteRequest: {
             displayName?: string | null;
             password: string;
             token: string;
+        };
+        /** @description Active calls list response (`nextCursor` is always `null`). */
+        ActiveCallListResponse: {
+            data: components["schemas"]["CallResponse"][];
+            nextCursor: string | null;
+        };
+        /** @description Live call summary embedded on a conversation response for one viewer. */
+        ActiveCallSummaryResponse: {
+            id: string;
+            initiatorId: string;
+            isRingingGroup: boolean;
+            isSilent: boolean;
+            /** Format: int64 */
+            joinedCount: number;
+            mediaKind: string;
+            meetingId: string;
+            myState: string | null;
+            ringExpiresAt: string | null;
+            scope: string;
+            state: string;
         };
         /** @description Request body for `POST /v1/conversations/{id}/members`. */
         AddMembersRequest: {
@@ -1732,6 +1875,58 @@ export interface components {
             weekStartsOn: string;
             workingHours: components["schemas"]["WorkingHours"];
         };
+        /**
+         * @description Reason a call ended.
+         * @enum {string}
+         */
+        CallEndReasonSchema: "completed" | "missed" | "declined" | "cancelled" | "empty" | "max_duration" | "conversation_closed";
+        /**
+         * @description Audio or video call.
+         * @enum {string}
+         */
+        CallMediaKindSchema: "audio" | "video";
+        /** @description One participant on a call. */
+        CallParticipantResponse: {
+            joinedAt: string | null;
+            leftAt: string | null;
+            state: components["schemas"]["CallParticipantStateSchema"];
+            userId: string;
+        };
+        /**
+         * @description Participant state on a call.
+         * @enum {string}
+         */
+        CallParticipantStateSchema: "ringing" | "joined" | "declined" | "missed" | "left" | "revoked";
+        /** @description Call resource returned by `/v1/calls*`. */
+        CallResponse: {
+            answeredAt: string | null;
+            conversationId: string;
+            createdAt: string;
+            endReason: null | components["schemas"]["CallEndReasonSchema"];
+            endedAt: string | null;
+            id: string;
+            initiatorId: string;
+            isRingingGroup: boolean;
+            isSilent: boolean;
+            mediaKind: components["schemas"]["CallMediaKindSchema"];
+            meetingId: string;
+            myState: null | components["schemas"]["CallParticipantStateSchema"];
+            participants: components["schemas"]["CallParticipantResponse"][];
+            ringExpiresAt: string | null;
+            scope: components["schemas"]["CallScopeSchema"];
+            state: components["schemas"]["CallStateSchema"];
+            updatedAt: string;
+        };
+        /**
+         * @description `direct` for a DM, `group` for a channel.
+         * @enum {string}
+         */
+        CallScopeSchema: "direct" | "group";
+        /**
+         * @description Call lifecycle state.
+         * @enum {string}
+         */
+        CallStateSchema: "ringing" | "active" | "ended";
         /** @description One action button on a card. */
         CardAction: {
             /** @description `null` means anyone may try. A list is a UI hint; the card's handler decides. */
@@ -1790,6 +1985,7 @@ export interface components {
         };
         /** @description Conversation summary returned by list, get, create, and add-members endpoints. */
         ConversationResponse: {
+            activeCall: null | components["schemas"]["ActiveCallSummaryResponse"];
             /** @description Set while the group is archived (W2-10); `null` otherwise. */
             archivedAt: string | null;
             /** @description The user who archived the group; `null` when none did (the system, when the last member left). */
@@ -1993,6 +2189,8 @@ export interface components {
             method: string;
             url: string;
         };
+        /** @description Optional empty JSON body for `decline`, `cancel`, and `leave`. */
+        EmptyCallActionRequest: Record<string, never>;
         /**
          * @description Reason a meeting session ended.
          * @enum {string}
@@ -2621,9 +2819,18 @@ export interface components {
         SetManagerRequest: {
             managerId: string | null;
         };
+        /** @description Request body for `POST /v1/calls`. */
+        StartCallRequest: {
+            clientId: string;
+            conversationId: string;
+            mediaKind: components["schemas"]["CallMediaKindSchema"];
+        };
         /** @description Payload of a `system` message. */
         SystemInfo: {
             actorId: string;
+            /** Format: int64 */
+            durationSeconds?: number | null;
+            mediaKind?: string | null;
             type: components["schemas"]["SystemMessageType"];
             userIds: string[];
         };
@@ -2631,7 +2838,7 @@ export interface components {
          * @description Type of a `system` message on the wire.
          * @enum {string}
          */
-        SystemMessageType: "members_added" | "member_removed" | "member_left";
+        SystemMessageType: "members_added" | "member_removed" | "member_left" | "call_ended" | "call_missed";
         /** @description A page of team members. */
         TeamMemberPageResponse: {
             data: components["schemas"]["TeamMemberResponse"][];
@@ -5355,6 +5562,478 @@ export interface operations {
             };
             /** @description Only org owners or admins can update calendar settings */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    start_call: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartCallRequest"];
+            };
+        };
+        responses: {
+            /** @description Joined the conversation's live call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallResponse"];
+                };
+            };
+            /** @description Call started */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallResponse"];
+                };
+            };
+            /** @description Invalid request body or fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is a guest or origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation archived, cross-org, or peer inactive */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_active_calls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active calls */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveCallListResponse"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_call: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Call id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallResponse"];
+                };
+            };
+            /** @description Malformed call id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    accept_call: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Call id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptCallRequest"];
+            };
+        };
+        responses: {
+            /** @description Call accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallResponse"];
+                };
+            };
+            /** @description Malformed call id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call ended or answered on another device */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancel_call: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Call id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["EmptyCallActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Call cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallResponse"];
+                };
+            };
+            /** @description Malformed call id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not the initiator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call ended or not ringing */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    decline_call: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Call id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["EmptyCallActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Call declined */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallResponse"];
+                };
+            };
+            /** @description Malformed call id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call ended or not ringing */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    leave_call: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Call id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["EmptyCallActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Call left */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallResponse"];
+                };
+            };
+            /** @description Malformed call id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

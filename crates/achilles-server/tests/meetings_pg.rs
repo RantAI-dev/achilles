@@ -18,6 +18,7 @@ use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::config::WebConfig;
 use achilles_meetings::MediaPlane;
+use achilles_meetings::calls::CallService;
 use achilles_meetings::livekit::NoopMediaPlane;
 use achilles_notify::{
     NotificationEvent, NotificationPublisher, NotificationRegistry, NotificationSource,
@@ -30,7 +31,7 @@ use achilles_realtime::gateway::{
 };
 use achilles_realtime::ticket::TicketSettings;
 use achilles_server::{
-    AppState, AuthState, CAPABILITIES, ChatState, LiveKitWebhookState, MeetingsState,
+    AppState, AuthState, CAPABILITIES, CallsState, ChatState, LiveKitWebhookState, MeetingsState,
     NotificationsState, OrgState, ProbeError, ReadinessProbe, WsState, build_app_with_meetings,
 };
 use axum::Router;
@@ -238,7 +239,24 @@ fn build_router_for_test(
         registry,
         Arc::new(NoopPublisher),
     );
-    let meetings = MeetingsState::new(auth, pool.clone(), perm, media, "ws://127.0.0.1:7880");
+    let meetings = MeetingsState::new(
+        auth.clone(),
+        pool.clone(),
+        Arc::clone(&perm),
+        media.clone(),
+        "ws://127.0.0.1:7880",
+    );
+    let calls = CallsState::new(
+        auth,
+        Arc::new(CallService::new(
+            pool.clone(),
+            perm,
+            media.clone(),
+            Arc::new(Notify::new()),
+            Arc::new(achilles_message::CardRegistry::with_builtins()),
+        )),
+        media,
+    );
     let webhook = LiveKitWebhookState::new(pool, None);
     build_app_with_meetings(
         AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
@@ -248,6 +266,7 @@ fn build_router_for_test(
         chat,
         notifications,
         meetings,
+        calls,
         webhook,
         achilles_core::config::AppEnv::Test,
         None,

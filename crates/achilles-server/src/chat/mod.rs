@@ -2,6 +2,7 @@
 //!
 //! HTTP wiring only — domain rules, SQL, and outbox logic live in `achilles-message`.
 
+mod active_call;
 mod admin;
 mod archive;
 mod buzz;
@@ -19,10 +20,14 @@ mod types;
 use std::sync::Arc;
 
 use achilles_blobs::BlobService;
+use achilles_core::calls::{ActiveCallReader, NoopActiveCallReader};
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
-use achilles_message::{Caller, CardRegistry, Fanout, MessageService, RealtimeEvent};
+use achilles_message::{
+    Caller, CardRegistry, ConversationLifecycleHook, Fanout, MessageService,
+    NoopConversationLifecycleHook, RealtimeEvent,
+};
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::protocol::Event;
@@ -53,6 +58,8 @@ pub struct ChatState {
     notify: Arc<Notify>,
     blobs: Option<Arc<BlobService>>,
     cards: Arc<CardRegistry>,
+    lifecycle_hook: Arc<dyn ConversationLifecycleHook>,
+    active_call_reader: Arc<dyn ActiveCallReader>,
 }
 
 impl ChatState {
@@ -73,6 +80,8 @@ impl ChatState {
             notify,
             blobs,
             cards: Arc::new(CardRegistry::with_builtins()),
+            lifecycle_hook: Arc::new(NoopConversationLifecycleHook),
+            active_call_reader: Arc::new(NoopActiveCallReader),
         }
     }
 
@@ -80,6 +89,20 @@ impl ChatState {
     #[must_use]
     pub fn with_card_registry(mut self, cards: Arc<CardRegistry>) -> Self {
         self.cards = cards;
+        self
+    }
+
+    /// Sets the conversation lifecycle hook forwarded to every [`MessageService`].
+    #[must_use]
+    pub fn with_lifecycle_hook(mut self, hook: Arc<dyn ConversationLifecycleHook>) -> Self {
+        self.lifecycle_hook = hook;
+        self
+    }
+
+    /// Sets the active-call reader forwarded to every [`MessageService`].
+    #[must_use]
+    pub fn with_active_call_reader(mut self, reader: Arc<dyn ActiveCallReader>) -> Self {
+        self.active_call_reader = reader;
         self
     }
 
@@ -95,6 +118,8 @@ impl ChatState {
             Arc::clone(&self.notify),
         )
         .with_card_registry(Arc::clone(&self.cards))
+        .with_lifecycle_hook(Arc::clone(&self.lifecycle_hook))
+        .with_active_call_reader(Arc::clone(&self.active_call_reader))
     }
 }
 

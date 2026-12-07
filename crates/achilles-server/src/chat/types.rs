@@ -11,6 +11,8 @@ use achilles_message::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::active_call::ActiveCallSummaryResponse;
+
 /// Conversation kind on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +107,9 @@ pub(crate) struct ConversationResponse {
     /// The user who archived the group; `null` when none did (the system, when the last member left).
     #[schema(required = true)]
     pub archived_by: Option<String>,
+    /// Live call on this conversation as the viewer sees it; `null` without one.
+    #[schema(required = true)]
+    pub active_call: Option<ActiveCallSummaryResponse>,
 }
 
 /// A conversation's latest message for a list row; `body` is its first 200 characters.
@@ -182,6 +187,7 @@ impl From<Conversation> for ConversationResponse {
             updated_at: conv.updated_at,
             archived_at: conv.archived_at,
             archived_by: conv.archived_by.map(|id| id.to_string()),
+            active_call: conv.active_call.map(ActiveCallSummaryResponse::from),
         }
     }
 }
@@ -678,6 +684,10 @@ pub(crate) struct SystemInfo {
     pub kind: SystemMessageType,
     pub actor_id: String,
     pub user_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<i64>,
 }
 
 impl From<DomainSystemInfo> for SystemInfo {
@@ -686,6 +696,8 @@ impl From<DomainSystemInfo> for SystemInfo {
             kind: SystemMessageType::from(info.r#type),
             actor_id: info.actor_id.to_string(),
             user_ids: info.user_ids.into_iter().map(|id| id.to_string()).collect(),
+            media_kind: info.media_kind,
+            duration_seconds: info.duration_seconds,
         }
     }
 }

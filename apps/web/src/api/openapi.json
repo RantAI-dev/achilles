@@ -3233,6 +3233,592 @@
         }
       }
     },
+    "/v1/calls": {
+      "post": {
+        "tags": [],
+        "summary": "Starts a call on a conversation, or joins its live call.",
+        "operationId": "start_call",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Joined the conversation's live call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Call started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body or fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is a guest or origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conversation archived, cross-org, or peer inactive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calls/active": {
+      "get": {
+        "tags": [],
+        "summary": "Lists all live calls in the caller's organization on conversations they are a member of.",
+        "operationId": "list_active_calls",
+        "responses": {
+          "200": {
+            "description": "Active calls",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveCallListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calls/{id}": {
+      "get": {
+        "tags": [],
+        "summary": "Fetches a single call.",
+        "operationId": "get_call",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Call id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed call id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Call not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calls/{id}/accept": {
+      "post": {
+        "tags": [],
+        "summary": "Accepts or joins a live call.",
+        "operationId": "accept_call",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Call id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Call accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed call id or invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Call not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Call ended or answered on another device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calls/{id}/cancel": {
+      "post": {
+        "tags": [],
+        "summary": "Cancels a ringing call (initiator only).",
+        "operationId": "cancel_call",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Call id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/EmptyCallActionRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Call cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed call id or invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not the initiator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Call not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Call ended or not ringing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calls/{id}/decline": {
+      "post": {
+        "tags": [],
+        "summary": "Declines a ringing call.",
+        "operationId": "decline_call",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Call id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/EmptyCallActionRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Call declined",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed call id or invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Call not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Call ended or not ringing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calls/{id}/leave": {
+      "post": {
+        "tags": [],
+        "summary": "Leaves a call.",
+        "operationId": "leave_call",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Call id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/EmptyCallActionRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Call left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed call id or invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Call not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/contacts/directory": {
       "get": {
         "tags": [],
@@ -9214,6 +9800,19 @@
   },
   "components": {
     "schemas": {
+      "AcceptCallRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/calls/{id}/accept`.",
+        "required": [
+          "clientId"
+        ],
+        "properties": {
+          "clientId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "AcceptInviteRequest": {
         "type": "object",
         "description": "The invite-acceptance body. `displayName`, when given, replaces the invite's name after trim.",
@@ -9236,6 +9835,87 @@
           }
         },
         "additionalProperties": false
+      },
+      "ActiveCallListResponse": {
+        "type": "object",
+        "description": "Active calls list response (`nextCursor` is always `null`).",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ActiveCallSummaryResponse": {
+        "type": "object",
+        "description": "Live call summary embedded on a conversation response for one viewer.",
+        "required": [
+          "id",
+          "meetingId",
+          "mediaKind",
+          "scope",
+          "state",
+          "isRingingGroup",
+          "initiatorId",
+          "ringExpiresAt",
+          "joinedCount",
+          "myState",
+          "isSilent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "initiatorId": {
+            "type": "string"
+          },
+          "isRingingGroup": {
+            "type": "boolean"
+          },
+          "isSilent": {
+            "type": "boolean"
+          },
+          "joinedCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mediaKind": {
+            "type": "string"
+          },
+          "meetingId": {
+            "type": "string"
+          },
+          "myState": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ringExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
       },
       "AddMembersRequest": {
         "type": "object",
@@ -9737,6 +10417,188 @@
           }
         }
       },
+      "CallEndReasonSchema": {
+        "type": "string",
+        "description": "Reason a call ended.",
+        "enum": [
+          "completed",
+          "missed",
+          "declined",
+          "cancelled",
+          "empty",
+          "max_duration",
+          "conversation_closed"
+        ]
+      },
+      "CallMediaKindSchema": {
+        "type": "string",
+        "description": "Audio or video call.",
+        "enum": [
+          "audio",
+          "video"
+        ]
+      },
+      "CallParticipantResponse": {
+        "type": "object",
+        "description": "One participant on a call.",
+        "required": [
+          "userId",
+          "state",
+          "joinedAt",
+          "leftAt"
+        ],
+        "properties": {
+          "joinedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leftAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/CallParticipantStateSchema"
+          },
+          "userId": {
+            "type": "string"
+          }
+        }
+      },
+      "CallParticipantStateSchema": {
+        "type": "string",
+        "description": "Participant state on a call.",
+        "enum": [
+          "ringing",
+          "joined",
+          "declined",
+          "missed",
+          "left",
+          "revoked"
+        ]
+      },
+      "CallResponse": {
+        "type": "object",
+        "description": "Call resource returned by `/v1/calls*`.",
+        "required": [
+          "id",
+          "meetingId",
+          "conversationId",
+          "mediaKind",
+          "scope",
+          "state",
+          "isRingingGroup",
+          "initiatorId",
+          "ringExpiresAt",
+          "answeredAt",
+          "endedAt",
+          "endReason",
+          "createdAt",
+          "updatedAt",
+          "participants",
+          "myState",
+          "isSilent"
+        ],
+        "properties": {
+          "answeredAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "endReason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CallEndReasonSchema"
+              }
+            ]
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "initiatorId": {
+            "type": "string"
+          },
+          "isRingingGroup": {
+            "type": "boolean"
+          },
+          "isSilent": {
+            "type": "boolean"
+          },
+          "mediaKind": {
+            "$ref": "#/components/schemas/CallMediaKindSchema"
+          },
+          "meetingId": {
+            "type": "string"
+          },
+          "myState": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CallParticipantStateSchema"
+              }
+            ]
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallParticipantResponse"
+            }
+          },
+          "ringExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "$ref": "#/components/schemas/CallScopeSchema"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CallStateSchema"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "CallScopeSchema": {
+        "type": "string",
+        "description": "`direct` for a DM, `group` for a channel.",
+        "enum": [
+          "direct",
+          "group"
+        ]
+      },
+      "CallStateSchema": {
+        "type": "string",
+        "description": "Call lifecycle state.",
+        "enum": [
+          "ringing",
+          "active",
+          "ended"
+        ]
+      },
       "CardAction": {
         "type": "object",
         "description": "One action button on a card.",
@@ -9960,9 +10822,21 @@
           "createdAt",
           "updatedAt",
           "archivedAt",
-          "archivedBy"
+          "archivedBy",
+          "activeCall"
         ],
         "properties": {
+          "activeCall": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ActiveCallSummaryResponse",
+                "description": "Live call on this conversation as the viewer sees it; `null` without one."
+              }
+            ]
+          },
           "archivedAt": {
             "type": [
               "string",
@@ -10725,6 +11599,11 @@
             "type": "string"
           }
         }
+      },
+      "EmptyCallActionRequest": {
+        "type": "object",
+        "description": "Optional empty JSON body for `decline`, `cancel`, and `leave`.",
+        "additionalProperties": false
       },
       "EndReasonResponse": {
         "type": "string",
@@ -13065,6 +13944,27 @@
         },
         "additionalProperties": false
       },
+      "StartCallRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/calls`.",
+        "required": [
+          "conversationId",
+          "mediaKind",
+          "clientId"
+        ],
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "mediaKind": {
+            "$ref": "#/components/schemas/CallMediaKindSchema"
+          }
+        },
+        "additionalProperties": false
+      },
       "SystemInfo": {
         "type": "object",
         "description": "Payload of a `system` message.",
@@ -13076,6 +13976,19 @@
         "properties": {
           "actorId": {
             "type": "string"
+          },
+          "durationSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "mediaKind": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "type": {
             "$ref": "#/components/schemas/SystemMessageType"
@@ -13094,7 +14007,9 @@
         "enum": [
           "members_added",
           "member_removed",
-          "member_left"
+          "member_left",
+          "call_ended",
+          "call_missed"
         ]
       },
       "TeamMemberPageResponse": {
