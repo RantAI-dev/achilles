@@ -403,6 +403,7 @@ describeContract("admin", (target) => {
     // W3-5 added meetings, listed only with a media plane; scripts/contract.sh runs the noop one.
     // calendar.settings: settings, holidays and rooms (calendar.contract.test.ts).
     // W3-6 added meetings.host (lobby and host controls), listed exactly when meetings is.
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.settings", "chat", "contacts", "contacts.departments", "contacts.groups", "meetings", "meetings.host", "notifications"]);
+    // calendar.events: events, bookings and free/busy (calendar-events*.contract.test.ts).
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.settings", "chat", "contacts", "contacts.departments", "contacts.groups", "meetings", "meetings.host", "notifications"]);
   });
 });

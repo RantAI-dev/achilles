@@ -5,6 +5,9 @@
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+#[path = "postgres/events.rs"]
+mod events;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,

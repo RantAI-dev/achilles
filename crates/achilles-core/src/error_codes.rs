@@ -25,6 +25,7 @@ pub enum ErrorCode {
     MeetingLocked,
     MeetingNotAdmitted,
     MeetingRejected,
+    RoomBookingConflict,
 }
 
 #[rustfmt::skip]
@@ -51,6 +52,7 @@ impl ErrorCode {
         ErrorCode::MeetingLocked,
         ErrorCode::MeetingNotAdmitted,
         ErrorCode::MeetingRejected,
+        ErrorCode::RoomBookingConflict,
     ];
 
     /// The string sent to clients.
@@ -77,6 +79,7 @@ impl ErrorCode {
             Self::MeetingLocked => "meeting_locked",
             Self::MeetingNotAdmitted => "meeting_not_admitted",
             Self::MeetingRejected => "meeting_rejected",
+            Self::RoomBookingConflict => "room_booking_conflict",
         }
     }
 
@@ -105,6 +108,7 @@ impl ErrorCode {
             Self::MeetingLocked => 409,
             Self::MeetingNotAdmitted => 409,
             Self::MeetingRejected => 409,
+            Self::RoomBookingConflict => 409,
         }
     }
 
@@ -133,6 +137,7 @@ impl ErrorCode {
             Self::MeetingLocked => "The host has locked this meeting. Ask the host to unlock it.",
             Self::MeetingNotAdmitted => "The host has not admitted you to this meeting yet. Wait for the host to admit you.",
             Self::MeetingRejected => "The host has not let you into this meeting. Ask the host to admit you.",
+            Self::RoomBookingConflict => "The room is already booked for part of that time. Check its availability and pick another slot.",
         }
     }
 }
