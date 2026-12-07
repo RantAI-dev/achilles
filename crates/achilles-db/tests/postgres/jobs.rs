@@ -22,6 +22,8 @@ use crate::pg::TestDb;
 enum Act {
     /// Records one effect row in the job's transaction.
     Record,
+    /// Like `Record`, with no practical time limit (`Duration::MAX`).
+    RecordWithoutLimit,
     /// Records an effect, tells `started`, then waits on `release` before returning.
     Hold {
         started: Arc<Notify>,
@@ -66,6 +68,7 @@ impl ScheduledJobHandler for TestHandler {
     fn timeout(&self) -> Duration {
         match self.act {
             Act::Hang | Act::HangInSql | Act::DroppedInSql => Duration::from_secs(1),
+            Act::RecordWithoutLimit => Duration::MAX,
             _ => Duration::from_secs(30),
         }
     }
@@ -399,6 +402,21 @@ async fn a_retry_waits_its_backoff_from_when_the_handler_finished() {
     // Measured from the claim instead, the 1 s backoff would already be over.
     assert!(wait > 0.5, "the retry is due {wait} s from now");
     assert_eq!(run_due_job(&db.pool, &reg).await.unwrap(), None);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_handler_without_a_practical_time_limit_still_runs() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let job = schedule(&db.pool, org_id, "test.unlimited", -1_000, None).await;
+    let reg = registry(vec![("test.unlimited", Act::RecordWithoutLimit)]);
+
+    assert_eq!(
+        run_due_job(&db.pool, &reg).await.unwrap(),
+        Some(JobOutcome::Succeeded)
+    );
+    assert_eq!(effects(&db.pool, job).await, 1);
     db.finish().await;
 }
 
