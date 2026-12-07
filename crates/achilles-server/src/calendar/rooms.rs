@@ -55,47 +55,44 @@ pub(super) fn router() -> Router<OrgState> {
             "/v1/calendar/rooms/{roomId}/unarchive",
             axum::routing::post(unarchive_room).fallback(rooms_method_not_allowed),
         )
-        // The router does not strip trailing slashes, so `rooms/` and `rooms/{roomId}/` need
-        // their own entries; the catch-all covers everything deeper.
-        .route("/v1/calendar/rooms/", axum::routing::any(rooms_unrouted))
+        // Everything else under the prefix. The router keeps trailing slashes, and a catch-all
+        // never matches an empty rest, so `rooms/` and `rooms/{roomId}/` get their own entries.
+        .route("/v1/calendar/rooms/", axum::routing::any(rooms_not_found))
         .route(
             "/v1/calendar/rooms/{roomId}/",
-            axum::routing::any(rooms_unrouted),
+            axum::routing::any(rooms_not_found),
         )
         .route(
             "/v1/calendar/rooms/{roomId}/{*rest}",
-            axum::routing::any(rooms_unrouted),
+            axum::routing::any(rooms_not_found),
         )
 }
 
-/// A rooms method with no route: guests are blocked and audited exactly as on routed
-/// endpoints, everyone else gets the standard 405 envelope.
+/// A rooms method with no route: guests are blocked and audited, everyone else gets 405.
 async fn rooms_method_not_allowed(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     uri: Uri,
 ) -> Response {
-    let raw_id = super::raw_segment(&uri, "/v1/calendar/rooms/");
-    let parsed_for_audit = Uuid::parse_str(raw_id).ok();
-    if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unrouted").await {
-        return resp;
-    }
-    ApiError::new(ErrorCode::MethodNotAllowed).into_response()
+    unrouted(&state, &caller, &uri, ErrorCode::MethodNotAllowed).await
 }
 
-/// A path under the rooms prefix with no route: guests are blocked and audited exactly as on
-/// routed endpoints, everyone else gets the standard 404 envelope.
-async fn rooms_unrouted(
+/// A path under the rooms prefix with no route: guests are blocked and audited, everyone else
+/// gets 404.
+async fn rooms_not_found(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     uri: Uri,
 ) -> Response {
-    let raw_id = super::raw_segment(&uri, "/v1/calendar/rooms/");
-    let parsed_for_audit = Uuid::parse_str(raw_id).ok();
-    if let Err(resp) = guard_guest(&state, &caller, parsed_for_audit, "unrouted").await {
+    unrouted(&state, &caller, &uri, ErrorCode::NotFound).await
+}
+
+async fn unrouted(state: &OrgState, caller: &Caller, uri: &Uri, code: ErrorCode) -> Response {
+    let raw_id = super::raw_segment(uri, "/v1/calendar/rooms/");
+    if let Err(resp) = guard_guest(state, caller, Uuid::parse_str(raw_id).ok(), "unrouted").await {
         return resp;
     }
-    ApiError::new(ErrorCode::NotFound).into_response()
+    ApiError::new(code).into_response()
 }
 
 /// A meeting room.
@@ -521,8 +518,8 @@ pub(crate) async fn unarchive_room(
 
 #[cfg(test)]
 mod tests {
-    // axum panics on a route conflict when the router is built, and `{roomId}/{*rest}` sits beside
-    // the static `archive` and `unarchive` routes.
+    // axum panics on a route conflict when the router is built, and the catch-all routes sit
+    // beside `{roomId}` and its static sub-routes.
     #[test]
     fn router_builds_without_conflicts() {
         let _router = super::router();
