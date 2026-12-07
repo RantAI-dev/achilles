@@ -16,3 +16,10 @@ contract_count_fails() {
   n="$(grep -c '^(fail)' "$1" 2>/dev/null)"
   echo "${n:-0}"
 }
+
+# contract_pg_binaries <file>: reads the JSON lines `cargo test --no-run --message-format=json`
+# wrote to <file> and prints "<package directory><TAB><test executable>" for each test target built.
+contract_pg_binaries() {
+  jq -r 'select(.reason == "compiler-artifact" and .profile.test == true and .executable != null)
+    | "\(.manifest_path | rtrimstr("/Cargo.toml"))\t\(.executable)"' "$1"
+}
