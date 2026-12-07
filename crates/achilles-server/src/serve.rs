@@ -2,9 +2,10 @@ use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use achilles_auth::{AuthService, AuthSettings, LogOnly};
+use achilles_auth::{AuthService, AuthSettings, CompositeMembershipHook, LogOnly};
 use achilles_blobs::{BlobError, BlobService, S3ObjectStore};
 use achilles_core::config::Config;
+use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
 use achilles_db::{Db, DbError};
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
 use achilles_perm::PgPermissionService;
@@ -40,6 +41,8 @@ pub enum ServerError {
     Blob(#[from] BlobError),
     #[error("notification registry error: {0}")]
     NotifyRegistry(#[from] RegistryError),
+    #[error("outbox router error: {0}")]
+    OutboxRouter(#[from] OutboxRouterError),
     #[error("failed to bind listener: {0}")]
     Bind(std::io::Error),
     #[error("server error: {0}")]
@@ -98,15 +101,19 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     };
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(db.pool().clone()));
-    // Wakes the outbox dispatcher after a commit that wrote outbox rows.
+    // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
     // Wakes the notification consumer each time the dispatcher claims a committed row.
     let consumer_wake = Arc::new(Notify::new());
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_gateway(Arc::clone(&gateway))
-        .with_membership_hook(Arc::new(achilles_message::ChatMembershipHook::with_wake(
-            Arc::clone(&notify),
-        )));
+        .with_membership_hook(Arc::new(CompositeMembershipHook::new().with(Arc::new(
+            achilles_message::ChatMembershipHook::with_wake(Arc::clone(&notify)),
+        ))));
+    // Routes `aggregate` outbox rows; a row of an aggregate type with no handler fails closed.
+    let outbox_router = Arc::new(achilles_message::register_outbox_handlers(
+        OutboxRouter::new(),
+    )?);
     let cards = Arc::new(achilles_message::CardRegistry::with_builtins());
     let chat = ChatState::new(
         auth.clone(),
@@ -146,8 +153,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     );
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-    let dispatcher_handle = tokio::spawn(achilles_message::run_dispatcher(
+    let dispatcher_handle = tokio::spawn(achilles_db::outbox::run_dispatcher(
         db.pool().clone(),
+        outbox_router,
         notify,
         Arc::clone(&consumer_wake),
         Arc::new(GatewayFanout::new(Arc::clone(&gateway))),

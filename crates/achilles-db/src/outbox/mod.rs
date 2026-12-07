@@ -5,6 +5,8 @@
 //! recipients the handler registered for their `aggregate_type` returns, `targeted` rows go to their
 //! target only, and `consumer_only` rows reach no socket (only outbox consumers read them).
 
+mod dispatch;
+mod router;
 mod writer;
 
 use std::time::SystemTime;
@@ -12,6 +14,10 @@ use std::time::SystemTime;
 use serde_json::Value;
 use uuid::Uuid;
 
+pub use dispatch::{process_one_outbox_row, run_dispatcher};
+pub use router::{
+    ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxRouter, OutboxRouterError,
+};
 pub use writer::{DeliveryMode, NewOutboxEvent, insert_outbox_event};
 
 /// Domain event emitted to a user over the realtime gateway.

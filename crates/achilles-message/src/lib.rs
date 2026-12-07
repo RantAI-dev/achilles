@@ -33,7 +33,10 @@ pub use cards::{
 };
 pub use error::MessageError;
 pub use membership::ChatMembershipHook;
-pub use outbox::{Fanout, RealtimeEvent, process_one_outbox_row, run_dispatcher};
+pub use outbox::{
+    ConversationOutboxHandler, Fanout, RealtimeEvent, process_one_outbox_row,
+    register_outbox_handlers, run_dispatcher,
+};
 pub use roles::{GroupRole, parse_assignable_role, parse_user_id_field};
 pub use service::{MessageService, PreparedChannel, PreparedDm, PreparedExtDm, PreparedSend};
 pub use types::{
