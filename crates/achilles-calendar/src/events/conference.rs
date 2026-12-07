@@ -76,7 +76,7 @@ pub(crate) async fn cancel_quietly(
     meeting_id: Uuid,
 ) {
     if let Err(err) = provisioner.cancel(org_id, meeting_id).await {
-        eprintln!("calendar conference cancel error for meeting {meeting_id}: {err}");
+        tracing::error!(meeting_id = %meeting_id, error = %err, "calendar conference cancel failed");
     }
 }
 
@@ -155,7 +155,7 @@ pub(crate) async fn run_post_commit_conference(
                 })
                 .await
             {
-                eprintln!("calendar conference sync error for event {event_id}: {err}");
+                tracing::error!(event_id = %event_id, error = %err, "calendar conference sync failed");
             }
             Ok(ev)
         }
@@ -209,7 +209,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
     {
         Ok(link) => link,
         Err(err) => {
-            eprintln!("calendar split conference provision error for {new_master_id}: {err}");
+            tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference provision failed");
             return false;
         }
     };
@@ -279,7 +279,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
                 })
                 .await
         {
-            eprintln!("calendar split conference resync error for {new_master_id}: {err}");
+            tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference resync failed");
         }
     }
 
@@ -427,7 +427,7 @@ impl EventService {
                 })
                 .await
         {
-            eprintln!("calendar conference resync error for event {event_id}: {err}");
+            tracing::error!(event_id = %event_id, error = %err, "calendar conference resync failed");
         }
 
         let mut conn = self.pool.acquire().await?;
