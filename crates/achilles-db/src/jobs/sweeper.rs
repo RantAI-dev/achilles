@@ -14,9 +14,9 @@ const SWEEPER_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SWEEPER_BATCH_LIMIT: usize = 100;
 const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_JOB_ATTEMPTS: i32 = 10;
-/// How long a handler may run before its attempt counts as a retryable failure. The same value is
-/// the job transaction's `statement_timeout`, so a statement stuck on a lock cannot outlast it.
-const JOB_HANDLER_TIMEOUT: Duration = Duration::from_secs(30);
+/// A handler's `statement_timeout` cancels a stuck statement first, so the handler sees the error
+/// and the job takes the ordinary retry path. The run itself is dropped only this much later.
+const DROP_GRACE: Duration = Duration::from_secs(1);
 const MAX_ERROR_CHARS: usize = 500;
 
 /// Outcome of claiming and running one due job.
@@ -353,8 +353,9 @@ async fn execute_claimed_job(
         return Ok(JobOutcome::Failed);
     };
 
+    let limit = handler.timeout();
     sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-        .bind(format!("{}s", JOB_HANDLER_TIMEOUT.as_secs()))
+        .bind(format!("{}ms", limit.as_millis().max(1)))
         .execute(&mut *tx)
         .await?;
     sqlx::raw_sql("SAVEPOINT scheduled_job_run")
@@ -373,11 +374,15 @@ async fn execute_claimed_job(
     // A handler that returns Ok after swallowing an SQL error leaves the transaction aborted, so the
     // release fails. That counts as a retryable failure: left pending with no attempt recorded, the
     // job would be claimed first again on every sweep and hold up every other org's due jobs.
-    let run = tokio::time::timeout(JOB_HANDLER_TIMEOUT, handler.run(&mut tx, &job, &ctx)).await;
+    let run = tokio::time::timeout(
+        limit.saturating_add(DROP_GRACE),
+        handler.run(&mut tx, &job, &ctx),
+    )
+    .await;
+    let dropped = run.is_err();
     let run = run.unwrap_or_else(|_| {
         Err(JobError::Retry(format!(
-            "the handler did not finish within {} s",
-            JOB_HANDLER_TIMEOUT.as_secs()
+            "the handler did not finish within {limit:?}"
         )))
     });
     let result = match run {
@@ -398,12 +403,7 @@ async fn execute_claimed_job(
             Ok(JobOutcome::Succeeded)
         }
         Err(JobError::Retry(err)) => {
-            sqlx::raw_sql("ROLLBACK TO SAVEPOINT scheduled_job_run")
-                .execute(&mut *tx)
-                .await?;
-            sqlx::raw_sql("RELEASE SAVEPOINT scheduled_job_run")
-                .execute(&mut *tx)
-                .await?;
+            undo_handler(&mut tx, dropped).await?;
             let next_attempts = job.attempts.saturating_add(1);
             let msg = truncate_error(&err);
             if next_attempts >= MAX_JOB_ATTEMPTS {
@@ -436,12 +436,7 @@ async fn execute_claimed_job(
             }
         }
         Err(JobError::Permanent(err)) => {
-            sqlx::raw_sql("ROLLBACK TO SAVEPOINT scheduled_job_run")
-                .execute(&mut *tx)
-                .await?;
-            sqlx::raw_sql("RELEASE SAVEPOINT scheduled_job_run")
-                .execute(&mut *tx)
-                .await?;
+            undo_handler(&mut tx, dropped).await?;
             let next_attempts = job.attempts.saturating_add(1);
             let msg = truncate_error(&err);
             tracing::error!(
@@ -457,6 +452,31 @@ async fn execute_claimed_job(
             Ok(JobOutcome::Failed)
         }
     }
+}
+
+/// Rolls back what the handler wrote, keeping the claim and its lock.
+async fn undo_handler(
+    tx: &mut Transaction<'static, Postgres>,
+    dropped: bool,
+) -> Result<(), sqlx::Error> {
+    let undo = sqlx::raw_sql("ROLLBACK TO SAVEPOINT scheduled_job_run")
+        .execute(&mut **tx)
+        .await;
+    match undo {
+        Ok(_) => {}
+        // A run dropped mid-statement leaves that statement's result, possibly its
+        // statement_timeout error, to arrive with the next command. The rollback is sent again.
+        Err(_) if dropped => {
+            sqlx::raw_sql("ROLLBACK TO SAVEPOINT scheduled_job_run")
+                .execute(&mut **tx)
+                .await?;
+        }
+        Err(err) => return Err(err),
+    }
+    sqlx::raw_sql("RELEASE SAVEPOINT scheduled_job_run")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// `run_at` counts from `clock_timestamp()`, not `now()`: inside the claiming transaction `now()` is
