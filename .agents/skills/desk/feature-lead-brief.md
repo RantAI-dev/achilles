@@ -12,12 +12,13 @@ Stacked on (delete this block if the ticket starts from main): pull request <lin
 <origin/branch>, head <sha>.
 - Create your branch from that head, not from main. Call that SHA your base.
 - Never push to that pull request's branch. If your ticket needs a change in its code, make it
-  in your own commits and list it under DEVIATIONS. If its API looks wrong, stop and report it
+  in your own commits and list it under DEVIATIONS; your pull request's reviews cover it. If its API looks wrong, stop and report it
   rather than working around it.
-- If that pull request gets a new head before it merges, run
+- The desk tells you when that pull request gets a new head or merges. On a new head, run
   `git rebase --onto <its new head> <base>`, and the new head becomes your base.
 - After it merges, run `git fetch origin && git rebase --onto origin/main <base>`. The SHAs
-  change because the desk merges with rebase.
+  change because the desk merges with rebase. If a rebase conflicts in your own files, resolve
+  it and rerun the gate; if it conflicts in the other pull request's code, stop and report it.
 - Do not push your branch until that last rebase is done. A push before it would need a
   force-push, which is denied. Then push and open your pull request.
 - Do not start another ticket stacked on your branch. Stacking is one level deep.
