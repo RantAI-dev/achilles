@@ -100,3 +100,7 @@
 
 # W3-0c acceptance test, written by the lead before the build.
 ^apps/web/src/api/__tests__/viteRtcProxy\.test\.ts$
+
+# W3-5 acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
+^crates/achilles-core/tests/media_config\.rs$
+^crates/achilles-meetings/tests/livekit_tokens\.rs$
