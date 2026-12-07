@@ -1,10 +1,13 @@
 //! Wire DTOs and OpenAPI schemas for `/v1/meetings*`.
 
+use achilles_core::error::{ApiError, FieldError};
+use achilles_core::error_codes::ErrorCode;
 use achilles_meetings::{
     AdmissionState, EndReason, JoinMeetingResponse, Meeting, MeetingDetail, MeetingKind,
-    MeetingParticipant, MeetingStatus, Page, ParticipantRole,
+    MeetingParticipant, MeetingStatus, Page, ParticipantRole, UpdateMeetingSettingsInput,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Request body for `POST /v1/meetings`.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -13,6 +16,95 @@ pub(crate) struct CreateMeetingRequest {
     pub kind: String,
     pub title: String,
     pub participant_ids: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_field")]
+    #[schema(value_type = bool, required = false)]
+    pub is_lobby_enabled: Option<Option<bool>>,
+}
+
+/// Request body for `PATCH /v1/meetings/{id}`. Explicit `null` on any field is rejected with `400`.
+#[derive(utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[allow(
+    dead_code,
+    reason = "OpenAPI schema only; body parsed by parse_patch_meeting_request"
+)]
+pub(crate) struct PatchMeetingRequest {
+    #[schema(value_type = bool, required = false)]
+    pub is_locked: Option<bool>,
+    #[schema(value_type = bool, required = false)]
+    pub is_lobby_enabled: Option<bool>,
+}
+
+/// Preserves the difference between an omitted field (`None`) and an explicit `null` (`Some(None)`).
+fn deserialize_nullable_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// Validates a `PATCH /v1/meetings/{id}` JSON body, collecting one [`FieldError`] per invalid field.
+pub(crate) fn parse_patch_meeting_request(
+    value: Value,
+) -> Result<UpdateMeetingSettingsInput, ApiError> {
+    let Value::Object(map) = value else {
+        return Err(ApiError::new(ErrorCode::InvalidRequest)
+            .with_message("The request body must be a JSON object."));
+    };
+    if map.is_empty() {
+        return Err(ApiError::new(ErrorCode::InvalidRequest)
+            .with_message("At least one setting must be provided."));
+    }
+
+    let mut errors = Vec::new();
+    let mut is_locked = None;
+    let mut is_lobby_enabled = None;
+
+    for (key, val) in &map {
+        match key.as_str() {
+            "isLocked" => match val.as_bool() {
+                Some(b) => is_locked = Some(b),
+                None => errors.push(FieldError {
+                    field: "/isLocked".to_owned(),
+                    code: if val.is_null() {
+                        "null_not_allowed"
+                    } else {
+                        "invalid_type"
+                    }
+                    .to_owned(),
+                    message: "isLocked must be a boolean.".to_owned(),
+                }),
+            },
+            "isLobbyEnabled" => match val.as_bool() {
+                Some(b) => is_lobby_enabled = Some(b),
+                None => errors.push(FieldError {
+                    field: "/isLobbyEnabled".to_owned(),
+                    code: if val.is_null() {
+                        "null_not_allowed"
+                    } else {
+                        "invalid_type"
+                    }
+                    .to_owned(),
+                    message: "isLobbyEnabled must be a boolean.".to_owned(),
+                }),
+            },
+            other => errors.push(FieldError {
+                field: format!("/{other}"),
+                code: "unknown_field".to_owned(),
+                message: "Unknown field.".to_owned(),
+            }),
+        }
+    }
+
+    if !errors.is_empty() {
+        return Err(ApiError::invalid(errors));
+    }
+
+    Ok(UpdateMeetingSettingsInput {
+        is_locked,
+        is_lobby_enabled,
+    })
 }
 
 /// Request body for `POST /v1/meetings/{id}/join`.
@@ -99,6 +191,7 @@ impl From<ParticipantRole> for ParticipantRoleResponse {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AdmissionStateResponse {
     Admitted,
+    Pending,
     Waiting,
     Rejected,
 }
@@ -107,6 +200,7 @@ impl From<AdmissionState> for AdmissionStateResponse {
     fn from(state: AdmissionState) -> Self {
         match state {
             AdmissionState::Admitted => Self::Admitted,
+            AdmissionState::Pending => Self::Pending,
             AdmissionState::Waiting => Self::Waiting,
             AdmissionState::Rejected => Self::Rejected,
         }

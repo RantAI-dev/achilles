@@ -123,39 +123,48 @@ async fn handle_participant_joined(
         return Ok(());
     };
 
-    // Lock order: plain read to resolve participant -> org_members FOR SHARE -> meetings -> participants.
-    let resolved = sqlx::query(
-        "SELECT mp.meeting_id, mp.participant_org_id, mp.user_id \
-         FROM meeting_participants mp \
-         JOIN meetings m ON m.id = mp.meeting_id \
-         WHERE mp.id = $1 AND m.livekit_room_name = $2",
-    )
-    .bind(participant_id)
-    .bind(room_name)
-    .fetch_optional(&mut *tx)
-    .await?;
+    // Lock order: plain read to resolve meeting & participant -> org_members FOR SHARE -> meetings -> participants.
+    let meeting_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM meetings WHERE livekit_room_name = $1")
+            .bind(room_name)
+            .fetch_optional(&mut *tx)
+            .await?;
 
-    let Some(res_row) = resolved else {
+    let Some(meeting_id) = meeting_id else {
         return Ok(());
     };
-    let meeting_id: Uuid = res_row.try_get("meeting_id")?;
-    let participant_org_id: Uuid = res_row.try_get("participant_org_id")?;
-    let user_id: Uuid = res_row.try_get("user_id")?;
 
-    let is_active: Option<bool> = sqlx::query_scalar(
-        "SELECT (om.deactivated_at IS NULL AND u.status = 'active') AS is_active \
-         FROM org_members om \
-         JOIN users u ON u.id = om.user_id \
-         WHERE om.org_id = $1 AND om.user_id = $2 \
-         FOR SHARE OF om",
+    let mp_info = sqlx::query(
+        "SELECT participant_org_id, user_id \
+         FROM meeting_participants \
+         WHERE id = $1 AND meeting_id = $2",
     )
-    .bind(participant_org_id)
-    .bind(user_id)
+    .bind(participant_id)
+    .bind(meeting_id)
     .fetch_optional(&mut *tx)
     .await?;
 
+    let is_active = if let Some(mp_row) = mp_info {
+        let participant_org_id: Uuid = mp_row.try_get("participant_org_id")?;
+        let user_id: Uuid = mp_row.try_get("user_id")?;
+        sqlx::query_scalar::<_, bool>(
+            "SELECT (om.deactivated_at IS NULL AND u.status = 'active') AS is_active \
+             FROM org_members om \
+             JOIN users u ON u.id = om.user_id \
+             WHERE om.org_id = $1 AND om.user_id = $2 \
+             FOR SHARE OF om",
+        )
+        .bind(participant_org_id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(false)
+    } else {
+        false
+    };
+
     let m_row = sqlx::query(
-        "SELECT host_org_id, status, reap_epoch, \
+        "SELECT host_org_id, status, livekit_room_name, reap_epoch, \
                 trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
          FROM meetings \
          WHERE id = $1 \
@@ -170,28 +179,40 @@ async fn handle_participant_joined(
     };
     let host_org_id: Uuid = m_row.try_get("host_org_id")?;
     let status: String = m_row.try_get("status")?;
+    let current_room: String = m_row.try_get("livekit_room_name")?;
     let old_epoch: i32 = m_row.try_get("reap_epoch")?;
     let started_at_ms: Option<i64> = m_row.try_get("started_at_ms")?;
 
-    let adm_state: Option<String> = sqlx::query_scalar(
-        "SELECT admission_state FROM meeting_participants WHERE id = $1 FOR UPDATE",
-    )
-    .bind(participant_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some(adm_state) = adm_state else {
+    if current_room != room_name {
         return Ok(());
-    };
+    }
 
     if status == "idle" || status == "ended" {
         schedule_delete_room(tx, meeting_id, host_org_id, room_name).await?;
         return Ok(());
     }
 
-    if adm_state != "admitted" || !is_active.unwrap_or(false) {
-        let identity = participant_id.hyphenated().to_string();
-        schedule_remove_participant(tx, meeting_id, host_org_id, room_name, &identity).await?;
+    let adm_state: Option<String> = sqlx::query_scalar(
+        "SELECT admission_state \
+         FROM meeting_participants \
+         WHERE id = $1 AND meeting_id = $2 \
+         FOR UPDATE",
+    )
+    .bind(participant_id)
+    .bind(meeting_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let identity = participant_id.hyphenated().to_string();
+    let Some(adm_state) = adm_state else {
+        schedule_remove_participant(tx, meeting_id, host_org_id, room_name, &identity, false)
+            .await?;
+        return Ok(());
+    };
+
+    if adm_state != "admitted" || !is_active {
+        schedule_remove_participant(tx, meeting_id, host_org_id, room_name, &identity, false)
+            .await?;
         return Ok(());
     }
 

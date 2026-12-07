@@ -223,6 +223,7 @@ mod tests {
                 dup.to_string(),
                 dup.to_string(),
             ],
+            is_lobby_enabled: false,
         };
         let checked = validate_create_input(caller, &input);
         let fields: Vec<&str> = checked.errors.iter().map(|e| e.field.as_str()).collect();

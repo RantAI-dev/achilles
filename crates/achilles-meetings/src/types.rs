@@ -122,6 +122,7 @@ impl ParticipantRole {
 #[serde(rename_all = "snake_case")]
 pub enum AdmissionState {
     Admitted,
+    Pending,
     Waiting,
     Rejected,
 }
@@ -131,6 +132,7 @@ impl AdmissionState {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Admitted => "admitted",
+            Self::Pending => "pending",
             Self::Waiting => "waiting",
             Self::Rejected => "rejected",
         }
@@ -139,6 +141,7 @@ impl AdmissionState {
     pub(crate) fn parse(raw: &str) -> Option<Self> {
         match raw {
             "admitted" => Some(Self::Admitted),
+            "pending" => Some(Self::Pending),
             "waiting" => Some(Self::Waiting),
             "rejected" => Some(Self::Rejected),
             _ => None,
@@ -215,6 +218,14 @@ pub struct CreateMeetingInput {
     pub kind: String,
     pub title: String,
     pub participant_ids: Vec<String>,
+    pub is_lobby_enabled: bool,
+}
+
+/// Input for updating a meeting's lock and lobby settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpdateMeetingSettingsInput {
+    pub is_locked: Option<bool>,
+    pub is_lobby_enabled: Option<bool>,
 }
 
 /// One invited participant for [`crate::MeetingService::seed_meeting_in_tx`].

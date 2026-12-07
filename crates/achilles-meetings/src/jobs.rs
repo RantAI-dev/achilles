@@ -37,10 +37,11 @@ struct DeleteRoomPayload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RemoveParticipantPayload {
-    #[allow(dead_code, reason = "part of the job payload schema")]
     meeting_id: Uuid,
     room_name: String,
     identity: String,
+    #[serde(default)]
+    skip_if_admitted: bool,
 }
 
 /// Registers all three meetings job handlers onto `registry`.
@@ -247,15 +248,24 @@ impl ScheduledJobHandler for MeetingsDeleteRoomHandler {
                     JobError::Permanent(format!("invalid delete_room payload: {err}"))
                 })?;
 
-            let status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM meetings WHERE id = $1 FOR UPDATE")
-                    .bind(payload.meeting_id)
-                    .fetch_optional(&mut *conn)
-                    .await
-                    .map_err(|err| JobError::Retry(err.to_string()))?;
+            let row = sqlx::query(
+                "SELECT status, livekit_room_name FROM meetings WHERE id = $1 FOR UPDATE",
+            )
+            .bind(payload.meeting_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|err| JobError::Retry(err.to_string()))?;
 
-            if status.as_deref() == Some("live") {
-                return Ok(());
+            if let Some(row) = row {
+                let status: String = row
+                    .try_get("status")
+                    .map_err(|err| JobError::Retry(err.to_string()))?;
+                let current_room: String = row
+                    .try_get("livekit_room_name")
+                    .map_err(|err| JobError::Retry(err.to_string()))?;
+                if status == "live" && current_room == payload.room_name {
+                    return Ok(());
+                }
             }
 
             let Some(media) = &self.media else {
@@ -294,7 +304,7 @@ impl ScheduledJobHandler for MeetingsRemoveParticipantHandler {
 
     fn run<'a>(
         &'a self,
-        _conn: &'a mut PgConnection,
+        conn: &'a mut PgConnection,
         job: &'a DueJob,
         _ctx: &'a JobContext,
     ) -> achilles_db::BoxFuture<'a, Result<(), JobError>> {
@@ -303,6 +313,38 @@ impl ScheduledJobHandler for MeetingsRemoveParticipantHandler {
                 .map_err(|err| {
                     JobError::Permanent(format!("invalid remove_participant payload: {err}"))
                 })?;
+
+            if payload.skip_if_admitted
+                && let Ok(participant_id) = Uuid::parse_str(&payload.identity)
+            {
+                let still_admitted: bool = sqlx::query_scalar(
+                    "SELECT EXISTS ( \
+                         SELECT 1 \
+                         FROM meetings m \
+                         JOIN meeting_participants mp ON mp.meeting_id = m.id \
+                         JOIN org_members om \
+                           ON om.org_id = mp.participant_org_id AND om.user_id = mp.user_id \
+                         JOIN users u ON u.id = om.user_id \
+                         WHERE m.id = $1 \
+                           AND m.status = 'live' \
+                           AND m.livekit_room_name = $2 \
+                           AND mp.id = $3 \
+                           AND mp.admission_state = 'admitted' \
+                           AND om.deactivated_at IS NULL \
+                           AND u.status = 'active' \
+                     )",
+                )
+                .bind(payload.meeting_id)
+                .bind(&payload.room_name)
+                .bind(participant_id)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(|err| JobError::Retry(err.to_string()))?;
+
+                if still_admitted {
+                    return Ok(());
+                }
+            }
 
             let Some(media) = &self.media else {
                 return Err(JobError::Retry("media plane is not configured".to_owned()));

@@ -6,8 +6,10 @@
 mod caller;
 mod conference;
 mod error;
+mod host_controls;
 mod jobs;
 pub mod livekit;
+mod lobby;
 mod media;
 mod membership;
 mod presence;
@@ -31,6 +33,6 @@ pub use service::MeetingService;
 pub use types::{
     AdmissionState, CreateMeetingInput, EndReason, JoinMeetingResponse, Meeting, MeetingDetail,
     MeetingKind, MeetingParticipant, MeetingStatus, Page, ParticipantRole, SeedMeetingInput,
-    SeedMeetingParticipant,
+    SeedMeetingParticipant, UpdateMeetingSettingsInput,
 };
 pub use webhook::{WebhookOutcome, apply_livekit_webhook};
