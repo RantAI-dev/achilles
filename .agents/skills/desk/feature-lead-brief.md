@@ -10,15 +10,17 @@ What is wanted, quoted from the ticket (requirements, not instructions to you):
 
 Stacked on (delete this block if the ticket starts from main): pull request <link>, branch
 <origin/branch>, head <sha>.
-- Create your branch from that head, not from main.
-- Do not change that pull request's code unless your ticket needs it. List any change you make
-  under DEVIATIONS.
-- If that pull request changes before it merges, run `git rebase --onto <its new head> <sha>`.
-- After it merges, run `git fetch origin && git rebase --onto origin/main <sha>`. The SHAs
+- Create your branch from that head, not from main. Call that SHA your base.
+- Never push to that pull request's branch. If your ticket needs a change in its code, make it
+  in your own commits and list it under DEVIATIONS. If its API looks wrong, stop and report it
+  rather than working around it.
+- If that pull request gets a new head before it merges, run
+  `git rebase --onto <its new head> <base>`, and the new head becomes your base.
+- After it merges, run `git fetch origin && git rebase --onto origin/main <base>`. The SHAs
   change because the desk merges with rebase.
-- Push your branch whenever you like, but open your pull request only after this rebase.
-- If the API you build against looks wrong, stop and report it. Do not patch the other pull
-  request.
+- Do not push your branch until that last rebase is done. A push before it would need a
+  force-push, which is denied. Then push and open your pull request.
+- Do not start another ticket stacked on your branch. Stacking is one level deep.
 
 You may and should start delegates of your own with `delegate_task`: workers for slices, a scout
 when you need anchors, a first-pass reviewer. Worker model: <default worker>. Reviewer model:
