@@ -2,6 +2,7 @@ import {
   cloneSettings,
   type HolidayKind,
   type HolidayRecord,
+  newCalendarId,
   parseCalendarPathUuid,
   requireCalendarAdmin,
   requireCalendarCaller,
@@ -337,7 +338,7 @@ export async function handleCreateHoliday(ctx: RequestContext): Promise<Response
 
   const now = ctx.store.nowIso();
   const record: HolidayRecord = {
-    id: crypto.randomUUID(),
+    id: newCalendarId(),
     orgId: auth.caller.orgId,
     occursOn: validated.occursOn,
     name: validated.name,

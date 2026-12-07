@@ -3,6 +3,7 @@ import {
   type EventAttendeeRecord,
   isActiveOrgMember,
   isUserInTeam,
+  newCalendarId,
   parseCalendarPathUuid,
   requireCalendarCaller,
 } from '../calendarStore';
@@ -52,6 +53,11 @@ function decodeEventCursor(raw: string): { sortAt: string; id: string } | null {
   } catch {
     return null;
   }
+}
+
+/** Rust `sort_at` for an event: `startAt` for timed, `start_on` at 00:00Z for all-day. */
+function eventSortAt(event: CalendarEventRecord, intervalStartAt: string): string {
+  return event.isAllDay ? `${event.startOn}T00:00:00.000Z` : intervalStartAt;
 }
 
 function hasEventAccess(ctx: RequestContext, caller: { userId: string; orgId: string; role: string }, event: CalendarEventRecord): boolean {
@@ -131,6 +137,7 @@ export function handleListEvents(ctx: RequestContext): Response {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
+  const callerTz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId);
   const matching: { event: CalendarEventRecord; sortAt: string }[] = [];
   for (const ev of ctx.store.calendar.events.values()) {
     if (ev.orgId !== auth.caller.orgId || ev.cancelledAt !== null) continue;
@@ -143,9 +150,9 @@ export function handleListEvents(ctx: RequestContext): Response {
       ev.teamId !== null &&
       isUserInTeam(ctx.store, auth.caller.orgId, ev.teamId, auth.caller.userId);
     if (!isOwnOrInvited && !isVisibleTeam) continue;
-    const interval = ctx.store.calendar.resolveEventInterval(ctx.store, ev);
+    const interval = ctx.store.calendar.resolveEventInterval(ev, callerTz);
     if (!intervalsOverlap(interval.startAtMs, interval.endAtMs, fromAtMs, toAtMs)) continue;
-    matching.push({ event: ev, sortAt: interval.startAt });
+    matching.push({ event: ev, sortAt: eventSortAt(ev, interval.startAt) });
   }
 
   matching.sort((a, b) =>
@@ -166,7 +173,7 @@ export function handleListEvents(ctx: RequestContext): Response {
   const limit = pageRes.page.limit;
   const hasMore = filtered.length > limit;
   const pageItems = hasMore ? filtered.slice(0, limit) : filtered;
-  const data = pageItems.map((m) => ctx.store.calendar.toEventResponse(ctx.store, m.event));
+  const data = pageItems.map((m) => ctx.store.calendar.toEventResponse(ctx.store, m.event, callerTz));
   const nextCursor =
     hasMore && pageItems.length > 0
       ? encodeEventCursor(pageItems[pageItems.length - 1].sortAt, pageItems[pageItems.length - 1].event.id)
@@ -287,7 +294,7 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
   }
 
   const record: CalendarEventRecord = {
-    id: crypto.randomUUID(),
+    id: newCalendarId(),
     orgId: auth.caller.orgId,
     organizerId: auth.caller.userId,
     layer: v.layer,
@@ -321,7 +328,15 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
   ctx.store.calendar.events.set(record.id, record);
   ctx.store.calendar.setRoomBooking(record);
   ctx.store.audit(auth.caller.orgId, 'calendar.event_created', 'calendar_event', record.id);
-  return jsonResponse(ctx.store.calendar.toEventResponse(ctx.store, record), 201, ctx.requestId);
+  return jsonResponse(
+    ctx.store.calendar.toEventResponse(
+      ctx.store,
+      record,
+      ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId)
+    ),
+    201,
+    ctx.requestId
+  );
 }
 
 export function handleGetEvent(ctx: RequestContext): Response {
@@ -338,7 +353,15 @@ export function handleGetEvent(ctx: RequestContext): Response {
     return errorResponse('not_found', ctx.requestId);
   }
 
-  return jsonResponse(ctx.store.calendar.toEventResponse(ctx.store, event), 200, ctx.requestId);
+  return jsonResponse(
+    ctx.store.calendar.toEventResponse(
+      ctx.store,
+      event,
+      ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId)
+    ),
+    200,
+    ctx.requestId
+  );
 }
 
 export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
@@ -472,7 +495,15 @@ export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
     JSON.stringify(v.conference) === JSON.stringify(event.conference);
 
   if (unchanged) {
-    return jsonResponse(ctx.store.calendar.toEventResponse(ctx.store, event), 200, ctx.requestId);
+    return jsonResponse(
+      ctx.store.calendar.toEventResponse(
+        ctx.store,
+        event,
+        ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId)
+      ),
+      200,
+      ctx.requestId
+    );
   }
 
   const existingByUser = new Map(event.attendees.map((a) => [a.userId, a.rsvp]));
@@ -510,7 +541,15 @@ export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
 
   ctx.store.calendar.setRoomBooking(event);
   ctx.store.audit(auth.caller.orgId, 'calendar.event_updated', 'calendar_event', event.id);
-  return jsonResponse(ctx.store.calendar.toEventResponse(ctx.store, event), 200, ctx.requestId);
+  return jsonResponse(
+    ctx.store.calendar.toEventResponse(
+      ctx.store,
+      event,
+      ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId)
+    ),
+    200,
+    ctx.requestId
+  );
 }
 
 export function handleDeleteEvent(ctx: RequestContext): Response {

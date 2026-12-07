@@ -138,6 +138,39 @@ function defaultSettings(): CalendarSettingsRecord {
   };
 }
 
+let lastCalendarIdMs = -1;
+let calendarIdSeq = 0;
+
+/** Creates a UUID v7 (creation order) so id ties break in creation order as Rust does. */
+export function newCalendarId(): string {
+  let now = Date.now();
+  if (now <= lastCalendarIdMs) {
+    now = lastCalendarIdMs;
+    calendarIdSeq += 1;
+    if (calendarIdSeq > 0xfff) {
+      now = lastCalendarIdMs + 1;
+      calendarIdSeq = 0;
+    }
+  } else {
+    calendarIdSeq = crypto.getRandomValues(new Uint16Array(1))[0] & 0xfff;
+  }
+  lastCalendarIdMs = now;
+  const random = crypto.getRandomValues(new Uint8Array(8));
+  const buf = new Uint8Array(16);
+  buf[0] = Math.floor(now / 2 ** 40) & 0xff;
+  buf[1] = Math.floor(now / 2 ** 32) & 0xff;
+  buf[2] = Math.floor(now / 2 ** 24) & 0xff;
+  buf[3] = Math.floor(now / 2 ** 16) & 0xff;
+  buf[4] = Math.floor(now / 2 ** 8) & 0xff;
+  buf[5] = now & 0xff;
+  buf[6] = 0x70 | ((calendarIdSeq >> 8) & 0x0f);
+  buf[7] = calendarIdSeq & 0xff;
+  buf[8] = 0x80 | (random[0] & 0x3f);
+  buf.set(random.subarray(1), 9);
+  const hex = [...buf].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function cloneSettings(s: CalendarSettingsRecord): CalendarSettingsResponse {
   return {
     workingHours: {
@@ -304,7 +337,7 @@ export class CalendarStore {
       this.events.set(record.id, record);
 
       if (record.roomId && startAt !== null && endAt !== null && startAtMs !== null && endAtMs !== null) {
-        const bookingId = crypto.randomUUID();
+        const bookingId = newCalendarId();
         this.roomBookings.set(record.id, {
           bookingId,
           orgId,
@@ -324,10 +357,16 @@ export class CalendarStore {
     return this.settingsByOrg.get(orgId) ?? defaultSettings();
   }
 
-  /** Resolves the `[startAt, endAt)` interval of an event, projecting all-day events in the owner's zone. */
+  /** The zone Rust projects all-day events into for this user: profile zone, else the org default. */
+  resolveProjectionTimeZone(store: DemoStore, orgId: string, userId: string): string {
+    const profileTz = store.directory.getProfile(orgId, userId).timeZone;
+    return profileTz ?? this.getSettings(orgId).defaultTimeZone;
+  }
+
+  /** Resolves the `[startAt, endAt)` interval of an event in the given (caller/target) zone. */
   resolveEventInterval(
-    store: DemoStore,
-    event: CalendarEventRecord
+    event: CalendarEventRecord,
+    timeZone: string
   ): { startAt: string; endAt: string; startAtMs: number; endAtMs: number } {
     if (!event.isAllDay && event.startAt && event.endAt && event.startAtMs !== null && event.endAtMs !== null) {
       return {
@@ -337,17 +376,15 @@ export class CalendarStore {
         endAtMs: event.endAtMs,
       };
     }
-    const profileTz = store.directory.getProfile(event.orgId, event.organizerId).timeZone;
-    const zone = profileTz ?? this.getSettings(event.orgId).defaultTimeZone;
-    const projected = projectAllDayRange(event.startOn!, event.endOn!, zone);
+    const projected = projectAllDayRange(event.startOn!, event.endOn!, timeZone);
     if (!projected) {
       throw new Error(`Failed to project all-day event ${event.id}`);
     }
     return projected;
   }
 
-  toEventResponse(store: DemoStore, event: CalendarEventRecord): EventResponse {
-    const interval = this.resolveEventInterval(store, event);
+  toEventResponse(store: DemoStore, event: CalendarEventRecord, timeZone: string): EventResponse {
+    const interval = this.resolveEventInterval(event, timeZone);
     const organizer = store.users.get(event.organizerId);
     return {
       id: event.id,
@@ -418,7 +455,7 @@ export class CalendarStore {
     }
     const existing = this.roomBookings.get(event.id);
     this.roomBookings.set(event.id, {
-      bookingId: existing?.bookingId ?? crypto.randomUUID(),
+      bookingId: existing?.bookingId ?? newCalendarId(),
       orgId: event.orgId,
       roomId: event.roomId,
       eventId: event.id,
