@@ -1,6 +1,7 @@
 //! Notification Center endpoints (`/v1/notifications*`, `/v1/notification-settings`),
 //! chat notification source, and WebSocket publisher adapter.
 
+mod calendar_source;
 mod calls_source;
 mod chat_reactions;
 mod chat_source;
@@ -20,6 +21,7 @@ use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts};
 use axum::http::request::Parts;
 use sqlx::PgPool;
 
+pub(crate) use calendar_source::CalendarNotificationSource;
 pub(crate) use calls_source::CallsNotificationSource;
 pub(crate) use chat_source::ChatNotificationSource;
 pub(crate) use publisher::GatewayNotificationPublisher;
