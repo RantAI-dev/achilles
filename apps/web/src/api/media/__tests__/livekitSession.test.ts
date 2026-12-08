@@ -206,6 +206,19 @@ describe('createLiveKitAdapter', () => {
     await session.leave();
   });
 
+  it('leaves the room when a device is refused right after connecting', async () => {
+    const original = FakeLocalParticipant.prototype.setMicrophoneEnabled;
+    FakeLocalParticipant.prototype.setMicrophoneEnabled = async () => {
+      throw new Error('NotAllowedError');
+    };
+    try {
+      await expect(createLiveKitAdapter().connect(baseOptions)).rejects.toThrow('NotAllowedError');
+      expect(FakeRoom.lastInstance!.disconnectCalls).toBe(1);
+    } finally {
+      FakeLocalParticipant.prototype.setMicrophoneEnabled = original;
+    }
+  });
+
   it('sets mutedByHost on server-side TrackMuted and clears it on setMicrophone(true)', async () => {
     const adapter = createLiveKitAdapter();
     const session = await adapter.connect(baseOptions);

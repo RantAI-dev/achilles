@@ -266,7 +266,7 @@ export async function handleMuteAll(ctx: RequestContext): Promise<Response> {
   if (meeting.status !== 'live') {
     return errorResponse('conflict', ctx.requestId, { message: 'Meeting is not live.' });
   }
-  ctx.store.meetings.emitHostAction(meeting.id, { kind: 'mute_all' });
+  ctx.store.meetings.emitHostAction(meeting.id, { kind: 'mute_all', hostId: meeting.hostId });
   return noContentResponse(ctx.requestId);
 }
 

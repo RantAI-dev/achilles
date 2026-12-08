@@ -135,6 +135,12 @@ describe('createSimulatedAdapter', () => {
     expect(alex?.connectedAtMs).not.toBeNull();
     expect(session.getSnapshot().participants.some((p) => !p.isLocal && p.userId === JORDAN_ID)).toBe(true);
 
+    store.meetings.emitHostAction(MEETING_ID, { kind: 'mute_all', hostId: ALEX_ID });
+    const afterMuteAll = session.getSnapshot();
+    expect(afterMuteAll.mutedByHost).toBe(false);
+    expect(afterMuteAll.participants.find((p) => p.isLocal)?.micOn).toBe(true);
+    expect(afterMuteAll.participants.filter((p) => !p.isLocal).every((p) => !p.micOn)).toBe(true);
+
     store.meetings.emitHostAction(MEETING_ID, { kind: 'mute', userId: ALEX_ID });
     expect(session.getSnapshot().mutedByHost).toBe(true);
 

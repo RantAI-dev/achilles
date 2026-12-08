@@ -177,6 +177,9 @@ describe('MeetingsStore reaper clock', () => {
       participants: scheduled.participants.map((p) => ({ ...p })),
     };
     store.meetings.meetings.set(instantId, instant);
+    const closed: string[] = [];
+    store.meetings.onHostAction(instantId, (a) => closed.push(`instant:${a.kind}`));
+    store.meetings.onHostAction(scheduled.id, (a) => closed.push(`scheduled:${a.kind}`));
 
     expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 61, kind: 'meetings.reap' })).toEqual({
       processed: 0,
@@ -196,6 +199,8 @@ describe('MeetingsStore reaper clock', () => {
       retried: 0,
     });
     expect(instant).toMatchObject({ status: 'ended', endReason: 'max_duration' });
+    // The server deletes the room at 12 h, so a connected stage sees it close.
+    expect(closed.sort()).toEqual(['instant:end', 'scheduled:end']);
     expect(instant.participants[0].connectedAtMs).toBeNull();
     expect(scheduled).toMatchObject({ status: 'idle', endReason: null, isLocked: false });
     expect(scheduled.livekitRoomName).not.toBe(initialRoom);
@@ -246,7 +251,7 @@ describe('MeetingsStore markConnected and onHostAction', () => {
 
     expect(actions).toEqual([
       { kind: 'mute', userId: targetUserId },
-      { kind: 'mute_all' },
+      { kind: 'mute_all', hostId: meeting.hostId },
       { kind: 'kick', userId: targetUserId },
       { kind: 'end' },
     ]);

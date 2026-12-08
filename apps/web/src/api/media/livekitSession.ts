@@ -315,8 +315,14 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       await room.connect(options.serverUrl, options.token);
       connection = mapConnectionState(lk, room.state ?? lk.ConnectionState.Connected);
 
-      await room.localParticipant.setMicrophoneEnabled(options.micOn);
-      await room.localParticipant.setCameraEnabled(options.cameraOn);
+      try {
+        await room.localParticipant.setMicrophoneEnabled(options.micOn);
+        await room.localParticipant.setCameraEnabled(options.cameraOn);
+      } catch (err) {
+        // A denied device would otherwise leave us in the room with no session to leave from.
+        await room.disconnect();
+        throw err;
+      }
       emit();
 
       return {
