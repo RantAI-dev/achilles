@@ -17,7 +17,7 @@ import { publishRinging, publishRingStopped, publishUpdatedToMembers } from '../
 import { createCallMeeting, setCallAdmission } from '../callsMeeting';
 import type { DemoStore } from '../store';
 import type { CallerContext } from './auth';
-import { isExtDmSendAllowed, requireConversationMember } from './chatShared';
+import { isActiveOrgMember, requireConversationMember } from './chatShared';
 
 export interface Failure {
   ok: false;
@@ -47,13 +47,39 @@ export function visibleCall(store: DemoStore, caller: CallerContext, callId: str
 }
 
 /**
- * An `ext_dm` call needs the contact pair accepted on both sides, as the server's `check_ext_dm_pair`;
- * the caller's membership is checked first, so a non-member still gets 404.
+ * An `ext_dm` call needs the contact pair accepted on both sides (else 403) and both sides active
+ * members who are not guests (else 409), as the server's `check_ext_dm_pair`. The caller's
+ * membership is checked first, so a non-member still gets 404.
  */
-export function extDmPairAllowed(store: DemoStore, caller: CallerContext, conversationId: string): boolean {
+export function extDmPairError(
+  store: DemoStore,
+  caller: CallerContext,
+  conversationId: string
+): 'permission_denied' | 'conflict' | null {
   const conv = store.chat.conversations.get(conversationId);
-  if (!conv || conv.kind !== 'ext_dm') return true;
-  return isExtDmSendAllowed(store, conv, caller.orgId, caller.userId);
+  if (!conv || conv.kind !== 'ext_dm') return null;
+  const peer = conv.members.find((m) => !(m.orgId === caller.orgId && m.userId === caller.userId));
+  if (!peer) return 'permission_denied';
+  const accepted = (fromOrg: string, fromUser: string, toOrg: string, toUser: string) =>
+    store.externalContacts.some(
+      (c) =>
+        c.orgId === fromOrg &&
+        c.userId === fromUser &&
+        c.contactOrgId === toOrg &&
+        c.contactUserId === toUser &&
+        c.status === 'accepted'
+    );
+  if (
+    !accepted(caller.orgId, caller.userId, peer.orgId, peer.userId) ||
+    !accepted(peer.orgId, peer.userId, caller.orgId, caller.userId)
+  ) {
+    return 'permission_denied';
+  }
+  const active = (orgId: string, userId: string) => {
+    const role = isActiveOrgMember(store, orgId, userId);
+    return role !== null && role !== 'guest';
+  };
+  return active(caller.orgId, caller.userId) && active(peer.orgId, peer.userId) ? null : 'conflict';
 }
 
 /** `POST /v1/calls`: starts a call, or joins the live one (`created` false). */
@@ -65,7 +91,8 @@ export function startCall(
   const conv = requireConversationMember(store, input.conversationId, caller.orgId, caller.userId);
   if (!conv) return fail('not_found');
   if (conv.archivedAt !== null) return fail('conversation_archived');
-  if (!extDmPairAllowed(store, caller, conv.id)) return fail('permission_denied');
+  const pairError = extDmPairError(store, caller, conv.id);
+  if (pairError) return fail(pairError);
 
   const live = store.calls.liveCallIn(conv.id);
   if (live) {
@@ -144,7 +171,8 @@ export function startCall(
 export function acceptCall(store: DemoStore, caller: CallerContext, callId: string, clientId: string): CallOutcome {
   const found = visibleCall(store, caller, callId);
   if (!found.ok) return found;
-  if (!extDmPairAllowed(store, caller, found.call.conversationId)) return fail('permission_denied');
+  const pairError = extDmPairError(store, caller, found.call.conversationId);
+  if (pairError) return fail(pairError);
   return acceptInTx(store, caller, found.call, clientId);
 }
 
