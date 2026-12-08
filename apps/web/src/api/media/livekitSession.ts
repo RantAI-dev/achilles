@@ -119,6 +119,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       let disconnectReason: MediaDisconnectReason | null = null;
       let localMicToggleDepth = 0;
       let localMicMuted = !options.micOn;
+      let leaving = false;
       let leftByUser = false;
 
       function buildSnapshot(): MediaSessionSnapshot {
@@ -212,6 +213,19 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         emit();
       });
 
+      room.on(lk.RoomEvent.Reconnected, () => {
+        if (handRaisedByIdentity.has(options.identity)) {
+          const payload = encoder.encode(JSON.stringify({ raised: true }));
+          void room.localParticipant
+            .publishData(payload, {
+              reliable: true,
+              topic: MEDIA_TOPICS.hand,
+            })
+            .catch(() => {});
+        }
+        emit();
+      });
+
       room.on(lk.RoomEvent.ParticipantDisconnected, (participant) => {
         handRaisedByIdentity.delete(participant.identity);
         emit();
@@ -221,6 +235,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         if (
           participant.identity === room.localParticipant.identity &&
           pub?.source === lk.Track.Source.Microphone &&
+          !leaving &&
+          !leftByUser &&
           localMicToggleDepth === 0 &&
           !localMicMuted
         ) {
@@ -258,9 +274,9 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       room.on(
         lk.RoomEvent.DataReceived,
-        (payload, participant, _kind, topic, _encryptionType, participantIdentity) => {
-          const senderIdentity = participant?.identity ?? participantIdentity;
-          if (!senderIdentity) return;
+        (payload, participant, _kind, topic) => {
+          if (!participant) return;
+          const senderIdentity = participant.identity;
 
           let parsed: unknown;
           try {
@@ -290,7 +306,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             ) {
               return;
             }
-            const userId = resolveUserId(senderIdentity, participant?.metadata);
+            const userId = resolveUserId(senderIdentity, participant.metadata);
             pushReaction(senderIdentity, userId, reaction as MeetingReaction);
           }
         }
@@ -377,8 +393,13 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         async leave() {
           if (leftByUser) return;
           leftByUser = true;
+          leaving = true;
           clearReactionTimers();
-          await room.disconnect();
+          try {
+            await room.disconnect();
+          } finally {
+            leaving = false;
+          }
           if (disconnectReason === null) {
             connection = 'disconnected';
             disconnectReason = 'left';

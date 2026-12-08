@@ -291,6 +291,34 @@ describe('createLiveKitAdapter', () => {
     expect(resent).toHaveLength(1);
     expect(JSON.parse(new TextDecoder().decode(resent[0].payload))).toEqual({ raised: true });
 
+    // Reconnected also re-sends raised hand to the room
+    const beforeReconnect = room.localParticipant.publishedData.length;
+    room.emit(RoomEvent.Reconnected);
+    const afterReconnect = room.localParticipant.publishedData.slice(beforeReconnect);
+    expect(
+      afterReconnect.some(
+        (d) =>
+          d.options.topic === MEDIA_TOPICS.hand &&
+          JSON.parse(new TextDecoder().decode(d.payload)).raised === true
+      )
+    ).toBe(true);
+
+    // Null participant and invalid JSON are ignored without throwing
+    room.emit(
+      RoomEvent.DataReceived,
+      encoder.encode(JSON.stringify({ raised: false })),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.hand
+    );
+    room.emit(
+      RoomEvent.DataReceived,
+      encoder.encode('not-json'),
+      jordan,
+      undefined,
+      MEDIA_TOPICS.reaction
+    );
+
     await session.leave();
   });
 
