@@ -25,9 +25,10 @@ export function isSeriesOccurrence(row: Pick<SeriesRowRef, 'rrule' | 'seriesId'>
   return Boolean(row.rrule) || Boolean(row.seriesId);
 }
 
-/** An exception row is a moved occurrence: it carries `seriesId` and no `rrule`. */
+/** An exception row is a moved occurrence: its own id names it and `seriesId` names the series. A virtual
+ * occurrence carries the master's id again, so it is not an exception row. */
 export function isExceptionRow(row: SeriesRowRef): boolean {
-  return Boolean(row.seriesId);
+  return Boolean(row.seriesId) && row.id !== row.seriesId;
 }
 
 export function scopeTargetFor(row: SeriesRowRef, scope: SeriesScope): ScopeTarget {
