@@ -268,7 +268,8 @@ describeContract("calls.crossOrg", (target) => {
     const tuples = await rows<{ org_id: string; subject_id: string }>(
       "SELECT org_id, subject_id FROM permission_tuples WHERE object_type = 'meeting' AND object_id = $1", call.meetingId,
     );
-    expect(tuples.map((t) => t.subject_id).sort()).toEqual([a.userId, b.userId].sort());
+    // The initiator holds #host and #participant, the callee #participant.
+    expect([...new Set(tuples.map((t) => t.subject_id))].sort()).toEqual([a.userId, b.userId].sort());
     for (const t of tuples) expect(t.org_id).toBe(orgOf.get(t.subject_id) as string);
     const grants = await rows<{ org_id: string; subject: string }>(
       "SELECT org_id, metadata->>'subject' AS subject FROM audit_logs WHERE action = 'permission.granted' AND object_type = 'meeting' AND object_id = $1",
