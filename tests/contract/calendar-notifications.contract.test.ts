@@ -28,6 +28,9 @@ describeContract("calendar.notifications", (target) => {
     const list = await waitForNotifications(target(), who, (l) => l.filter((x) => x.kind === kind).length >= n);
     return list.filter((x) => x.kind === kind);
   }
+  // The job and outbox rows are PostgreSQL; on the demo the notifications they lead to carry the same
+  // checks (as in chat-messages D6).
+  const onServer = () => target().name === "server";
   async function jobs(eventId: string): Promise<{ status: string; run_at: string }[]> {
     return rows<{ status: string; run_at: string }>(
       "SELECT status, to_char(run_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS run_at FROM scheduled_jobs WHERE kind = 'calendar.reminder' AND dedupe_key = $1 ORDER BY created_at, id",
@@ -93,7 +96,7 @@ describeContract("calendar.notifications", (target) => {
     const ev = await createEvent(org.member, { title, attendeeIds: [org.admin.userId, org.owner.userId], ...soon(30, 10) });
     await answer(org.admin, ev.id, { rsvp: "accepted" });
     await answer(org.owner, ev.id, { rsvp: "declined" });
-    expect((await jobs(ev.id)).map((j) => j.status)).toEqual(["pending"]);
+    if (onServer()) expect((await jobs(ev.id)).map((j) => j.status)).toEqual(["pending"]);
 
     await advanceReminders(target(), org.orgId, 18 * 60);
     await settle(target());
@@ -108,26 +111,30 @@ describeContract("calendar.notifications", (target) => {
     expect(await kinds(org.member, "calendar_reminder")).toHaveLength(1);
     expect(await kinds(org.admin, "calendar_reminder")).toHaveLength(1);
     expect(await kinds(org.owner, "calendar_reminder")).toEqual([]);
-    const outbox = await rows<{ n: number }>(
-      "SELECT count(*)::int AS n FROM outbox_events WHERE event_type = 'calendar.reminder_due' AND aggregate_id = $1",
-      ev.id,
-    );
-    expect(outbox[0].n).toBe(2);
-    expect((await jobs(ev.id)).map((j) => j.status)).toEqual(["completed"]);
+    if (onServer()) {
+      const outbox = await rows<{ n: number }>(
+        "SELECT count(*)::int AS n FROM outbox_events WHERE event_type = 'calendar.reminder_due' AND aggregate_id = $1",
+        ev.id,
+      );
+      expect(outbox[0].n).toBe(2);
+      expect((await jobs(ev.id)).map((j) => j.status)).toEqual(["completed"]);
+    }
   });
 
   test("a reminder moves when the event moves and is gone after a cancel", async () => {
     const org = await orgWithRoles(target());
     const moved = await createEvent(org.member, { title: unique("Design critique"), ...soon(30, 10) });
-    const before = (await jobs(moved.id))[0].run_at;
+    const before = onServer() ? (await jobs(moved.id))[0].run_at : "";
     await json(await call(org.member, "PATCH", `/v1/calendar/events/${moved.id}`, { startLocal: utcWallClock(90) }), 200);
-    const after = await jobs(moved.id);
-    expect(after.map((j) => j.status)).toEqual(["pending"]);
-    expect(Date.parse(after[0].run_at) - Date.parse(before)).toBeGreaterThanOrEqual(59 * 60_000);
+    if (onServer()) {
+      const after = await jobs(moved.id);
+      expect(after.map((j) => j.status)).toEqual(["pending"]);
+      expect(Date.parse(after[0].run_at) - Date.parse(before)).toBeGreaterThanOrEqual(59 * 60_000);
+    }
 
     const cancelled = await createEvent(org.member, { title: unique("Hiring sync"), ...soon(30, 10) });
     expect((await call(org.member, "DELETE", `/v1/calendar/events/${cancelled.id}`)).status).toBe(204);
-    expect((await jobs(cancelled.id)).map((j) => j.status)).toEqual(["cancelled"]);
+    if (onServer()) expect((await jobs(cancelled.id)).map((j) => j.status)).toEqual(["cancelled"]);
 
     await advanceReminders(target(), org.orgId, 21 * 60);
     await settle(target());
@@ -152,9 +159,11 @@ describeContract("calendar.notifications", (target) => {
     await waitKind(org.admin, "calendar_reminder");
     const [ownerNote] = await waitKind(org.owner, "calendar_reminder");
     expect(ownerNote.target).toEqual({ type: "calendar_event", id: exception.id, parentId: master.id });
-    const pending = (await jobs(master.id)).filter((j) => j.status === "pending");
-    expect(pending).toHaveLength(1);
-    expect(Date.parse(pending[0].run_at)).toBe(Date.parse(first) + 86_400_000 - 10 * 60_000);
+    if (onServer()) {
+      const pending = (await jobs(master.id)).filter((j) => j.status === "pending");
+      expect(pending).toHaveLength(1);
+      expect(Date.parse(pending[0].run_at)).toBe(Date.parse(first) + 86_400_000 - 10 * 60_000);
+    }
 
     await advanceReminders(target(), org.orgId, 24 * 3600 + 21 * 60);
     await waitKind(org.admin, "calendar_reminder", 2);

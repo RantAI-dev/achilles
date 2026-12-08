@@ -9,6 +9,8 @@
 // server names it `calendar.events`, which `expandCapabilities` maps. `calendar.settings` is the
 // settings, holidays and rooms suite, edited from Admin.
 // W3-3w: `calendar.recurrence` is the recurrence suite and the series controls in the Calendar form.
+// W3-4w: `calendar.rsvp` (RSVP, propose time, reminders, the conference routes) and
+// `calendar.notifications` (the calendar notification kinds) name their contract suites.
 export const MIGRATED_MODULES: readonly string[] = [
   'admin',
   'admin.users',
@@ -34,4 +36,6 @@ export const MIGRATED_MODULES: readonly string[] = [
   // `calendar.events` names the events contract suites; its live-availability case needs the meetings handlers.
   'calendar.events',
   'calendar.recurrence',
+  'calendar.rsvp',
+  'calendar.notifications',
 ];

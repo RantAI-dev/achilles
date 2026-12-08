@@ -23,6 +23,12 @@ export type RoomAvailabilityRequestBody = S['RoomAvailabilityRequestBody'];
 export type RoomAvailabilityResponse = S['RoomAvailabilityResponse'];
 export type RoomConflictResponse = S['RoomConflictResponse'];
 export type UserAvailabilityResponse = S['UserAvailabilityResponse'];
+export type RsvpRequest = S['RsvpRequest'];
+export type RsvpResponse = S['RsvpResponse'];
+export type ProposeTimeRequest = S['ProposeTimeRequest'];
+
+/** The answers a client may send; `needs_action` is only the stored default. */
+export type RsvpAnswer = 'accepted' | 'tentative' | 'declined';
 
 /** The server reads at most 93 days per window (docs/calendar-meetings.md "Calendar"). */
 export const MAX_WINDOW_DAYS = 93;
@@ -155,6 +161,36 @@ export interface CancelScope {
 export function cancelEvent(t: Transport, eventId: string, scope?: CancelScope): Promise<void> {
   const q = scope ? query({ editScope: scope.editScope, instanceStart: scope.instanceStart }) : '';
   return t.request<void>({ method: 'DELETE', path: `/v1/calendar/events/${enc(eventId)}${q ? `?${q}` : ''}` });
+}
+
+// RSVP, propose time and the Achilles meeting (`calendar.rsvp`)
+
+/**
+ * Answers an invitation. The scope is the id plus `instanceStart`: a single event or an exception row
+ * takes its own id and no `instanceStart`; a series master without `instanceStart` answers the whole
+ * series, with it one occurrence. The organizer gets 409 `conflict`.
+ */
+export function rsvpEvent(t: Transport, eventId: string, body: { rsvp: RsvpAnswer; instanceStart?: string }): Promise<RsvpResponse> {
+  return t.request<RsvpResponse>({ method: 'POST', path: `/v1/calendar/events/${enc(eventId)}/rsvp`, body });
+}
+
+/** Proposes a new time to the organizer, with the same scope rules as `rsvpEvent`; the answer stays. */
+export function proposeEventTime(t: Transport, eventId: string, body: ProposeTimeRequest): Promise<RsvpResponse> {
+  return t.request<RsvpResponse>({ method: 'POST', path: `/v1/calendar/events/${enc(eventId)}/propose-time`, body });
+}
+
+/**
+ * Provisions an Achilles meeting for the event (organizer only, a single event or series master) and
+ * returns the event with `conference: { provider: 'achilles', meetingId, joinUrl }`. A server without
+ * a media plane answers `ApiError` 503 `unavailable`.
+ */
+export function addEventConference(t: Transport, eventId: string): Promise<EventResponse> {
+  return t.request<EventResponse>({ method: 'POST', path: `/v1/calendar/events/${enc(eventId)}/conference` });
+}
+
+/** Removes the event's Achilles meeting and ends it; 204. */
+export function removeEventConference(t: Transport, eventId: string): Promise<void> {
+  return t.request<void>({ method: 'DELETE', path: `/v1/calendar/events/${enc(eventId)}/conference` });
 }
 
 // Free/busy and availability

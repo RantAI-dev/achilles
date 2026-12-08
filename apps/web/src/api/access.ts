@@ -25,6 +25,10 @@ export type FeatureKey =
   | 'calendar.recurrence'
   // In-org calls from Chat: buttons, ring overlay and call dock.
   | 'calls'
+  // RSVP, propose time, reminders and the Achilles meeting link, and the calendar notification kinds
+  // (W3-4w), on the same door as `calendar`.
+  | 'calendar.rsvp'
+  | 'calendar.notifications'
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */

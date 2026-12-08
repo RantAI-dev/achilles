@@ -19,6 +19,12 @@ export interface CreateEventPrefill {
   attendeeIds?: string[];
 }
 
+/** An event to open from outside the Calendar: a notification target (`parentId` is the series master). */
+export interface CalendarFocusEvent {
+  id: string;
+  parentId: string | null;
+}
+
 /**
  * The Calendar's view state, out of AchillesContext (W3-2w). Calendar data lives in the query hooks
  * of apps/web/src/api/queries/useCalendar.ts; this store holds only what the views show and where.
@@ -33,6 +39,10 @@ export interface CalendarUiState {
   secondaryTimezone: SecondaryTimezoneId;
   createEventModalOpen: boolean;
   createEventPrefill: CreateEventPrefill | null;
+  /** Set by a calendar notification; the Calendar jumps to the event, opens it, then clears this. */
+  focusEvent: CalendarFocusEvent | null;
+  /** Set by the profile card's "View Calendar"; the Calendar overlays this person's free/busy. */
+  viewedUserId: string | null;
   toggleLayer: (layer: CalendarLayer) => void;
   setSelectedDate: (value: StateUpdater<string>) => void;
   setViewMode: (value: StateUpdater<CalendarViewMode>) => void;
@@ -41,6 +51,10 @@ export interface CalendarUiState {
   setSecondaryTimezone: (value: SecondaryTimezoneId) => void;
   openCreateEventModal: (prefill?: CreateEventPrefill) => void;
   setCreateEventModalOpen: (open: boolean) => void;
+  focusCalendarEvent: (id: string, parentId: string | null) => void;
+  clearFocusEvent: () => void;
+  viewUserCalendar: (userId: string) => void;
+  clearViewedUser: () => void;
 }
 
 function resolveUpdate<T>(next: StateUpdater<T>, prev: T): T {
@@ -54,6 +68,8 @@ function viewDefaults() {
     viewMode: 'week' as CalendarViewMode,
     createEventModalOpen: false,
     createEventPrefill: null,
+    focusEvent: null as CalendarFocusEvent | null,
+    viewedUserId: null as string | null,
   };
 }
 
@@ -71,6 +87,10 @@ export const useCalendarUiStore = create<CalendarUiState>()((set) => ({
   openCreateEventModal: (prefill) => set({ createEventModalOpen: true, createEventPrefill: prefill ?? null }),
   setCreateEventModalOpen: (open) =>
     set((s) => ({ createEventModalOpen: open, createEventPrefill: open ? s.createEventPrefill : null })),
+  focusCalendarEvent: (id, parentId) => set({ focusEvent: { id, parentId } }),
+  clearFocusEvent: () => set({ focusEvent: null }),
+  viewUserCalendar: (userId) => set({ viewedUserId: userId }),
+  clearViewedUser: () => set({ viewedUserId: null }),
 }));
 
 /** Loads the persisted preferences once at start (the provider reads them from storage). */
