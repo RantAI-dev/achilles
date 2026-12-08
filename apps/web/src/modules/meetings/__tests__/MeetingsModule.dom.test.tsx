@@ -565,6 +565,8 @@ describe('Meetings plan scenarios', () => {
 
       Object.defineProperty(document, 'hidden', { value: true, configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
+      // Let the poll tick already in flight settle before measuring the pause window.
+      await new Promise((resolve) => setTimeout(resolve, 250));
       const beforeHidden = gets.calls;
       await new Promise((resolve) => setTimeout(resolve, 450));
       expect(gets.calls).toBe(beforeHidden);
