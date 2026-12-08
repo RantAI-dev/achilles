@@ -31,6 +31,7 @@ import {
   parseIsoDate,
 } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
+import { useSession } from '../../auth/SessionContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CalendarViewMode, CompanyHoliday } from '../../types/achilles';
 import { CalendarDayView } from './CalendarDayView';
@@ -80,7 +81,9 @@ export const CalendarModule: React.FC = () => {
   const [editingEvent, setEditingEvent] = useState<CalendarViewEvent | null>(null);
   const [smartSlotByUser, setSmartSlotByUser] = useState<Record<string, string>>({});
 
-  const isGuest = currentUser.orgRole === 'guest';
+  const { me } = useSession();
+  const callerId = me?.user.id ?? currentUser.id;
+  const isGuest = (me?.organization.role ?? currentUser.orgRole) === 'guest';
   const effectiveViewMode: CalendarViewMode = isGuest && viewMode === 'rooms' ? 'week' : viewMode;
   const ianaTimeZone = getTimezoneIana(primaryTimezone);
 
@@ -147,10 +150,10 @@ export const CalendarModule: React.FC = () => {
   const callerTeams = useMemo(() => {
     if (isGuest) return [];
     const allTeams = teamsQuery.data ?? [];
-    const callerDir = directoryQuery.data?.find((d) => d.id === currentUser.id);
+    const callerDir = directoryQuery.data?.find((d) => d.id === callerId);
     const dirTeamIds = new Set(callerDir?.teamIds ?? []);
-    return allTeams.filter((t) => t.leadId === currentUser.id || dirTeamIds.has(t.id));
-  }, [isGuest, teamsQuery.data, directoryQuery.data, currentUser.id]);
+    return allTeams.filter((t) => t.leadId === callerId || dirTeamIds.has(t.id));
+  }, [isGuest, teamsQuery.data, directoryQuery.data, callerId]);
 
   const primaryTeamMembersQuery = useTeamMembers(callerTeams[0]?.id, {
     enabled:
@@ -165,18 +168,18 @@ export const CalendarModule: React.FC = () => {
     const callerTeamIdSet = new Set(callerTeams.map((t) => t.id));
     const ids = new Set<string>();
     for (const entry of directoryQuery.data ?? []) {
-      if (entry.id !== currentUser.id && entry.teamIds.some((tid) => callerTeamIdSet.has(tid))) {
+      if (entry.id !== callerId && entry.teamIds.some((tid) => callerTeamIdSet.has(tid))) {
         ids.add(entry.id);
       }
     }
     for (const t of callerTeams) {
-      if (t.leadId && t.leadId !== currentUser.id) ids.add(t.leadId);
+      if (t.leadId && t.leadId !== callerId) ids.add(t.leadId);
     }
     for (const m of primaryTeamMembersQuery.data ?? []) {
-      if (m.userId !== currentUser.id) ids.add(m.userId);
+      if (m.userId !== callerId) ids.add(m.userId);
     }
     return Array.from(ids);
-  }, [isGuest, callerTeams, directoryQuery.data, primaryTeamMembersQuery.data, currentUser.id]);
+  }, [isGuest, callerTeams, directoryQuery.data, primaryTeamMembersQuery.data, callerId]);
 
   const freeBusyQuery = useFreeBusy(teammateIds, viewWindow, {
     enabled:
@@ -272,7 +275,7 @@ export const CalendarModule: React.FC = () => {
     };
   }, [calSettings.workStartHour, calSettings.workEndHour, hours.length, nowMinuteTick]);
 
-  const smartScheduledLabel = smartSlotByUser[currentUser.id];
+  const smartScheduledLabel = smartSlotByUser[callerId];
 
   const handleSmartSchedule = async () => {
     const viewableMeeting = meetings.find((m) => canViewMeeting(currentUser, m));
@@ -285,7 +288,7 @@ export const CalendarModule: React.FC = () => {
       : teammateIds.length > 0
         ? teammateIds.slice(0, 2)
         : users
-            .filter((u) => u.id !== currentUser.id && u.orgRole !== 'guest')
+            .filter((u) => u.id !== callerId && u.orgRole !== 'guest')
             .slice(0, 1)
             .map((u) => u.id);
 
@@ -353,7 +356,7 @@ export const CalendarModule: React.FC = () => {
       });
       setSelectedDate(chosenSlot.date);
       const label = `${formatShortDate(chosenSlot.date)} · ${formatHour(chosenSlot.startHour)}`;
-      setSmartSlotByUser((prev) => ({ ...prev, [currentUser.id]: label }));
+      setSmartSlotByUser((prev) => ({ ...prev, [callerId]: label }));
     } catch (err) {
       showToast('Smart Schedule failed', formatMutationError(err), 'info');
     }

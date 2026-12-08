@@ -13,6 +13,7 @@ import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { canViewAsset, canViewMeeting } from '../../lib/permissions';
 import { formatHour, formatShortDate } from '../../lib/schedule';
+import { useSession } from '../../auth/SessionContext';
 import { useAchilles } from '../../store/AchillesContext';
 import {
   mapEventResponseToView,
@@ -85,8 +86,10 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
     showToast,
   } = useAchilles();
 
+  const { me } = useSession();
   const cancelMutation = useCancelEvent();
-  const isOrganizer = ev.organizerId === currentUser.id;
+  const callerId = me?.user.id ?? currentUser.id;
+  const isOrganizer = ev.organizerId === callerId;
   const room = ev.roomId ? roomById.get(ev.roomId) : undefined;
   const endHour = ev.startHour + ev.durationHours;
 
