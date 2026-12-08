@@ -719,3 +719,33 @@ async fn rsvp_via_master_id_uses_exception_row_for_exception_only_attendee() {
     .unwrap();
     assert_eq!(master_rows, 0);
 }
+
+// A member who cannot see a series learns nothing from instanceStart: a key that is not an
+// occurrence answers 404 like a real one, never 400 (item 3 before item 4).
+#[tokio::test]
+async fn rsvp_with_bad_key_on_unseen_series_is_not_found() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _) = setup_org_and_users(&db.pool).await;
+    let alice = member(&db.pool, org_id, "Alice").await;
+    let carol = member(&db.pool, org_id, "Carol").await;
+    let svc = EventService::new(db.pool.clone());
+    let master = svc
+        .create(&owner, weekly_event(vec![alice.user_id]))
+        .await
+        .unwrap();
+
+    for key in [K[1], "2027-01-12T03:00:00.000Z"] {
+        let err = svc
+            .rsvp(
+                &carol,
+                master.id,
+                SetRsvp {
+                    rsvp: "accepted".to_owned(),
+                    instance_start: Some(key.to_owned()),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("NotFound"), "{key}: {err:?}");
+    }
+}
