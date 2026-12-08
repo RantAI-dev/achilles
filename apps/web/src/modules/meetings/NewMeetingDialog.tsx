@@ -36,6 +36,9 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   const [meetingDate, setMeetingDate] = useState<string>(getTodayIso());
   const [startHour, setStartHour] = useState<string>('15');
   const [addToCalendar, setAddToCalendar] = useState(false);
+  // Held until the whole submit flow ends (event, then conference), so a second click while the
+  // event POST runs cannot start a second flow.
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -71,22 +74,27 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || createMeeting.isPending) return;
-    if (addToCalendar) {
-      await handleSubmitWithCalendar();
-      return;
-    }
+    if (!title.trim() || submitting || createMeeting.isPending) return;
+    setSubmitting(true);
     try {
-      const created = await createMeeting.mutateAsync({
-        title: title.trim(),
-        kind,
-        participantIds,
-        isLobbyEnabled,
-      });
-      setActiveMeetingId(created.id);
-      onOpenChange(false);
-    } catch {
-      showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
+      if (addToCalendar) {
+        await handleSubmitWithCalendar();
+        return;
+      }
+      try {
+        const created = await createMeeting.mutateAsync({
+          title: title.trim(),
+          kind,
+          participantIds,
+          isLobbyEnabled,
+        });
+        setActiveMeetingId(created.id);
+        onOpenChange(false);
+      } catch {
+        showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -253,7 +261,7 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
               type="submit"
               variant="default"
               size="sm"
-              disabled={!title.trim() || createMeeting.isPending}
+              disabled={!title.trim() || submitting || createMeeting.isPending}
             >
               Create Meeting
             </Button>
