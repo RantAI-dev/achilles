@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Plus,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { SegmentedControl, type SegmentedControlOption } from '../../components/ui/SegmentedControl';
@@ -34,6 +35,12 @@ interface CalendarHeaderProps {
   onViewModeChange: (mode: CalendarViewMode) => void;
   onSmartSchedule: () => void;
   onNewEvent: () => void;
+  /** The person whose calendar the profile card opened; null when the Calendar shows only the caller's. */
+  viewedUser: { name: string | null } | null;
+  onClearViewedUser: () => void;
+  /** Set when a notification's event no longer exists or is not visible. */
+  focusUnavailable: boolean;
+  onDismissFocusUnavailable: () => void;
 }
 
 export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
@@ -47,7 +54,12 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
   onViewModeChange,
   onSmartSchedule,
   onNewEvent,
+  viewedUser,
+  onClearViewedUser,
+  focusUnavailable,
+  onDismissFocusUnavailable,
 }) => (
+  <>
   <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
     <div className="flex items-center gap-3 min-w-0">
       <div className="flex items-center gap-1 shrink-0">
@@ -80,6 +92,22 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
           {headerTitle}
         </h1>
       </div>
+
+      {viewedUser && (
+        <div className="flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pl-3 pr-1 text-xs font-medium text-foreground min-w-0">
+          <span className="truncate">
+            {viewedUser.name ? `Showing ${viewedUser.name}'s calendar` : "Showing this person's calendar"}
+          </span>
+          <button
+            type="button"
+            onClick={onClearViewedUser}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground shrink-0"
+          >
+            <X className="h-3 w-3" />
+            Clear
+          </button>
+        </div>
+      )}
     </div>
 
     <div className="flex items-center gap-2 shrink-0">
@@ -119,6 +147,15 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
       </Button>
     </div>
   </header>
+  {focusUnavailable && (
+    <div role="status" className="px-6 py-2 border-b border-border bg-muted/40 flex items-center justify-between gap-3 text-sm text-muted-foreground">
+      <span>This event is no longer available</span>
+      <Button variant="ghost" size="sm" onClick={onDismissFocusUnavailable}>
+        Dismiss
+      </Button>
+    </div>
+  )}
+  </>
 );
 
 interface TimezoneHeaderCellProps {

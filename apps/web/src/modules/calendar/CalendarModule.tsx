@@ -41,6 +41,8 @@ import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
 import { EventFormModal } from './EventFormModal';
+import { useCalendarFocus } from './useCalendarFocus';
+import { useViewedUser } from './useViewedUser';
 import {
   buildStartLocal,
   buildViewWindow,
@@ -168,6 +170,9 @@ export const CalendarModule: React.FC = () => {
       (effectiveViewMode === 'day' || effectiveViewMode === 'week'),
   });
 
+  // The person the profile card opened is overlaid like a teammate, in day and week views.
+  const viewedUser = useViewedUser({ callerId, isGuest });
+
   const teammateIds = useMemo(() => {
     if (isGuest) return [];
     const callerTeamIdSet = new Set(callerTeams.map((t) => t.id));
@@ -183,8 +188,9 @@ export const CalendarModule: React.FC = () => {
     for (const m of primaryTeamMembersQuery.data ?? []) {
       if (m.userId !== callerId) ids.add(m.userId);
     }
+    if (viewedUser.id) ids.add(viewedUser.id);
     return Array.from(ids);
-  }, [isGuest, callerTeams, directoryQuery.data, primaryTeamMembersQuery.data, callerId]);
+  }, [isGuest, callerTeams, directoryQuery.data, primaryTeamMembersQuery.data, callerId, viewedUser.id]);
 
   const freeBusyQuery = useFreeBusy(teammateIds, viewWindow, {
     enabled:
@@ -207,6 +213,15 @@ export const CalendarModule: React.FC = () => {
     () => mappedEvents.filter((ev) => layers[ev.layer]),
     [mappedEvents, layers]
   );
+
+  const calendarFocus = useCalendarFocus({
+    effectiveViewMode,
+    todayIso,
+    ianaTimeZone,
+    events: mappedEvents,
+    eventsReady: eventsQuery.isSuccess && !eventsQuery.isFetching,
+    setSelectedEventKey,
+  });
 
   const busyBlocks = useMemo(() => {
     if (isGuest || !layers.team || !freeBusyQuery.data) return [];
@@ -419,6 +434,10 @@ export const CalendarModule: React.FC = () => {
         onViewModeChange={setViewMode}
         onSmartSchedule={() => void handleSmartSchedule()}
         onNewEvent={() => handleOpenCreate({ date: selectedDate })}
+        viewedUser={viewedUser.id ? { name: viewedUser.name } : null}
+        onClearViewedUser={viewedUser.clear}
+        focusUnavailable={calendarFocus.unavailable}
+        onDismissFocusUnavailable={calendarFocus.dismissUnavailable}
       />
 
       {effectiveViewMode === 'month' && (
