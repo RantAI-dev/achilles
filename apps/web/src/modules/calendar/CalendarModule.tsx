@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { freeBusy, listRoomTimeline } from '../../api/clients/calendar';
+import { freeBusy, listEvents, listRoomTimeline } from '../../api/clients/calendar';
 import { formatMutationError } from '../../api/errors';
 import { calKeys, useCalendarQueryClient } from '../../api/queries/calendarKeys';
 import { useFeatureTransport, useSessionEpoch } from '../../api/RuntimeProvider';
@@ -310,45 +310,58 @@ export const CalendarModule: React.FC = () => {
       return score(a) - score(b) || a - b;
     });
 
-    // Guests never call room or free/busy endpoints; the server forbids them.
-    let attendeeBusy: SmartBusyInterval[] = [];
-    let roomTimeline: SmartRoomTimelineEntry[] = [];
-    if (!isGuest) {
-      if (attendeeIds.length > 0) {
-        const entries = await calendarQueryClient.fetchQuery({
-          queryKey: calKeys.freeBusy(sessionEpoch, attendeeIds, viewWindow.fromAt, viewWindow.toAt),
-          queryFn: ({ signal }) =>
-            freeBusy(calendarTransport, { userIds: attendeeIds, ...viewWindow }, signal),
-        });
-        attendeeBusy = entries.flatMap((entry) =>
-          entry.busy.map((row) => ({ startAt: row.startAt, endAt: row.endAt }))
-        );
-      }
-      const timeline = await calendarQueryClient.fetchQuery({
-        queryKey: calKeys.timeline(sessionEpoch, viewWindow.fromAt, viewWindow.toAt),
-        queryFn: ({ signal }) => listRoomTimeline(calendarTransport, viewWindow, signal),
+    // The slot search covers the whole week whatever the view, so it reads the week's data.
+    const weekWindow = buildViewWindow('week', selectedDate, fullWeekDates, [], ianaTimeZone);
+    let chosenSlot: ReturnType<typeof pickSmartSlot>;
+    try {
+      const weekEvents = await calendarQueryClient.fetchQuery({
+        queryKey: calKeys.events(sessionEpoch, weekWindow.fromAt, weekWindow.toAt),
+        queryFn: ({ signal }) => listEvents(calendarTransport, weekWindow, signal),
       });
-      roomTimeline = timeline.map((entry) => ({
-        roomId: entry.roomId,
-        startAt: entry.startAt,
-        endAt: entry.endAt,
-      }));
+      // Guests never call room or free/busy endpoints; the server forbids them.
+      let attendeeBusy: SmartBusyInterval[] = [];
+      let roomTimeline: SmartRoomTimelineEntry[] = [];
+      if (!isGuest) {
+        if (attendeeIds.length > 0) {
+          const entries = await calendarQueryClient.fetchQuery({
+            queryKey: calKeys.freeBusy(sessionEpoch, attendeeIds, weekWindow.fromAt, weekWindow.toAt),
+            queryFn: ({ signal }) =>
+              freeBusy(calendarTransport, { userIds: attendeeIds, ...weekWindow }, signal),
+          });
+          attendeeBusy = entries.flatMap((entry) =>
+            entry.busy.map((row) => ({ startAt: row.startAt, endAt: row.endAt }))
+          );
+        }
+        const timeline = await calendarQueryClient.fetchQuery({
+          queryKey: calKeys.timeline(sessionEpoch, weekWindow.fromAt, weekWindow.toAt),
+          queryFn: ({ signal }) => listRoomTimeline(calendarTransport, weekWindow, signal),
+        });
+        roomTimeline = timeline.map((entry) => ({
+          roomId: entry.roomId,
+          startAt: entry.startAt,
+          endAt: entry.endAt,
+        }));
+      }
+
+      const callerBusy = weekEvents
+        .map((ev) => mapEventResponseToView(ev, ianaTimeZone))
+        .filter((ev) => !ev.isAllDay)
+        .map((ev) => ({ startAt: ev.startAt, endAt: ev.endAt }));
+
+      chosenSlot = pickSmartSlot({
+        orderedCandidates,
+        preferredHours,
+        workEndHour: calSettings.workEndHour,
+        ianaTimeZone,
+        callerBusy,
+        attendeeBusy,
+        roomTimeline,
+        rooms: isGuest ? [] : rooms,
+      });
+    } catch (err) {
+      showToast('Smart Schedule failed', formatMutationError(err), 'info');
+      return;
     }
-
-    const callerBusy = mappedEvents
-      .filter((ev) => !ev.isAllDay)
-      .map((ev) => ({ startAt: ev.startAt, endAt: ev.endAt }));
-
-    const chosenSlot = pickSmartSlot({
-      orderedCandidates,
-      preferredHours,
-      workEndHour: calSettings.workEndHour,
-      ianaTimeZone,
-      callerBusy,
-      attendeeBusy,
-      roomTimeline,
-      rooms: isGuest ? [] : rooms,
-    });
 
     if (!chosenSlot) {
       showToast('No open smart slot found', 'All working hours in this week have conflicts.', 'info');
