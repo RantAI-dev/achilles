@@ -60,6 +60,72 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
 
+describe('NewMeetingDialog hybrid doors', () => {
+  it('creates the meeting and an unlinked event when meetings and calendar.rsvp are on different doors', async () => {
+    const demo = createDemoRuntime();
+    demo.fetch.setActingUser(ALEX_ID);
+    let meetingPosts = 0;
+    const demoOriginal = demo.fetch;
+    demo.fetch = Object.assign(
+      async (path: string, init?: RequestInit) => {
+        if (path === '/v1/meetings' && (init?.method ?? 'GET') === 'POST') meetingPosts += 1;
+        return demoOriginal(path, init);
+      },
+      demoOriginal,
+    ) as typeof demoOriginal;
+    const calls: { method: string; path: string; body: unknown }[] = [];
+    const ME = {
+      user: { id: ALEX_ID, email: 'alex@rantai.test', displayName: 'Alex' },
+      organization: { id: 'org-1', name: 'RantAI', role: 'owner' },
+      capabilities: ['calendar', 'calendar.rsvp', 'calendar.settings', 'calendar.events'],
+    };
+    const serverFetch = async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path: input, body });
+      if (method === 'GET' && input === '/v1/auth/me') return Response.json(ME);
+      if (method === 'GET' && input.startsWith('/v1/calendar/settings')) return Response.json({ defaultTimeZone: 'UTC', weekStartsOn: 'monday', workingHours: { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' }, updatedAt: '2026-12-01T00:00:00.000Z' });
+      if (method === 'POST' && input === '/v1/calendar/events') return Response.json({ ...(body as object), id: 'event-1' }, { status: 201 });
+      if (method === 'POST' && input.endsWith('/conference')) return new Response(JSON.stringify({ error: { code: 'unavailable', message: 'm', requestId: 'r1' } }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+      return Response.json({ data: [], nextCursor: null });
+    };
+    const runtime = createAppRuntime(
+      { mode: 'api', hybrid: true, apiBaseUrl: '', wsBaseUrl: '' },
+      demo,
+      { fetch: serverFetch, migrated: ['calendar', 'calendar.settings', 'calendar.events', 'calendar.rsvp', 'meetings', 'meetings.host'] },
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/meetings', search: '' }}>
+            <AchillesProvider
+              dataSource={{
+                ...seedWorkspaceDataSource,
+                id: `seed-${ALEX_ID}`,
+                loadInitialSnapshot: () => ({ ...seedWorkspaceDataSource.loadInitialSnapshot(), defaultUserId: ALEX_ID }),
+              }}
+            >
+              <NewMeetingDialog open onOpenChange={() => {}} />
+            </AchillesProvider>
+          </SessionGate>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText('Meeting Title'), 'Weekly product sync');
+    await user.click(screen.getByRole('button', { name: 'Scheduled' }));
+    const submit = screen.getByRole('button', { name: 'Create Meeting' });
+    await user.click(submit);
+
+    await waitFor(() => expect(meetingPosts).toBe(1));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/v1/calendar/events')).toBe(true));
+    expect(calls.some((c) => c.path.endsWith('/conference'))).toBe(false);
+    const eventBody = calls.find((c) => c.path === '/v1/calendar/events')?.body as Record<string, unknown>;
+    expect(eventBody).not.toHaveProperty('conference');
+  });
+});
+
 describe('NewMeetingDialog submit guard', () => {
   it('double-clicking Create Meeting with Add to calendar creates one event', async () => {
     const user = userEvent.setup();

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, Check, Video } from 'lucide-react';
 import { achillesConferenceOf, useAddEventConference, useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useCreateMeeting, usePatchMeeting } from '../../api/queries/useMeetings';
+import { useAccess } from '../../api/AccessProvider';
 import { isApiError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
@@ -25,6 +26,7 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   const patchMeeting = usePatchMeeting();
   const createEvent = useCreateEvent();
   const addConference = useAddEventConference();
+  const { route } = useAccess();
   const calendarSelectedDate = useCalendarUiStore((s) => s.selectedDate);
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const { workStartHour, workEndHour } = useOrgCalendarSettings();
@@ -78,7 +80,10 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
     setSubmitting(true);
     try {
       if (addToCalendar) {
-        await handleSubmitWithCalendar();
+        // The linked flow needs the conference call on the same door as the meeting (the same rule
+        // as the calendar form's `useRsvpEnabled`); across doors it would 503 with no media plane.
+        const linked = route('calendar.rsvp') === route('meetings') && route('meetings') !== 'hidden';
+        await (linked ? handleSubmitWithCalendar() : handleSubmitUnlinked());
         return;
       }
       try {
@@ -140,6 +145,44 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
       } else {
         showToast('Event saved, but the Achilles Meeting could not be added.', undefined, 'info');
       }
+    }
+    onOpenChange(false);
+  };
+
+  // Across doors there is no conference call to link through: the meeting and the event are two
+  // separate creates, and the event never carries a `conference` field.
+  const handleSubmitUnlinked = async () => {
+    let created;
+    try {
+      created = await createMeeting.mutateAsync({
+        title: title.trim(),
+        kind,
+        participantIds,
+        isLobbyEnabled,
+      });
+    } catch {
+      showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
+      return;
+    }
+    setActiveMeetingId(created.id);
+    const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour), workStartHour));
+    const hh = String(Math.floor(hour)).padStart(2, '0');
+    const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
+    try {
+      await createEvent.mutateAsync({
+        title: created.title,
+        layer: 'personal',
+        color: 'blue',
+        location: kind === 'instant' ? 'Achilles Video Room · Live' : 'Achilles Video Room',
+        attendeeIds: [currentUser.id, ...participantIds],
+        roomId: null,
+        isAllDay: false,
+        startLocal: `${displayDate}T${hh}:${mm}:00`,
+        timeZone: primaryIanaTz,
+        durationMinutes: 60,
+      });
+    } catch {
+      showToast('Meeting created, calendar event not added', 'Add it from the Calendar instead.', 'info');
     }
     onOpenChange(false);
   };
