@@ -25,7 +25,9 @@ use super::super::store::{
 };
 use super::super::time::{format_timestamp_ms, project_all_day};
 use super::super::types::{CalendarEvent, EventAttendee, UpdateEvent};
-use super::super::validate::{ExistingEventValues, ValidatedEvent, validate_patch_event};
+use super::super::validate::{
+    ExistingEventValues, ValidatedEvent, validate_patch_event, validate_patch_event_for_exception,
+};
 use super::edit::{
     EditErr, insert_event_row, single_wanted_hold, timing_changed, update_event_row,
 };
@@ -262,7 +264,7 @@ pub(super) async fn update_master_this(
         }
     };
 
-    let valid = validate_patch_event(caller.user_id, &base_values, patch)?;
+    let valid = validate_patch_event_for_exception(caller.user_id, &base_values, patch)?;
     svc.enforce_guest_event_rules(caller, &valid, "event_update")
         .await?;
 

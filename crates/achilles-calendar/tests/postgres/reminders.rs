@@ -479,3 +479,204 @@ async fn reminder_zero_fires_at_start_and_ended_occurrence_does_not_fire() {
 
     db.finish().await;
 }
+
+// Item 18: making one occurrence out-of-office in a series that has a reminder must succeed
+// (the exception stores no reminder of its own), the exception still reports the master's
+// reminder, and the reminder handler skips that occurrence while the next one still fires.
+#[tokio::test]
+async fn this_edit_to_out_of_office_in_series_with_reminder_skips_that_occurrence() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let member_id = add_member(&db.pool, org_id, "member").await;
+    let svc = EventService::new(db.pool.clone());
+    let reg = reminder_registry();
+
+    let start0 = now_utc_plus_minutes(30);
+    let start1 = start0 + SignedDuration::from_hours(24);
+    let master = svc
+        .create(
+            &owner,
+            CreateEvent {
+                title: "Ops sync".to_owned(),
+                attendee_ids: Some(vec![member_id.to_string()]),
+                is_all_day: Some(false),
+                start_local: Some(utc_wall_clock_at(start0)),
+                time_zone: Some("UTC".to_owned()),
+                duration_minutes: Some(30),
+                rrule: Some("FREQ=DAILY;COUNT=3".to_owned()),
+                reminder_minutes: Some(10),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let key1 = {
+        let z = start1.to_zoned(TimeZone::UTC);
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:00.000Z",
+            z.year(),
+            z.month(),
+            z.day(),
+            z.hour(),
+            z.minute(),
+        )
+    };
+    let ex = svc
+        .update(
+            &owner,
+            master.id,
+            UpdateEvent {
+                edit_scope: Some("this".to_owned()),
+                instance_start: Some(key1.clone()),
+                kind: Some(Some("ooo".to_owned())),
+                show_as: Some(Some("ooo".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ex.kind, "ooo");
+    // The exception still reports the master's reminder (item 18).
+    assert_eq!(ex.reminder_minutes, Some(10));
+
+    async fn due_instances(pool: &PgPool, master_id: Uuid) -> Vec<String> {
+        sqlx::query_scalar::<_, String>(
+            "SELECT payload ->> 'instanceStart' FROM outbox_events \
+             WHERE event_type = 'calendar.reminder_due' AND aggregate_id = $1 \
+             ORDER BY payload ->> 'instanceStart' ASC",
+        )
+        .bind(master_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    // Occurrence 0 fires for owner + member (one outbox row per recipient).
+    run_due_jobs_for_org(
+        &db.pool,
+        &reg,
+        org_id,
+        Some(KIND_CALENDAR_REMINDER),
+        21 * 60,
+        100,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        due_instances(&db.pool, master.id).await,
+        vec![master.start_at.clone(), master.start_at.clone()]
+    );
+
+    // Occurrence 1 is out-of-office: the handler skips it, so nothing new fires.
+    run_due_jobs_for_org(
+        &db.pool,
+        &reg,
+        org_id,
+        Some(KIND_CALENDAR_REMINDER),
+        24 * 3600 + 21 * 60,
+        100,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        due_instances(&db.pool, master.id).await,
+        vec![master.start_at.clone(), master.start_at.clone()]
+    );
+
+    // Occurrence 2 is normal again and still fires.
+    run_due_jobs_for_org(
+        &db.pool,
+        &reg,
+        org_id,
+        Some(KIND_CALENDAR_REMINDER),
+        48 * 3600 + 21 * 60,
+        100,
+    )
+    .await
+    .unwrap();
+    let fired = due_instances(&db.pool, master.id).await;
+    assert_eq!(fired.len(), 4);
+    assert!(!fired.iter().any(|k| k == &key1));
+
+    db.finish().await;
+}
+
+// A title-only patch addressed to an existing out-of-office exception id in a series that
+// has a reminder must succeed (the exception's own stored reminder is null).
+#[tokio::test]
+async fn title_patch_on_out_of_office_exception_in_series_with_reminder_succeeds() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let svc = EventService::new(db.pool.clone());
+
+    let start0 = now_utc_plus_minutes(30);
+    let start1 = start0 + SignedDuration::from_hours(24);
+    let master = svc
+        .create(
+            &owner,
+            CreateEvent {
+                title: "Ops sync".to_owned(),
+                is_all_day: Some(false),
+                start_local: Some(utc_wall_clock_at(start0)),
+                time_zone: Some("UTC".to_owned()),
+                duration_minutes: Some(30),
+                rrule: Some("FREQ=DAILY;COUNT=2".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let key1 = {
+        let z = start1.to_zoned(TimeZone::UTC);
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:00.000Z",
+            z.year(),
+            z.month(),
+            z.day(),
+            z.hour(),
+            z.minute(),
+        )
+    };
+    let ex = svc
+        .update(
+            &owner,
+            master.id,
+            UpdateEvent {
+                edit_scope: Some("this".to_owned()),
+                instance_start: Some(key1),
+                kind: Some(Some("ooo".to_owned())),
+                show_as: Some(Some("ooo".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // Now the series gains a reminder (set directly: going through an `all` edit would delete
+    // the live exception). The exception then reports the master's value.
+    sqlx::query("UPDATE calendar_events SET reminder_minutes = 10 WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(master.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let renamed = svc
+        .update(
+            &owner,
+            ex.id,
+            UpdateEvent {
+                title: Some(Some("OOO renamed".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.title, "OOO renamed");
+    assert_eq!(renamed.kind, "ooo");
+    assert_eq!(renamed.reminder_minutes, Some(10));
+
+    db.finish().await;
+}

@@ -187,6 +187,7 @@ pub(super) fn validate_reminder_minutes(
     raw: Option<i64>,
     kind: &str,
     errors: &mut Vec<FieldError>,
+    exception_row: bool,
 ) -> Option<Option<i32>> {
     match raw {
         None => Some(None),
@@ -199,7 +200,9 @@ pub(super) fn validate_reminder_minutes(
             );
             None
         }
-        Some(_) if kind == "ooo" => {
+        // Exception rows store no reminder of their own (item 18); an inherited master
+        // reminder must not fail this check for them.
+        Some(_) if kind == "ooo" && !exception_row => {
             push_err(
                 errors,
                 "/reminderMinutes",

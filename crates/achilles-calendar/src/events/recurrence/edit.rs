@@ -20,7 +20,9 @@ use super::super::store::{
 };
 use super::super::time::{format_timestamp_ms, parse_rfc3339_instant};
 use super::super::types::{CalendarEvent, EventAttendee, UpdateEvent};
-use super::super::validate::{ValidatedEvent, validate_patch_event};
+use super::super::validate::{
+    ValidatedEvent, validate_patch_event, validate_patch_event_for_exception,
+};
 use super::super::visibility::{EventAccess, event_access};
 use super::edit_master::{
     attendees_differ, find_occurrence_by_key, update_master_all, update_master_following,
@@ -340,7 +342,7 @@ async fn update_exception_in_place(
         .map(|a| a.user_id)
         .collect();
     let existing_values = existing_values_from_row(row, existing_non_org.clone());
-    let valid = validate_patch_event(caller.user_id, &existing_values, patch)?;
+    let valid = validate_patch_event_for_exception(caller.user_id, &existing_values, patch)?;
     svc.enforce_guest_event_rules(caller, &valid, "event_update")
         .await?;
 
