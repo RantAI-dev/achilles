@@ -589,11 +589,11 @@ pub(crate) async fn delete_all_meeting_tuples(
     let mut current_org: Option<Uuid> = None;
     let mut tuples: Vec<Tuple> = Vec::new();
     for (org_id, user_id) in rows {
-        if current_org.is_some_and(|prev| prev != org_id) {
-            if let Some(prev_org) = current_org.take() {
-                PgTupleWriter::delete(conn, OrgId::new(prev_org)?, audit, &tuples).await?;
-                tuples.clear();
-            }
+        if current_org.is_some_and(|prev| prev != org_id)
+            && let Some(prev_org) = current_org.take()
+        {
+            PgTupleWriter::delete(conn, OrgId::new(prev_org)?, audit, &tuples).await?;
+            tuples.clear();
         }
         current_org = Some(org_id);
         let user_subj = TupleSubject::Subject(Subject::new(SubjectType::User, user_id)?);

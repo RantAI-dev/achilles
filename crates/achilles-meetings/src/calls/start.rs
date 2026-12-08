@@ -440,7 +440,7 @@ async fn write_start_meeting_tuples(
     }
 
     for (org_id, tuples) in by_org {
-        PgTupleWriter::write(&mut **tx, OrgId::new(org_id)?, audit, &tuples).await?;
+        PgTupleWriter::write(tx, OrgId::new(org_id)?, audit, &tuples).await?;
     }
     Ok(())
 }
