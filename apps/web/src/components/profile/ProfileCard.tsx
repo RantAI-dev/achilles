@@ -3,6 +3,7 @@ import { Building2, Clock, Copy, Mail, MessageSquare } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDepartments } from '../../api/queries/useDepartments';
 import { useDirectory, useDirectoryEntry } from '../../api/queries/useContacts';
+import { ProfileCallButton } from '../../modules/calls/ProfileCallButton';
 import { useOpenChatDm } from '../../modules/chat/useOpenChatDm';
 import { departmentPath } from '../../modules/contacts/departmentTree';
 import { useAchilles } from '../../store/AchillesContext';
@@ -159,6 +160,7 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
             Message
           </Button>
         )}
+        <ProfileCallButton userId={entry.id} onClose={onClose} />
         <Button variant="outline" size="sm" className="flex-1" onClick={() => void copyEmail()}>
           <Copy className="h-3.5 w-3.5" />
           Copy email
