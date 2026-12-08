@@ -273,6 +273,8 @@ describe('recurring events in the Calendar form and views', () => {
     const user = userEvent.setup();
     const items = await screen.findAllByText('Platform standup');
     expect(items.length).toBe(2);
+    // Each timed occurrence in the week view carries the repeat mark.
+    expect(screen.getAllByLabelText('Repeats').length).toBe(2);
     await user.click(items[1]);
     expect(await screen.findByText(/Thu, Dec 10 · 10:00–11:00/)).toBeTruthy();
     expect(screen.getByText('Weekly on Monday and Thursday, 6 times')).toBeTruthy();
