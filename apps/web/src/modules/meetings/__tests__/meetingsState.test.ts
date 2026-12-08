@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { MeetingResponse } from '../../../api/clients/meetings';
+import type { MeetingDetail, MeetingResponse } from '../../../api/clients/meetings';
+import { detailPollMs } from '../state/detailPoll';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { mapMeetingToRecord } from '../state/calendarBridge';
 import {
@@ -118,5 +119,25 @@ describe('calendarBridge mapping and meetingNotes', () => {
 
     resetAllStores();
     expect(getMeetingNotes('mtg-map-1')?.executiveSummary).toBe('Align on Q4 layout.');
+  });
+});
+
+describe('detailPollMs', () => {
+  const detail = (status: 'idle' | 'live' | 'ended', isLobbyEnabled = false) =>
+    ({ status, isLobbyEnabled }) as unknown as MeetingDetail;
+
+  it('polls fast while waiting and for a host with the lobby on', () => {
+    expect(detailPollMs(detail('live'), 'waiting', false)).toBe(3000);
+    expect(detailPollMs(detail('idle', true), 'idle', true)).toBe(3000);
+  });
+
+  it('refreshes presence for everyone on the stage, not only the host', () => {
+    expect(detailPollMs(detail('live'), 'connected', false)).toBe(5000);
+    expect(detailPollMs(detail('live'), 'idle', true)).toBe(5000);
+  });
+
+  it('stops once the meeting has ended or nobody needs fresh data', () => {
+    expect(detailPollMs(detail('ended', true), 'connected', true)).toBe(false);
+    expect(detailPollMs(detail('live'), 'idle', false)).toBe(false);
   });
 });

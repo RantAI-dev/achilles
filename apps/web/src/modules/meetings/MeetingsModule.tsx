@@ -27,6 +27,7 @@ import { MeetingStage } from './MeetingStage';
 import { NewMeetingDialog } from './NewMeetingDialog';
 import { useMeetingNotes } from './state/meetingNotes';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
+import { detailPollMs } from './state/detailPoll';
 import { useMeetingSession } from './state/useMeetingSession';
 
 export const MeetingsModule: React.FC = () => {
@@ -67,16 +68,7 @@ export const MeetingsModule: React.FC = () => {
       initialDetail.hostId === currentUser.id
   );
 
-  let pollMs: number | false = false;
-  if (sessionState.phase === 'waiting') {
-    pollMs = 3000;
-  } else if (isHost && initialDetail && initialDetail.status !== 'ended') {
-    if (initialDetail.isLobbyEnabled) {
-      pollMs = 3000;
-    } else if (initialDetail.status === 'live') {
-      pollMs = 5000;
-    }
-  }
+  const pollMs = detailPollMs(initialDetail, sessionState.phase, isHost);
 
   const { data: meeting = initialDetail } = useMeetingDetail(resolvedId, { pollMs });
   const notes = useMeetingNotes(meeting?.id);
