@@ -224,6 +224,7 @@ export async function handleKickParticipant(ctx: RequestContext): Promise<Respon
     meeting.reapEpoch += 1;
   }
 
+  ctx.store.meetings.emitHostAction(meeting.id, { kind: 'kick', userId: target.userId });
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
 }
 
@@ -246,6 +247,7 @@ export async function handleMuteParticipant(ctx: RequestContext): Promise<Respon
   if (meeting.status !== 'live') {
     return errorResponse('conflict', ctx.requestId, { message: 'Meeting is not live.' });
   }
+  ctx.store.meetings.emitHostAction(meeting.id, { kind: 'mute', userId: targetRes.target.userId });
   return noContentResponse(ctx.requestId);
 }
 
@@ -264,6 +266,7 @@ export async function handleMuteAll(ctx: RequestContext): Promise<Response> {
   if (meeting.status !== 'live') {
     return errorResponse('conflict', ctx.requestId, { message: 'Meeting is not live.' });
   }
+  ctx.store.meetings.emitHostAction(meeting.id, { kind: 'mute_all' });
   return noContentResponse(ctx.requestId);
 }
 
@@ -282,12 +285,14 @@ export async function handleEndMeeting(ctx: RequestContext): Promise<Response> {
   const nowMs = ctx.store.meetings.nowMs();
   if (meeting.status === 'live') {
     ctx.store.meetings.closeMeeting(meeting, 'host_ended', nowMs);
+    ctx.store.meetings.emitHostAction(meeting.id, { kind: 'end' });
   } else if (meeting.status === 'idle' && meeting.kind !== 'scheduled') {
     const nowIso = new Date(nowMs).toISOString();
     meeting.status = 'ended';
     meeting.endedAt = nowIso;
     meeting.endReason = 'host_ended';
     meeting.updatedAt = nowIso;
+    ctx.store.meetings.emitHostAction(meeting.id, { kind: 'end' });
   }
 
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);

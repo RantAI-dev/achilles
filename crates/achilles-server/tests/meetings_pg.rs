@@ -294,9 +294,10 @@ async fn seed_dev_meetings_is_created_once_and_idempotent() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(meeting_count, 1);
+    assert_eq!(meeting_count, 6);
 
-    let row = sqlx::query("SELECT title, kind, status FROM meetings")
+    let row = sqlx::query("SELECT title, kind, status FROM meetings WHERE id = $1")
+        .bind(uuid::uuid!("0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01"))
         .fetch_one(&db.pool)
         .await
         .unwrap();
@@ -308,7 +309,7 @@ async fn seed_dev_meetings_is_created_once_and_idempotent() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(participant_count, 3);
+    assert_eq!(participant_count, 20);
 
     // Second run must be a no-op and not duplicate anything.
     let second = db.run(&["seed-dev", fixtures_str]);
@@ -323,14 +324,14 @@ async fn seed_dev_meetings_is_created_once_and_idempotent() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(meeting_count_after, 1);
+    assert_eq!(meeting_count_after, 6);
 
     let participant_count_after: i64 =
         sqlx::query_scalar("SELECT count(*) FROM meeting_participants")
             .fetch_one(&db.pool)
             .await
             .unwrap();
-    assert_eq!(participant_count_after, 3);
+    assert_eq!(participant_count_after, 20);
 
     db.finish().await;
 }

@@ -5,7 +5,9 @@ import {
   signJoinToken,
   verifyLiveKitWebhook,
 } from '../meetingsJwt';
+import type { MeetingHostAction } from '../meetingsStore';
 import { DemoStore } from '../store';
+import { createDemoFetchWithStore } from '../transport';
 
 const encoder = new TextEncoder();
 
@@ -92,15 +94,15 @@ describe('meetingsJwt webhook verification', () => {
 });
 
 describe('MeetingsStore reaper clock', () => {
-  it('advances clock per-store, reaps empty instant and scheduled meetings, and resets on store.reset()', async () => {
+  it('evaluates Date.now() + advanceSeconds per pass without mutating a persistent clock', async () => {
     const store = new DemoStore();
     const fixtures = store.contractFixtures();
     const orgId = [...store.orgs.keys()][0];
     const [scheduled] = [...store.meetings.meetings.values()];
     expect(scheduled).toBeDefined();
     scheduled.status = 'live';
-    scheduled.startedAtMs = store.meetings.nowMs();
-    scheduled.emptySinceMs = store.meetings.nowMs();
+    scheduled.startedAtMs = Date.now();
+    scheduled.emptySinceMs = Date.now();
 
     const instantId = crypto.randomUUID();
     store.meetings.meetings.set(instantId, {
@@ -109,21 +111,26 @@ describe('MeetingsStore reaper clock', () => {
       kind: 'instant',
       status: 'live',
       livekitRoomName: `m_${instantId}`,
-      startedAtMs: store.meetings.nowMs(),
-      emptySinceMs: store.meetings.nowMs(),
+      startedAtMs: Date.now(),
+      emptySinceMs: Date.now(),
       participants: scheduled.participants.map((p) => ({ ...p, connectedAtMs: null, livekitSid: null })),
     });
 
-    // Other job kinds do not advance the meetings clock.
+    // Other job kinds do not reap meetings.
     expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 100, kind: 'other.job' })).toEqual({
       processed: 0,
       succeeded: 0,
       failed: 0,
       retried: 0,
     });
-    expect(store.meetings.clockOffsetMs).toBe(0);
 
-    // 40 s is under the 60 s empty threshold.
+    // 40 s is under the 60 s empty threshold; a second 40 s pass is still under 60 s (no cumulative offset).
+    expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 40, kind: 'meetings.reap' })).toEqual({
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      retried: 0,
+    });
     expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 40, kind: 'meetings.reap' })).toEqual({
       processed: 0,
       succeeded: 0,
@@ -132,8 +139,9 @@ describe('MeetingsStore reaper clock', () => {
     });
     expect(store.meetings.meetings.get(instantId)?.status).toBe('live');
 
-    // +21 s reaches 61 s and reaps both.
-    expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 21, kind: 'meetings.reap' })).toEqual({
+    // 61 s in a single pass reaps both: instant -> ended, scheduled -> idle + rotated room.
+    const oldRoom = scheduled.livekitRoomName;
+    expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 61, kind: 'meetings.reap' })).toEqual({
       processed: 2,
       succeeded: 2,
       failed: 0,
@@ -141,22 +149,34 @@ describe('MeetingsStore reaper clock', () => {
     });
     expect(store.meetings.meetings.get(instantId)).toMatchObject({ status: 'ended', endReason: 'empty' });
     expect(scheduled).toMatchObject({ status: 'idle', endReason: null });
-
-    store.reset();
-    expect(store.meetings.clockOffsetMs).toBe(0);
+    expect(scheduled.livekitRoomName).not.toBe(oldRoom);
   });
 
-  it('reaps a connected meeting at 12 hours with max_duration and clears connected state', async () => {
+  it('reaps a connected instant meeting at 12 h as ended and a connected scheduled meeting as idle', async () => {
     const store = new DemoStore();
     const fixtures = store.contractFixtures();
     const orgId = [...store.orgs.keys()][0];
-    const [m] = [...store.meetings.meetings.values()];
-    m.kind = 'instant';
-    m.status = 'live';
-    m.startedAtMs = store.meetings.nowMs();
-    m.emptySinceMs = null;
-    m.participants[0].connectedAtMs = store.meetings.nowMs();
-    m.participants[0].livekitSid = 'PA_1';
+    const [scheduled] = [...store.meetings.meetings.values()];
+    const initialRoom = scheduled.livekitRoomName;
+    scheduled.status = 'live';
+    scheduled.isLocked = true;
+    scheduled.startedAtMs = Date.now();
+    scheduled.emptySinceMs = null;
+    scheduled.participants[0].connectedAtMs = Date.now();
+    scheduled.participants[0].livekitSid = 'PA_sched';
+
+    const instantId = crypto.randomUUID();
+    const instant = {
+      ...scheduled,
+      id: instantId,
+      kind: 'instant' as const,
+      status: 'live' as const,
+      livekitRoomName: `m_${instantId}`,
+      startedAtMs: Date.now(),
+      emptySinceMs: null,
+      participants: scheduled.participants.map((p) => ({ ...p })),
+    };
+    store.meetings.meetings.set(instantId, instant);
 
     expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 61, kind: 'meetings.reap' })).toEqual({
       processed: 0,
@@ -164,18 +184,76 @@ describe('MeetingsStore reaper clock', () => {
       failed: 0,
       retried: 0,
     });
-    expect(m.status).toBe('live');
+    expect(instant.status).toBe('live');
+    expect(scheduled.status).toBe('live');
 
     expect(
       await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 12 * 3600 + 1, kind: 'meetings.reap' })
     ).toEqual({
-      processed: 1,
-      succeeded: 1,
+      processed: 2,
+      succeeded: 2,
       failed: 0,
       retried: 0,
     });
-    expect(m).toMatchObject({ status: 'ended', endReason: 'max_duration' });
-    expect(m.participants[0].connectedAtMs).toBeNull();
-    expect(m.participants[0].livekitSid).toBeNull();
+    expect(instant).toMatchObject({ status: 'ended', endReason: 'max_duration' });
+    expect(instant.participants[0].connectedAtMs).toBeNull();
+    expect(scheduled).toMatchObject({ status: 'idle', endReason: null, isLocked: false });
+    expect(scheduled.livekitRoomName).not.toBe(initialRoom);
+    expect(scheduled.participants[0].connectedAtMs).toBeNull();
+  });
+});
+
+describe('MeetingsStore markConnected and onHostAction', () => {
+  it('updates connection state and emptySinceMs via markConnected', () => {
+    const store = new DemoStore();
+    const [meeting] = [...store.meetings.meetings.values()];
+    meeting.status = 'live';
+    meeting.startedAtMs = Date.now();
+    meeting.emptySinceMs = Date.now();
+
+    const host = meeting.participants[0];
+    const guest = meeting.participants[1];
+    store.meetings.markConnected(meeting.id, host.userId, true);
+    expect(host.connectedAtMs).not.toBeNull();
+    expect(meeting.emptySinceMs).toBeNull();
+
+    store.meetings.markConnected(meeting.id, guest.userId, true);
+    store.meetings.markConnected(meeting.id, host.userId, false);
+    expect(host.connectedAtMs).toBeNull();
+    expect(meeting.emptySinceMs).toBeNull();
+
+    store.meetings.markConnected(meeting.id, guest.userId, false);
+    expect(guest.connectedAtMs).toBeNull();
+    expect(meeting.emptySinceMs).not.toBeNull();
+  });
+
+  it('fires onHostAction for mute, mute_all, kick, and end handlers and supports unsubscribe', async () => {
+    const store = new DemoStore();
+    const demoFetch = createDemoFetchWithStore(store, { browserSession: true });
+    const [meeting] = [...store.meetings.meetings.values()];
+    demoFetch.setActingUser(meeting.hostId);
+
+    const actions: MeetingHostAction[] = [];
+    const unsubscribe = store.meetings.onHostAction(meeting.id, (action) => actions.push(action));
+
+    expect((await demoFetch(`/v1/meetings/${meeting.id}/join`, { method: 'POST' })).status).toBe(200);
+    const targetUserId = meeting.participants[1].userId;
+
+    expect((await demoFetch(`/v1/meetings/${meeting.id}/participants/${targetUserId}/mute`, { method: 'POST' })).status).toBe(204);
+    expect((await demoFetch(`/v1/meetings/${meeting.id}/mute-all`, { method: 'POST' })).status).toBe(204);
+    expect((await demoFetch(`/v1/meetings/${meeting.id}/participants/${targetUserId}/kick`, { method: 'POST' })).status).toBe(200);
+    expect((await demoFetch(`/v1/meetings/${meeting.id}/end`, { method: 'POST' })).status).toBe(200);
+
+    expect(actions).toEqual([
+      { kind: 'mute', userId: targetUserId },
+      { kind: 'mute_all' },
+      { kind: 'kick', userId: targetUserId },
+      { kind: 'end' },
+    ]);
+
+    unsubscribe();
+    expect((await demoFetch(`/v1/meetings/${meeting.id}/join`, { method: 'POST' })).status).toBe(200);
+    await demoFetch(`/v1/meetings/${meeting.id}/mute-all`, { method: 'POST' });
+    expect(actions).toHaveLength(4);
   });
 });
