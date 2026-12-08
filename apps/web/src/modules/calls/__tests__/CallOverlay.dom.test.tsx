@@ -53,13 +53,25 @@ describe('CallOverlay incoming ring', () => {
     expect(screen.queryByRole('button', { name: 'Accept with audio only' })).toBeNull();
   });
 
-  it('shows a silent ring as a pill with the same two answers and no dialog', () => {
+  it('shows a silent ring as a pill with the same answers as the card and no dialog', () => {
     const a = actions();
     render(<CallOverlay view={incoming({ silent: true })} userOf={userOf} actions={a} />);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('status', { name: 'Silent incoming call' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Accept with audio only' }));
+    expect(a.accept).toHaveBeenLastCalledWith(video.id, { audioOnly: true });
     fireEvent.click(screen.getByRole('button', { name: 'Accept call' }));
-    expect(a.accept).toHaveBeenCalledWith(video.id);
+    expect(a.accept).toHaveBeenLastCalledWith(video.id);
+    fireEvent.click(screen.getByRole('button', { name: 'Decline call' }));
+    expect(a.decline).toHaveBeenCalledWith(video.id);
+  });
+
+  it('offers no audio-only answer on a silent audio call', () => {
+    const audio = callOf({ mediaKind: 'audio' });
+    render(
+      <CallOverlay view={incoming({ silent: true, call: snapshotOf(audio) as never })} userOf={userOf} actions={actions()} />
+    );
+    expect(screen.queryByRole('button', { name: 'Accept with audio only' })).toBeNull();
   });
 
   it('shows a waiting ring as a pill with Decline only', () => {
