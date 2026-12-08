@@ -132,3 +132,7 @@
 # Web meetings acceptance tests, written by the lead before the build (the contract suite edit is under
 # tests/contract/).
 ^apps/web/src/api/__tests__/(meetingsRoute|livekitImport)\.test\.ts$
+
+# Web calls acceptance tests, written by the lead before the build (the contract suite is under tests/contract/).
+^apps/web/src/api/__tests__/callsRoute\.test\.ts$
+^apps/web/src/modules/calls/__tests__/(callAvailability|callRing)\.test\.ts$
