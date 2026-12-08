@@ -92,11 +92,10 @@ pub(super) async fn acquire_pair_lock(
     user_a: Uuid,
     user_b: Uuid,
 ) -> Result<(), ContactsError> {
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(\
-             hashtextextended('contact:' || least($1, $2)::text || ':' || greatest($1, $2)::text, 0)\
-         )",
-    )
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_advisory_xact_lock({})",
+        achilles_auth::contact_pair_lock_key_sql("$1", "$2")
+    )))
     .bind(user_a)
     .bind(user_b)
     .execute(&mut *conn)

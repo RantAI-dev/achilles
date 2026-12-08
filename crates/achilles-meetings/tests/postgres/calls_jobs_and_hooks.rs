@@ -1061,3 +1061,177 @@ async fn deactivated_member_with_two_live_calls_ends_both_through_the_continuati
     assert_eq!(ringing.state, CallState::Ended);
     assert_eq!(ringing.end_reason, Some(CallEndReason::Cancelled));
 }
+
+/// Opens the transaction a block runs in, up to the point before it commits: the exclusive pair
+/// lock the contacts service takes, then `a`'s row set to `blocked`.
+async fn begin_block(
+    pool: &PgPool,
+    a: (Uuid, Uuid),
+    b: (Uuid, Uuid),
+) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_advisory_xact_lock({})",
+        achilles_auth::contact_pair_lock_key_sql("$1", "$2")
+    )))
+    .bind(a.1)
+    .bind(b.1)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE contact_connections SET status = 'blocked' \
+         WHERE org_id = $1 AND user_id = $2 AND contact_org_id = $3 AND contact_user_id = $4",
+    )
+    .bind(a.0)
+    .bind(a.1)
+    .bind(b.0)
+    .bind(b.1)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx
+}
+
+#[tokio::test]
+async fn ext_dm_start_waits_for_a_block_in_flight_and_is_refused() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let ext_dm = insert_ext_dm(&db.pool, org1, alice, org2, bob).await;
+
+    let block = begin_block(&db.pool, (org2, bob), (org1, alice)).await;
+    let svc = Arc::new(make_call_service(
+        db.pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    ));
+    let start = tokio::spawn({
+        let svc = Arc::clone(&svc);
+        let alice_c = caller(org1, alice, OrgRole::Member);
+        async move {
+            svc.start_call(
+                &alice_c,
+                StartCallInput {
+                    conversation_id: ext_dm,
+                    media_kind: CallMediaKind::Audio,
+                    client_id: Uuid::now_v7(),
+                },
+            )
+            .await
+        }
+    });
+
+    // The start reads the pair only once the block commits, so it never rings a blocked peer.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!start.is_finished(), "start must wait for the block");
+    block.commit().await.unwrap();
+    let result = start.await.unwrap();
+    assert!(
+        matches!(
+            result,
+            Err(achilles_meetings::MeetingError::PermissionDenied)
+        ),
+        "{result:?}"
+    );
+    let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM calls")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(calls, 0);
+}
+
+#[tokio::test]
+async fn group_start_waits_for_a_block_in_flight_and_does_not_ring_the_blocked_member() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    let dave = insert_member(&db.pool, org2, "Dave", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let group = insert_external_channel(&db.pool, org1, alice, &[(org2, bob), (org2, dave)]).await;
+
+    let block = begin_block(&db.pool, (org1, alice), (org2, bob)).await;
+    let svc = Arc::new(make_call_service(
+        db.pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    ));
+    let start = tokio::spawn({
+        let svc = Arc::clone(&svc);
+        let alice_c = caller(org1, alice, OrgRole::Member);
+        async move {
+            svc.start_call(
+                &alice_c,
+                StartCallInput {
+                    conversation_id: group,
+                    media_kind: CallMediaKind::Audio,
+                    client_id: Uuid::now_v7(),
+                },
+            )
+            .await
+        }
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!start.is_finished(), "start must wait for the block");
+    block.commit().await.unwrap();
+    let call = start.await.unwrap().unwrap().call.snapshot;
+    assert!(call.participants.iter().all(|p| p.user_id != bob));
+    assert_eq!(
+        participant_state(&call, dave),
+        CallParticipantState::Ringing
+    );
+}
+
+#[tokio::test]
+async fn block_job_revokes_a_blocked_ring_whenever_its_group_call_started() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    let dave = insert_member(&db.pool, org2, "Dave", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let group = insert_external_channel(&db.pool, org1, alice, &[(org2, bob), (org2, dave)]).await;
+
+    let svc = make_call_service(
+        db.pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    );
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let call_id = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: group,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap()
+        .call
+        .snapshot
+        .id;
+
+    // The block's transaction began before the call did (its `now()` is older than the call), and
+    // the call committed first while holding the shared pair lock.
+    close_contact(&db.pool, (org1, alice), (org2, bob), false).await;
+    sqlx::query(
+        "UPDATE scheduled_jobs SET payload = jsonb_set(payload, '{closedAtUs}', '0') WHERE kind = $1",
+    )
+    .bind(KIND_CONTACT_CLOSED)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(run_close_jobs(&db.pool, org1, KIND_CONTACT_CLOSED).await, 1);
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(participant_state(&call, bob), CallParticipantState::Revoked);
+    assert_eq!(
+        participant_state(&call, dave),
+        CallParticipantState::Ringing
+    );
+}
