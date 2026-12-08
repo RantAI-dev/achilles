@@ -124,7 +124,7 @@ Rules:
   advisory locks (shared) of a cross-org pair check, then the pair's two `org_members` rows (shared); then `calls`,
   `call_participants` by user, conversations and messages, `meetings`, `meeting_participants` by user.
 
-### Cross-org calls (W3-8)
+### Cross-org calls
 
 A call on an `ext_dm` or an external group is a cross-org call. Its meeting has `org_id` NULL and `host_org_id`
 set to the initiator's org; `calls.org_id` is the initiator's org.

@@ -1,4 +1,4 @@
-// W3-8 acceptance: cross-org calls (docs/calendar-meetings.md "Cross-org calls") on the noop media plane:
+// Acceptance: cross-org calls (docs/calendar-meetings.md "Cross-org calls") on the noop media plane:
 // an ext_dm call between two orgs, blocked and deactivated peers, block and deactivation while a call rings or
 // is live, external groups across orgs, and what each org may read about the other side.
 // Written by the lead before the build.
