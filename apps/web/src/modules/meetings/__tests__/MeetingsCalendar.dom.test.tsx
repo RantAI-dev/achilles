@@ -56,7 +56,6 @@ async function post(demo: ReturnType<typeof createDemoRuntime>, path: string, bo
 
 /** A meeting and its calendar event, both dated `daysAgo` days back, the event carrying an agenda doc. */
 async function arrangeOldMeeting(store: DemoStore, demo: ReturnType<typeof createDemoRuntime>, daysAgo: number) {
-  const meeting = await post(demo, '/v1/meetings', { title: 'Vendor renewal retro', kind: 'scheduled', participantIds: [] });
   const day = addDays(getTodayIso(), -daysAgo);
   const event = await post(demo, '/v1/calendar/events', {
     title: 'Vendor renewal retro',
@@ -64,12 +63,19 @@ async function arrangeOldMeeting(store: DemoStore, demo: ReturnType<typeof creat
     timeZone: 'UTC',
     durationMinutes: 60,
     attendeeIds: [],
-    conference: { provider: 'achilles', meetingId: meeting.id },
     agendaDocId: AGENDA.id,
   });
-  store.meetings.meetings.get(meeting.id)!.createdAt = `${day}T09:00:00.000Z`;
-  setActiveMeetingId(meeting.id);
-  return { meetingId: meeting.id, eventId: event.id };
+  demo.fetch.setActingUser(ALEX_ID);
+  const conferenceRes = await demo.fetch(`/v1/calendar/events/${event.id}/conference`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  expect(conferenceRes.status).toBe(200);
+  const withConference = (await conferenceRes.json()) as { conference: { meetingId: string } };
+  const meetingId = withConference.conference.meetingId;
+  store.meetings.meetings.get(meetingId)!.createdAt = `${day}T09:00:00.000Z`;
+  setActiveMeetingId(meetingId);
+  return { meetingId, eventId: event.id };
 }
 
 afterEach(async () => {
