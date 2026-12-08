@@ -11,7 +11,7 @@ import {
   seedMeetingNotes,
   usePushedMeetingActions,
 } from '../state/meetingNotes';
-import { joinNotice, mapJoinErrorToPhase } from '../state/useMeetingSession';
+import { disconnectOutcome, joinNotice, mapJoinErrorToPhase } from '../state/useMeetingSession';
 import {
   getMeetingsNavSnapshot,
   setActiveMeetingId,
@@ -193,5 +193,22 @@ describe('joinNotice', () => {
     expect(joinNotice({ micOn: true, cameraOn: true }, [local(false, false)])).toBe(
       'Your microphone and camera could not start, so you joined with them off.'
     );
+  });
+});
+
+describe('disconnectOutcome', () => {
+  it('maps each reason to the view the user lands on', () => {
+    expect(disconnectOutcome('removed')).toEqual({ phase: 'removed', message: null });
+    expect(disconnectOutcome('room_closed')).toEqual({ phase: 'ended', message: null });
+    expect(disconnectOutcome('left')).toEqual({ phase: 'idle', message: null });
+  });
+
+  it('returns to the join view with a notice when the connection drops', () => {
+    for (const reason of ['network', 'unknown'] as const) {
+      expect(disconnectOutcome(reason)).toEqual({
+        phase: 'idle',
+        message: 'You lost the connection to the meeting. Join again to continue.',
+      });
+    }
   });
 });

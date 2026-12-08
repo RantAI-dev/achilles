@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import { isApiError } from '../../../api/errors';
-import type { MediaParticipantState, MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import type {
+  MediaDisconnectReason,
+  MediaParticipantState,
+  MediaSession,
+  MediaSessionSnapshot,
+} from '../../../api/media/mediaSession';
 import {
   useFeatureTransport,
   useMediaAdapter,
@@ -139,14 +144,10 @@ export function useMeetingSession(
         if (!mountedRef.current || sessionRef.current !== nextSession) return;
         const nextSnap = nextSession.getSnapshot();
         setSnapshot(nextSnap);
-        if (nextSnap.disconnectReason === 'removed') {
-          setPhase('removed');
-          void cleanupSession();
-        } else if (nextSnap.disconnectReason === 'room_closed') {
-          setPhase('ended');
-          void cleanupSession();
-        } else if (nextSnap.disconnectReason === 'left') {
-          setPhase('idle');
+        if (nextSnap.disconnectReason) {
+          const outcome = disconnectOutcome(nextSnap.disconnectReason);
+          setPhase(outcome.phase);
+          if (outcome.message) setErrorMessage(outcome.message);
           void cleanupSession();
         }
       });
@@ -260,4 +261,15 @@ export function joinNotice(
   if (missing.length === 0) return null;
   const pronoun = missing.length === 1 ? 'it' : 'them';
   return `Your ${missing.join(' and ')} could not start, so you joined with ${pronoun} off.`;
+}
+
+/** Where a session that ended on its own leaves the user; a dropped connection goes back to the join view. */
+export function disconnectOutcome(reason: MediaDisconnectReason): {
+  phase: MeetingSessionPhase;
+  message: string | null;
+} {
+  if (reason === 'removed') return { phase: 'removed', message: null };
+  if (reason === 'room_closed') return { phase: 'ended', message: null };
+  if (reason === 'left') return { phase: 'idle', message: null };
+  return { phase: 'idle', message: 'You lost the connection to the meeting. Join again to continue.' };
 }
