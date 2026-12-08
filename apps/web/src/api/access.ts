@@ -23,6 +23,8 @@ export type FeatureKey =
   | 'meetings.host'
   // Recurring events and their edit scopes (W3-3w), on the same door as `calendar`.
   | 'calendar.recurrence'
+  // In-org calls from Chat (W3-7w): buttons, ring overlay and call dock.
+  | 'calls'
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */

@@ -27,6 +27,8 @@ export const MIGRATED_MODULES: readonly string[] = [
   // W3-6w: Meetings and its host controls.
   'meetings',
   'meetings.host',
+  // W3-7w: in-org calls; the demo handlers pass the `calls` contract suite.
+  'calls',
   // `calendar.events` names the events contract suites; its live-availability case needs the meetings handlers.
   'calendar.events',
   'calendar.recurrence',
