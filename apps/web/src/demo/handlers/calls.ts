@@ -14,6 +14,7 @@ import {
 import { postCallCard } from '../callsCard';
 import { endCall } from '../callsEnd';
 import { publishRinging, publishRingStopped, publishUpdatedToMembers } from '../callsEvents';
+import { blockedPeerKeys } from '../callsContactPairs';
 import { createCallMeeting, setCallAdmission } from '../callsMeeting';
 import type { DemoStore } from '../store';
 import type { CallerContext } from './auth';
@@ -102,7 +103,16 @@ export function startCall(
 
   const members = activeEligibleMembers(store, conv);
   const scope: CallScope = conv.kind === 'channel' ? 'group' : 'direct';
-  const callees = members.filter((m) => !(m.orgId === caller.orgId && m.userId === caller.userId));
+  // A cross-org group that can ring skips a member blocked either way (start.rs, blocked_peers). Such a member
+  // may still join the live call, which is why this filter sits here and not in acceptInTx.
+  const isCrossOrg = conv.kind === 'ext_dm' || conv.isExternal || conv.orgId !== caller.orgId;
+  const blocked =
+    scope === 'group' && isCrossOrg && members.length <= MAX_RINGING_GROUP_MEMBERS
+      ? blockedPeerKeys(store, caller)
+      : new Set<string>();
+  const callees = members.filter(
+    (m) => !(m.orgId === caller.orgId && m.userId === caller.userId) && !blocked.has(`${m.orgId}/${m.userId}`)
+  );
   if (scope === 'direct' && callees.length === 0) {
     return fail('conflict', 'The other participant is inactive.');
   }
