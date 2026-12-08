@@ -9,11 +9,13 @@ Desktop 1440x900, light theme. Door 1 is the demo in the browser. Door 2 is the 
 
 ## door1/after
 - `00-scheduled.png`: Weekly product sync saved on Wednesday 9 Dec, 10:00, weekly.
-- `01-chris-popover-answer.png`: Chris's popover. It shows no Going? bar, because the demo still treats Alex as the viewer (see the defect list in the handoff).
+- `01-chris-popover-answer.png`: Chris's popover (retake 2026-12-08). Going? Accept, Maybe, Decline with Maybe pressed after "All events"; no Edit or Cancel Event. Replaced.
+- `03-alex-sees-proposal.png`: Alex's popover (retake). Chris Walker · Maybe, "Proposed Wed 9 Dec, 14:00-15:00" and Use this time. Edit and Cancel Event shown to the organizer.
 - `04-event-form.png`: New Event form, after. Reminder select shows "10 minutes before", Add Achilles Meeting switch.
-- `05-alex-notifications-reminder.png`: Alex's notifications before the 5-minute reminder for Vendor call prep (16:25 UTC). The reminder did not appear.
+- `05-alex-notifications-reminder.png`: older capture (Vendor call prep, 16:25 UTC). The reminder did not appear.
 - `06-profile-card-chris.png`: Chris's profile card, after. Availability "Available" and View Calendar.
-- `06b-view-calendar-chip.png`: Calendar after View Calendar, with the "Showing Chris Walker's calendar" chip truncated to "S...".
+- `06b-view-calendar-chip.png`: retake 2026-12-08. Calendar after View Calendar. The chip reads "Showing Chris Walker's calendar" but its text runs under the Day/Week toolbar and the clear button is partly covered (defect).
+- Not retaken: `05d-reminder-notification.png` and `05e-reminder-opens-event.png`. The Design review reminder (5 minutes before a 17:30 start) did not fire by 17:27 UTC. See the handoff.
 
 ## door2/before
 - `01-chris-popover.png`: Chris's popover on the weekly event, before.
@@ -33,7 +35,11 @@ Desktop 1440x900, light theme. Door 1 is the demo in the browser. Door 2 is the 
 - `05b-notification-opens-event.png`: Clicking the proposal notification opens the Calendar on the event (answer state stale until reload).
 - `05c-reminder-notification.png`: Alex's notifications after 16:25. The Vendor call prep reminder is not listed.
 - `06-profile-card-chris.png`: Alex's view of Chris's card, after. Availability "Available" and View Calendar.
-- `06b-view-calendar-chip.png`: Calendar after View Calendar, with the chip truncated to "S...".
+- `06b-view-calendar-chip.png`: retake 2026-12-08. Calendar after View Calendar. The chip reads "Showing Chris Walker's calendar" but runs under the Day/Week toolbar and the clear button is partly covered (defect).
+- `05f-popover-updates.png`: retake. Alex's popover (Product sync) shows Chris Walker · Accepted after Chris answered in a second session, with no reload.
+- `07f-alex-in-meeting.png`: retake. Alex joined Launch planning with mic muted and camera off.
+- `07g-chris-sees-in-meeting.png`: retake. Chris's card for Alex reads "In a meeting".
+- Not retaken: `05d-reminder-notification.png` and `05e-reminder-opens-event.png` (no reminder fired, see the handoff).
 - `07a-scheduled-with-meeting.png`: Weekly event saved with Add Achilles Meeting on.
 - `07b-event-popover-meeting.png`: Popover with Join Meeting.
 - `07c-join-meeting.png`: Meetings module opened on the event, before joining.
