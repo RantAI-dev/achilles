@@ -1,0 +1,158 @@
+// The demo's calls wiring that the contract suite does not reach: the calls ring job on the scheduled-jobs
+// fixture, and the lifecycle hook on a member's leave and on a dissolve with a ring still on.
+import { describe, expect, it } from 'bun:test';
+import type { CallRecord } from '../callsStore';
+import { DemoStore } from '../store';
+import { createDemoFetchWithStore } from '../transport';
+
+interface Person {
+  userId: string;
+  orgId: string;
+  cookie: string;
+}
+
+interface Frame {
+  type: string;
+  data: Record<string, unknown>;
+}
+
+function setup() {
+  const store = new DemoStore();
+  const fetch = createDemoFetchWithStore(store);
+  const fixtures = store.contractFixtures();
+
+  async function person(orgId: string, displayName: string): Promise<Person> {
+    const { userId } = await fixtures.createUser({ orgId });
+    const user = store.users.get(userId);
+    if (!user) throw new Error(`no user ${userId}`);
+    user.displayName = displayName;
+    const token = `session-${userId}`;
+    store.createSession(token, userId, orgId);
+    return { userId, orgId, cookie: `achilles_session=${token}` };
+  }
+
+  function call(who: Person, method: string, path: string, body?: unknown): Promise<Response> {
+    return fetch(path, {
+      method,
+      headers: { cookie: who.cookie, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  /** Every frame the person's devices get from now on, as the socket delivers them. */
+  function listen(who: Person): Frame[] {
+    const frames: Frame[] = [];
+    store.eventBus.subscribeUser(who.orgId, who.userId, (frame) => {
+      if (frame.type === 'event') frames.push({ type: frame.event.type, data: frame.event.data as Record<string, unknown> });
+    });
+    return frames;
+  }
+
+  return { store, fixtures, person, call, listen };
+}
+
+describe('calls ring job on the demo scheduled jobs', () => {
+  it('ends a ringing call missed only once its 30 s ring has run out', async () => {
+    const { store, fixtures, person, call } = setup();
+    const orgId = await fixtures.createOrg('Platform Org');
+    const jordan = await person(orgId, 'Jordan Lee');
+    const chris = await person(orgId, 'Chris Tan');
+
+    const dm = await call(jordan, 'POST', '/v1/conversations', { kind: 'dm', userId: chris.userId });
+    const conversationId = ((await dm.json()) as { id: string }).id;
+    const started = await call(jordan, 'POST', '/v1/calls', {
+      conversationId,
+      mediaKind: 'audio',
+      clientId: crypto.randomUUID(),
+    });
+    expect(started.status).toBe(201);
+    const callId = ((await started.json()) as { id: string }).id;
+
+    expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 20, kind: 'calls.ring_timeout' })).toEqual({
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      retried: 0,
+    });
+    expect(store.calls.calls.get(callId)?.state).toBe('ringing');
+
+    expect(await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 31, kind: 'calls.ring_timeout' })).toEqual({
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+      retried: 0,
+    });
+    expect(store.calls.calls.get(callId)).toMatchObject({ state: 'ended', endReason: 'missed' });
+
+    const missed = store.notifications.rows.filter((r) => r.recipientId === chris.userId && r.kind === 'call_missed');
+    expect(missed).toHaveLength(1);
+    expect(missed[0]).toMatchObject({ source: 'calls', actorId: jordan.userId, target: { type: 'conversation', id: conversationId } });
+
+    // The job skips a call that already ended, so a second sweep does nothing.
+    expect((await fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 31, kind: 'calls.ring_timeout' })).processed).toBe(0);
+  });
+});
+
+describe('calls lifecycle hook on the demo chat handlers', () => {
+  it('a member who leaves a live group call is revoked from it and loses its meeting, and the call goes on', async () => {
+    const { store, fixtures, person, call } = setup();
+    const orgId = await fixtures.createOrg('Platform Org');
+    const jordan = await person(orgId, 'Jordan Lee');
+    const chris = await person(orgId, 'Chris Tan');
+    const sam = await person(orgId, 'Sam Rivera');
+
+    const room = await call(jordan, 'POST', '/v1/conversations', {
+      kind: 'channel',
+      name: 'Platform launch',
+      memberIds: [chris.userId, sam.userId],
+    });
+    const conversationId = ((await room.json()) as { id: string }).id;
+    const started = (await (
+      await call(jordan, 'POST', '/v1/calls', { conversationId, mediaKind: 'audio', clientId: crypto.randomUUID() })
+    ).json()) as CallRecord & { id: string; meetingId: string };
+    for (const who of [chris, sam]) {
+      const accepted = await call(who, 'POST', `/v1/calls/${started.id}/accept`, { clientId: crypto.randomUUID() });
+      expect(accepted.status).toBe(200);
+    }
+
+    const left = await call(chris, 'POST', `/v1/conversations/${conversationId}/leave`, {});
+    expect(left.status).toBe(204);
+
+    const live = store.calls.calls.get(started.id);
+    expect(live).toMatchObject({ state: 'active' });
+    expect(live?.participants.find((p) => p.userId === chris.userId)?.state).toBe('revoked');
+    expect((await call(chris, 'GET', `/v1/meetings/${started.meetingId}`)).status).toBe(404);
+    expect((await call(jordan, 'GET', `/v1/calls/${started.id}`)).status).toBe(200);
+  });
+
+  it('dissolving a group with a ring still on ends the call with no call message and no missed-call notification', async () => {
+    const { store, fixtures, person, call, listen } = setup();
+    const orgId = await fixtures.createOrg('Platform Org');
+    const jordan = await person(orgId, 'Jordan Lee');
+    const chris = await person(orgId, 'Chris Tan');
+    const sam = await person(orgId, 'Sam Rivera');
+    const chrisFrames = listen(chris);
+
+    const room = await call(jordan, 'POST', '/v1/conversations', {
+      kind: 'channel',
+      name: 'Platform launch',
+      memberIds: [chris.userId, sam.userId],
+    });
+    const conversationId = ((await room.json()) as { id: string }).id;
+    const started = (await (
+      await call(jordan, 'POST', '/v1/calls', { conversationId, mediaKind: 'video', clientId: crypto.randomUUID() })
+    ).json()) as { id: string };
+
+    expect((await call(jordan, 'POST', `/v1/conversations/${conversationId}/dissolve`, {})).status).toBe(204);
+
+    const ended = store.calls.calls.get(started.id);
+    expect(ended).toMatchObject({ state: 'ended', endReason: 'conversation_closed' });
+    const stopped = chrisFrames.filter((f) => f.type === 'call.ring_stopped');
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0].data).toEqual({ callId: started.id, conversationId, reason: 'ended', answeredClientId: null });
+
+    const messages = store.chat.messagesByConversation.get(conversationId) ?? [];
+    expect(messages.some((m) => m.system?.type === 'call_missed' || m.system?.type === 'call_ended')).toBe(false);
+    expect(store.notifications.rows.some((r) => r.kind === 'call_missed')).toBe(false);
+  });
+});
