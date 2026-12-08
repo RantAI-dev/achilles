@@ -1,0 +1,135 @@
+// Parity with the Rust server for whole-series answers, exception-scoped access,
+// and conference guard order (crates/achilles-calendar/src/events/rsvp.rs and
+// conference.rs). These fail while the demo diverges from the server.
+import { describe, expect, test } from 'bun:test';
+import usersFixture from '../fixtures/users.json';
+import { DemoStore } from '../store';
+import { createDemoFetchWithStore } from '../transport';
+
+const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!;
+const CHRIS = usersFixture.find((u) => u.email === 'chris@rantai.test')!;
+const DAVID = usersFixture.find((u) => u.email === 'david@rantai.test')!;
+const JORDAN = usersFixture.find((u) => u.email === 'jordan@rantai.test')!;
+
+const TEAM_ENGINEERING = 'abba459e-8f2d-5ac3-900c-5b961a21b6ff';
+
+type Fetch = ReturnType<typeof createDemoFetchWithStore>;
+
+const K = [
+  '2027-01-04T03:00:00.000Z',
+  '2027-01-11T03:00:00.000Z',
+  '2027-01-18T03:00:00.000Z',
+  '2027-01-25T03:00:00.000Z',
+];
+
+async function login(fetch: Fetch, email: string): Promise<string> {
+  const res = await fetch('/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'anything' }),
+  });
+  expect(res.status).toBe(200);
+  const line = res.headers.getSetCookie().find((l) => l.startsWith('achilles_session='));
+  return line!.split(';')[0];
+}
+
+async function call(fetch: Fetch, cookie: string, method: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(path, {
+    method,
+    headers: { cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function createSeries(fetch: Fetch, cookie: string, body: Record<string, unknown>): Promise<{ id: string }> {
+  const res = await call(fetch, cookie, 'POST', '/v1/calendar/events', {
+    title: 'Platform standup',
+    rrule: 'FREQ=WEEKLY;COUNT=4',
+    isAllDay: false,
+    startLocal: '2027-01-04T10:00:00',
+    timeZone: 'Asia/Jakarta',
+    durationMinutes: 60,
+    ...body,
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()) as { id: string };
+}
+
+interface AttendeeView { userId: string; rsvp: string; proposedStartAt: string | null }
+interface EventView { id: string; seriesId: string | null; startAt: string; attendees: AttendeeView[] }
+
+async function getEvent(fetch: Fetch, cookie: string, id: string): Promise<EventView> {
+  const res = await call(fetch, cookie, 'GET', `/v1/calendar/events/${id}`);
+  expect(res.status).toBe(200);
+  return (await res.json()) as EventView;
+}
+
+async function window(fetch: Fetch, cookie: string): Promise<EventView[]> {
+  const res = await call(fetch, cookie, 'GET', '/v1/calendar/events?fromAt=2027-01-01T00:00:00.000Z&toAt=2027-02-01T00:00:00.000Z');
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { data: EventView[] };
+  return body.data;
+}
+
+async function errCode(fetch: Fetch, res: Response): Promise<string> {
+  const body = (await res.json()) as { error: { code: string; errors?: { field: string; code: string }[] } };
+  return body.error.code;
+}
+
+describe('whole-series answers match the server', () => {
+  test('a whole-series proposal lands on the master only, not on exception rows', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const alex = await login(fetch, ALEX.email);
+    const chris = await login(fetch, CHRIS.email);
+    const master = await createSeries(fetch, alex, { attendeeIds: [CHRIS.id] });
+    const moved = await call(fetch, alex, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'this', instanceStart: K[1], title: 'Platform standup (demo day)',
+    });
+    expect(moved.status).toBe(200);
+    const exception = (await moved.json()) as { id: string };
+
+    const proposal = { startAt: '2027-01-04T07:00:00.000Z', endAt: '2027-01-04T08:00:00.000Z' };
+    expect((await call(fetch, chris, 'POST', `/v1/calendar/events/${master.id}/propose-time`, proposal)).status).toBe(200);
+
+    const seenMaster = await getEvent(fetch, alex, master.id);
+    expect(seenMaster.attendees.find((a) => a.userId === CHRIS.id)?.proposedStartAt).toBe(proposal.startAt);
+    const seenException = await getEvent(fetch, alex, exception.id);
+    expect(seenException.attendees.find((a) => a.userId === CHRIS.id)?.proposedStartAt).toBeNull();
+  });
+
+  test('a whole-series tentative answer deletes one-occurrence overrides, so the occurrence falls back to the master', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const alex = await login(fetch, ALEX.email);
+    const chris = await login(fetch, CHRIS.email);
+    const master = await createSeries(fetch, alex, { attendeeIds: [CHRIS.id] });
+
+    const seriesProposal = { startAt: '2027-01-04T07:00:00.000Z', endAt: '2027-01-04T08:00:00.000Z' };
+    expect((await call(fetch, chris, 'POST', `/v1/calendar/events/${master.id}/propose-time`, seriesProposal)).status).toBe(200);
+    const occProposal = { startAt: '2027-01-18T07:00:00.000Z', endAt: '2027-01-18T08:00:00.000Z', instanceStart: K[2] };
+    expect((await call(fetch, chris, 'POST', `/v1/calendar/events/${master.id}/propose-time`, occProposal)).status).toBe(200);
+    expect((await call(fetch, chris, 'POST', `/v1/calendar/events/${master.id}/rsvp`, { rsvp: 'tentative' })).status).toBe(200);
+
+    const occ = (await window(fetch, alex)).filter((e) => e.seriesId === master.id);
+    expect(occ.map((e) => e.attendees.find((a) => a.userId === CHRIS.id)?.rsvp)).toEqual(Array(4).fill('tentative'));
+    const mine = occ.map((e) => e.attendees.find((a) => a.userId === CHRIS.id)?.proposedStartAt ?? null);
+    expect(mine).toEqual(Array(4).fill(seriesProposal.startAt));
+  });
+
+  test('a whole-series answer still reaches live exception rows', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const alex = await login(fetch, ALEX.email);
+    const chris = await login(fetch, CHRIS.email);
+    const master = await createSeries(fetch, alex, { attendeeIds: [CHRIS.id] });
+    const moved = await call(fetch, alex, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'this', instanceStart: K[1], title: 'Platform standup (demo day)',
+    });
+    expect(moved.status).toBe(200);
+    const exception = (await moved.json()) as { id: string };
+
+    expect((await call(fetch, chris, 'POST', `/v1/calendar/events/${master.id}/rsvp`, { rsvp: 'accepted' })).status).toBe(200);
+    expect((await getEvent(fetch, alex, exception.id)).attendees.find((a) => a.userId === CHRIS.id)?.rsvp).toBe('accepted');
+  });
+});
