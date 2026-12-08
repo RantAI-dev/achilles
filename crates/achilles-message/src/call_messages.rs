@@ -1,4 +1,4 @@
-//! Chat writes the calls module makes (W3-7, docs/calendar-meetings.md "Calls"): the `call_missed` /
+//! Chat writes the calls module makes (W3-7, docs/calendar-meetings.md "Calls"): the `call_missed`, `call_declined` or
 //! `call_ended` system message and the "Call ended" rewrite of a large-group call card. Both take a
 //! bare connection, because the calls job handlers only get one, and neither touches the roster.
 
@@ -40,7 +40,7 @@ pub enum CallOutcome {
     Ended { duration_seconds: i64 },
 }
 
-/// Writes one `call_missed` or `call_ended` system message on `conn`, which the caller's
+/// Writes one `call_missed`, `call_declined` or `call_ended` system message on `conn`, which the caller's
 /// transaction owns: locks and bumps the counter, inserts the row, moves
 /// `conversations.last_message_at` and writes `message.created`. Never touches
 /// `conversation_members`. Returns `None`, writing nothing, when the conversation is archived or
