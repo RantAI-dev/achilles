@@ -145,16 +145,15 @@ export function handleAddConference(ctx: RequestContext): Response {
     return errorResponse('not_found', ctx.requestId);
   }
   if (event.organizerId !== auth.caller.userId) return notFoundOrDenied(ctx, auth.caller, event);
-  if (event.cancelledAt !== null) return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot get a meeting.' });
-  if (isExceptionRecord(event)) {
+  // Exception-row and out-of-office refusal first (400 on eventId), then cancellation (409),
+  // matching the server's guard order in conference.rs add_conference.
+  if (isExceptionRecord(event) || event.kind === 'ooo') {
     return errorResponse('invalid_request', ctx.requestId, {
-      errors: [fieldError('/conference', 'invalid', 'Add the meeting to the series, not to one occurrence.')],
+      errors: [fieldError('eventId', 'invalid', 'Cannot attach an Achilles meeting to this event.')],
     });
   }
-  if (event.kind === 'ooo') {
-    return errorResponse('invalid_request', ctx.requestId, {
-      errors: [fieldError('/conference', 'invalid', 'Out-of-office events have no meeting.')],
-    });
+  if (event.cancelledAt !== null) {
+    return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot attach an Achilles meeting.' });
   }
 
   if (conferenceMeetingId(event.conference) === null) {
@@ -181,10 +180,15 @@ export function handleRemoveConference(ctx: RequestContext): Response {
     return errorResponse('not_found', ctx.requestId);
   }
   if (event.organizerId !== auth.caller.userId) return notFoundOrDenied(ctx, auth.caller, event);
-  if (isExceptionRecord(event)) {
+  // Exception-row and out-of-office refusal first (400 on eventId), then cancellation (409),
+  // matching the server's guard order in conference.rs remove_conference.
+  if (isExceptionRecord(event) || event.kind === 'ooo') {
     return errorResponse('invalid_request', ctx.requestId, {
-      errors: [fieldError('/conference', 'invalid', 'Remove the meeting from the series, not from one occurrence.')],
+      errors: [fieldError('eventId', 'invalid', 'Cannot remove an Achilles meeting from this event.')],
     });
+  }
+  if (event.cancelledAt !== null) {
+    return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot remove an Achilles meeting.' });
   }
 
   const meetingId = conferenceMeetingId(event.conference);
