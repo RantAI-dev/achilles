@@ -162,6 +162,8 @@ export async function handleAdmitParticipant(ctx: RequestContext): Promise<Respo
   if (target.admissionState !== 'admitted') {
     target.admissionState = 'admitted';
     meeting.updatedAt = ctx.store.meetings.nowIso();
+    // The simulated stage follows admissions, so someone admitted (again) appears on it.
+    ctx.store.meetings.emitRosterChange(meeting.id);
   }
 
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
@@ -238,6 +240,7 @@ export async function handleKickParticipant(ctx: RequestContext): Promise<Respon
   }
 
   ctx.store.meetings.emitHostAction(meeting.id, { kind: 'kick', userId: target.userId });
+  ctx.store.meetings.emitRosterChange(meeting.id);
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
 }
 
