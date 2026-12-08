@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type { RoomResponse } from '../../api/clients/calendar';
+import { freeBusy, listRoomTimeline } from '../../api/clients/calendar';
 import { formatMutationError } from '../../api/errors';
+import { calKeys, useCalendarQueryClient } from '../../api/queries/calendarKeys';
+import { useFeatureTransport, useSessionEpoch } from '../../api/RuntimeProvider';
 import {
   useCalendarEvents,
   useCreateEvent,
@@ -27,7 +29,6 @@ import {
   getTodayIso,
   getWeekDates,
   getWeekday,
-  hasTimeOverlap,
   parseIsoDate,
 } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
@@ -48,6 +49,7 @@ import {
   mapRoomTimelineToBookings,
   type CalendarViewEvent,
 } from './calendarMappers';
+import { pickSmartSlot, type SmartBusyInterval, type SmartRoomTimelineEntry } from './smartSchedule';
 
 export const CalendarModule: React.FC = () => {
   const {
@@ -143,6 +145,9 @@ export const CalendarModule: React.FC = () => {
   const teamsQuery = useTeams({ enabled: !isGuest });
   const directoryQuery = useDirectory({ enabled: !isGuest });
   const createEventMutation = useCreateEvent();
+  const calendarQueryClient = useCalendarQueryClient();
+  const calendarTransport = useFeatureTransport('calendar');
+  const sessionEpoch = useSessionEpoch();
 
   const rooms = useMemo(() => roomsQuery.data ?? [], [roomsQuery.data]);
   const roomById = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
@@ -305,30 +310,45 @@ export const CalendarModule: React.FC = () => {
       return score(a) - score(b) || a - b;
     });
 
-    let chosenSlot: { date: string; startHour: number; room?: RoomResponse } | null = null;
-    for (const dateIso of orderedCandidates) {
-      for (const h of preferredHours) {
-        if (h + 1 > calSettings.workEndHour) continue;
-        const busy = mappedEvents.some(
-          (ev) => !ev.isAllDay && ev.date === dateIso && hasTimeOverlap(h, 1, ev.startHour, ev.durationHours)
+    // Guests never call room or free/busy endpoints; the server forbids them.
+    let attendeeBusy: SmartBusyInterval[] = [];
+    let roomTimeline: SmartRoomTimelineEntry[] = [];
+    if (!isGuest) {
+      if (attendeeIds.length > 0) {
+        const entries = await calendarQueryClient.fetchQuery({
+          queryKey: calKeys.freeBusy(sessionEpoch, attendeeIds, viewWindow.fromAt, viewWindow.toAt),
+          queryFn: ({ signal }) =>
+            freeBusy(calendarTransport, { userIds: attendeeIds, ...viewWindow }, signal),
+        });
+        attendeeBusy = entries.flatMap((entry) =>
+          entry.busy.map((row) => ({ startAt: row.startAt, endAt: row.endAt }))
         );
-        if (busy) continue;
-        const freeRoom = !isGuest
-          ? rooms.find(
-              (r) =>
-                !mappedEvents.some(
-                  (ev) =>
-                    ev.roomId === r.id &&
-                    ev.date === dateIso &&
-                    hasTimeOverlap(h, 1, ev.startHour, ev.durationHours)
-                )
-            )
-          : undefined;
-        chosenSlot = { date: dateIso, startHour: h, room: freeRoom };
-        break;
       }
-      if (chosenSlot) break;
+      const timeline = await calendarQueryClient.fetchQuery({
+        queryKey: calKeys.timeline(sessionEpoch, viewWindow.fromAt, viewWindow.toAt),
+        queryFn: ({ signal }) => listRoomTimeline(calendarTransport, viewWindow, signal),
+      });
+      roomTimeline = timeline.map((entry) => ({
+        roomId: entry.roomId,
+        startAt: entry.startAt,
+        endAt: entry.endAt,
+      }));
     }
+
+    const callerBusy = mappedEvents
+      .filter((ev) => !ev.isAllDay)
+      .map((ev) => ({ startAt: ev.startAt, endAt: ev.endAt }));
+
+    const chosenSlot = pickSmartSlot({
+      orderedCandidates,
+      preferredHours,
+      workEndHour: calSettings.workEndHour,
+      ianaTimeZone,
+      callerBusy,
+      attendeeBusy,
+      roomTimeline,
+      rooms: isGuest ? [] : rooms,
+    });
 
     if (!chosenSlot) {
       showToast('No open smart slot found', 'All working hours in this week have conflicts.', 'info');
