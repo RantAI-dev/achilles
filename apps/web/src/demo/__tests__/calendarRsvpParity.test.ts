@@ -133,3 +133,31 @@ describe('whole-series answers match the server', () => {
     expect((await getEvent(fetch, alex, exception.id)).attendees.find((a) => a.userId === CHRIS.id)?.rsvp).toBe('accepted');
   });
 });
+describe('occurrence access matches the server', () => {
+  test('a person on only one moved occurrence can answer it, and a person removed from it gets 403', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const jordan = await login(fetch, JORDAN.email);
+    const alex = await login(fetch, ALEX.email);
+    const david = await login(fetch, DAVID.email);
+    const master = await createSeries(fetch, jordan, {
+      layer: 'team', teamId: TEAM_ENGINEERING, visibility: 'default', attendeeIds: [ALEX.id],
+    });
+    const moved = await call(fetch, jordan, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'this', instanceStart: K[1], title: 'Platform standup (demo day)', attendeeIds: [DAVID.id],
+    });
+    expect(moved.status).toBe(200);
+    const exception = (await moved.json()) as { id: string };
+    const exceptionAttendees = (await getEvent(fetch, jordan, exception.id)).attendees.map((a) => a.userId);
+    expect(exceptionAttendees).toContain(DAVID.id);
+    expect(exceptionAttendees).not.toContain(ALEX.id);
+
+    const asDavid = await call(fetch, david, 'POST', `/v1/calendar/events/${master.id}/rsvp`, { rsvp: 'accepted', instanceStart: K[1] });
+    expect(asDavid.status).toBe(200);
+    expect(await asDavid.clone().json()).toMatchObject({ eventId: exception.id, instanceStart: K[1], rsvp: 'accepted' });
+
+    const asAlex = await call(fetch, alex, 'POST', `/v1/calendar/events/${master.id}/rsvp`, { rsvp: 'accepted', instanceStart: K[1] });
+    expect(asAlex.status).toBe(403);
+    expect(await errCode(fetch, asAlex)).toBe('permission_denied');
+  });
+});

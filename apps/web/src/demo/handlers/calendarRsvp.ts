@@ -60,12 +60,25 @@ function resolveTarget(
   instanceMs: number | null,
 ): { ok: true; target: AnswerTarget } | { ok: false; response: Response } {
   const store = ctx.store;
-  if (root.organizerId === caller.userId) {
+  // Access checks run against the live exception row a master plus instanceStart points at, matching
+  // the server (rsvp.rs). A key that is not an occurrence, or a tombstone, keeps the master-based checks.
+  let answeredRow = root;
+  if (!isExceptionRecord(root) && hasRule(root) && instanceMs !== null && isOccurrence(root, instanceMs)) {
+    const exKey = formatIsoInstant(instanceMs);
+    const live = [...store.calendar.events.values()].find(
+      (e) => e.seriesId === root.id && e.recurrenceInstanceStart === exKey && e.cancelledAt === null,
+    );
+    if (live) answeredRow = live;
+  }
+  if (!canSeeEvent(store, caller, answeredRow)) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
+  if (answeredRow.organizerId === caller.userId) {
     return { ok: false, response: errorResponse('conflict', ctx.requestId, { message: 'The organizer cannot answer their own event.' }) };
   }
-  if (!root.attendees.some((a) => a.userId === caller.userId)) {
-    if (!canSeeEvent(store, caller, root)) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
+  if (!answeredRow.attendees.some((a) => a.userId === caller.userId)) {
     return { ok: false, response: errorResponse('permission_denied', ctx.requestId, { message: 'You are not invited to this event.' }) };
+  }
+  if (answeredRow.cancelledAt !== null || root.cancelledAt !== null) {
+    return { ok: false, response: errorResponse('conflict', ctx.requestId, { message: 'This event is cancelled.' }) };
   }
   const cancelled = () => errorResponse('conflict', ctx.requestId, { message: 'This event is cancelled.' });
   const badInstance = () => invalid(ctx, [fieldError('/instanceStart', 'invalid', 'instanceStart is only allowed on a recurring series.')]);
