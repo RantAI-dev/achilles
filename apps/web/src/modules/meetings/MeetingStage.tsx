@@ -5,6 +5,7 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile, WorkspaceAsset } from '../../types/achilles';
 import { MeetingWaitingView } from './MeetingWaitingView';
 import { ParticipantTile } from './ParticipantTile';
+import { formatMeetingStatusLabel } from './state/statusLabel';
 import type { MeetingSessionState } from './state/useMeetingSession';
 
 interface MeetingStageProps {
@@ -81,6 +82,17 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
           )}
         </div>
       </div>
+    );
+  }
+
+  // A meeting whose detail already says ended opens on the ended view, not the pre-join preview.
+  if (meeting.status === 'ended') {
+    return (
+      <MeetingWaitingView
+        phase="ended"
+        onBack={resetPhase}
+        endReasonLabel={formatMeetingStatusLabel(meeting)}
+      />
     );
   }
 

@@ -15,6 +15,7 @@ import {
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { MEETING_REACTIONS, type MeetingReaction } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
+import { useAchilles } from '../../store/AchillesContext';
 import type { MeetingSessionState } from './state/useMeetingSession';
 
 interface MeetingControlBarProps {
@@ -27,9 +28,17 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   sessionState,
 }) => {
   const { phase, session, snapshot, join, leave } = sessionState;
+  const { showToast } = useAchilles();
   const [preMicOn, setPreMicOn] = useState(true);
   const [preCamOn, setPreCamOn] = useState(true);
   const [reactMenuOpen, setReactMenuOpen] = useState(false);
+
+  // Media toggles can fail (a cancelled screen picker rejects in Door 2). The button state comes
+  // from the session snapshot, so a failure leaves it truthful; the toast is plain text, never
+  // the error.
+  const notifyMediaFailure = (message: string) => {
+    showToast(message, undefined, 'info');
+  };
 
   const localParticipant = snapshot?.participants.find((p) => p.isLocal);
   const isConnected = phase === 'connected' && Boolean(session);
@@ -44,7 +53,11 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 
   const handleToggleMic = async () => {
     if (isConnected && session) {
-      await session.setMicrophone(!micOn);
+      try {
+        await session.setMicrophone(!micOn);
+      } catch {
+        notifyMediaFailure('Could not update your microphone');
+      }
     } else {
       setPreMicOn((v) => !v);
     }
@@ -52,7 +65,11 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 
   const handleToggleCam = async () => {
     if (isConnected && session) {
-      await session.setCamera(!cameraOn);
+      try {
+        await session.setCamera(!cameraOn);
+      } catch {
+        notifyMediaFailure('Could not update your camera');
+      }
     } else {
       setPreCamOn((v) => !v);
     }
@@ -60,18 +77,30 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 
   const handleToggleScreen = async () => {
     if (!session) return;
-    await session.setScreenShare(!screenSharing);
+    try {
+      await session.setScreenShare(!screenSharing);
+    } catch {
+      notifyMediaFailure('Could not share your screen');
+    }
   };
 
   const handleToggleHand = async () => {
     if (!session) return;
-    await session.setHandRaised(!handRaised);
+    try {
+      await session.setHandRaised(!handRaised);
+    } catch {
+      notifyMediaFailure('Could not update your hand');
+    }
   };
 
   const handleReact = async (reaction: MeetingReaction) => {
     setReactMenuOpen(false);
     if (!session) return;
-    await session.sendReaction(reaction);
+    try {
+      await session.sendReaction(reaction);
+    } catch {
+      notifyMediaFailure('Could not send your reaction');
+    }
   };
 
   return (

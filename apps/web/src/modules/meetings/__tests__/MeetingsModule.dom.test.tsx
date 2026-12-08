@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Toaster } from 'sonner';
 import { createAppRuntime } from '../../../api/runtime';
+import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { SessionGate } from '../../../auth/SessionGate';
 import { MeetingsSidebarSection } from '../../../components/layout/MeetingsSidebarSection';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -11,8 +13,12 @@ import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
+import { MeetingControlBar } from '../MeetingControlBar';
 import { MeetingsModule } from '../MeetingsModule';
+import { detailPollConfig } from '../state/detailPoll';
+import type { MeetingSessionState } from '../state/useMeetingSession';
 import { setActiveMeetingId } from '../state/meetingsNav';
+import type { MeetingDetail } from '../../../api/clients/meetings';
 
 const ALEX_ID = usersFixture[0].id;
 const ALEX_NAME = usersFixture[0].name;
@@ -127,39 +133,42 @@ describe('MeetingsModule on the demo door', () => {
   }, 15000);
 
   it('lobby flow: invitee waits, host admits, invitee connects without a click', async () => {
-    const user = userEvent.setup();
-    const demo = createDemoRuntime();
-    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
-      title: 'Lobby Sync',
-      kind: 'instant',
-      participantIds: [JORDAN_ID],
-      isLobbyEnabled: true,
-    });
+    const savedFastMs = detailPollConfig.fastMs;
+    detailPollConfig.fastMs = 100;
+    try {
+      const user = userEvent.setup();
+      const demo = createDemoRuntime();
+      const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+        title: 'Lobby Sync',
+        kind: 'instant',
+        participantIds: [JORDAN_ID],
+        isLobbyEnabled: true,
+      });
 
-    // Host joins first so the instant meeting is live.
-    await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/join`);
+      // Host joins first so the instant meeting is live.
+      await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/join`);
 
-    // Invitee Jordan opens the meeting and clicks Join meeting -> enters waiting room.
-    setActiveMeetingId(created.id);
-    mountMeetings(demo, JORDAN_ID);
+      // Invitee Jordan opens the meeting and clicks Join meeting -> enters waiting room.
+      setActiveMeetingId(created.id);
+      mountMeetings(demo, JORDAN_ID);
 
-    expect(await screen.findByRole('heading', { name: 'Lobby Sync' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
-    expect(
-      await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
-    ).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Lobby Sync' })).toBeTruthy();
+      await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+      expect(
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
+      ).toBeTruthy();
 
-    // Host admits Jordan via the demo transport while Jordan's UI is polling.
-    await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/admit`);
-    demo.fetch.setActingUser(JORDAN_ID);
+      // Host admits Jordan via the demo transport while Jordan's UI is polling.
+      await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/admit`);
+      demo.fetch.setActingUser(JORDAN_ID);
 
-    // Jordan automatically connects on the next 3s poll without clicking Join again.
-    await waitFor(
-      () => {
+      // Jordan automatically connects on the next fast poll without clicking Join again.
+      await waitFor(() => {
         expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
-      },
-      { timeout: 6000 }
-    );
+      });
+    } finally {
+      detailPollConfig.fastMs = savedFastMs;
+    }
   }, 15000);
 
   it('host sees Admit and Deny buttons and Deny shows the declined view to the invitee', async () => {
@@ -252,7 +261,7 @@ describe('MeetingsModule on the demo door', () => {
     await user.click(screen.getByRole('button', { name: 'End meeting for all' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Ended · Ended by host')).toBeTruthy();
+      expect(screen.getAllByText('Ended · Ended by host').length).toBeGreaterThanOrEqual(1);
     });
 
     // Verify ended view when a participant was connected and host ends for all.
@@ -270,6 +279,28 @@ describe('MeetingsModule on the demo door', () => {
     expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'End meeting for all' }));
     expect(await screen.findByRole('heading', { name: 'This meeting has ended' })).toBeTruthy();
+  }, 15000);
+
+  it('opening a meeting whose detail is already ended shows the ended view with its reason', async () => {
+    const demo = createDemoRuntime();
+    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Closed Room',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+
+    // The host ends the instant meeting before Jordan ever opens it.
+    await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/end`);
+
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, JORDAN_ID);
+
+    expect(await screen.findByRole('heading', { name: 'Closed Room' })).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: 'This meeting has ended' })
+    ).toBeTruthy();
+    // The ended view carries the reason label (the sidebar badge carries it too).
+    expect((await screen.findAllByText(/Ended by host/)).length).toBeGreaterThanOrEqual(1);
   }, 15000);
 
   it('calendar bridge createMeeting returns null and list shows newly created meetings', async () => {
@@ -318,5 +349,115 @@ describe('MeetingsModule on the demo door', () => {
         initialCount
       );
     });
+  }, 15000);
+});
+
+describe('MeetingControlBar media failures', () => {
+  const snapshot: MediaSessionSnapshot = {
+    connection: 'connected',
+    participants: [
+      {
+        identity: 'id-local',
+        userId: ALEX_ID,
+        isLocal: true,
+        micOn: true,
+        cameraOn: true,
+        screenSharing: false,
+        isSpeaking: false,
+        handRaised: false,
+      },
+    ],
+    reactions: [],
+    mutedByHost: false,
+    disconnectReason: null,
+  };
+
+  function mountFailingControlBar() {
+    const fail = () => Promise.reject(new Error('picker cancelled'));
+    const session = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+      setMicrophone: fail,
+      setCamera: fail,
+      setScreenShare: fail,
+      setHandRaised: fail,
+      sendReaction: fail,
+      attach: () => () => {},
+      leave: () => Promise.resolve(),
+    } as unknown as MediaSession;
+    const meeting = {
+      status: 'live',
+      participants: [{ admissionState: 'admitted' }],
+    } as unknown as MeetingDetail;
+    const sessionState: MeetingSessionState = {
+      phase: 'connected',
+      session,
+      snapshot,
+      errorMessage: null,
+      join: () => Promise.resolve(),
+      leave: () => Promise.resolve(),
+      resetPhase: () => {},
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <AchillesProvider dataSource={makeDataSourceForUser(ALEX_ID)}>
+            <Toaster />
+            <MeetingControlBar meeting={meeting} sessionState={sessionState} />
+          </AchillesProvider>
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  it('a rejected screen-share toggle shows a plain toast and keeps the button truthful', async () => {
+    const user = userEvent.setup();
+    mountFailingControlBar();
+
+    await user.click(screen.getByRole('button', { name: 'Share screen' }));
+
+    expect(await screen.findByText('Could not share your screen')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Share screen' })).toBeTruthy();
+  }, 15000);
+
+  it('a rejected microphone toggle shows a plain toast and keeps the button truthful', async () => {
+    const user = userEvent.setup();
+    mountFailingControlBar();
+
+    await user.click(screen.getByRole('button', { name: 'Turn off microphone' }));
+
+    expect(await screen.findByText('Could not update your microphone')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Turn off microphone' })).toBeTruthy();
+  }, 15000);
+
+  it('a rejected camera toggle shows a plain toast and keeps the button truthful', async () => {
+    const user = userEvent.setup();
+    mountFailingControlBar();
+
+    await user.click(screen.getByRole('button', { name: 'Turn off camera' }));
+
+    expect(await screen.findByText('Could not update your camera')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Turn off camera' })).toBeTruthy();
+  }, 15000);
+
+  it('a rejected raise-hand toggle shows a plain toast and keeps the button truthful', async () => {
+    const user = userEvent.setup();
+    mountFailingControlBar();
+
+    await user.click(screen.getByRole('button', { name: 'Raise hand' }));
+
+    expect(await screen.findByText('Could not update your hand')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Raise hand' })).toBeTruthy();
+  }, 15000);
+
+  it('a rejected reaction shows a plain toast', async () => {
+    const user = userEvent.setup();
+    mountFailingControlBar();
+
+    await user.click(screen.getByRole('button', { name: 'React' }));
+    await user.click(await screen.findByRole('menuitem', { name: '👍' }));
+
+    expect(await screen.findByText('Could not send your reaction')).toBeTruthy();
   }, 15000);
 });
