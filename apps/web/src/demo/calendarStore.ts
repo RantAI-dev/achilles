@@ -104,18 +104,6 @@ export interface CalendarEventRecord {
   updatedAt: string;
 }
 
-export interface RoomBookingRecord {
-  bookingId: string;
-  orgId: string;
-  roomId: string;
-  eventId: string;
-  bookedById: string;
-  startAt: string;
-  endAt: string;
-  startAtMs: number;
-  endAtMs: number;
-}
-
 interface CalendarFixtureEvent {
   id: string;
   organizerId: string;
