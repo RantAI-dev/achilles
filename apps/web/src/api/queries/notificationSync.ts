@@ -13,6 +13,7 @@ import type {
   UnreadCountResponse,
 } from '../clients/notifications';
 import type { WsTransport } from '../ws';
+import { calKeys } from './calendarKeys';
 import { notificationKeys } from './notificationKeys';
 
 export type NotificationPagesData = InfiniteData<NotificationPageResponse, string | null>;
@@ -174,6 +175,12 @@ export function createNotificationSync(deps: NotificationSyncDeps): Notification
         notificationKeys.list(epoch, unreadOnly),
         (prev) => upsertNotificationInPages(prev, notification, unreadOnly)
       );
+    }
+
+    // A calendar answer or proposal changes the event: refresh the event reads so an open
+    // popover and the focus-opened event never show stale attendees or proposals.
+    if (notification.source === 'calendar') {
+      void queryClient.invalidateQueries({ queryKey: calKeys.eventsAll(epoch) });
     }
 
     if (shouldToastNotification(notification, getActiveConversationId())) {
