@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type {
   CreateEventRequest,
   PatchEventRequest,
+  RoomAvailabilityRequestBody,
   RoomConflictResponse,
 } from '../../api/clients/calendar';
 import { isApiError } from '../../api/errors';
@@ -54,6 +55,14 @@ export function buildEventRequestPayload(args: {
   };
 }
 
+/** The series part of a room check: the rule being saved and which occurrences the edit replaces. */
+export interface SeriesCheck {
+  rrule: string | null;
+  excludeEventId: string | null;
+  editScope: string | null;
+  instanceStart: string | null;
+}
+
 interface UseEventFormChecksArgs {
   open: boolean;
   isGuest: boolean;
@@ -66,6 +75,8 @@ interface UseEventFormChecksArgs {
   ianaTimeZone: string;
   editingEventId: string | null;
   attendeeIds: readonly string[];
+  /** Null for a single event; a series check sends its rule and scope to the availability call. */
+  series: SeriesCheck | null;
 }
 
 export function useEventFormChecks({
@@ -80,6 +91,7 @@ export function useEventFormChecks({
   ianaTimeZone,
   editingEventId,
   attendeeIds,
+  series,
 }: UseEventFormChecksArgs) {
   const { getUserById } = useAchilles();
   const { mutateAsync: checkRoomAvailability } = useRoomAvailabilityCheck();
@@ -93,13 +105,7 @@ export function useEventFormChecks({
       return;
     }
     let cancelled = false;
-    checkRoomAvailability({
-      roomId,
-      startLocal,
-      timeZone: ianaTimeZone,
-      durationMinutes,
-      excludeEventId: editingEventId,
-    })
+    checkRoomAvailability(availabilityBody(roomId, series))
       .then((res) => {
         if (!cancelled) {
           setRoomConflicts(res.isAvailable ? [] : res.conflicts);
@@ -123,19 +129,25 @@ export function useEventFormChecks({
     startLocal,
     ianaTimeZone,
     durationMinutes,
-    editingEventId,
     checkRoomAvailability,
+    series,
   ]);
 
-  const refreshRoomAvailability = async (targetRoomId: string) => {
+  const availabilityBody = (targetRoomId: string, seriesArgs: SeriesCheck | null): RoomAvailabilityRequestBody => ({
+    roomId: targetRoomId,
+    startLocal,
+    timeZone: ianaTimeZone,
+    durationMinutes,
+    excludeEventId: seriesArgs ? seriesArgs.excludeEventId : editingEventId,
+    ...(seriesArgs?.rrule ? { rrule: seriesArgs.rrule } : {}),
+    ...(seriesArgs?.editScope ? { editScope: seriesArgs.editScope } : {}),
+    ...(seriesArgs?.instanceStart ? { instanceStart: seriesArgs.instanceStart } : {}),
+  });
+
+  /** After a 409 the check uses the scope the save actually sent, not the pre-save guess. */
+  const refreshRoomAvailability = async (targetRoomId: string, seriesArgs: SeriesCheck | null = series) => {
     if (!targetRoomId || isAllDay) return;
-    const avail = await checkRoomAvailability({
-      roomId: targetRoomId,
-      startLocal,
-      timeZone: ianaTimeZone,
-      durationMinutes,
-      excludeEventId: editingEventId,
-    }).catch(() => null);
+    const avail = await checkRoomAvailability(availabilityBody(targetRoomId, seriesArgs)).catch(() => null);
     if (avail) {
       setRoomConflicts(avail.conflicts);
       setRoomCheckFailed(false);

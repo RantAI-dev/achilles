@@ -1,6 +1,8 @@
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Building2, Plus } from 'lucide-react';
+import { occurrenceKey } from './calendarOccurrence';
+import { SeriesMark } from './SeriesMark';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatHour, formatShortDate, type MonthGridCell } from '../../lib/schedule';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
@@ -161,12 +163,12 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
               <div className="space-y-1 min-w-0">
                 {shownEvents.map((ev) => {
                   const room = ev.roomId ? roomById.get(ev.roomId) : undefined;
-                  const triggerKey = `month-${cell.iso}-${ev.id}`;
+                  const triggerKey = `month-${cell.iso}-${occurrenceKey(ev)}`;
                   const isOpen = selectedEventKey === triggerKey;
 
                   return (
                     <Popover.Root
-                      key={ev.id}
+                      key={occurrenceKey(ev)}
                       open={isOpen}
                       onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                     >
@@ -180,7 +182,10 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                         <span className="font-mono text-[10px] text-muted-foreground shrink-0 tabular-nums">
                           {ev.isAllDay ? 'All day' : formatHour(ev.startHour)}
                         </span>
-                        <span className="truncate font-medium flex-1 min-w-0">{ev.title}</span>
+                        <span className="truncate font-medium flex-1 min-w-0">
+                          <SeriesMark row={ev} />
+                          {ev.title}
+                        </span>
                         {room && (
                           <Building2 className="h-2.5 w-2.5 shrink-0 text-amber-600 dark:text-amber-400" />
                         )}

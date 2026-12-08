@@ -145,9 +145,16 @@ export function patchEvent(t: Transport, eventId: string, body: PatchEventReques
   return t.request<EventResponse>({ method: 'PATCH', path: `/v1/calendar/events/${enc(eventId)}`, body });
 }
 
-/** Cancels the event; a repeat is a quiet 204. */
-export function cancelEvent(t: Transport, eventId: string): Promise<void> {
-  return t.request<void>({ method: 'DELETE', path: `/v1/calendar/events/${enc(eventId)}` });
+/** Which occurrences a recurring cancel takes: `instanceStart` is left out for "all". */
+export interface CancelScope {
+  editScope: string;
+  instanceStart?: string;
+}
+
+/** Cancels the event; a repeat is a quiet 204. A scope cancels part of a series (`editScope`, `instanceStart`). */
+export function cancelEvent(t: Transport, eventId: string, scope?: CancelScope): Promise<void> {
+  const q = scope ? query({ editScope: scope.editScope, instanceStart: scope.instanceStart }) : '';
+  return t.request<void>({ method: 'DELETE', path: `/v1/calendar/events/${enc(eventId)}${q ? `?${q}` : ''}` });
 }
 
 // Free/busy and availability

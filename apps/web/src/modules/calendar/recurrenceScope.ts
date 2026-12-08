@@ -21,13 +21,13 @@ export interface ScopeTarget {
   instanceStart: string | null;
 }
 
-export function isSeriesOccurrence(row: SeriesRowRef): boolean {
-  return row.rrule !== null || row.seriesId !== null;
+export function isSeriesOccurrence(row: Pick<SeriesRowRef, 'rrule' | 'seriesId'>): boolean {
+  return Boolean(row.rrule) || Boolean(row.seriesId);
 }
 
 /** An exception row is a moved occurrence: it carries `seriesId` and no `rrule`. */
 export function isExceptionRow(row: SeriesRowRef): boolean {
-  return row.seriesId !== null;
+  return Boolean(row.seriesId);
 }
 
 export function scopeTargetFor(row: SeriesRowRef, scope: SeriesScope): ScopeTarget {
