@@ -21,7 +21,7 @@ import type {
   MeetingResponse,
 } from '../meetingsStore';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
-import { extDmPairAllowed } from './calls';
+import { extDmPairError } from './calls';
 import { requireConversationMember } from './chatShared';
 
 type JoinMeetingResponse = components['schemas']['JoinMeetingResponseSchema'];
@@ -107,7 +107,9 @@ function canSeeCallMeeting(ctx: RequestContext, caller: CallerContext, meeting: 
 export function requireMeetingForParticipant(
   ctx: RequestContext,
   caller: CallerContext,
-  rawId: string
+  rawId: string,
+  // The server's host routes check only the participant row, not conversation membership.
+  { callMembership = true }: { callMembership?: boolean } = {}
 ): { ok: true; meeting: MeetingRecord; participant: MeetingParticipantRecord } | { ok: false; response: Response } {
   const id = parseUuid(rawId);
   if (!id) {
@@ -123,7 +125,7 @@ export function requireMeetingForParticipant(
     return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   }
   const participant = ctx.store.meetings.findParticipant(meeting, caller.userId);
-  if (!participant || !canSeeCallMeeting(ctx, caller, meeting)) {
+  if (!participant || (callMembership && !canSeeCallMeeting(ctx, caller, meeting))) {
     return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   }
   return { ok: true, meeting, participant };
@@ -134,7 +136,7 @@ export function requireHostParticipant(
   caller: CallerContext,
   rawId: string
 ): { ok: true; meeting: MeetingRecord } | { ok: false; response: Response } {
-  const found = requireMeetingForParticipant(ctx, caller, rawId);
+  const found = requireMeetingForParticipant(ctx, caller, rawId, { callMembership: false });
   if (!found.ok) return found;
   if (found.participant.role !== 'host') {
     return { ok: false, response: errorResponse('permission_denied', ctx.requestId) };
@@ -398,9 +400,8 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
   if (!found.ok) return found.response;
   const { meeting, participant } = found;
   const isHost = participant.role === 'host';
-  if (meeting.conversationId && !extDmPairAllowed(ctx.store, auth.caller, meeting.conversationId)) {
-    return errorResponse('permission_denied', ctx.requestId);
-  }
+  const pairError = meeting.conversationId ? extDmPairError(ctx.store, auth.caller, meeting.conversationId) : null;
+  if (pairError) return errorResponse(pairError, ctx.requestId);
 
   if (meeting.status === 'ended') {
     return errorResponse('meeting_ended', ctx.requestId);
