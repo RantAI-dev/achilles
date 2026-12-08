@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { environmentManager, focusManager } from '@tanstack/query-core';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -169,9 +170,21 @@ async function withFastPoll<T>(fn: () => Promise<T>): Promise<T> {
 const ASYNC_FIND_TIMEOUT = { timeout: 8000 };
 const POLL_WAIT = { timeout: 8000, interval: 50 };
 
+beforeEach(() => {
+  // @tanstack/query-core freezes its server check (`typeof window === 'undefined'`) at first
+  // module evaluation, which disables refetch timers. A plain .test.ts file (meetingsState.test.ts)
+  // importing this graph before the DOM attaches poisons every DOM file in the process, so the
+  // meeting detail poll never refetches and the mic test's status never flips to live. Like
+  // meetingPollVisibility.dom.test.tsx, restore client behavior while these tests render.
+  environmentManager.setIsServer(() => false);
+  focusManager.setFocused(true);
+});
+
 afterEach(async () => {
   cleanup();
   resetAllStores();
+  environmentManager.setIsServer(() => typeof window === 'undefined' || 'Deno' in globalThis);
+  focusManager.setFocused(undefined);
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
 
@@ -356,10 +369,21 @@ describe('MeetingsModule on the demo door', () => {
     expect(screen.queryByLabelText('Microphone on')).toBeNull();
     expect(screen.queryByLabelText('Microphone off')).toBeNull();
 
-    // The host joins; Jordan is on the simulated stage with his mic on.
+    // The host joins; Jordan is on the simulated stage with his mic on. Scope the mic
+    // assertions to Jordan's roster row: the stage or the host's own row also carries mic
+    // labels, so a global query would pass without proving Jordan's status.
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-    expect((await screen.findAllByLabelText('Microphone on')).length).toBeGreaterThanOrEqual(1);
+    const roster = screen.getByText(/Participants \(/).parentElement!;
+    const jordanRow = within(roster)
+      .getByText(JORDAN_NAME)
+      .closest('.justify-between');
+    expect(jordanRow).not.toBeNull();
+    expect(
+      await within(jordanRow as HTMLElement).findByLabelText('Microphone on', undefined, {
+        timeout: 8000,
+      })
+    ).toBeTruthy();
 
     const muteBtn = await screen.findByRole(
       'button',
@@ -373,7 +397,11 @@ describe('MeetingsModule on the demo door', () => {
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: `Mute ${JORDAN_NAME}` })).toBeNull();
     }, POLL_WAIT);
-    expect(await screen.findByLabelText('Microphone off')).toBeTruthy();
+    expect(
+      await within(jordanRow as HTMLElement).findByLabelText('Microphone off', undefined, {
+        timeout: 8000,
+      })
+    ).toBeTruthy();
   }, 15000);
 
   it('host Mute shows muted notice, Remove shows removed view, and End meeting for all shows ended view', async () => {
