@@ -21,6 +21,7 @@ import { GroupAvatar } from '../../components/ui/GroupAvatar';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
+import { CallButtons } from './CallButtons';
 import { chatFeatures } from './chatFeatures';
 import { buildPeerUserProfile, conversationDisplayName } from './chatHelpers';
 import { ArchiveConfirmDialog } from './ArchiveConfirmDialog';
@@ -166,6 +167,7 @@ export const ConversationHeader: React.FC<ConversationHeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-1 md:gap-2 shrink-0">
+        <CallButtons conversation={conversation} />
         {chatFeatures.pins && (
           <Tooltip content={pinsOpen ? 'Hide pinned messages' : 'Pinned messages'}>
             <Button
