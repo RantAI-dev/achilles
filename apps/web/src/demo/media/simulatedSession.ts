@@ -91,7 +91,8 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       if (options.cameraOn) {
         cameraStream = await tryGetUserVideo();
       }
-      roster.markConnected(options.meetingId, options.userId, true);
+      // The simulated remotes are on the stage too, so the participant list should show them connected.
+      for (const p of participants) roster.markConnected(options.meetingId, p.userId, true);
 
       let snapshot: MediaSessionSnapshot = {
         connection,
@@ -147,7 +148,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         stopStream(screenStream);
         screenStream = null;
         unsubscribeHost();
-        roster.markConnected(options.meetingId, options.userId, false);
+        for (const p of participants) roster.markConnected(options.meetingId, p.userId, false);
       }
 
       function handleHostAction(event: HostActionEvent): void {
@@ -181,6 +182,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
             return;
           }
           participants = participants.filter((p) => p.userId !== event.userId);
+          roster.markConnected(options.meetingId, event.userId, false);
           emit();
           return;
         }
