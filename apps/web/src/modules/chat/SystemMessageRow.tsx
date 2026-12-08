@@ -1,4 +1,6 @@
 import React from 'react';
+import { Phone, Video } from 'lucide-react';
+import { callSystemMessageView } from '../calls/callSystemMessageView';
 import type { ChatMessage } from './mentionBuzzTypes';
 
 export interface SystemMessageRowProps {
@@ -8,12 +10,15 @@ export interface SystemMessageRowProps {
 
 /**
  * Centered muted line for server-written `kind === 'system'` messages.
- * Renders without avatar, bubble chrome, or hover actions.
+ * Renders without avatar, bubble chrome, or hover actions. A call ended or missed line shows its
+ * label and a phone or video icon, built from the payload.
  */
 export const SystemMessageRow: React.FC<SystemMessageRowProps> = ({
   message,
   isHighlighted = false,
 }) => {
+  const call = callSystemMessageView(message.system);
+  const Icon = call?.media === 'video' ? Video : Phone;
   return (
     <div
       data-testid="system-message-row"
@@ -23,7 +28,14 @@ export const SystemMessageRow: React.FC<SystemMessageRowProps> = ({
       }`}
     >
       <span className="max-w-md text-center text-xs text-muted-foreground leading-relaxed">
-        {message.body}
+        {call ? (
+          <span className="inline-flex items-center gap-1.5" data-testid="call-system-message">
+            <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+            {call.label}
+          </span>
+        ) : (
+          message.body
+        )}
       </span>
     </div>
   );
