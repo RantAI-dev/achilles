@@ -6706,6 +6706,8 @@ export const AchillesProvider: React.FC<{
   const resetDemoData = useCallback(() => {
     resetDemo();
     resetAllStores();
+    // The store reset keeps preferences; a demo reset clears them like the saved workspace.
+    initCalendarUiStore({});
     clearPersistedWorkspace();
     const fresh = dataSource.loadInitialSnapshot();
     snapshotRef.current = {
