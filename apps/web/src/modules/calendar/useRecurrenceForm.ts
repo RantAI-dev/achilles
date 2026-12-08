@@ -18,6 +18,8 @@ interface RecurrenceFormArgs {
   /** The state the control opens with: the stored rule of a series, or the default for a new event. */
   initial: RepeatState;
   start: SeriesStart;
+  /** The start the preview expands from: the series start for an occurrence edit, as "all" would send. */
+  previewStart?: SeriesStart | null;
   hasRoom: boolean;
 }
 
@@ -25,7 +27,7 @@ interface RecurrenceFormArgs {
  * The repeat control's state, the rule it builds (or the message that stops submit), and the preview.
  * `changed` tells an edit whether the rule moved away from the stored one.
  */
-export function useRecurrenceForm({ open, initial, start, hasRoom }: RecurrenceFormArgs) {
+export function useRecurrenceForm({ open, initial, start, previewStart, hasRoom }: RecurrenceFormArgs) {
   const [state, setState] = useState<RepeatState>(initial);
   const initialKey = JSON.stringify(initial);
 
@@ -40,9 +42,10 @@ export function useRecurrenceForm({ open, initial, start, hasRoom }: RecurrenceF
   );
   const rule = built.ok ? built.rule : null;
   const error = built.ok ? null : built.message;
+  const previewKey = JSON.stringify(previewStart ?? null);
   const preview = useMemo<RulePreview | null>(
-    () => (rule === null ? null : previewRule(rule, JSON.parse(startKey) as SeriesStart)),
-    [rule, startKey]
+    () => (rule === null ? null : previewRule(rule, (previewStart ?? JSON.parse(startKey) as SeriesStart))),
+    [rule, startKey, previewStart, previewKey]
   );
 
   return {
