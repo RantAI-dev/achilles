@@ -114,22 +114,7 @@ import {
   handleListDepartments,
   handleUpdateDepartment,
 } from './handlers/departments';
-import { handleLiveKitWebhook } from './handlers/livekitWebhook';
-import {
-  handleCreateMeeting,
-  handleGetMeeting,
-  handleJoinMeeting,
-  handleListMeetings,
-} from './handlers/meetings';
-import {
-  handleAdmitParticipant,
-  handleDenyParticipant,
-  handleEndMeeting,
-  handleKickParticipant,
-  handleMuteAll,
-  handleMuteParticipant,
-  handleUpdateMeetingSettings,
-} from './handlers/meetingsHost';
+import { MEETING_ROUTE_SPECS } from './handlers/meetingRoutes';
 import { handleUpdateMemberProfile } from './handlers/profile';
 import {
   handleAddTeamMember,
@@ -187,18 +172,7 @@ interface RouteEntry {
   methods: Record<string, ResolvedMethod>;
 }
 
-const MEETING_ROUTES: RouteEntry[] = [
-  route('/v1/meetings', true, { GET: handleListMeetings, POST: [handleCreateMeeting, 'json'] }),
-  route('/v1/meetings/:id', true, { GET: handleGetMeeting, PATCH: [handleUpdateMeetingSettings, 'json'] }),
-  route('/v1/meetings/:id/join', true, { POST: handleJoinMeeting }),
-  route('/v1/meetings/:id/participants/:userId/admit', true, { POST: handleAdmitParticipant }),
-  route('/v1/meetings/:id/participants/:userId/deny', true, { POST: handleDenyParticipant }),
-  route('/v1/meetings/:id/participants/:userId/kick', true, { POST: handleKickParticipant }),
-  route('/v1/meetings/:id/participants/:userId/mute', true, { POST: handleMuteParticipant }),
-  route('/v1/meetings/:id/mute-all', true, { POST: handleMuteAll }),
-  route('/v1/meetings/:id/end', true, { POST: handleEndMeeting }),
-  route('/internal/webhooks/livekit', false, { POST: handleLiveKitWebhook }),
-];
+const MEETING_ROUTES: RouteEntry[] = MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 
 const ROUTES: RouteEntry[] = [
   route('/v1/auth/me', false, { GET: handleMe }),
