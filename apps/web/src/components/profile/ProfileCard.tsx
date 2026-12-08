@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Building2, Clock, Copy, Mail, MessageSquare } from 'lucide-react';
+import { Building2, CalendarDays, Clock, Copy, Mail, MessageSquare } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDepartments } from '../../api/queries/useDepartments';
+import { useUserAvailability } from '../../api/queries/useCalendar';
 import { useDirectory, useDirectoryEntry } from '../../api/queries/useContacts';
 import { ProfileCallButton } from '../../modules/calls/ProfileCallButton';
 import { useOpenChatDm } from '../../modules/chat/useOpenChatDm';
 import { departmentPath } from '../../modules/contacts/departmentTree';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import {
   formatWorkingHours,
   localTimeIn,
@@ -15,6 +17,7 @@ import {
   type WorkingState,
 } from '../../lib/workingHours';
 import { Button } from '../ui/button';
+import { availabilityLabel } from './availabilityLabel';
 import { PersonAvatar } from './PersonAvatar';
 import { ProfileHoursStrip } from './ProfileHoursStrip';
 
@@ -45,11 +48,16 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
   const entry = useDirectoryEntry(userId);
   const { data: directory = [], isSuccess: directoryLoaded, isError: directoryFailed } = useDirectory();
   const { data: departments = [] } = useDepartments();
-  const { currentUser, showToast } = useAchilles();
+  const { currentUser, showToast, navigateToEntity } = useAchilles();
   const viewer = useDirectoryEntry(currentUser.id);
   const { canAccess } = useAccess();
   const openChatDm = useOpenChatDm();
   const [now] = useState(() => new Date());
+  // Availability and the calendar link are about someone else: the viewer's own card shows neither.
+  const isOtherPerson = userId !== currentUser.id;
+  const calendarOpen = canAccess('calendar') && isOtherPerson;
+  const { data: availability } = useUserAvailability(calendarOpen ? userId : null);
+  const availabilityLine = calendarOpen ? availabilityLabel(availability?.status) : null;
 
   // Before the directory answers, the person may still arrive; once it has, an absent person has
   // left the directory (for example, deactivated since the card was opened).
@@ -102,6 +110,12 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-foreground truncate">{entry.displayName}</h2>
           {entry.jobTitle && <p className="text-xs text-muted-foreground truncate">{entry.jobTitle}</p>}
+          {availabilityLine && (
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-foreground">
+              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${availabilityLine.dotClass}`} />
+              {availabilityLine.label}
+            </p>
+          )}
         </div>
       </div>
 
@@ -166,6 +180,23 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({ userId, onClose }) => 
           Copy email
         </Button>
       </div>
+
+      {calendarOpen && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full"
+          onClick={() => {
+            // The store is set before the Calendar opens, so the Calendar mounts already overlaying this person.
+            onClose();
+            useCalendarUiStore.getState().viewUserCalendar(entry.id);
+            navigateToEntity('calendar');
+          }}
+        >
+          <CalendarDays className="h-3.5 w-3.5" />
+          View Calendar
+        </Button>
+      )}
     </div>
   );
 };
