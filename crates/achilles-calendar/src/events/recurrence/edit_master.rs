@@ -651,28 +651,42 @@ pub(super) async fn update_master_following(
 
     // The new master row exists now, so the foreign key accepts the re-parented tombstones.
     if !reparented_ids.is_empty() {
-        // Two series never share a meeting (item 27): when the old master is Achilles-linked,
-        // the re-parented tombstones take the new series' stored conference, not the old link.
-        if achilles_meeting_id(master.conference.as_ref()).is_some() {
+        // Two series never share a meeting (item 27): every re-parented row whose stored
+        // conference is Achilles-linked takes the new series' stored conference, whatever the
+        // old master holds, so a tombstone that kept an old link after an unlink does not
+        // carry it onto the new series.
+        let conf_by_id: HashMap<Uuid, Option<serde_json::Value>> = exceptions
+            .iter()
+            .map(|e| (e.id, e.conference.clone()))
+            .collect();
+        let (linked_ids, plain_ids): (Vec<Uuid>, Vec<Uuid>) =
+            reparented_ids.iter().partition(|id| {
+                conf_by_id
+                    .get(id)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|c| achilles_meeting_id(Some(c)).is_some())
+            });
+        if !linked_ids.is_empty() {
             sqlx::query(
                 "UPDATE calendar_events \
                  SET series_id = $3, conference = $4::jsonb, updated_at = now() \
                  WHERE org_id = $1 AND id = ANY($2)",
             )
             .bind(caller.org_id)
-            .bind(&reparented_ids)
+            .bind(&linked_ids)
             .bind(new_master_id)
             .bind(valid.conference.as_ref())
             .execute(&mut **tx)
             .await?;
-        } else {
+        }
+        if !plain_ids.is_empty() {
             sqlx::query(
                 "UPDATE calendar_events \
                  SET series_id = $3, updated_at = now() \
                  WHERE org_id = $1 AND id = ANY($2)",
             )
             .bind(caller.org_id)
-            .bind(&reparented_ids)
+            .bind(&plain_ids)
             .bind(new_master_id)
             .execute(&mut **tx)
             .await?;

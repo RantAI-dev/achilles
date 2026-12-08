@@ -639,3 +639,88 @@ async fn following_split_into_ooo_does_not_leave_old_meeting_on_reparented_tombs
     .unwrap();
     assert_eq!(tombstones, 1);
 }
+
+#[tokio::test]
+async fn reparented_tombstone_does_not_keep_unlinked_meeting_on_split() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let att = member(&db.pool, org_id).await;
+    let fake = Arc::new(FakeProvisioner::new());
+    let svc = EventService::new(db.pool.clone()).with_conference(fake.clone());
+
+    let mut series_in = timed("Series", vec![att.user_id.to_string()]);
+    series_in.rrule = Some("FREQ=WEEKLY;COUNT=5".to_owned());
+    let master = svc.create(&owner, series_in).await.unwrap();
+    let linked = svc.add_conference(&owner, master.id).await.unwrap();
+    let m_master = meeting_id_of(&linked.conference);
+
+    // Cancel occurrence index 3, leaving a tombstone that copies the Achilles link.
+    svc.cancel_scoped(
+        &owner,
+        master.id,
+        EditTarget {
+            edit_scope: Some("this".to_owned()),
+            instance_start: Some("2027-01-27T14:00:00.000Z".to_owned()),
+        },
+    )
+    .await
+    .unwrap();
+
+    // Unlink the master; the tombstone keeps its copy of the link.
+    svc.update(
+        &owner,
+        master.id,
+        UpdateEvent {
+            edit_scope: Some("all".to_owned()),
+            conference: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    // Split `following` at index 2 into a kind `ooo` series; the tombstone at index 3
+    // re-parents but must not keep the old meeting.
+    let new_master = svc
+        .update(
+            &owner,
+            master.id,
+            UpdateEvent {
+                edit_scope: Some("following".to_owned()),
+                instance_start: Some("2027-01-20T14:00:00.000Z".to_owned()),
+                kind: Some(Some("ooo".to_owned())),
+                show_as: Some(Some("ooo".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(new_master.conference, None);
+
+    let tomb_confs: Vec<Option<Value>> = sqlx::query_scalar(
+        "SELECT conference FROM calendar_events \
+         WHERE org_id = $1 AND series_id = $2 AND cancelled_at IS NOT NULL",
+    )
+    .bind(org_id)
+    .bind(new_master.id)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(tomb_confs.len(), 1);
+    assert_eq!(
+        tomb_confs[0]
+            .as_ref()
+            .and_then(|c| c.get("meetingId"))
+            .and_then(Value::as_str),
+        None,
+        "re-parented tombstone still carries the old meetingId: {:?}",
+        tomb_confs[0]
+    );
+    assert_ne!(
+        tomb_confs[0]
+            .as_ref()
+            .and_then(|c| c.get("meetingId"))
+            .and_then(Value::as_str),
+        Some(m_master.to_string().as_str())
+    );
+}

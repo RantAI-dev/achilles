@@ -161,12 +161,28 @@ pub(crate) async fn run_post_commit_conference(
         }
         PostCommitConference::ProvisionSplit { new_master_id } => {
             if provision_split_master(svc, caller, new_master_id).await {
-                let mut conn = svc.pool.acquire().await?;
-                let caller_tz = load_caller_tz(&mut conn, caller.org_id, caller.user_id).await?;
-                if let Some(updated) =
-                    load_event_by_id(&mut conn, caller.org_id, new_master_id, &caller_tz).await?
+                let mut conn = match svc.pool.acquire().await {
+                    Ok(conn) => conn,
+                    Err(err) => {
+                        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
+                        return Ok(ev);
+                    }
+                };
+                let caller_tz = match load_caller_tz(&mut conn, caller.org_id, caller.user_id).await
                 {
-                    return Ok(updated);
+                    Ok(tz) => tz,
+                    Err(err) => {
+                        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
+                        return Ok(ev);
+                    }
+                };
+                match load_event_by_id(&mut conn, caller.org_id, new_master_id, &caller_tz).await {
+                    Ok(Some(updated)) => return Ok(updated),
+                    Ok(None) => return Ok(ev),
+                    Err(err) => {
+                        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
+                        return Ok(ev);
+                    }
                 }
             }
             Ok(ev)
@@ -176,18 +192,33 @@ pub(crate) async fn run_post_commit_conference(
 
 async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_id: Uuid) -> bool {
     let (step1_title, step1_attendees, organizer_id) = {
-        let Ok(mut conn) = svc.pool.acquire().await else {
-            return false;
+        let mut conn = match svc.pool.acquire().await {
+            Ok(conn) => conn,
+            Err(err) => {
+                tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference pool acquire failed");
+                return false;
+            }
         };
-        let Ok(Some(row)) = fetch_event_row(&mut conn, caller.org_id, new_master_id, false).await
-        else {
-            return false;
+        let row = match fetch_event_row(&mut conn, caller.org_id, new_master_id, false).await {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                tracing::error!(new_master_id = %new_master_id, error = "event not found", "calendar split conference event read failed");
+                return false;
+            }
+            Err(err) => {
+                tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference event read failed");
+                return false;
+            }
         };
         if row.cancelled_at.is_some() || row.kind != "event" || row.conference.is_some() {
             return false;
         }
-        let Ok(attendees) = fetch_event_attendees(&mut conn, new_master_id).await else {
-            return false;
+        let attendees = match fetch_event_attendees(&mut conn, new_master_id).await {
+            Ok(attendees) => attendees,
+            Err(err) => {
+                tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference attendee read failed");
+                return false;
+            }
         };
         (
             row.title,
@@ -214,20 +245,33 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         }
     };
 
-    let Ok(mut tx) = svc.pool.begin().await else {
-        cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
-        return false;
+    let mut tx = match svc.pool.begin().await {
+        Ok(tx) => tx,
+        Err(err) => {
+            tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference tx begin failed");
+            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            return false;
+        }
     };
-    let Ok(Some(locked)) = fetch_event_row(&mut tx, caller.org_id, new_master_id, true).await
-    else {
-        let _ = tx.rollback().await;
-        cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
-        return false;
+    let locked = match fetch_event_row(&mut tx, caller.org_id, new_master_id, true).await {
+        Ok(Some(locked)) => locked,
+        Ok(None) => {
+            let _ = tx.rollback().await;
+            tracing::error!(new_master_id = %new_master_id, error = "event not found", "calendar split conference locked read failed");
+            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            return false;
+        }
+        Err(err) => {
+            let _ = tx.rollback().await;
+            tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference locked read failed");
+            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            return false;
+        }
     };
-    if fetch_series_exceptions_for_update(&mut tx, caller.org_id, new_master_id)
-        .await
-        .is_err()
+    if let Err(err) =
+        fetch_series_exceptions_for_update(&mut tx, caller.org_id, new_master_id).await
     {
+        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference exceptions read failed");
         let _ = tx.rollback().await;
         cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
         return false;
@@ -243,7 +287,7 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
     }
 
     let conf_val = achilles_conference_value(&link);
-    if sqlx::query(
+    if let Err(err) = sqlx::query(
         "UPDATE calendar_events \
          SET conference = $3, updated_at = now() \
          WHERE org_id = $1 AND (id = $2 OR series_id = $2)",
@@ -253,15 +297,17 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
     .bind(&conf_val)
     .execute(&mut *tx)
     .await
-    .is_err()
     {
         let _ = tx.rollback().await;
+        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference store failed");
         cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
         return false;
     }
 
     let current_attendees = fetch_event_attendees(&mut tx, new_master_id).await.ok();
-    if tx.commit().await.is_err() {
+    if let Err(err) = tx.commit().await {
+        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference commit failed");
+        cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
         return false;
     }
 
