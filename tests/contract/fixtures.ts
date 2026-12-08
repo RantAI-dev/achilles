@@ -76,9 +76,8 @@ export async function createUser(opts: { orgId?: string; role?: string; status?:
   const email = uniqueEmail();
   const status = opts.status ?? "active";
   const hash = status === "invited" ? null : await passwordHash();
-  // One statement, not three: a user, a primary email and a membership must become visible
-  // together. Split across statements, a sign-in issued right away can observe the user before
-  // its membership lands under parallel load and fails as if the account had no organization.
+  // One statement instead of three: the user, primary email and membership commit together, and
+  // the fixture costs one round trip per user.
   await exec(
     "WITH u AS (INSERT INTO users (id, display_name, password_hash, status) " +
       "VALUES ($1, $2, $3, $4) RETURNING id), " +
