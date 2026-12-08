@@ -19,6 +19,8 @@ export type FeatureKey =
   | 'contacts.groups'
   // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
   | 'calendar.settings'
+  // Recurring events and their edit scopes (W3-3w), on the same door as `calendar`.
+  | 'calendar.recurrence'
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */

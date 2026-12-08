@@ -9,6 +9,7 @@
 // server names it `calendar.events`, which `expandCapabilities` maps. `calendar.settings` is the
 // settings, holidays and rooms suite, edited from Admin. `calendar.events` itself joins this list with
 // the meetings web row, because its live-availability case needs the meetings demo handlers.
+// W3-3w: `calendar.recurrence` is the recurrence suite and the series controls in the Calendar form.
 export const MIGRATED_MODULES: readonly string[] = [
   'admin',
   'admin.users',
@@ -24,4 +25,5 @@ export const MIGRATED_MODULES: readonly string[] = [
   'admin.chats',
   'calendar',
   'calendar.settings',
+  'calendar.recurrence',
 ];
