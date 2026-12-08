@@ -93,6 +93,7 @@ export function setCallAdmission(
     });
   }
   meeting.updatedAt = store.nowIso();
+  store.meetings.emitRosterChange(meetingId);
 }
 
 /** A removed member loses the meeting: the server deletes their tuples, so the meeting reads as not found. */
