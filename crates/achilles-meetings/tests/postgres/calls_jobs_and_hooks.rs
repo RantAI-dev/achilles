@@ -597,12 +597,15 @@ async fn calls_contact_pair_hook_schedules_job_in_a_org_and_wakes() {
         row.try_get::<Option<String>, _>("dedupe_key").unwrap(),
         None
     );
-    let payload: serde_json::Value = row.try_get("payload").unwrap();
+    let mut payload: serde_json::Value = row.try_get("payload").unwrap();
+    let closed_at_us = payload["closedAtUs"].take();
+    assert!(closed_at_us.as_i64().unwrap() > 0, "{closed_at_us}");
     assert_eq!(
         payload,
         serde_json::json!({
             "a": { "orgId": org_a, "userId": alice },
             "b": { "orgId": org_b, "userId": bob },
+            "closedAtUs": null,
         })
     );
 
@@ -925,6 +928,44 @@ async fn blocking_a_ringing_member_revokes_them_and_cancels_when_none_else_rings
         participant_state(&call, dave),
         CallParticipantState::Revoked
     );
+}
+
+#[tokio::test]
+async fn late_remove_job_leaves_a_group_call_started_after_the_remove_ringing() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let group = insert_external_channel(&db.pool, org1, alice, &[(org2, bob)]).await;
+
+    // Alice removes Bob; the job has not run yet when she starts a group call that rings him.
+    close_contact(&db.pool, (org1, alice), (org2, bob), true).await;
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: group,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let call_id = started.call.snapshot.id;
+    assert_eq!(
+        participant_state(&started.call.snapshot, bob),
+        CallParticipantState::Ringing
+    );
+
+    assert_eq!(run_close_jobs(&db.pool, org1, KIND_CONTACT_CLOSED).await, 1);
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(call.state, CallState::Ringing);
+    assert_eq!(participant_state(&call, bob), CallParticipantState::Ringing);
 }
 
 #[tokio::test]

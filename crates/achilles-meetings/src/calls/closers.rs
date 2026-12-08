@@ -46,6 +46,9 @@ pub struct PairEnd {
 pub struct ContactClosedPayload {
     pub a: PairEnd,
     pub b: PairEnd,
+    /// `now()` of the closing transaction, in microseconds since the epoch. The job touches only
+    /// calls created at or before it, so a call started after the close keeps its rings.
+    pub closed_at_us: i64,
 }
 
 /// Payload for [`KIND_MEMBER_DEACTIVATED`].
@@ -82,9 +85,13 @@ impl ContactPairHook for CallsContactPairHook {
             let run_at_ms = db_now_ms(conn)
                 .await
                 .map_err(|err| ContactPairHookError(err.to_string()))?;
+            let closed_at_us = db_now_us(conn)
+                .await
+                .map_err(|err| ContactPairHookError(err.to_string()))?;
             let payload = json!({
                 "a": { "orgId": a.0, "userId": a.1 },
                 "b": { "orgId": b.0, "userId": b.1 },
+                "closedAtUs": closed_at_us,
             });
             schedule_job(
                 conn,
@@ -204,7 +211,7 @@ async fn run_contact_closed(conn: &mut PgConnection, job: &DueJob) -> Result<(),
         return Ok(());
     }
 
-    let candidates = contact_closed_candidates(conn, a, b)
+    let candidates = contact_closed_candidates(conn, a, b, payload.closed_at_us)
         .await
         .map_err(retry_sqlx)?;
     let Some(&(call_id, conversation_id)) = candidates.first() else {
@@ -375,12 +382,15 @@ async fn pair_contact_accepted(
     .await
 }
 
-/// Up to two live calls that `calls.contact_closed` clears: the pair's ext_dm call, or a live
-/// external group call that one of the pair started while the other still rings.
+/// Up to two live calls created by `closed_at_us` that `calls.contact_closed` clears: the pair's
+/// ext_dm call, or a live external group call that one of the pair started while the other still
+/// rings. A call whose transaction began after the closing one is left alone: after a remove the
+/// pair may still ring each other in a group, and its ring then times out as usual.
 async fn contact_closed_candidates(
     conn: &mut PgConnection,
     a: PairEnd,
     b: PairEnd,
+    closed_at_us: i64,
 ) -> Result<Vec<(Uuid, Uuid)>, sqlx::Error> {
     let dm_key = ext_dm_key(a.org_id, a.user_id, b.org_id, b.user_id);
     sqlx::query_as(
@@ -388,6 +398,7 @@ async fn contact_closed_candidates(
          FROM calls cl \
          JOIN conversations c ON c.id = cl.conversation_id \
          WHERE cl.state <> 'ended' \
+           AND (extract(epoch FROM cl.created_at) * 1000000)::bigint <= $6 \
            AND ( \
              (c.kind = 'ext_dm' AND c.dm_key = $5) \
              OR ( \
@@ -416,6 +427,7 @@ async fn contact_closed_candidates(
     .bind(b.org_id)
     .bind(b.user_id)
     .bind(dm_key)
+    .bind(closed_at_us)
     .fetch_all(&mut *conn)
     .await
 }
@@ -478,6 +490,13 @@ async fn schedule_continuation(conn: &mut PgConnection, job: &DueJob) -> Result<
     )
     .await?;
     Ok(())
+}
+
+/// The transaction's `now()` in microseconds, the precision of `timestamptz`.
+async fn db_now_us(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT (extract(epoch FROM now()) * 1000000)::bigint")
+        .fetch_one(&mut *conn)
+        .await
 }
 
 fn system_audit() -> AuditContext {
