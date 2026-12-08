@@ -148,7 +148,7 @@ describe('mapJoinErrorToPhase', () => {
   it('maps each join error to its view', () => {
     expect(mapJoinErrorToPhase('meeting_locked')).toBe('locked');
     expect(mapJoinErrorToPhase('meeting_ended')).toBe('ended');
-    expect(mapJoinErrorToPhase('meeting_rejected')).toBe('declined');
+    expect(mapJoinErrorToPhase('meeting_rejected')).toBe('not_admitted');
     // A join for a meeting that is gone returns to the pre-join view.
     expect(mapJoinErrorToPhase('not_found')).toBe('idle');
     expect(mapJoinErrorToPhase('meeting_not_admitted')).toBe('waiting');
