@@ -70,3 +70,22 @@ describe('migrated Calendar on the server list', () => {
     expect(expandCapabilities(['constructor', 'toString'])).toEqual(['constructor', 'toString']);
   });
 });
+
+// W3-3w acceptance: the server's `calendar.recurrence` backs the series controls, on the same door as
+// the Calendar module, and the contract suite runs its recurrence cases against the demo too.
+describe('migrated Calendar recurrence', () => {
+  const server = ['admin', 'calendar.events', 'calendar.settings', 'calendar.recurrence'];
+  const ctx = (caps: string[], hybrid = false) => ({ mode: 'api' as const, hybrid, capabilities: expandCapabilities(caps), migrated: MIGRATED_MODULES });
+
+  it('lists calendar.recurrence as migrated and needs no expansion', () => {
+    expect(MIGRATED_MODULES).toContain('calendar.recurrence');
+    expect(expandCapabilities(['calendar.recurrence'])).toEqual(['calendar.recurrence']);
+  });
+
+  it('routes recurrence to the server with the calendar, and hides it when the server does not list it', () => {
+    expect(routeFeature('calendar.recurrence', ctx(server))).toBe('api');
+    expect(routeFeature('calendar', ctx(server))).toBe('api');
+    expect(routeFeature('calendar.recurrence', ctx(['calendar.events']))).toBe('hidden');
+    expect(routeFeature('calendar.recurrence', ctx(['calendar.events'], true))).toBe('demo');
+  });
+});

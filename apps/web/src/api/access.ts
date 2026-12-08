@@ -21,6 +21,8 @@ export type FeatureKey =
   | 'calendar.settings'
   // Host controls for Meetings (W3-6w).
   | 'meetings.host'
+  // Recurring events and their edit scopes (W3-3w), on the same door as `calendar`.
+  | 'calendar.recurrence'
   | `admin.${AdminTab}`;
 
 /** The order every "first accessible Admin tab" uses; `dlp` first keeps the demo's default. */
