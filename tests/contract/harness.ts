@@ -32,6 +32,8 @@ export interface ContractFixtures {
   auditActions(orgId: string): Promise<string[]>;
   /** External-contact rows owned by `userId`, real or shadow. */
   contactRowCount(userId: string): Promise<number>;
+  /** Sets the status of `userId`'s contact row for `contactUserId` behind the API, so no hook runs. */
+  setContactStatus(orgId: string, userId: string, contactUserId: string, status: "accepted" | "blocked"): Promise<void>;
   /** W2-10: a conversation's archive state, readable even when nobody is left on its roster. */
   conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }>;
   /** W2-11: a conversation's dissolve state, readable when nobody can see the conversation any more. */
@@ -60,6 +62,7 @@ const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
   "addPendingOutgoingContact",
   "auditActions",
   "contactRowCount",
+  "setContactStatus",
   "conversationArchive",
   "conversationDissolve",
   "advanceScheduledJobs",

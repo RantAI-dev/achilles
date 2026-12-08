@@ -11,7 +11,6 @@ import {
 } from "./calls-fixtures.ts";
 import { type Conversation, contactRowId, getConversation, openDm, outboxSettled, rows } from "./chat-fixtures.ts";
 import { connectContacts, createExternalGroup, revokeContact, systemMessages } from "./chat-w2-pr3b-actions.ts";
-import { exec } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { LIVEKIT_SECRET } from "./meetings-fixtures.ts";
 import { enableDnd, listAllNotifications, settle, waitForNotifications } from "./notify-fixtures.ts";
@@ -50,11 +49,11 @@ describeContract("calls.crossOrg", (target) => {
 
   /** Marks `who`'s contact row for `peer` blocked behind the API, so no hook runs and the call stays as it was. */
   async function blockInDb(who: Person, peer: Person): Promise<void> {
-    await exec(
-      "UPDATE contact_connections SET status = 'blocked', updated_at = now() WHERE org_id = $1 AND user_id = $2 AND contact_user_id = $3",
-      who.orgId, who.userId, peer.userId,
-    );
+    await target().fixtures.setContactStatus(who.orgId, who.userId, peer.userId, "blocked");
   }
+
+  /** Row reads need the server's database; the demo transport has none. Every API assertion runs on both. */
+  const onServer = () => target().name === "server";
 
   async function runJobs(orgIds: string[], kind: string): Promise<void> {
     for (const orgId of orgIds) await target().fixtures.advanceScheduledJobs({ orgId, advanceSeconds: 0, kind });
@@ -96,7 +95,9 @@ describeContract("calls.crossOrg", (target) => {
     expect(seenByA).toHaveLength(1);
     expect(seenByB.map((m) => m.id)).toEqual(seenByA.map((m) => m.id));
     expect(seenByA[0].system).toMatchObject({ type: "call_ended", actorId: a.userId, mediaKind: "video" });
-    expect(await rows("SELECT id FROM messages WHERE conversation_id = $1 AND kind = 'system'", conv.id)).toHaveLength(1);
+    if (onServer()) {
+      expect(await rows("SELECT id FROM messages WHERE conversation_id = $1 AND kind = 'system'", conv.id)).toHaveLength(1);
+    }
     phone.close();
   });
 
@@ -121,7 +122,13 @@ describeContract("calls.crossOrg", (target) => {
     await deactivateInDb(target(), both.orgB.orgId, both.b.userId);
     await expectErrorEnvelope(await startCall(target(), both.a, bothConv.id), "permission_denied");
 
-    expect(await rows("SELECT id FROM calls WHERE conversation_id IN ($1, $2, $3)", blockedConv.id, goneConv.id, bothConv.id)).toEqual([]);
+    if (onServer()) {
+      expect(await rows("SELECT id FROM calls WHERE conversation_id IN ($1, $2, $3)", blockedConv.id, goneConv.id, bothConv.id)).toEqual([]);
+    }
+    for (const [who, convId] of [[blocked.a, blockedConv.id], [gone.a, goneConv.id], [both.a, bothConv.id]] as const) {
+      const banner = (await getConversation(target(), who, convId) as unknown as { activeCall: unknown }).activeCall;
+      expect(banner).toBeNull();
+    }
   });
 
   test("accept and join re-check the ext_dm pair", async () => {
@@ -221,7 +228,7 @@ describeContract("calls.crossOrg", (target) => {
     expect(ring.isSilent).toBe(true);
     expect((await getCall(target(), c, call.id)).isSilent).toBe(true);
     expect((await getCall(target(), a, call.id)).isSilent).toBe(false);
-    await outboxSettled(group.id);
+    if (onServer()) await outboxSettled(group.id);
     expect(callEvents(bSocket, "call.ringing")).toEqual([]);
 
     // The member who blocked the caller was not rung, but may still join the live group call.
@@ -230,12 +237,15 @@ describeContract("calls.crossOrg", (target) => {
     expect(((await joined.json()) as Call).myState).toBe("joined");
     expect((await accept(target(), c, call.id, crypto.randomUUID())).status).toBe(200);
 
-    const stored = await rows<{ user_id: string; org_id: string }>(
-      "SELECT user_id, org_id FROM call_participants WHERE call_id = $1", call.id,
-    );
-    const orgOf = new Map([[a.userId, orgA.orgId], [colleague.userId, orgA.orgId], [b.userId, orgB.orgId], [c.userId, orgB.orgId]]);
-    expect(stored).toHaveLength(4);
-    for (const row of stored) expect(row.org_id).toBe(orgOf.get(row.user_id) as string);
+    expect((await getCall(target(), a, call.id)).participants).toHaveLength(4);
+    if (onServer()) {
+      const stored = await rows<{ user_id: string; org_id: string }>(
+        "SELECT user_id, org_id FROM call_participants WHERE call_id = $1", call.id,
+      );
+      const orgOf = new Map([[a.userId, orgA.orgId], [colleague.userId, orgA.orgId], [b.userId, orgB.orgId], [c.userId, orgB.orgId]]);
+      expect(stored).toHaveLength(4);
+      for (const row of stored) expect(row.org_id).toBe(orgOf.get(row.user_id) as string);
+    }
     bSocket.close();
     cSocket.close();
   });
@@ -253,43 +263,47 @@ describeContract("calls.crossOrg", (target) => {
     const call = await start(target(), a, conv.id);
     expect((await accept(target(), b, call.id, crypto.randomUUID())).status).toBe(200);
 
-    const [meeting] = await rows<{ org_id: string | null; host_org_id: string }>(
-      "SELECT org_id, host_org_id FROM meetings WHERE id = $1", call.meetingId,
-    );
-    expect(meeting).toEqual({ org_id: null, host_org_id: orgA.orgId });
-    for (const row of await rows<{ user_id: string; org_id: string }>("SELECT user_id, org_id FROM call_participants WHERE call_id IN ($1, $2)", missed.id, call.id)) {
-      expect(row.org_id).toBe(orgOf.get(row.user_id) as string);
-    }
-    for (const row of await rows<{ user_id: string; participant_org_id: string }>(
-      "SELECT user_id, participant_org_id FROM meeting_participants WHERE meeting_id = $1", call.meetingId,
-    )) {
-      expect(row.participant_org_id).toBe(orgOf.get(row.user_id) as string);
-    }
-    const tuples = await rows<{ org_id: string; subject_id: string }>(
-      "SELECT org_id, subject_id FROM permission_tuples WHERE object_type = 'meeting' AND object_id = $1", call.meetingId,
-    );
-    // The initiator holds #host and #participant, the callee #participant.
-    expect([...new Set(tuples.map((t) => t.subject_id))].sort()).toEqual([a.userId, b.userId].sort());
-    for (const t of tuples) expect(t.org_id).toBe(orgOf.get(t.subject_id) as string);
-    const grants = await rows<{ org_id: string; subject: string }>(
-      "SELECT org_id, metadata->>'subject' AS subject FROM audit_logs WHERE action = 'permission.granted' AND object_type = 'meeting' AND object_id = $1",
-      call.meetingId,
-    );
-    expect(grants.length).toBeGreaterThanOrEqual(2);
-    for (const g of grants) expect(g.org_id).toBe(orgOf.get(g.subject.split(":")[1]) as string);
-    for (const e of await rows<{ target_org_id: string; target_user_id: string }>(
-      "SELECT target_org_id, target_user_id FROM outbox_events WHERE aggregate_id = $1 AND target_user_id IS NOT NULL", conv.id,
-    )) {
-      expect(e.target_org_id).toBe(orgOf.get(e.target_user_id) as string);
+    if (onServer()) {
+      const [meeting] = await rows<{ org_id: string | null; host_org_id: string }>(
+        "SELECT org_id, host_org_id FROM meetings WHERE id = $1", call.meetingId,
+      );
+      expect(meeting).toEqual({ org_id: null, host_org_id: orgA.orgId });
+      for (const row of await rows<{ user_id: string; org_id: string }>("SELECT user_id, org_id FROM call_participants WHERE call_id IN ($1, $2)", missed.id, call.id)) {
+        expect(row.org_id).toBe(orgOf.get(row.user_id) as string);
+      }
+      for (const row of await rows<{ user_id: string; participant_org_id: string }>(
+        "SELECT user_id, participant_org_id FROM meeting_participants WHERE meeting_id = $1", call.meetingId,
+      )) {
+        expect(row.participant_org_id).toBe(orgOf.get(row.user_id) as string);
+      }
+      const tuples = await rows<{ org_id: string; subject_id: string }>(
+        "SELECT org_id, subject_id FROM permission_tuples WHERE object_type = 'meeting' AND object_id = $1", call.meetingId,
+      );
+      // The initiator holds #host and #participant, the callee #participant.
+      expect([...new Set(tuples.map((t) => t.subject_id))].sort()).toEqual([a.userId, b.userId].sort());
+      for (const t of tuples) expect(t.org_id).toBe(orgOf.get(t.subject_id) as string);
+      const grants = await rows<{ org_id: string; subject: string }>(
+        "SELECT org_id, metadata->>'subject' AS subject FROM audit_logs WHERE action = 'permission.granted' AND object_type = 'meeting' AND object_id = $1",
+        call.meetingId,
+      );
+      expect(grants.length).toBeGreaterThanOrEqual(2);
+      for (const g of grants) expect(g.org_id).toBe(orgOf.get(g.subject.split(":")[1]) as string);
+      for (const e of await rows<{ target_org_id: string; target_user_id: string }>(
+        "SELECT target_org_id, target_user_id FROM outbox_events WHERE aggregate_id = $1 AND target_user_id IS NOT NULL", conv.id,
+      )) {
+        expect(e.target_org_id).toBe(orgOf.get(e.target_user_id) as string);
+      }
     }
 
     // The missed call notifies b in b's org only.
     const notes = await waitForNotifications(target(), b, (list) => list.some((n) => n.kind === "call_missed"));
     expect(notes.filter((n) => n.kind === "call_missed")).toHaveLength(1);
-    const stored = await rows<{ org_id: string }>(
-      "SELECT org_id FROM notifications WHERE recipient_id = $1 AND kind = 'call_missed'", b.userId,
-    );
-    expect(stored).toEqual([{ org_id: orgB.orgId }]);
+    if (onServer()) {
+      const stored = await rows<{ org_id: string }>(
+        "SELECT org_id FROM notifications WHERE recipient_id = $1 AND kind = 'call_missed'", b.userId,
+      );
+      expect(stored).toEqual([{ org_id: orgB.orgId }]);
+    }
 
     // Both sides read the call and the meeting; neither read names an org.
     for (const who of [a, b]) {

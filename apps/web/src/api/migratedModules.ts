@@ -29,6 +29,8 @@ export const MIGRATED_MODULES: readonly string[] = [
   'meetings.host',
   // In-org calls; the demo handlers pass the `calls` contract suite.
   'calls',
+  // Calls in ext_dm and external groups; the demo handlers pass the `calls.crossOrg` contract suite.
+  'calls.crossOrg',
   // `calendar.events` names the events contract suites; its live-availability case needs the meetings handlers.
   'calendar.events',
   'calendar.recurrence',

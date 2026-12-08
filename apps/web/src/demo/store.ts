@@ -1,6 +1,5 @@
 import type { components } from '../api/schema.gen';
 import { CalendarStore } from './calendarStore';
-import { advanceRingTimeouts } from './callsJobs';
 import { CallsStore } from './callsStore';
 import { ChatStore } from './chatStore';
 import { DirectoryStore } from './directoryStore';
@@ -12,6 +11,7 @@ import usersFixture from './fixtures/users.json';
 import { isValidEmail, normalizeEmail } from './http';
 import { MeetingsStore } from './meetingsStore';
 import { NotificationsStore } from './notificationsStore';
+import { runScheduledJobs } from './scheduledJobs';
 
 export type OrgRole = components['schemas']['OrgRole'];
 export type MembershipStatus = components['schemas']['AdminUserStatus'];
@@ -136,8 +136,9 @@ export interface ContractFixturesApi {
   addPendingOutgoingContact(orgId: string, userId: string, email: string): Promise<void>;
   auditActions(orgId: string): Promise<string[]>;
   contactRowCount(userId: string): Promise<number>;
+  setContactStatus(orgId: string, userId: string, contactUserId: string, status: 'accepted' | 'blocked'): Promise<void>;
   conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }>;
-  /** W3-0a: the demo has no scheduled jobs yet, so a run reports zeros. */
+  /** Runs the demo's scheduled jobs of one kind (scheduledJobs.ts); an unknown kind reports zeros. */
   advanceScheduledJobs(body: { orgId: string; advanceSeconds?: number; kind?: string }): Promise<{
     processed: number;
     succeeded: number;
@@ -567,6 +568,11 @@ export class DemoStore {
       contactRowCount: async (userId) => {
         return this.externalContacts.filter((row) => row.userId === userId).length;
       },
+      setContactStatus: async (orgId, userId, contactUserId, status) => {
+        for (const row of this.externalContacts) {
+          if (row.orgId === orgId && row.userId === userId && row.contactUserId === contactUserId) row.status = status;
+        }
+      },
       conversationArchive: async (conversationId) => {
         const conv = this.chat.conversations.get(conversationId);
         if (!conv) throw new Error(`no conversation ${conversationId}`);
@@ -577,15 +583,7 @@ export class DemoStore {
         if (!conv) throw new Error(`no conversation ${conversationId}`);
         return { dissolvedAt: conv.dissolvedAt, dissolvedBy: conv.dissolvedBy };
       },
-      advanceScheduledJobs: async (body) => {
-        if (body.kind === 'meetings.reap') {
-          return this.meetings.advanceReap(body.orgId, body.advanceSeconds ?? 0);
-        }
-        if (body.kind === 'calls.ring_timeout') {
-          return advanceRingTimeouts(this, body.orgId, body.advanceSeconds ?? 0);
-        }
-        return { processed: 0, succeeded: 0, failed: 0, retried: 0 };
-      },
+      advanceScheduledJobs: async (body) => runScheduledJobs(this, body),
     };
   }
 }

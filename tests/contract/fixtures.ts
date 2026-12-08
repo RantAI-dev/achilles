@@ -186,6 +186,12 @@ export const serverFixtures = {
     const [row] = (await sql().unsafe("SELECT count(*)::int AS n FROM contact_connections WHERE user_id = $1", [userId])) as { n: number }[];
     return row.n;
   },
+  async setContactStatus(orgId: string, userId: string, contactUserId: string, status: "accepted" | "blocked"): Promise<void> {
+    await sql().unsafe(
+      "UPDATE contact_connections SET status = $4, updated_at = now() WHERE org_id = $1 AND user_id = $2 AND contact_user_id = $3",
+      [orgId, userId, contactUserId, status],
+    );
+  },
   async conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }> {
     const [row] = (await sql().unsafe("SELECT archived_at, archived_by FROM conversations WHERE id = $1", [conversationId])) as {
       archived_at: Date | null;
