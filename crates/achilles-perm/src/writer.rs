@@ -1,6 +1,6 @@
 use achilles_audit::{AuditContext, AuditEvent, Outcome};
 use serde_json::json;
-use sqlx::{Postgres, Transaction};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::PermError;
@@ -28,7 +28,7 @@ impl PgTupleWriter {
     /// Inserts `tuples` into `org` and records one `permission.granted` audit row per tuple that
     /// was not already present. One rejected tuple rejects the whole batch.
     pub async fn write(
-        tx: &mut Transaction<'_, Postgres>,
+        conn: &mut PgConnection,
         org: OrgId,
         ctx: &AuditContext,
         tuples: &[Tuple],
@@ -47,11 +47,11 @@ impl PgTupleWriter {
                 .bind(subject_type)
                 .bind(subject_id)
                 .bind(subject_relation)
-                .execute(&mut **tx)
+                .execute(&mut *conn)
                 .await
                 .map_err(|err| PermError::Storage(err.to_string()))?;
             if inserted.rows_affected() > 0 {
-                achilles_audit::record(tx, &event(org, ctx, GRANTED, tuple)).await?;
+                achilles_audit::record(conn, &event(org, ctx, GRANTED, tuple)).await?;
             }
         }
         Ok(())
@@ -60,7 +60,7 @@ impl PgTupleWriter {
     /// Deletes `tuples` from `org` and records one `permission.revoked` audit row per tuple that
     /// existed.
     pub async fn delete(
-        tx: &mut Transaction<'_, Postgres>,
+        conn: &mut PgConnection,
         org: OrgId,
         ctx: &AuditContext,
         tuples: &[Tuple],
@@ -76,11 +76,11 @@ impl PgTupleWriter {
                 .bind(subject_type)
                 .bind(subject_id)
                 .bind(subject_relation)
-                .execute(&mut **tx)
+                .execute(&mut *conn)
                 .await
                 .map_err(|err| PermError::Storage(err.to_string()))?;
             if deleted.rows_affected() > 0 {
-                achilles_audit::record(tx, &event(org, ctx, REVOKED, tuple)).await?;
+                achilles_audit::record(conn, &event(org, ctx, REVOKED, tuple)).await?;
             }
         }
         Ok(())
