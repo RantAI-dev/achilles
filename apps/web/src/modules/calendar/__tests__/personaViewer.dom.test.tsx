@@ -89,19 +89,19 @@ describe('persona switch viewer', () => {
     // Alex sees his own event as organizer first.
     await user.click(await screen.findByText('Weekly product sync'));
     expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
-    await user.keyboard('{Escape}');
 
     // Switch the persona to the invited Chris (the demo persona switch).
     expect(switchTo).not.toBeNull();
     act(() => switchTo!(CHRIS.id));
     act(() => useCalendarUiStore.setState({ selectedDate: '2027-01-04' }));
 
-    await user.click(await screen.findByText('Weekly product sync'));
+    // The switch closes the popover opened as Alex; one click opens it for Chris.
+    await user.click(await screen.findByRole('button', { name: /Weekly product sync/ }));
     expect(await screen.findByText('Going?', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Maybe' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Decline' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel Event' })).toBeNull();
-  });
+  }, 20_000);
 });

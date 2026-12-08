@@ -41,6 +41,7 @@ import {
   handleEventMutationError,
   useEventFormChecks,
 } from './useEventFormChecks';
+import { useActingCaller } from '../../store/useActingCaller';
 
 interface EventFormModalProps {
   open: boolean;
@@ -73,7 +74,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 }) => {
   const { currentUser, users } = useAchilles();
   const { canAccess } = useAccess();
-  const callerId = currentUser.id;
+  const callerId = useActingCaller().id;
   const createEventMutation = useCreateEvent();
   const patchEventMutation = usePatchEvent();
   const syncConference = useConferenceLink();
