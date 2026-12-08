@@ -4,7 +4,10 @@ import { Button } from '../../components/ui/button';
 import type { MeetingSessionPhase } from './state/useMeetingSession';
 
 interface MeetingWaitingViewProps {
-  phase: Extract<MeetingSessionPhase, 'waiting' | 'declined' | 'locked' | 'removed' | 'ended'>;
+  phase: Extract<
+    MeetingSessionPhase,
+    'waiting' | 'declined' | 'not_admitted' | 'locked' | 'removed' | 'ended'
+  >;
   onBack: () => void;
   /** Full ended label such as "Ended · Ended by host", shown under the ended copy. */
   endReasonLabel?: string;
@@ -22,6 +25,11 @@ const VIEW_COPY: Record<
   declined: {
     title: 'The host declined your request',
     subtitle: 'You were not admitted to this meeting.',
+    icon: <XCircle className="h-6 w-6 text-rose-400" />,
+  },
+  not_admitted: {
+    title: 'The host has not let you into this meeting',
+    subtitle: 'Ask the host to admit you.',
     icon: <XCircle className="h-6 w-6 text-rose-400" />,
   },
   locked: {
