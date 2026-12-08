@@ -155,6 +155,27 @@ describe('recurring events on the demo transport', () => {
     expect(await listSeries(fetch, cookie, master.id)).toEqual([]);
   });
 
+  test('cancelling the whole series also hides its moved occurrences and frees their rooms', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const cookie = await login(fetch, ALEX.email);
+    const master = await createSeries(fetch, cookie, { ...timed('2027-01-04T10:00:00'), roomId: ROOM_ID, rrule: 'FREQ=WEEKLY;COUNT=6' });
+    await call(fetch, cookie, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      startLocal: '2027-01-12T15:00:00',
+    });
+    expect((await listSeries(fetch, cookie, master.id)).length).toBe(6);
+    expect((await call(fetch, cookie, 'DELETE', `/v1/calendar/events/${master.id}?editScope=all`)).status).toBe(204);
+    expect(await listSeries(fetch, cookie, master.id)).toEqual([]);
+    const other = await call(fetch, cookie, 'POST', '/v1/calendar/events', {
+      title: 'Vendor sync',
+      roomId: ROOM_ID,
+      ...timed('2027-01-12T15:00:00', 30),
+    });
+    expect(other.status).toBe(201);
+  });
+
   test('a series clashing with one booking is 409 and writes nothing; availability lists each clashing occurrence', async () => {
     const store = new DemoStore();
     const fetch = createDemoFetchWithStore(store, { browserSession: false });
