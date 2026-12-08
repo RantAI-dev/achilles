@@ -8,6 +8,7 @@
 // W3-2w: `calendar` is the Calendar module (events, free/busy, room timeline and availability); the
 // server names it `calendar.events`, which `expandCapabilities` maps. `calendar.settings` is the
 // settings, holidays and rooms suite, edited from Admin.
+// W3-3w: `calendar.recurrence` is the recurrence suite and the series controls in the Calendar form.
 export const MIGRATED_MODULES: readonly string[] = [
   'admin',
   'admin.users',
@@ -28,4 +29,5 @@ export const MIGRATED_MODULES: readonly string[] = [
   'meetings.host',
   // `calendar.events` names the events contract suites; its live-availability case needs the meetings handlers.
   'calendar.events',
+  'calendar.recurrence',
 ];
