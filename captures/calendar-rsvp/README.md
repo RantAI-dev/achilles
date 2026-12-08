@@ -14,8 +14,8 @@ Desktop 1440x900, light theme. Door 1 is the demo in the browser. Door 2 is the 
 - `04-event-form.png`: New Event form, after. Reminder select shows "10 minutes before", Add Achilles Meeting switch.
 - `05-alex-notifications-reminder.png`: older capture (Vendor call prep, 16:25 UTC). The reminder did not appear.
 - `06-profile-card-chris.png`: Chris's profile card, after. Availability "Available" and View Calendar.
-- `06b-view-calendar-chip.png`: retake 2026-12-08. Calendar after View Calendar. The chip reads "Showing Chris Walker's calendar" but its text runs under the Day/Week toolbar and the clear button is partly covered (defect).
-- Not retaken: `05d-reminder-notification.png` and `05e-reminder-opens-event.png`. The Design review reminder (5 minutes before a 17:30 start) did not fire by 17:27 UTC. See the handoff.
+- `06b-view-calendar-chip.png`: retake 2026-12-09 (Jakarta). Calendar after View Calendar. The chip row "Showing Chris Walker's calendar" with Clear sits above the week header, fully visible.
+- Not retaken: `05d-reminder-notification.png` and `05e-reminder-opens-event.png`. The New Event form offers start times from 09:00 to 17:30 only, and its date defaults to Tue 8 Dec. No event could start 8 minutes after 00:50 Jakarta on 9 Dec, so no reminder was created. See the handoff.
 
 ## door2/before
 - `01-chris-popover.png`: Chris's popover on the weekly event, before.
@@ -35,11 +35,12 @@ Desktop 1440x900, light theme. Door 1 is the demo in the browser. Door 2 is the 
 - `05b-notification-opens-event.png`: Clicking the proposal notification opens the Calendar on the event (answer state stale until reload).
 - `05c-reminder-notification.png`: Alex's notifications after 16:25. The Vendor call prep reminder is not listed.
 - `06-profile-card-chris.png`: Alex's view of Chris's card, after. Availability "Available" and View Calendar.
-- `06b-view-calendar-chip.png`: retake 2026-12-08. Calendar after View Calendar. The chip reads "Showing Chris Walker's calendar" but runs under the Day/Week toolbar and the clear button is partly covered (defect).
+- `05d-reminder-notification.png`: retake 2026-12-09 00:52 Jakarta (17:52 UTC). Alex's notifications list "Upcoming event, 1m, Design review".
+- `05e-reminder-opens-event.png`: retake. Clicking the reminder opens the Calendar on Design review, Wed 9 Dec 00:52-01:37 (GMT+7), with Alex Morgan · Accepted.
+- `06b-view-calendar-chip.png`: retake 2026-12-09 (Jakarta). Calendar after View Calendar. The chip row "Showing Chris Walker's calendar" with Clear sits above the week header, fully visible.
 - `05f-popover-updates.png`: retake. Alex's popover (Product sync) shows Chris Walker · Accepted after Chris answered in a second session, with no reload.
 - `07f-alex-in-meeting.png`: retake. Alex joined Launch planning with mic muted and camera off.
 - `07g-chris-sees-in-meeting.png`: retake. Chris's card for Alex reads "In a meeting".
-- Not retaken: `05d-reminder-notification.png` and `05e-reminder-opens-event.png` (no reminder fired, see the handoff).
 - `07a-scheduled-with-meeting.png`: Weekly event saved with Add Achilles Meeting on.
 - `07b-event-popover-meeting.png`: Popover with Join Meeting.
 - `07c-join-meeting.png`: Meetings module opened on the event, before joining.
