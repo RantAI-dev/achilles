@@ -149,3 +149,66 @@ describe('formatUnreadBadge', () => {
     expect(formatUnreadBadge(100)).toBe('99+');
   });
 });
+
+describe('formatConversationPreview for call system messages', () => {
+  const CALLER = '0193b2c4-0000-7000-8000-00000000a1c1';
+  const CALLEE = '0193b2c4-0000-7000-8000-00000000b2c2';
+
+  function systemPreview(system: Record<string, unknown> | null, body: string, convOver: Partial<Conversation> = {}) {
+    return makeConv({
+      kind: 'dm',
+      name: null,
+      ...convOver,
+      lastMessage: {
+        id: 'm-call',
+        seq: 7,
+        senderId: CALLER,
+        senderDisplayName: 'Priya Shah',
+        body,
+        attachmentCount: 0,
+        createdAt: '2026-12-08T09:04:12.000Z',
+        threadRootId: null,
+        kind: 'system',
+        system,
+      } as unknown as Conversation['lastMessage'],
+    });
+  }
+
+  it('shows the caller "No answer" for a missed call, not the server body', () => {
+    const conv = systemPreview(
+      { type: 'call_missed', actorId: CALLER, userIds: [], mediaKind: 'audio' },
+      'Missed audio call from Priya Shah.'
+    );
+    expect(formatConversationPreview(conv, CALLER)).toBe('No answer to your audio call');
+  });
+
+  it('shows the callee "You missed" for a missed call', () => {
+    const conv = systemPreview(
+      { type: 'call_missed', actorId: CALLER, userIds: [], mediaKind: 'video' },
+      'Missed video call from Priya Shah.'
+    );
+    expect(formatConversationPreview(conv, CALLEE)).toBe('You missed a video call');
+  });
+
+  it('shows the caller "declined" and the callee "You declined" for a declined call', () => {
+    const conv = systemPreview(
+      { type: 'call_declined', actorId: CALLER, userIds: [], mediaKind: 'audio' },
+      'Declined audio call from Priya Shah.'
+    );
+    expect(formatConversationPreview(conv, CALLER)).toBe('Audio call declined');
+    expect(formatConversationPreview(conv, CALLEE)).toBe('You declined an audio call');
+  });
+
+  it('keeps the body of a members_added system message', () => {
+    const conv = systemPreview(
+      { type: 'members_added', actorId: CALLER, userIds: [CALLEE] },
+      'Priya Shah added Sam Rivera.'
+    );
+    expect(formatConversationPreview(conv, CALLEE)).toBe('Priya Shah added Sam Rivera.');
+  });
+
+  it('keeps the body of a call system message whose payload is missing (old cache)', () => {
+    const conv = systemPreview(null, 'Missed audio call from Priya Shah.');
+    expect(formatConversationPreview(conv, CALLEE)).toBe('Missed audio call from Priya Shah.');
+  });
+});

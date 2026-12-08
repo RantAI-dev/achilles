@@ -3,6 +3,9 @@ import { cleanup, render, screen } from '@testing-library/react';
 import type { ChatMessage } from '../mentionBuzzTypes';
 import { SystemMessageRow } from '../SystemMessageRow';
 
+const CALLER = '0193b2c4-0000-7000-8000-00000000a001';
+const CALLEE = '0193b2c4-0000-7000-8000-00000000b002';
+
 afterEach(() => {
   cleanup();
 });
@@ -23,6 +26,7 @@ describe('SystemMessageRow', () => {
     const { container } = render(
       <SystemMessageRow
         message={systemMessage({ type: 'call_ended', actorId: 'a', userIds: [], mediaKind: 'audio', durationSeconds: 724 })}
+        selfUserId={CALLEE}
       />
     );
     expect(screen.getByTestId('call-system-message').textContent).toBe('Call ended · 12:04');
@@ -34,28 +38,41 @@ describe('SystemMessageRow', () => {
     const { container } = render(
       <SystemMessageRow
         message={systemMessage({ type: 'call_ended', actorId: 'a', userIds: [], mediaKind: 'video', durationSeconds: 60 })}
+        selfUserId={CALLEE}
       />
     );
     expect(screen.getByTestId('call-system-message').textContent).toBe('Call ended · 1:00');
     expect(container.querySelector('svg.lucide-video')).not.toBeNull();
   });
 
-  it('shows a missed video call from the payload, not from the server body', () => {
-    render(
-      <SystemMessageRow
-        message={systemMessage(
-          { type: 'call_missed', actorId: 'a', userIds: [], mediaKind: 'video' },
-          'Missed video call from Jordan Lee.'
-        )}
-      />
+  it('shows a missed video call as "No answer" to the caller and "You missed" to the callee', () => {
+    const message = systemMessage(
+      { type: 'call_missed', actorId: CALLER, userIds: [], mediaKind: 'video' },
+      'Missed video call from Jordan Lee.'
     );
-    expect(screen.getByTestId('call-system-message').textContent).toBe('Missed video call');
+    const { unmount } = render(<SystemMessageRow message={message} selfUserId={CALLER} />);
+    expect(screen.getByTestId('call-system-message').textContent).toBe('No answer to your video call');
+    unmount();
+
+    render(<SystemMessageRow message={message} selfUserId={CALLEE} />);
+    expect(screen.getByTestId('call-system-message').textContent).toBe('You missed a video call');
+  });
+
+  it('shows a declined audio call as "declined" to the caller and "You declined" to the callee', () => {
+    const message = systemMessage({ type: 'call_declined', actorId: CALLER, userIds: [], mediaKind: 'audio' });
+    const { unmount } = render(<SystemMessageRow message={message} selfUserId={CALLER} />);
+    expect(screen.getByTestId('call-system-message').textContent).toBe('Audio call declined');
+    unmount();
+
+    render(<SystemMessageRow message={message} selfUserId={CALLEE} />);
+    expect(screen.getByTestId('call-system-message').textContent).toBe('You declined an audio call');
   });
 
   it('keeps the plain body for other system messages', () => {
     render(
       <SystemMessageRow
         message={systemMessage({ type: 'member_left', actorId: 'a', userIds: [] }, 'Jordan Lee left.')}
+        selfUserId={CALLEE}
       />
     );
     expect(screen.queryByTestId('call-system-message')).toBeNull();
