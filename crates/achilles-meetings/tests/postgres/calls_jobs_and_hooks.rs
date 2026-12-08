@@ -6,17 +6,18 @@ use achilles_audit::{Actor, AuditContext};
 use achilles_auth::OrgRole;
 use achilles_db::jobs::{JobRegistry, run_due_jobs_for_org};
 use achilles_meetings::calls::{
-    CallEndReason, CallMediaKind, CallParticipantState, CallState, CallsLifecycleHook,
-    StartCallInput, register_call_job_handlers,
+    CallEndReason, CallMediaKind, CallParticipantState, CallSnapshot, CallState,
+    CallsLifecycleHook, KIND_CONTACT_CLOSED, KIND_MEMBER_DEACTIVATED, StartCallInput,
+    register_call_job_handlers,
 };
 use achilles_meetings::{MediaPlane, register_job_handlers};
 use achilles_message::{ConversationCloseReason, ConversationLifecycleHook};
-use sqlx::Row;
+use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::calls_service::{
-    insert_accepted_contact, insert_channel, insert_dm, insert_ext_dm, make_call_service,
-    remove_conv_member,
+    add_conv_member, insert_accepted_contact, insert_channel, insert_dm, insert_ext_dm,
+    make_call_service, remove_conv_member,
 };
 use crate::pg::TestDb;
 use crate::support::{FakeMediaPlane, caller, insert_member, insert_org, make_service};
@@ -610,4 +611,412 @@ async fn calls_contact_pair_hook_schedules_job_in_a_org_and_wakes() {
         .await
         .unwrap();
     assert_eq!(report.succeeded, 1);
+}
+
+/// Blocks the contact of `a` with `b`, or removes it, the way the contacts service does: the row
+/// changes and the calls hook writes its job in one transaction.
+async fn close_contact(pool: &PgPool, a: (Uuid, Uuid), b: (Uuid, Uuid), remove: bool) {
+    use achilles_auth::ContactPairHook;
+    use achilles_meetings::calls::CallsContactPairHook;
+
+    let mut tx = pool.begin().await.unwrap();
+    if remove {
+        sqlx::query(
+            "DELETE FROM contact_connections \
+             WHERE (org_id, user_id, contact_org_id, contact_user_id) \
+                   IN (($1, $2, $3, $4), ($3, $4, $1, $2))",
+        )
+        .bind(a.0)
+        .bind(a.1)
+        .bind(b.0)
+        .bind(b.1)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    } else {
+        sqlx::query(
+            "UPDATE contact_connections SET status = 'blocked' \
+             WHERE org_id = $1 AND user_id = $2 AND contact_org_id = $3 AND contact_user_id = $4",
+        )
+        .bind(a.0)
+        .bind(a.1)
+        .bind(b.0)
+        .bind(b.1)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    CallsContactPairHook::default()
+        .pair_closed(&mut tx, a, b)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Deactivates `user` in `org` the way the admin route does: the row changes and the membership hook
+/// writes `calls.member_deactivated` in one transaction.
+async fn deactivate_member(pool: &PgPool, org: Uuid, user: Uuid) {
+    use achilles_auth::MembershipHook;
+    use achilles_meetings::MeetingsMembershipHook;
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
+        .bind(org)
+        .bind(user)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    MeetingsMembershipHook::default()
+        .membership_changed(&mut tx, org, user, false)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Runs the due `kind` jobs of `org` the way the sweeper does and returns how many succeeded.
+async fn run_close_jobs(pool: &PgPool, org: Uuid, kind: &str) -> u32 {
+    let registry = register_call_job_handlers(JobRegistry::new(), None).unwrap();
+    let report = run_due_jobs_for_org(pool, &registry, org, Some(kind), 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(report.failed, 0);
+    report.succeeded
+}
+
+fn participant_state(snapshot: &CallSnapshot, user_id: Uuid) -> CallParticipantState {
+    snapshot
+        .participants
+        .iter()
+        .find(|p| p.user_id == user_id)
+        .unwrap()
+        .state
+}
+
+async fn system_message_count(pool: &PgPool, conversation_id: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM messages WHERE conversation_id = $1 AND kind = 'system'",
+    )
+    .bind(conversation_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn outbox_count(pool: &PgPool, event_type: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM outbox_events WHERE event_type = $1")
+        .bind(event_type)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn meeting_status(pool: &PgPool, meeting_id: Uuid) -> String {
+    sqlx::query_scalar("SELECT status FROM meetings WHERE id = $1")
+        .bind(meeting_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn pending_jobs(pool: &PgPool, kind: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM scheduled_jobs WHERE kind = $1 AND status = 'pending'")
+        .bind(kind)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// An external channel created in `creator_org`, with members who join from other orgs.
+async fn insert_external_channel(
+    pool: &PgPool,
+    creator_org: Uuid,
+    creator: Uuid,
+    others: &[(Uuid, Uuid)],
+) -> Uuid {
+    let conv = insert_channel(
+        pool,
+        creator_org,
+        "shared",
+        creator,
+        &[(creator, "user")],
+        true,
+    )
+    .await;
+    for (org, user) in others {
+        add_conv_member(pool, conv, *org, *user, "user").await;
+    }
+    conv
+}
+
+#[tokio::test]
+async fn blocking_contact_ends_ringing_ext_dm_call_as_conversation_closed_without_message() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let ext_dm = insert_ext_dm(&db.pool, org1, alice, org2, bob).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: ext_dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let call_id = started.call.snapshot.id;
+
+    // Bob blocks Alice. The job belongs to Bob's org, the acting user's org.
+    close_contact(&db.pool, (org2, bob), (org1, alice), false).await;
+    assert_eq!(run_close_jobs(&db.pool, org2, KIND_CONTACT_CLOSED).await, 1);
+
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(call.state, CallState::Ended);
+    assert_eq!(call.end_reason, Some(CallEndReason::ConversationClosed));
+    assert_eq!(system_message_count(&db.pool, ext_dm).await, 0);
+    assert_eq!(outbox_count(&db.pool, "call.missed").await, 0);
+    assert!(outbox_count(&db.pool, "call.ring_stopped").await >= 1);
+    assert_eq!(meeting_status(&db.pool, call.meeting_id).await, "ended");
+}
+
+#[tokio::test]
+async fn removing_contact_ends_active_ext_dm_call_as_conversation_closed() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let ext_dm = insert_ext_dm(&db.pool, org1, alice, org2, bob).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let bob_c = caller(org2, bob, OrgRole::Member);
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: ext_dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let call_id = started.call.snapshot.id;
+    svc.accept(&bob_c, call_id, Uuid::now_v7()).await.unwrap();
+
+    // Alice removes Bob as a contact. The job belongs to Alice's org.
+    close_contact(&db.pool, (org1, alice), (org2, bob), true).await;
+    assert_eq!(run_close_jobs(&db.pool, org1, KIND_CONTACT_CLOSED).await, 1);
+
+    let call = svc.get_call(&bob_c, call_id).await.unwrap().snapshot;
+    assert_eq!(call.state, CallState::Ended);
+    assert_eq!(call.end_reason, Some(CallEndReason::ConversationClosed));
+    assert_eq!(system_message_count(&db.pool, ext_dm).await, 0);
+}
+
+#[tokio::test]
+async fn stale_contact_job_does_nothing_once_the_pair_is_accepted_again() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let ext_dm = insert_ext_dm(&db.pool, org1, alice, org2, bob).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: ext_dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let call_id = started.call.snapshot.id;
+
+    // Bob blocks, then accepts again before the job runs: the job must not end the new call.
+    close_contact(&db.pool, (org2, bob), (org1, alice), false).await;
+    sqlx::query(
+        "UPDATE contact_connections SET status = 'accepted' \
+         WHERE org_id = $1 AND user_id = $2 AND contact_org_id = $3 AND contact_user_id = $4",
+    )
+    .bind(org2)
+    .bind(bob)
+    .bind(org1)
+    .bind(alice)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(run_close_jobs(&db.pool, org2, KIND_CONTACT_CLOSED).await, 1);
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(call.state, CallState::Ringing);
+
+    // A block that holds when the job runs still closes the call.
+    close_contact(&db.pool, (org2, bob), (org1, alice), false).await;
+    assert_eq!(run_close_jobs(&db.pool, org2, KIND_CONTACT_CLOSED).await, 1);
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(call.state, CallState::Ended);
+    assert_eq!(call.end_reason, Some(CallEndReason::ConversationClosed));
+}
+
+#[tokio::test]
+async fn blocking_a_ringing_member_revokes_them_and_cancels_when_none_else_rings() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    let dave = insert_member(&db.pool, org2, "Dave", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, dave).await;
+    let group = insert_external_channel(&db.pool, org1, alice, &[(org2, bob), (org2, dave)]).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: group,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let call_id = started.call.snapshot.id;
+
+    // Alice blocks Bob: Bob's ringing row is revoked and the call keeps ringing for Dave.
+    close_contact(&db.pool, (org1, alice), (org2, bob), false).await;
+    assert_eq!(run_close_jobs(&db.pool, org1, KIND_CONTACT_CLOSED).await, 1);
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(call.state, CallState::Ringing);
+    assert_eq!(participant_state(&call, bob), CallParticipantState::Revoked);
+    assert_eq!(
+        participant_state(&call, dave),
+        CallParticipantState::Ringing
+    );
+
+    // Alice blocks Dave, the last ringing callee: the call ends cancelled.
+    close_contact(&db.pool, (org1, alice), (org2, dave), false).await;
+    assert_eq!(run_close_jobs(&db.pool, org1, KIND_CONTACT_CLOSED).await, 1);
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(call.state, CallState::Ended);
+    assert_eq!(call.end_reason, Some(CallEndReason::Cancelled));
+    assert_eq!(
+        participant_state(&call, dave),
+        CallParticipantState::Revoked
+    );
+}
+
+#[tokio::test]
+async fn deactivating_member_ends_their_active_ext_dm_call_as_completed() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let ext_dm = insert_ext_dm(&db.pool, org1, alice, org2, bob).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let bob_c = caller(org2, bob, OrgRole::Member);
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: ext_dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let call_id = started.call.snapshot.id;
+    svc.accept(&bob_c, call_id, Uuid::now_v7()).await.unwrap();
+
+    deactivate_member(&db.pool, org2, bob).await;
+    assert_eq!(
+        run_close_jobs(&db.pool, org2, KIND_MEMBER_DEACTIVATED).await,
+        1
+    );
+
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(call.state, CallState::Ended);
+    assert_eq!(call.end_reason, Some(CallEndReason::Completed));
+}
+
+#[tokio::test]
+async fn deactivated_member_with_two_live_calls_ends_both_through_the_continuation_job() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let carol = insert_member(&db.pool, org1, "Carol", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    insert_accepted_contact(&db.pool, org1, carol, org2, bob).await;
+    let dm_alice = insert_ext_dm(&db.pool, org1, alice, org2, bob).await;
+    let dm_carol = insert_ext_dm(&db.pool, org1, carol, org2, bob).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let carol_c = caller(org1, carol, OrgRole::Member);
+    let bob_c = caller(org2, bob, OrgRole::Member);
+    let start = |conversation_id| StartCallInput {
+        conversation_id,
+        media_kind: CallMediaKind::Audio,
+        client_id: Uuid::now_v7(),
+    };
+    let active = svc
+        .start_call(&alice_c, start(dm_alice))
+        .await
+        .unwrap()
+        .call
+        .snapshot
+        .id;
+    svc.accept(&bob_c, active, Uuid::now_v7()).await.unwrap();
+    let ringing = svc
+        .start_call(&carol_c, start(dm_carol))
+        .await
+        .unwrap()
+        .call
+        .snapshot
+        .id;
+
+    deactivate_member(&db.pool, org2, bob).await;
+    // One sweep handles the first call and queues a continuation job, which handles the second.
+    assert_eq!(
+        run_close_jobs(&db.pool, org2, KIND_MEMBER_DEACTIVATED).await,
+        2
+    );
+    assert_eq!(pending_jobs(&db.pool, KIND_MEMBER_DEACTIVATED).await, 0);
+
+    let active = svc.get_call(&alice_c, active).await.unwrap().snapshot;
+    assert_eq!(active.state, CallState::Ended);
+    assert_eq!(active.end_reason, Some(CallEndReason::Completed));
+    let ringing = svc.get_call(&carol_c, ringing).await.unwrap().snapshot;
+    assert_eq!(ringing.state, CallState::Ended);
+    assert_eq!(ringing.end_reason, Some(CallEndReason::Cancelled));
 }
