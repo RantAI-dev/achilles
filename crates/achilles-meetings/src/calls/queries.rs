@@ -650,6 +650,42 @@ pub(crate) async fn lock_contact_pairs_shared(
     Ok(())
 }
 
+/// Share-locks the `org_members` rows of `members` (`(org_id, user_id)` pairs) in key order, so a
+/// deactivation of any of them waits for this transaction and its close job then sees its call.
+pub(crate) async fn lock_memberships_shared(
+    conn: &mut PgConnection,
+    members: &[(Uuid, Uuid)],
+) -> Result<(), sqlx::Error> {
+    if members.is_empty() {
+        return Ok(());
+    }
+    let (orgs, users): (Vec<Uuid>, Vec<Uuid>) = members.iter().copied().unzip();
+    sqlx::query(
+        "SELECT 1 FROM org_members om \
+         JOIN unnest($1::uuid[], $2::uuid[]) AS k(org_id, user_id) \
+           ON om.org_id = k.org_id AND om.user_id = k.user_id \
+         ORDER BY om.org_id, om.user_id \
+         FOR SHARE OF om",
+    )
+    .bind(orgs)
+    .bind(users)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// True when the conversation is an `ext_dm`.
+pub(crate) async fn conversation_is_ext_dm(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM conversations WHERE id = $1")
+        .bind(conversation_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(kind.as_deref() == Some("ext_dm"))
+}
+
 /// Checks the `ext_dm` pair under its shared contact pair lock: both `contact_connections` rows
 /// must be `accepted` (else 403 `permission_denied`), then both memberships and users must be
 /// active and non-guest (else 409 `conflict`). The two `org_members` rows stay share-locked, so a

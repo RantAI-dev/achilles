@@ -8,7 +8,7 @@ use achilles_message::MessageService;
 use achilles_notify::dnd_active_user_ids;
 use achilles_perm::{ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Tuple};
 use serde_json::json;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::answer::accept_in_tx;
@@ -16,7 +16,8 @@ use super::events::{emit_call_ringing, emit_call_updated_aggregate};
 use super::queries::{
     bump_idle_epoch_and_schedule, check_ext_dm_pair, conversation_membership_from,
     fetch_call_for_viewer, is_conversation_member, lock_contact_pairs_shared, lock_counter,
-    lock_live_call_by_conversation, schedule_ring_timeout, subject_for_role,
+    lock_live_call_by_conversation, lock_memberships_shared, schedule_ring_timeout,
+    subject_for_role,
 };
 use super::types::{CallMediaKind, CallScope, StartCallInput, StartedCall};
 use super::{CALL_CARD_TYPE, CallService, MAX_RINGING_GROUP_MEMBERS};
@@ -130,36 +131,23 @@ impl CallService {
             }
         };
 
-        let member_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT cm.org_id, cm.user_id, om.role, u.display_name {} \
-             ORDER BY cm.user_id ASC",
-            conversation_membership_from("$1", None, None)
-        )))
-        .bind(input.conversation_id)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        let mut members = Vec::with_capacity(member_rows.len());
-        let mut initiator_name = String::new();
-        for row in member_rows {
-            let org_id: Uuid = row.try_get("org_id")?;
-            let user_id: Uuid = row.try_get("user_id")?;
-            let role_str: String = row.try_get("role")?;
-            let role: OrgRole = role_str
-                .parse()
-                .map_err(|_| MeetingError::Internal(format!("unknown org role: {role_str}")))?;
-            let display_name: String = row.try_get("display_name")?;
-            if org_id == caller.org_id && user_id == caller.user_id {
-                initiator_name.clone_from(&display_name);
-            }
-            members.push(ActiveMember {
-                org_id,
-                user_id,
-                role,
-            });
+        let (mut members, mut initiator_name) =
+            read_active_members(&mut tx, input.conversation_id, caller).await?;
+        // Only a call that can ring writes rows for other people. Hold their memberships, then read
+        // them again: a deactivation either commits first and is seen, or waits for this call and
+        // its close job then finds it. A bigger group rings nobody and locks nothing.
+        let may_ring = members.len() <= MAX_RINGING_GROUP_MEMBERS;
+        if may_ring {
+            let keys: Vec<(Uuid, Uuid)> = members.iter().map(|m| (m.org_id, m.user_id)).collect();
+            lock_memberships_shared(&mut tx, &keys).await?;
+            (members, initiator_name) =
+                read_active_members(&mut tx, input.conversation_id, caller).await?;
         }
 
-        let blocked_peers: HashSet<(Uuid, Uuid)> = if scope == CallScope::Group && is_cross_org {
+        let blocked_peers: HashSet<(Uuid, Uuid)> = if may_ring
+            && scope == CallScope::Group
+            && is_cross_org
+        {
             let others: Vec<Uuid> = members
                 .iter()
                 .filter(|m| m.user_id != caller.user_id)
@@ -408,6 +396,43 @@ impl CallService {
             created: true,
         })
     }
+}
+
+/// Active members of the conversation across orgs, by user id, and the caller's display name.
+async fn read_active_members(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    caller: &Caller,
+) -> Result<(Vec<ActiveMember>, String), MeetingError> {
+    let member_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT cm.org_id, cm.user_id, om.role, u.display_name {} \
+         ORDER BY cm.user_id ASC",
+        conversation_membership_from("$1", None, None)
+    )))
+    .bind(conversation_id)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let mut members = Vec::with_capacity(member_rows.len());
+    let mut initiator_name = String::new();
+    for row in member_rows {
+        let org_id: Uuid = row.try_get("org_id")?;
+        let user_id: Uuid = row.try_get("user_id")?;
+        let role_str: String = row.try_get("role")?;
+        let role: OrgRole = role_str
+            .parse()
+            .map_err(|_| MeetingError::Internal(format!("unknown org role: {role_str}")))?;
+        let display_name: String = row.try_get("display_name")?;
+        if org_id == caller.org_id && user_id == caller.user_id {
+            initiator_name.clone_from(&display_name);
+        }
+        members.push(ActiveMember {
+            org_id,
+            user_id,
+            role,
+        });
+    }
+    Ok((members, initiator_name))
 }
 
 async fn write_start_meeting_tuples(

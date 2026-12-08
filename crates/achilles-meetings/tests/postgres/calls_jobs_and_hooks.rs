@@ -1235,3 +1235,57 @@ async fn block_job_revokes_a_blocked_ring_whenever_its_group_call_started() {
         CallParticipantState::Ringing
     );
 }
+
+#[tokio::test]
+async fn group_start_waits_for_a_deactivation_in_flight_and_does_not_ring_the_member() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org, "Bob", OrgRole::Member).await;
+    let dave = insert_member(&db.pool, org, "Dave", OrgRole::Member).await;
+    let channel = insert_channel(
+        &db.pool,
+        org,
+        "standup",
+        alice,
+        &[(alice, "user"), (bob, "user"), (dave, "user")],
+        false,
+    )
+    .await;
+
+    // Dave's deactivation holds his membership row until it commits.
+    let mut deactivation = db.pool.begin().await.unwrap();
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
+        .bind(org)
+        .bind(dave)
+        .execute(&mut *deactivation)
+        .await
+        .unwrap();
+
+    let svc = Arc::new(make_call_service(
+        db.pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    ));
+    let start = tokio::spawn({
+        let svc = Arc::clone(&svc);
+        let alice_c = caller(org, alice, OrgRole::Member);
+        async move {
+            svc.start_call(
+                &alice_c,
+                StartCallInput {
+                    conversation_id: channel,
+                    media_kind: CallMediaKind::Audio,
+                    client_id: Uuid::now_v7(),
+                },
+            )
+            .await
+        }
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!start.is_finished(), "start must wait for the deactivation");
+    deactivation.commit().await.unwrap();
+    let call = start.await.unwrap().unwrap().call.snapshot;
+    assert!(call.participants.iter().all(|p| p.user_id != dave));
+    assert_eq!(participant_state(&call, bob), CallParticipantState::Ringing);
+}

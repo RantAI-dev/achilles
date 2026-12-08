@@ -8,8 +8,8 @@ use super::end::end_call_in_tx;
 use super::events::{RingStopReason, emit_call_ring_stopped, emit_call_updated_aggregate};
 use super::queries::{
     CallRow, bump_idle_epoch_and_schedule, cancel_ring_timeout, check_ext_dm_pair,
-    fetch_call_for_viewer, fetch_call_snapshot, is_conversation_member, lock_call_by_id,
-    lock_counter, write_participant_tuple,
+    conversation_is_ext_dm, fetch_call_for_viewer, fetch_call_snapshot, is_conversation_member,
+    lock_call_by_id, lock_counter, write_participant_tuple,
 };
 use super::types::{Call, CallEndReason, CallParticipantState, CallScope, CallState};
 use crate::caller::Caller;
@@ -38,10 +38,15 @@ impl CallService {
         let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
         let mut tx = self.pool.begin().await?;
         lock_counter(&mut tx, conv_id).await?;
-        let call = lock_and_check_call(&mut tx, call_id, caller).await?;
-        if call.scope == CallScope::Direct && call.conv_org_id.is_none() {
-            check_ext_dm_pair(&mut tx, call.conversation_id, caller.org_id, caller.user_id).await?;
+        // The pair check takes its locks before any call row (calls lock order); a non-member
+        // gets 404 first, as from `lock_and_check_call`.
+        if !is_conversation_member(&mut *tx, conv_id, caller.org_id, caller.user_id).await? {
+            return Err(MeetingError::NotFound);
         }
+        if conversation_is_ext_dm(&mut tx, conv_id).await? {
+            check_ext_dm_pair(&mut tx, conv_id, caller.org_id, caller.user_id).await?;
+        }
+        let call = lock_and_check_call(&mut tx, call_id, caller).await?;
 
         let (result, emitted) = accept_in_tx(&mut tx, caller, &call, client_id).await?;
         tx.commit().await?;

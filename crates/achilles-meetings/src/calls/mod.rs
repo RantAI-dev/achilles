@@ -59,8 +59,8 @@ pub fn register_call_card(registry: &mut CardRegistry) -> Result<(), CardRegistr
 }
 
 /// The calls service. Every transition is one transaction. Its lock order: the conversation's
-/// `chat_channel_counters` row first, before any other row; then the shared contact pair locks and
-/// `org_members` rows of a cross-org pair check; then `calls`, `call_participants` by user,
+/// `chat_channel_counters` row first, before any other row; then the shared contact pair locks of a
+/// cross-org pair check and the shared `org_members` rows of the people a call may ring; then `calls`, `call_participants` by user,
 /// conversations and messages, `meetings`, `meeting_participants` by user.
 pub struct CallService {
     pub(crate) pool: PgPool,
