@@ -290,7 +290,7 @@ pub(crate) async fn list_events_with_recurrence(
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 e.rrule, e.series_id, \
                 to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
-                COALESCE(e.reminder_minutes, m.reminder_minutes) AS reminder_minutes \
+                CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, m.reminder_minutes) END AS reminder_minutes \
          FROM calendar_events e \
          JOIN users u ON u.id = e.organizer_id \
          LEFT JOIN calendar_events m ON m.id = e.series_id AND m.org_id = e.org_id \

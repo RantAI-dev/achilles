@@ -537,8 +537,8 @@ async fn this_edit_to_out_of_office_in_series_with_reminder_skips_that_occurrenc
         .await
         .unwrap();
     assert_eq!(ex.kind, "ooo");
-    // The exception still reports the master's reminder (item 18).
-    assert_eq!(ex.reminder_minutes, Some(10));
+    // An out-of-office row never carries a reminder, so it reports none instead of the master's.
+    assert_eq!(ex.reminder_minutes, None);
 
     async fn due_instances(pool: &PgPool, master_id: Uuid) -> Vec<String> {
         sqlx::query_scalar::<_, String>(
@@ -676,7 +676,7 @@ async fn title_patch_on_out_of_office_exception_in_series_with_reminder_succeeds
         .unwrap();
     assert_eq!(renamed.title, "OOO renamed");
     assert_eq!(renamed.kind, "ooo");
-    assert_eq!(renamed.reminder_minutes, Some(10));
+    assert_eq!(renamed.reminder_minutes, None);
 
     db.finish().await;
 }

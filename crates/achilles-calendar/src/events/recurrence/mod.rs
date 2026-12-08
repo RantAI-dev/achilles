@@ -242,7 +242,7 @@ pub(super) async fn fetch_series_exceptions_for_update(
                 to_char(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 e.rrule, e.series_id, \
                 to_char(e.recurrence_instance_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recurrence_instance_start, \
-                COALESCE(e.reminder_minutes, (SELECT m.reminder_minutes FROM calendar_events m WHERE m.id = e.series_id AND m.org_id = e.org_id)) AS reminder_minutes \
+                CASE WHEN e.kind = 'ooo' THEN NULL ELSE COALESCE(e.reminder_minutes, (SELECT m.reminder_minutes FROM calendar_events m WHERE m.id = e.series_id AND m.org_id = e.org_id)) END AS reminder_minutes \
          FROM calendar_events e \
          JOIN users u ON u.id = e.organizer_id \
          WHERE e.org_id = $1 AND e.series_id = $2 \
