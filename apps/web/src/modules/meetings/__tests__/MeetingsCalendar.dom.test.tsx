@@ -100,7 +100,57 @@ describe('MeetingsModule and the calendar', () => {
     expect(await screen.findByText(`Open ${AGENDA.title} →`, undefined, { timeout: 4000 })).toBeTruthy();
   });
 
-  it('says so when the meeting is created but its calendar event is refused', async () => {
+  it('adds one meeting linked to a new calendar event when adding to the calendar', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    mount(demo);
+
+    await screen.findByRole('button', { name: 'Join meeting' }, { timeout: 4000 });
+    await user.click(screen.getByRole('button', { name: 'New Meeting' }));
+    await user.type(await screen.findByLabelText('Meeting Title'), 'Weekly product sync');
+    await user.click(screen.getByRole('button', { name: 'Scheduled' }));
+    expect(screen.getByRole('switch', { name: 'Add to Calendar (Work Week)' }).getAttribute('aria-checked')).toBe('true');
+    await user.click(screen.getByRole('switch', { name: 'Lobby' }));
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    expect(await screen.findByRole('heading', { name: 'Weekly product sync' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Turn off lobby' })).toBeTruthy();
+    expect(screen.queryByText('Meeting created, calendar event not added')).toBeNull();
+  });
+
+  it('says the event was saved without a meeting when meetings are unavailable', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const realFetch = demo.fetch;
+    const failingFetch = Object.assign(
+      (path: string, init?: RequestInit) =>
+        path.includes('/conference')
+          ? Promise.resolve(
+              new Response(
+                JSON.stringify({ error: { code: 'unavailable', message: 'Media plane unavailable.', requestId: 'req-test' } }),
+                { status: 503, headers: { 'Content-Type': 'application/json' } }
+              )
+            )
+          : realFetch(path, init),
+      realFetch
+    );
+    mount({ ...demo, fetch: failingFetch as typeof demo.fetch });
+
+    await screen.findByRole('button', { name: 'Join meeting' }, { timeout: 4000 });
+    await user.click(screen.getByRole('button', { name: 'New Meeting' }));
+    await user.type(await screen.findByLabelText('Meeting Title'), 'Vendor renewal retro');
+    await user.click(screen.getByRole('button', { name: 'Scheduled' }));
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    expect(
+      await screen.findByText('Event saved without an Achilles Meeting: meetings are not available on this server right now.', undefined, {
+        timeout: 4000,
+      })
+    ).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Vendor renewal retro' })).toBeNull();
+  });
+
+  it('says so when the calendar event is refused, before any meeting is created', async () => {
     const user = userEvent.setup();
     const demo = createDemoRuntime();
     const realFetch = demo.fetch;
@@ -125,7 +175,7 @@ describe('MeetingsModule and the calendar', () => {
     expect(screen.getByRole('switch', { name: 'Add to Calendar (Work Week)' }).getAttribute('aria-checked')).toBe('true');
     await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
 
-    expect(await screen.findByRole('heading', { name: 'Northstar pilot check-in' })).toBeTruthy();
-    expect(await screen.findByText('Meeting created, calendar event not added')).toBeTruthy();
+    expect(await screen.findByText('Could not add to calendar')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Northstar pilot check-in' })).toBeNull();
   });
 });

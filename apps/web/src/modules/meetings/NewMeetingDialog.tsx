@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, Check, Video } from 'lucide-react';
-import { useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
-import { useCreateMeeting } from '../../api/queries/useMeetings';
+import { achillesConferenceOf, useAddEventConference, useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
+import { useCreateMeeting, usePatchMeeting } from '../../api/queries/useMeetings';
+import { isApiError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -21,7 +22,9 @@ interface NewMeetingDialogProps {
 export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpenChange }) => {
   const { currentUser, users, showToast } = useAchilles();
   const createMeeting = useCreateMeeting();
+  const patchMeeting = usePatchMeeting();
   const createEvent = useCreateEvent();
+  const addConference = useAddEventConference();
   const calendarSelectedDate = useCalendarUiStore((s) => s.selectedDate);
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const { workStartHour, workEndHour } = useOrgCalendarSettings();
@@ -69,6 +72,10 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || createMeeting.isPending) return;
+    if (addToCalendar) {
+      await handleSubmitWithCalendar();
+      return;
+    }
     try {
       const created = await createMeeting.mutateAsync({
         title: title.trim(),
@@ -77,34 +84,56 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
         isLobbyEnabled,
       });
       setActiveMeetingId(created.id);
-      if (addToCalendar) {
-        const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour), workStartHour));
-        const hh = String(Math.floor(hour)).padStart(2, '0');
-        const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
-        createEvent.mutate(
-          {
-            title: created.title,
-            layer: 'personal',
-            color: 'blue',
-            location: kind === 'instant' ? 'Achilles Video Room · Live' : 'Achilles Video Room',
-            attendeeIds: [currentUser.id, ...participantIds],
-            roomId: null,
-            conference: { provider: 'achilles', meetingId: created.id },
-            isAllDay: false,
-            startLocal: `${displayDate}T${hh}:${mm}:00`,
-            timeZone: primaryIanaTz,
-            durationMinutes: 60,
-          },
-          {
-            onError: () =>
-              showToast('Meeting created, calendar event not added', 'Add it from the Calendar instead.', 'info'),
-          }
-        );
-      }
       onOpenChange(false);
     } catch {
       showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
     }
+  };
+
+  // A meeting is linked to a calendar event only through the conference endpoint, which provisions
+  // the meeting itself; writing `conference.meetingId` on create is refused (400 `/conference`).
+  const handleSubmitWithCalendar = async () => {
+    const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour), workStartHour));
+    const hh = String(Math.floor(hour)).padStart(2, '0');
+    const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
+    let event;
+    try {
+      event = await createEvent.mutateAsync({
+        title: title.trim(),
+        layer: 'personal',
+        color: 'blue',
+        location: kind === 'instant' ? 'Achilles Video Room · Live' : 'Achilles Video Room',
+        attendeeIds: [currentUser.id, ...participantIds],
+        roomId: null,
+        isAllDay: false,
+        startLocal: `${displayDate}T${hh}:${mm}:00`,
+        timeZone: primaryIanaTz,
+        durationMinutes: 60,
+      });
+    } catch {
+      showToast('Could not add to calendar', 'Please check the event details and try again.', 'info');
+      return;
+    }
+    try {
+      const withConference = await addConference.mutateAsync(event.id);
+      const meetingId = achillesConferenceOf(withConference.conference)?.meetingId;
+      if (!meetingId) throw new Error('Missing conference meetingId');
+      if (isLobbyEnabled) {
+        await patchMeeting.mutateAsync({ id: meetingId, patch: { isLobbyEnabled: true } });
+      }
+      setActiveMeetingId(meetingId);
+    } catch (err) {
+      if (isApiError(err, 'unavailable')) {
+        showToast(
+          'Event saved without an Achilles Meeting: meetings are not available on this server right now.',
+          undefined,
+          'info'
+        );
+      } else {
+        showToast('Event saved, but the Achilles Meeting could not be added.', undefined, 'info');
+      }
+    }
+    onOpenChange(false);
   };
 
   return (
