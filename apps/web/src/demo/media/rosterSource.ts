@@ -5,6 +5,8 @@ import usersFixture from '../fixtures/users.json';
 export type HostActionEvent = {
   kind: 'mute' | 'mute_all' | 'kick' | 'end';
   userId?: string;
+  /** On `mute_all`: the host, whom the server leaves unmuted. */
+  hostId?: string;
 };
 
 export interface MeetingInvitee {

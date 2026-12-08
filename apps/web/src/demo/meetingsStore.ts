@@ -18,6 +18,8 @@ const WEBHOOK_EVENT_TTL_MS = 24 * 3_600 * 1_000;
 export interface MeetingHostAction {
   kind: 'mute' | 'mute_all' | 'kick' | 'end';
   userId?: string;
+  /** On `mute_all`: the host, whom the server leaves unmuted (host_controls.rs). */
+  hostId?: string;
 }
 
 export interface MeetingParticipantRecord {
@@ -201,7 +203,10 @@ export class MeetingsStore {
     for (const m of this.meetings.values()) {
       if (m.hostOrgId !== orgId || m.status !== 'live') continue;
       if (m.startedAtMs !== null && virtualNowMs >= m.startedAtMs + MAX_DURATION_MS) {
+        const hadStage = this.anyConnected(m);
         this.closeMeeting(m, 'max_duration', virtualNowMs);
+        // The server deletes the LiveKit room here, so connected clients see the room close.
+        if (hadStage) this.emitHostAction(m.id, { kind: 'end' });
         reaped += 1;
         continue;
       }

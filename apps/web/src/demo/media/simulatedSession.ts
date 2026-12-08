@@ -153,8 +153,8 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       function handleHostAction(event: HostActionEvent): void {
         if (closed) return;
         if (event.kind === 'mute_all') {
-          mutedByHost = true;
-          participants = participants.map((p) => ({ ...p, micOn: false }));
+          if (event.hostId !== options.userId) mutedByHost = true;
+          participants = participants.map((p) => (p.userId === event.hostId ? p : { ...p, micOn: false }));
           emit();
           return;
         }
