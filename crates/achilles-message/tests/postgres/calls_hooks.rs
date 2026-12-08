@@ -771,3 +771,90 @@ async fn mark_call_card_ended_with_broken_payload_returns_false() {
 
     f.finish().await;
 }
+
+#[tokio::test]
+async fn conversation_reads_carry_the_call_system_payload_as_last_message_system() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Preview Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let bob = f.create_user(org_id, "member", "Bob").await;
+    let c_alice = caller(org_id, alice, OrgRole::Member);
+
+    let ch = f
+        .service
+        .create_channel(
+            &c_alice,
+            CreateChannelInput {
+                is_external: false,
+                name: "preview-system".to_owned(),
+                description: String::new(),
+                member_ids: vec![bob.to_string()],
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut tx = f.db.pool.begin().await.unwrap();
+    insert_call_system_message(
+        &mut tx,
+        CallSystemMessage {
+            conversation_id: ch.id,
+            initiator_org_id: org_id,
+            initiator_id: alice,
+            media_kind: "audio",
+            duration_seconds: None,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("active conversation writes the call message");
+    tx.commit().await.unwrap();
+
+    let view = f.service.get_conversation(&c_alice, ch.id).await.unwrap();
+    let preview = view
+        .last_message
+        .expect("the call message is the last message");
+    let system = preview
+        .system
+        .expect("a system preview carries its payload");
+    assert_eq!(system.r#type, SystemMessageType::CallMissed);
+    assert_eq!(system.actor_id, alice);
+    assert_eq!(system.media_kind.as_deref(), Some("audio"));
+
+    let page = f
+        .service
+        .list_conversations(&c_alice, None, None)
+        .await
+        .unwrap();
+    let listed = page
+        .data
+        .iter()
+        .find(|c| c.id == ch.id)
+        .and_then(|c| c.last_message.as_ref())
+        .and_then(|m| m.system.as_ref())
+        .expect("the list carries the same payload");
+    assert_eq!(listed.r#type, SystemMessageType::CallMissed);
+
+    f.service
+        .send_message(
+            &c_alice,
+            ch.id,
+            achilles_message::SendMessageInput {
+                body: "hello".to_owned(),
+                idempotency_key: Some("preview-text".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let view = f.service.get_conversation(&c_alice, ch.id).await.unwrap();
+    let preview = view
+        .last_message
+        .expect("the text message is the last message");
+    assert!(
+        preview.system.is_none(),
+        "a text preview carries no system payload"
+    );
+
+    f.finish().await;
+}
