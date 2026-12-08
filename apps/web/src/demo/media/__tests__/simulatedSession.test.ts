@@ -27,6 +27,7 @@ describe('createSimulatedAdapter', () => {
 
     const snap = session.getSnapshot();
     expect(snap.connection).toBe('connected');
+    expect(roster.isConnected(MEETING_ID, ALEX_ID)).toBe(true);
     expect(snap.participants.some((p) => p.isLocal && p.userId === ALEX_ID && p.micOn)).toBe(true);
     expect(snap.participants.some((p) => !p.isLocal && p.userId === JORDAN_ID)).toBe(true);
 
@@ -38,6 +39,7 @@ describe('createSimulatedAdapter', () => {
     expect(session.getSnapshot().reactions[0].reaction).toBe('🎉');
 
     await session.leave();
+    expect(roster.isConnected(MEETING_ID, ALEX_ID)).toBe(false);
     expect(session.getSnapshot().connection).toBe('disconnected');
     expect(session.getSnapshot().disconnectReason).toBe('left');
   });
@@ -66,11 +68,15 @@ describe('createSimulatedAdapter', () => {
 
     roster.emitHostAction(MEETING_ID, { kind: 'mute_all' });
     expect(s1.getSnapshot().mutedByHost).toBe(true);
-    expect(s1.getSnapshot().participants.find((p) => p.isLocal)?.micOn).toBe(false);
+    expect(s1.getSnapshot().participants.every((p) => !p.micOn)).toBe(true);
+
+    roster.emitHostAction(MEETING_ID, { kind: 'kick', userId: JORDAN_ID });
+    expect(s1.getSnapshot().participants.some((p) => p.userId === JORDAN_ID)).toBe(false);
 
     roster.emitHostAction(MEETING_ID, { kind: 'kick', userId: ALEX_ID });
     expect(s1.getSnapshot().connection).toBe('disconnected');
     expect(s1.getSnapshot().disconnectReason).toBe('removed');
+    expect(roster.isConnected(MEETING_ID, ALEX_ID)).toBe(false);
 
     const s2 = await adapter.connect({
       serverUrl: 'demo://stage',

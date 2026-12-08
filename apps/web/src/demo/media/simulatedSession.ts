@@ -91,6 +91,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       if (options.cameraOn) {
         cameraStream = await tryGetUserVideo();
       }
+      roster.markConnected(options.meetingId, options.userId, true);
 
       let snapshot: MediaSessionSnapshot = {
         connection,
@@ -146,11 +147,18 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         stopStream(screenStream);
         screenStream = null;
         unsubscribeHost();
+        roster.markConnected(options.meetingId, options.userId, false);
       }
 
       function handleHostAction(event: HostActionEvent): void {
         if (closed) return;
-        if (event.kind === 'mute_all' || (event.kind === 'mute' && event.userId === options.userId)) {
+        if (event.kind === 'mute_all') {
+          mutedByHost = true;
+          participants = participants.map((p) => ({ ...p, micOn: false }));
+          emit();
+          return;
+        }
+        if (event.kind === 'mute' && event.userId === options.userId) {
           mutedByHost = true;
           participants = participants.map((p) => (p.isLocal ? { ...p, micOn: false } : p));
           emit();

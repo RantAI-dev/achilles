@@ -13,17 +13,20 @@ export interface MeetingInvitee {
 
 export interface MeetingRosterSource {
   invitees(meetingId: string): MeetingInvitee[];
+  markConnected(meetingId: string, userId: string, connected: boolean): void;
   onHostAction(meetingId: string, listener: (e: HostActionEvent) => void): () => void;
 }
 
 export interface FixtureRosterSource extends MeetingRosterSource {
   emitHostAction(meetingId: string, event: HostActionEvent): void;
+  isConnected(meetingId: string, userId: string): boolean;
 }
 
 const userNamesById = new Map(usersFixture.map((u) => [u.id, u.name]));
 
 export function createFixtureRosterSource(): FixtureRosterSource {
   const listeners = new Map<string, Set<(e: HostActionEvent) => void>>();
+  const connectedUsers = new Map<string, Set<string>>();
 
   return {
     invitees(meetingId: string): MeetingInvitee[] {
@@ -33,6 +36,21 @@ export function createFixtureRosterSource(): FixtureRosterSource {
       return ids
         .filter((id) => userNamesById.has(id))
         .map((userId) => ({ userId, name: userNamesById.get(userId)! }));
+    },
+    markConnected(meetingId: string, userId: string, connected: boolean): void {
+      let set = connectedUsers.get(meetingId);
+      if (!set) {
+        set = new Set();
+        connectedUsers.set(meetingId, set);
+      }
+      if (connected) {
+        set.add(userId);
+      } else {
+        set.delete(userId);
+      }
+    },
+    isConnected(meetingId: string, userId: string): boolean {
+      return connectedUsers.get(meetingId)?.has(userId) ?? false;
     },
     onHostAction(meetingId: string, listener: (e: HostActionEvent) => void): () => void {
       let set = listeners.get(meetingId);

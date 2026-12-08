@@ -3,6 +3,7 @@ import { routeFeature, type FeatureKey } from './access';
 import { demoRuntime } from './demoRuntime';
 import { ApiError } from './errors';
 import { createFetchTransport, type Transport } from './http';
+import type { MediaSessionAdapter } from './media/mediaSession';
 import { createNotifyDemo, type AppRuntime } from './runtime';
 
 /**
@@ -115,4 +116,13 @@ export function useRuntimeActions(): RuntimeActions {
 /** The transport one feature's calls use; the router picks server, demo or 404 on every call. */
 export function useFeatureTransport(key: FeatureKey): Transport {
   return useRuntime().router.forFeature(key);
+}
+
+/** Returns the active MediaSessionAdapter, throwing if meetings media is not configured on the runtime. */
+export function useMediaAdapter(): MediaSessionAdapter {
+  const adapter = useRuntime().mediaAdapter;
+  if (!adapter) {
+    throw new Error('mediaAdapter is not configured on this runtime.');
+  }
+  return adapter();
 }
