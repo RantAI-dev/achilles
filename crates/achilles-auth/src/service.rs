@@ -103,10 +103,8 @@ impl AuthService {
         // text, and invites cap addresses at email::MAX_BYTES.
         let unknown =
             normalized.chars().any(char::is_control) || normalized.len() > email::MAX_BYTES;
-        // The user and their oldest membership arrive in one statement, so one snapshot: a login
-        // can never see a user without the membership that was committed with them (the contract
-        // fixture signs a fresh user in at once under heavy parallel load). `None` is an unknown
-        // address; a row without a membership is an account that cannot sign in yet.
+        // One statement, one snapshot: the user and their oldest active membership arrive
+        // together. A row without an organization is an account that cannot sign in yet.
         let identity = if unknown {
             None
         } else {
@@ -119,14 +117,12 @@ impl AuthService {
             false
         } else {
             match &identity {
-                Some(identity)
-                    if identity.password_hash.is_some() && identity.status == "active" =>
-                {
-                    password::verify(
-                        password.to_owned(),
-                        identity.password_hash.clone().unwrap_or_default(),
-                    )
-                    .await
+                Some(LoginIdentity {
+                    password_hash: Some(hash),
+                    status,
+                    ..
+                }) if status == "active" => {
+                    password::verify(password.to_owned(), hash.clone()).await
                 }
                 _ => {
                     self.burn_dummy_password(password).await;
@@ -651,8 +647,7 @@ impl AuthService {
     /// The login identity for one normalized address: the user, their password hash and status,
     /// and the organization of their oldest active membership, read in a single statement.
     /// `None` when no user owns the address; a row without an organization is an account that
-    /// cannot sign in yet. One snapshot means the user and the membership are never observed
-    /// apart while the account is being created under a parallel load.
+    /// cannot sign in yet.
     async fn find_login_identity(
         &self,
         normalized: &str,
