@@ -115,6 +115,10 @@ describe('uiStore and AchillesProvider DOM integration', () => {
     expect(saved?.preferences.secondaryTimezone).toBe('WIB (GMT+7)');
     expect(saved?.preferences.calendarShowNonWorkingDays).toBe(false);
 
+    act(() => latest!.resetDemoData());
+    expect(useCalendarUiStore.getState().primaryTimezone).not.toBe('JST (GMT+9)');
+    expect(useCalendarUiStore.getState().secondaryTimezone).not.toBe('WIB (GMT+7)');
+
     demoRender.unmount();
     clearPersistedWorkspace();
   });
