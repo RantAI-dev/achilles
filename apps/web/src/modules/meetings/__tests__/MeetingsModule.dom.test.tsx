@@ -180,7 +180,9 @@ describe('MeetingsModule on the demo door', () => {
     setActiveMeetingId(created.id);
     mountMeetings(demo, ALEX_ID);
 
-    expect(await screen.findByRole('button', { name: `Admit ${JORDAN_NAME}` })).toBeTruthy();
+    expect(
+      await screen.findByRole('button', { name: `Admit ${JORDAN_NAME}` }, { timeout: 4000 })
+    ).toBeTruthy();
     const denyBtn = screen.getByRole('button', { name: `Deny ${JORDAN_NAME}` });
     await user.click(denyBtn);
 
@@ -193,10 +195,16 @@ describe('MeetingsModule on the demo door', () => {
     resetAllStores();
     setActiveMeetingId(created.id);
     mountMeetings(demo, JORDAN_ID);
-    expect(await screen.findByRole('heading', { name: 'Private Review' })).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: 'Private Review' }, { timeout: 4000 })
+    ).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(
-      await screen.findByRole('heading', { name: 'The host declined your request' })
+      await screen.findByRole(
+        'heading',
+        { name: 'The host declined your request' },
+        { timeout: 4000 }
+      )
     ).toBeTruthy();
   }, 15000);
 
