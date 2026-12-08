@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import {
   Activity,
@@ -169,14 +169,21 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
   const [addingBaseTable, setAddingBaseTable] = useState(false);
   const [newBaseTableName, setNewBaseTableName] = useState('');
 
-  // Calendar mini-month: browse months independently, re-sync when the selected month changes.
+  // Calendar mini-month: browse months independently, re-sync when the selected month changes
+  // or when the view mode changes, so the mini calendar follows the focused date across views.
   const [miniMonthDate, setMiniMonthDate] = useState<Date>(() => parseIsoDate(calendarSelectedDate));
   const selectedYearMonth = calendarSelectedDate.slice(0, 7);
+  const prevViewMode = useRef(calendarViewMode);
   useEffect(() => {
+    if (prevViewMode.current !== calendarViewMode) {
+      prevViewMode.current = calendarViewMode;
+      setMiniMonthDate(parseIsoDate(calendarSelectedDate));
+      return;
+    }
     setMiniMonthDate((prev) =>
       toIsoDate(prev).slice(0, 7) === selectedYearMonth ? prev : parseIsoDate(calendarSelectedDate)
     );
-  }, [selectedYearMonth, calendarSelectedDate]);
+  }, [selectedYearMonth, calendarSelectedDate, calendarViewMode]);
 
   const calSettings = useOrgCalendarSettings();
   const weekStartsOn = calSettings.weekStartsOn;
