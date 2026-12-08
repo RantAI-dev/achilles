@@ -8,7 +8,7 @@ import {
   parseCalendarPathUuid,
   requireCalendarCaller,
 } from '../calendarStore';
-import { errorResponse, fieldError, jsonResponse, noContentResponse, parseRawQuery, readJsonObject } from '../http';
+import { errorResponse, fieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid, readJsonObject } from '../http';
 import type { RequestContext } from './auth';
 import {
   collectEventUnknownFields,
@@ -29,6 +29,7 @@ import {
 } from './calendarEventsShared';
 import { handleSeriesDelete, handleSeriesPatch } from './calendarEventsSeries';
 import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
+import { conferenceMeetingId, forgedConferenceError, syncEventConference } from './calendarConference';
 
 export { handleListEvents } from './calendarEventsList';
 
@@ -80,6 +81,9 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
   const guestErr = checkGuestEventGuard(ctx, auth.caller, obj);
   if (guestErr) return guestErr;
 
+  const forged = forgedConferenceError(obj.conference, null);
+  if (forged) return errorResponse('invalid_request', ctx.requestId, { errors: [forged] });
+
   const unknownErrs = collectEventUnknownFields(obj);
   const validated = validateEventInput(
     {
@@ -94,6 +98,7 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
       color: obj.color,
       roomId: obj.roomId,
       conference: obj.conference,
+      reminderMinutes: obj.reminderMinutes,
       agendaDocId: obj.agendaDocId,
       attendeeIds: obj.attendeeIds,
       isAllDay: obj.isAllDay,
@@ -172,6 +177,7 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
     rrule: ruleText,
     seriesId: null,
     recurrenceInstanceStart: null,
+    reminderMinutes: v.reminderMinutes,
     slotSeq: newCalendarId(),
     createdAt: now,
     updatedAt: now,
@@ -215,7 +221,21 @@ export function handleGetEvent(ctx: RequestContext): Response {
   );
 }
 
+/** The event a path names, with the meeting it had before a write; a write that succeeds may end or change it. */
+function meetingBefore(ctx: RequestContext): { id: string; meetingId: string | null } | null {
+  const id = parseUuid(ctx.params.eventId ?? '');
+  const ev = id ? ctx.store.calendar.events.get(id) : undefined;
+  return id && ev ? { id, meetingId: conferenceMeetingId(ev.conference) } : null;
+}
+
 export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
+  const before = meetingBefore(ctx);
+  const res = await patchEvent(ctx);
+  if (before && res.status === 200) syncEventConference(ctx.store, before.id, before.meetingId);
+  return res;
+}
+
+async function patchEvent(ctx: RequestContext): Promise<Response> {
   const auth = requireCalendarCaller(ctx);
   if (!auth.ok) return auth.response;
 
@@ -258,6 +278,10 @@ export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
   }
   if (event.cancelledAt !== null) {
     return errorResponse('conflict', ctx.requestId, { message: 'Cancelled events cannot be edited.' });
+  }
+  if ('conference' in obj) {
+    const forged = forgedConferenceError(obj.conference, event.conference);
+    if (forged) return errorResponse('invalid_request', ctx.requestId, { errors: [forged] });
   }
 
   if (hasRule(event) || isExceptionRecord(event) || 'editScope' in obj || 'instanceStart' in obj || 'rrule' in obj) {
@@ -303,7 +327,8 @@ export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
     v.durationMinutes === event.durationMinutes &&
     v.startOn === event.startOn &&
     v.endOn === event.endOn &&
-    JSON.stringify(v.conference) === JSON.stringify(event.conference);
+    JSON.stringify(v.conference) === JSON.stringify(event.conference) &&
+    v.reminderMinutes === event.reminderMinutes;
 
   const tz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId);
   if (unchanged) {
@@ -316,6 +341,13 @@ export async function handlePatchEvent(ctx: RequestContext): Promise<Response> {
 }
 
 export function handleDeleteEvent(ctx: RequestContext): Response {
+  const before = meetingBefore(ctx);
+  const res = deleteEvent(ctx);
+  if (before && res.status === 204) syncEventConference(ctx.store, before.id, before.meetingId);
+  return res;
+}
+
+function deleteEvent(ctx: RequestContext): Response {
   const auth = requireCalendarCaller(ctx);
   if (!auth.ok) return auth.response;
 

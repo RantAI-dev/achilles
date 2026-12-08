@@ -1,4 +1,5 @@
 // The test clock's `advanceScheduledJobs` for the demo transport: one entry per job kind the demo runs.
+import { advanceReminderClock } from './calendarReminders';
 import { advanceRingTimeouts, type JobRunReport } from './callsJobs';
 import { runCloserJobs } from './callsClosers';
 import type { DemoStore } from './store';
@@ -15,6 +16,9 @@ export function runScheduledJobs(
   }
   if (body.kind === 'calls.contact_closed' || body.kind === 'calls.member_deactivated') {
     return runCloserJobs(store, body.orgId, body.kind, body.advanceSeconds ?? 0);
+  }
+  if (body.kind === 'calendar.reminder') {
+    return advanceReminderClock(store, body.orgId, body.advanceSeconds ?? 0);
   }
   return { processed: 0, succeeded: 0, failed: 0, retried: 0 };
 }

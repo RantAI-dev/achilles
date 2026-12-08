@@ -41,6 +41,9 @@ export function patchInput(event: CalendarEventRecord, obj: Record<string, unkno
     color: 'color' in obj ? obj.color : event.color,
     roomId: 'roomId' in obj ? obj.roomId : event.roomId,
     conference: 'conference' in obj ? obj.conference : event.conference,
+    // Out-of-office never reminds, so a PATCH that turns an event into one clears the reminder.
+    reminderMinutes:
+      'reminderMinutes' in obj ? obj.reminderMinutes : nextKindRaw === 'ooo' ? null : event.reminderMinutes,
     agendaDocId: 'agendaDocId' in obj ? obj.agendaDocId : event.agendaDocId,
     attendeeIds: 'attendeeIds' in obj ? obj.attendeeIds : existingAttendees,
     isAllDay: mergedIsAllDay,
@@ -57,11 +60,17 @@ export function applyValidated(rec: CalendarEventRecord, v: ValidatedEventData, 
   if (rec.roomId !== v.roomId || rec.startAtMs !== v.startAtMs || rec.endAtMs !== v.endAtMs) {
     rec.slotSeq = newCalendarId();
   }
-  const existingByUser = new Map(rec.attendees.map((a) => [a.userId, a.rsvp]));
+  const existingByUser = new Map(rec.attendees.map((a) => [a.userId, a]));
   const attendees: EventAttendeeRecord[] = [{ userId: rec.organizerId, rsvp: 'accepted' }];
   for (const uid of v.attendeeIds) {
     if (uid !== rec.organizerId) {
-      attendees.push({ userId: uid, rsvp: existingByUser.get(uid) ?? 'needs_action' });
+      const kept = existingByUser.get(uid);
+      attendees.push({
+        userId: uid,
+        rsvp: kept?.rsvp ?? 'needs_action',
+        proposedStartAt: kept?.proposedStartAt ?? null,
+        proposedEndAt: kept?.proposedEndAt ?? null,
+      });
     }
   }
   rec.title = v.title;
@@ -75,6 +84,7 @@ export function applyValidated(rec: CalendarEventRecord, v: ValidatedEventData, 
   rec.color = v.color;
   rec.roomId = v.roomId;
   rec.conference = v.conference;
+  rec.reminderMinutes = v.reminderMinutes;
   rec.agendaDocId = v.agendaDocId;
   rec.isAllDay = v.isAllDay;
   rec.startLocal = v.startLocal;

@@ -6,6 +6,7 @@ import {
 } from '../calendarStore';
 import { MAX_WINDOW_MS, parseRfc3339Instant } from '../calendarTime';
 import { rowsOf } from '../calendarSeriesRows';
+import { answerForRow } from '../calendarAnswers';
 import {
   collectUnknownFields,
   errorResponse,
@@ -117,10 +118,11 @@ export async function handleFreeBusy(ctx: RequestContext): Promise<Response> {
     const all = [...ctx.store.calendar.events.values()];
     for (const ev of all) {
       if (ev.orgId !== auth.caller.orgId || ev.cancelledAt !== null) continue;
-      const isParticipant =
-        ev.organizerId === uid || ev.attendees.some((a) => a.userId === uid && a.rsvp !== 'declined');
-      if (!isParticipant) continue;
+      if (ev.organizerId !== uid && !ev.attendees.some((a) => a.userId === uid)) continue;
       for (const row of rowsOf(ev, all, targetTz, { fromMs: fromAtMs!, toMs: toAtMs! })) {
+        // Each occurrence is busy unless this user declined it: an occurrence answer overrides the series answer.
+        const answer = answerForRow(ctx.store, row, uid);
+        if (answer === null || answer.rsvp === 'declined') continue;
         if (row.event.showAs === 'free') continue;
         rows.push({
           startAt: row.startAt,

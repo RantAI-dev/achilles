@@ -56,6 +56,7 @@ export const EVENT_BODY_KEYS = new Set([
   'color',
   'roomId',
   'conference',
+  'reminderMinutes',
   'agendaDocId',
   'attendeeIds',
   'rrule',
@@ -103,6 +104,7 @@ export interface ValidatedEventData {
   color: RoomColor;
   roomId: string | null;
   conference: Record<string, unknown> | null;
+  reminderMinutes: number | null;
   agendaDocId: string | null;
   attendeeIds: string[];
   isAllDay: boolean;
@@ -129,6 +131,8 @@ export interface RawEventInput {
   color: unknown;
   roomId: unknown;
   conference: unknown;
+  /** Optional: create and PATCH both pass it; a missing value reads as no reminder. */
+  reminderMinutes?: unknown;
   agendaDocId: unknown;
   attendeeIds: unknown;
   isAllDay: unknown;
@@ -335,6 +339,20 @@ export function validateEventInput(
     }
   }
 
+  // Reminders are series-wide minutes before start. Out-of-office never reminds.
+  let reminderMinutes: number | null = null;
+  if (raw.reminderMinutes !== undefined && raw.reminderMinutes !== null) {
+    if (typeof raw.reminderMinutes !== 'number') {
+      pushErr(errMap, '/reminderMinutes', 'invalid_type', 'reminderMinutes must be a whole number of minutes or null.');
+    } else if (!Number.isInteger(raw.reminderMinutes) || raw.reminderMinutes < 0 || raw.reminderMinutes > 40320) {
+      pushErr(errMap, '/reminderMinutes', 'invalid', 'reminderMinutes must be between 0 and 40320.');
+    } else if (kind === 'ooo') {
+      pushErr(errMap, '/reminderMinutes', 'invalid', 'Out-of-office events have no reminder.');
+    } else {
+      reminderMinutes = raw.reminderMinutes;
+    }
+  }
+
   let agendaDocId: string | null = null;
   if (raw.agendaDocId !== undefined && raw.agendaDocId !== null) {
     if (typeof raw.agendaDocId !== 'string') {
@@ -496,6 +514,7 @@ export function validateEventInput(
       color,
       roomId,
       conference,
+      reminderMinutes,
       agendaDocId,
       attendeeIds,
       isAllDay,
