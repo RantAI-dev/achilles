@@ -1,0 +1,204 @@
+import { useEffect, useMemo, useState } from 'react';
+import type {
+  CreateEventRequest,
+  PatchEventRequest,
+  RoomConflictResponse,
+} from '../../api/clients/calendar';
+import { isApiError } from '../../api/errors';
+import { useFreeBusy, useRoomAvailabilityCheck } from '../../api/queries/useCalendar';
+import { addDays } from '../../lib/schedule';
+import { startOfDayInstant, toWireInstant, wallClockToInstant } from '../../lib/zonedTime';
+import { useAchilles } from '../../store/AchillesContext';
+import type { CalendarLayer } from '../../types/achilles';
+import { LAYER_COLOR_MAP, formatInstantRange } from './calendarMappers';
+
+export function buildEventRequestPayload(args: {
+  title: string;
+  layer: CalendarLayer;
+  location: string;
+  attendeeIds: string[];
+  teamId: string | null;
+  roomId: string | null;
+  conference: unknown;
+  isAllDay: boolean;
+  eventDate: string;
+  endDate: string;
+  startLocal: string;
+  ianaTimeZone: string;
+  durationMinutes: number;
+}): CreateEventRequest & PatchEventRequest {
+  const base = {
+    title: args.title,
+    layer: args.layer,
+    color: LAYER_COLOR_MAP[args.layer],
+    location: args.location.trim() || undefined,
+    attendeeIds: args.attendeeIds,
+    teamId: args.teamId,
+    roomId: args.roomId,
+    conference: args.conference,
+  };
+  if (args.isAllDay) {
+    return {
+      ...base,
+      isAllDay: true,
+      startOn: args.eventDate,
+      endOn: args.endDate >= args.eventDate ? args.endDate : args.eventDate,
+    };
+  }
+  return {
+    ...base,
+    isAllDay: false,
+    startLocal: args.startLocal,
+    timeZone: args.ianaTimeZone,
+    durationMinutes: args.durationMinutes,
+  };
+}
+
+interface UseEventFormChecksArgs {
+  open: boolean;
+  isGuest: boolean;
+  isAllDay: boolean;
+  roomId: string;
+  eventDate: string;
+  endDate: string;
+  startLocal: string;
+  durationMinutes: number;
+  ianaTimeZone: string;
+  editingEventId: string | null;
+  attendeeIds: readonly string[];
+}
+
+export function useEventFormChecks({
+  open,
+  isGuest,
+  isAllDay,
+  roomId,
+  eventDate,
+  endDate,
+  startLocal,
+  durationMinutes,
+  ianaTimeZone,
+  editingEventId,
+  attendeeIds,
+}: UseEventFormChecksArgs) {
+  const { getUserById } = useAchilles();
+  const roomAvailabilityCheck = useRoomAvailabilityCheck();
+  const [roomConflicts, setRoomConflicts] = useState<RoomConflictResponse[]>([]);
+
+  useEffect(() => {
+    if (!open || isGuest || isAllDay || !roomId) {
+      setRoomConflicts([]);
+      return;
+    }
+    let cancelled = false;
+    roomAvailabilityCheck
+      .mutateAsync({
+        roomId,
+        startLocal,
+        timeZone: ianaTimeZone,
+        durationMinutes,
+        excludeEventId: editingEventId,
+      })
+      .then((res) => {
+        if (!cancelled) setRoomConflicts(res.isAvailable ? [] : res.conflicts);
+      })
+      .catch(() => {
+        if (!cancelled) setRoomConflicts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isGuest, isAllDay, roomId, startLocal, ianaTimeZone, durationMinutes, editingEventId]);
+
+  const refreshRoomAvailability = async (targetRoomId: string) => {
+    if (!targetRoomId || isAllDay) return;
+    const avail = await roomAvailabilityCheck
+      .mutateAsync({
+        roomId: targetRoomId,
+        startLocal,
+        timeZone: ianaTimeZone,
+        durationMinutes,
+        excludeEventId: editingEventId,
+      })
+      .catch(() => null);
+    if (avail) setRoomConflicts(avail.conflicts);
+  };
+
+  const slotWindow = useMemo(() => {
+    if (isAllDay) {
+      const from =
+        startOfDayInstant(eventDate, ianaTimeZone) ?? new Date(`${eventDate}T00:00:00.000Z`);
+      const nextDay = addDays(endDate >= eventDate ? endDate : eventDate, 1);
+      const to = startOfDayInstant(nextDay, ianaTimeZone) ?? new Date(`${nextDay}T00:00:00.000Z`);
+      return { fromAt: toWireInstant(from), toAt: toWireInstant(to) };
+    }
+    const startInst = wallClockToInstant(startLocal, ianaTimeZone) ?? new Date();
+    const endInst = new Date(startInst.getTime() + durationMinutes * 60_000);
+    return { fromAt: toWireInstant(startInst), toAt: toWireInstant(endInst) };
+  }, [isAllDay, eventDate, endDate, startLocal, ianaTimeZone, durationMinutes]);
+
+  const attendeeFreeBusy = useFreeBusy(attendeeIds, slotWindow, {
+    enabled: open && !isGuest && attendeeIds.length > 0,
+  });
+
+  const attendeeWarnings = useMemo(() => {
+    if (!attendeeFreeBusy.data) return [];
+    const warnings: string[] = [];
+    for (const entry of attendeeFreeBusy.data) {
+      const name = getUserById(entry.userId).name;
+      if (entry.visibility === 'hidden') {
+        warnings.push(`${name}: availability hidden`);
+      } else if (entry.busy.length > 0) {
+        const slots = entry.busy
+          .map((b) => formatInstantRange(b.startAt, b.endAt, ianaTimeZone))
+          .join(', ');
+        warnings.push(`${name} is busy (${slots})`);
+      }
+    }
+    return warnings;
+  }, [attendeeFreeBusy.data, getUserById, ianaTimeZone]);
+
+  return {
+    roomConflicts,
+    refreshRoomAvailability,
+    attendeeWarnings,
+  };
+}
+
+export async function handleEventMutationError(
+  err: unknown,
+  opts: {
+    resolvedRoomId: string | null;
+    isAllDay: boolean;
+    refreshRoomAvailability: (roomId: string) => Promise<void>;
+    setFieldErrors: (errors: Record<string, string>) => void;
+    setFormError: (msg: string | null) => void;
+  }
+): Promise<void> {
+  if (!isApiError(err)) {
+    opts.setFormError('Could not save event.');
+    return;
+  }
+  if (err.status === 409 && err.code === 'room_booking_conflict') {
+    if (opts.resolvedRoomId && !opts.isAllDay) {
+      await opts.refreshRoomAvailability(opts.resolvedRoomId);
+    }
+    opts.setFormError('This room is already booked for the selected time.');
+    return;
+  }
+  if (err.status === 409 && err.code === 'conflict') {
+    opts.setFormError('This room is archived.');
+    return;
+  }
+  if (err.status === 400 && err.code === 'invalid_request') {
+    const nextFields: Record<string, string> = {};
+    for (const fe of err.fieldErrors) {
+      nextFields[fe.field.replace(/^\//, '')] = fe.message;
+    }
+    opts.setFieldErrors(nextFields);
+    if (err.fieldErrors.length === 0) opts.setFormError(err.message);
+    return;
+  }
+  opts.setFormError(err.message);
+}
