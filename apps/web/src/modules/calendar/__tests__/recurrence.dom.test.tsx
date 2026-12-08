@@ -441,6 +441,60 @@ describe('recurring events in the Calendar form and views', () => {
     });
   });
 
+  it('a 409 on an exception edit lists the clashing dates via the exception row itself', async () => {
+    let clash = false;
+    const { calls } = await setupRecurrence({
+      events: [
+        eventRow({
+          id: EXCEPTION,
+          seriesId: MASTER,
+          rrule: null,
+          roomId: ROOM_ID,
+          recurrenceInstanceStart: K1,
+          startAt: '2026-12-09T10:00:00.000Z',
+          endAt: '2026-12-09T11:00:00.000Z',
+          startLocal: '2026-12-09T10:00:00',
+        }),
+      ],
+      handlers: {
+        [`PATCH /v1/calendar/events/${EXCEPTION}`]: () => envelope(409, 'room_booking_conflict'),
+        'POST /v1/calendar/rooms/availability': (req) => {
+          const body = req.body as Record<string, unknown>;
+          // The server's own rule (queries.rs): a scope needs its instance key, or the call is a 400.
+          if ((body.editScope === 'this' || body.editScope === 'following') && !body.instanceStart) {
+            return envelope(400, 'invalid_request');
+          }
+          return Response.json({
+            roomId: ROOM_ID,
+            isAvailable: !clash,
+            conflicts: clash
+              ? [
+                  { startAt: K2, endAt: '2026-12-14T11:00:00.000Z', bookedById: GRACE_ID, bookedByDisplayName: 'Grace Hopper' },
+                  { startAt: '2026-12-17T10:00:00.000Z', endAt: '2026-12-17T11:00:00.000Z', bookedById: GRACE_ID, bookedByDisplayName: 'Grace Hopper' },
+                ]
+              : [],
+          });
+        },
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Platform standup'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByLabelText('Title');
+    clash = true;
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This event/ }));
+
+    expect(await screen.findByText('This room is already booked for the selected time.')).toBeTruthy();
+    expect(await screen.findByText(/Mon, Dec 14 · 10:00–11:00 · Booked by Grace Hopper/)).toBeTruthy();
+    expect(await screen.findByText(/Thu, Dec 17 · 10:00–11:00 · Booked by Grace Hopper/)).toBeTruthy();
+    const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
+    const last = availability[availability.length - 1].body as Record<string, unknown>;
+    expect(last).toMatchObject({ excludeEventId: EXCEPTION });
+    expect(last).not.toHaveProperty('editScope');
+    expect(last).not.toHaveProperty('instanceStart');
+  });
+
   it('a 409 on a scoped edit lists each clashing occurrence date from availability', async () => {
     let clash = false;
     const { calls } = await setupRecurrence({
