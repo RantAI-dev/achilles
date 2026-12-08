@@ -1237,7 +1237,7 @@ async fn block_job_revokes_a_blocked_ring_whenever_its_group_call_started() {
 }
 
 #[tokio::test]
-async fn group_start_waits_for_a_deactivation_in_flight_and_does_not_ring_the_member() {
+async fn group_start_skips_a_member_whose_deactivation_is_in_flight() {
     let db = TestDb::new().await;
     let org = insert_org(&db.pool, "Org").await;
     let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
@@ -1282,11 +1282,65 @@ async fn group_start_waits_for_a_deactivation_in_flight_and_does_not_ring_the_me
         }
     });
 
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(!start.is_finished(), "start must wait for the deactivation");
+    // The start does not wait on a membership row being changed; it leaves Dave out.
+    let call = tokio::time::timeout(std::time::Duration::from_secs(5), start)
+        .await
+        .expect("start must not wait for the deactivation")
+        .unwrap()
+        .unwrap()
+        .call
+        .snapshot;
     deactivation.commit().await.unwrap();
-    let call = start.await.unwrap().unwrap().call.snapshot;
     assert!(call.participants.iter().all(|p| p.user_id != dave));
+    assert_eq!(participant_state(&call, bob), CallParticipantState::Ringing);
+}
+
+#[tokio::test]
+async fn deactivation_waits_for_a_start_that_holds_the_member_and_its_job_revokes_them() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org, "Bob", OrgRole::Member).await;
+    let dave = insert_member(&db.pool, org, "Dave", OrgRole::Member).await;
+    let channel = insert_channel(
+        &db.pool,
+        org,
+        "standup",
+        alice,
+        &[(alice, "user"), (bob, "user"), (dave, "user")],
+        false,
+    )
+    .await;
+    let svc = make_call_service(
+        db.pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    );
+    let alice_c = caller(org, alice, OrgRole::Member);
+    let call_id = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: channel,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap()
+        .call
+        .snapshot
+        .id;
+
+    deactivate_member(&db.pool, org, dave).await;
+    assert_eq!(
+        run_close_jobs(&db.pool, org, KIND_MEMBER_DEACTIVATED).await,
+        1
+    );
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(
+        participant_state(&call, dave),
+        CallParticipantState::Revoked
+    );
     assert_eq!(participant_state(&call, bob), CallParticipantState::Ringing);
 }
 
@@ -1345,6 +1399,68 @@ async fn group_start_and_a_contact_request_take_pair_then_membership_locks_witho
     let call = start.await.unwrap().expect("the start must not deadlock");
     assert_eq!(
         participant_state(&call.call.snapshot, bob),
+        CallParticipantState::Ringing
+    );
+}
+
+#[tokio::test]
+async fn start_never_waits_on_member_rows_an_admin_route_locks_in_its_own_order() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org, "Bob", OrgRole::Owner).await;
+    let dave = insert_member(&db.pool, org, "Dave", OrgRole::Owner).await;
+    let channel = insert_channel(
+        &db.pool,
+        org,
+        "leads",
+        alice,
+        &[(alice, "user"), (bob, "user"), (dave, "user")],
+        false,
+    )
+    .await;
+    let (first, second) = if bob < dave { (dave, bob) } else { (bob, dave) };
+
+    // An admin route that locks the two owners' rows in the opposite order to the start's.
+    let lock_row = |user: Uuid| {
+        sqlx::query(
+            "SELECT 1 FROM org_members WHERE org_id = $1 AND user_id = $2 FOR NO KEY UPDATE",
+        )
+        .bind(org)
+        .bind(user)
+    };
+    let mut admin = db.pool.begin().await.unwrap();
+    lock_row(first).execute(&mut *admin).await.unwrap();
+
+    let svc = Arc::new(make_call_service(
+        db.pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    ));
+    let start = tokio::spawn({
+        let svc = Arc::clone(&svc);
+        let alice_c = caller(org, alice, OrgRole::Member);
+        async move {
+            svc.start_call(
+                &alice_c,
+                StartCallInput {
+                    conversation_id: channel,
+                    media_kind: CallMediaKind::Audio,
+                    client_id: Uuid::now_v7(),
+                },
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    lock_row(second)
+        .execute(&mut *admin)
+        .await
+        .expect("the admin route must not deadlock with the start");
+    admin.commit().await.unwrap();
+    let call = start.await.unwrap().expect("the start must not deadlock");
+    assert_eq!(
+        participant_state(&call.call.snapshot, second),
         CallParticipantState::Ringing
     );
 }

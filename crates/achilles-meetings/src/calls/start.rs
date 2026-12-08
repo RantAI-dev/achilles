@@ -135,7 +135,8 @@ impl CallService {
             read_active_members(&mut tx, input.conversation_id, caller).await?;
         // Only a call that can ring writes rows for other people. Hold their memberships, then read
         // them again: a deactivation either commits first and is seen, or waits for this call and
-        // its close job then finds it. A bigger group rings nobody and locks nothing.
+        // its close job then finds it. A member whose row is being changed right now is not rung
+        // (`lock_memberships_shared`). A bigger group rings nobody and locks nothing.
         let may_ring = members.len() <= MAX_RINGING_GROUP_MEMBERS;
         let checks_blocked = may_ring && scope == CallScope::Group && is_cross_org;
         if checks_blocked {
@@ -147,9 +148,14 @@ impl CallService {
                 .collect();
             lock_contact_pairs_shared(&mut tx, caller.user_id, &others).await?;
         }
+        let mut held_members: Option<HashSet<(Uuid, Uuid)>> = None;
         if may_ring {
-            let keys: Vec<(Uuid, Uuid)> = members.iter().map(|m| (m.org_id, m.user_id)).collect();
-            lock_memberships_shared(&mut tx, &keys).await?;
+            let keys: Vec<(Uuid, Uuid)> = members
+                .iter()
+                .filter(|m| !(m.org_id == caller.org_id && m.user_id == caller.user_id))
+                .map(|m| (m.org_id, m.user_id))
+                .collect();
+            held_members = Some(lock_memberships_shared(&mut tx, &keys).await?);
             (members, initiator_name) =
                 read_active_members(&mut tx, input.conversation_id, caller).await?;
         }
@@ -177,6 +183,9 @@ impl CallService {
             .filter(|m| {
                 !(m.org_id == caller.org_id && m.user_id == caller.user_id)
                     && !blocked_peers.contains(&(m.org_id, m.user_id))
+                    && held_members
+                        .as_ref()
+                        .is_none_or(|held| held.contains(&(m.org_id, m.user_id)))
             })
             .collect();
 
