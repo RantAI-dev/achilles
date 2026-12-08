@@ -109,7 +109,7 @@ pub(crate) async fn emit_call_ring_stopped(
 
 pub(crate) async fn emit_call_updated_aggregate(
     conn: &mut PgConnection,
-    org_id: Uuid,
+    conv_org_id: Option<Uuid>,
     conversation_id: Uuid,
     snapshot: &CallSnapshot,
 ) -> Result<(), MeetingError> {
@@ -117,7 +117,7 @@ pub(crate) async fn emit_call_updated_aggregate(
         conn,
         &NewOutboxEvent {
             id: Uuid::now_v7(),
-            org_id: Some(org_id),
+            org_id: conv_org_id,
             event_type: "call.updated".to_owned(),
             aggregate_type: "conversation".to_owned(),
             aggregate_id: conversation_id,
@@ -134,7 +134,6 @@ pub(crate) async fn emit_call_updated_aggregate(
 
 pub(crate) async fn emit_call_updated_targeted(
     conn: &mut PgConnection,
-    org_id: Uuid,
     conversation_id: Uuid,
     target_org_id: Uuid,
     target_user_id: Uuid,
@@ -144,7 +143,7 @@ pub(crate) async fn emit_call_updated_targeted(
         conn,
         &NewOutboxEvent {
             id: Uuid::now_v7(),
-            org_id: Some(org_id),
+            org_id: Some(target_org_id),
             event_type: "call.updated".to_owned(),
             aggregate_type: "conversation".to_owned(),
             aggregate_id: conversation_id,

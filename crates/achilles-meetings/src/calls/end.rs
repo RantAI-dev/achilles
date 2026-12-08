@@ -43,6 +43,11 @@ pub(crate) async fn end_call_in_tx(
 
     let org_id: Uuid = updated.try_get("org_id")?;
     let conversation_id: Uuid = updated.try_get("conversation_id")?;
+    let conv_org_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT org_id FROM conversations WHERE id = $1")
+            .bind(conversation_id)
+            .fetch_one(&mut *conn)
+            .await?;
     let meeting_id: Uuid = updated.try_get("meeting_id")?;
     let initiator_user_id: Uuid = updated.try_get("initiator_user_id")?;
     let media_kind_str: String = updated.try_get("media_kind")?;
@@ -54,8 +59,8 @@ pub(crate) async fn end_call_in_tx(
     let duration_seconds: Option<i64> = updated.try_get("duration_seconds")?;
 
     // Lock order: call_participants (sorted by user_id).
-    let ringing_users: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM call_participants \
+    let ringing_users: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT org_id, user_id FROM call_participants \
          WHERE call_id = $1 AND state = 'ringing' \
          ORDER BY user_id ASC \
          FOR UPDATE",
@@ -75,10 +80,10 @@ pub(crate) async fn end_call_in_tx(
         .await?;
 
         let stop_reason = RingStopReason::from_end_reason(reason);
-        for user_id in &ringing_users {
+        for (member_org_id, user_id) in &ringing_users {
             emit_call_ring_stopped(
                 conn,
-                org_id,
+                *member_org_id,
                 conversation_id,
                 call_id,
                 *user_id,
@@ -89,7 +94,7 @@ pub(crate) async fn end_call_in_tx(
             if reason != CallEndReason::ConversationClosed {
                 emit_call_missed(
                     conn,
-                    org_id,
+                    *member_org_id,
                     conversation_id,
                     call_id,
                     initiator_user_id,
@@ -125,7 +130,7 @@ pub(crate) async fn end_call_in_tx(
 
     let snapshot = fetch_call_snapshot(conn, call_id).await?;
     if emit_aggregate {
-        emit_call_updated_aggregate(conn, org_id, conversation_id, &snapshot).await?;
+        emit_call_updated_aggregate(conn, conv_org_id, conversation_id, &snapshot).await?;
     }
 
     // Lock order: meetings -> meeting_participants (sorted by user_id).
@@ -146,14 +151,17 @@ pub(crate) async fn end_call_in_tx(
         let reap_epoch: i32 = m_row.try_get("reap_epoch")?;
 
         if !ringing_users.is_empty() {
+            let ringing_orgs: Vec<Uuid> = ringing_users.iter().map(|(o, _)| *o).collect();
+            let ringing_uids: Vec<Uuid> = ringing_users.iter().map(|(_, u)| *u).collect();
             sqlx::query(
                 "UPDATE meeting_participants \
                  SET admission_state = 'rejected', updated_at = now() \
-                 WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = ANY($3)",
+                 WHERE meeting_id = $1 \
+                   AND (participant_org_id, user_id) IN (SELECT * FROM UNNEST($2::uuid[], $3::uuid[]))",
             )
             .bind(meeting_id)
-            .bind(org_id)
-            .bind(&ringing_users)
+            .bind(&ringing_orgs)
+            .bind(&ringing_uids)
             .execute(&mut *conn)
             .await?;
         }
