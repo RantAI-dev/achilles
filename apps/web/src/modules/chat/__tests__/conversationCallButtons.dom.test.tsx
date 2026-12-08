@@ -72,14 +72,16 @@ describe('call buttons in the chat header', () => {
     expect(calls.start).toHaveBeenCalledWith('c-call-1', 'video');
   });
 
-  it('hides the buttons in an external DM and in an external group', () => {
-    const { unmount } = renderHeader(conv({ kind: 'ext_dm' } as Partial<Conversation>), callsValue());
-    expect(screen.queryByRole('button', { name: 'Start audio call' })).toBeNull();
+  it('offers the buttons in an external DM and in an external group', () => {
+    const extDm = callsValue();
+    const { unmount } = renderHeader(conv({ kind: 'ext_dm', isExternal: true } as Partial<Conversation>), extDm);
+    fireEvent.click(screen.getByRole('button', { name: 'Start audio call' }));
+    expect(extDm.start).toHaveBeenCalledWith('c-call-1', 'audio');
     unmount();
 
     renderHeader(conv({ isExternal: true }), callsValue());
-    expect(screen.queryByRole('button', { name: 'Start audio call' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Start video call' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start audio call' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Start video call' })).toBeDefined();
   });
 
   it('hides the buttons on a door without calls', () => {
