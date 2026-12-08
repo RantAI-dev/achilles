@@ -133,6 +133,8 @@ export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<
     meeting.isLobbyEnabled = nextLobby;
     meeting.updatedAt = nowIso;
   }
+  // Turning the lobby off admits waiting guests; an open simulated stage must show them.
+  if (curLobby && !nextLobby) ctx.store.meetings.emitRosterChange(meeting.id);
 
   return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
 }
