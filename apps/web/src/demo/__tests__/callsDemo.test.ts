@@ -201,3 +201,65 @@ describe('calls lifecycle hook on the demo chat handlers', () => {
     expect(store.notifications.rows.some((r) => r.kind === 'call_missed')).toBe(false);
   });
 });
+
+describe('who may still see a call, as on the server', () => {
+  it('hides an ended call meeting from a member removed from the group afterwards', async () => {
+    const { fixtures, person, call } = setup();
+    const orgId = await fixtures.createOrg('Platform Org');
+    const jordan = await person(orgId, 'Jordan Lee');
+    const chris = await person(orgId, 'Chris Tan');
+    const sam = await person(orgId, 'Sam Rivera');
+    const room = await call(jordan, 'POST', '/v1/conversations', {
+      kind: 'channel',
+      name: 'Platform launch',
+      memberIds: [chris.userId, sam.userId],
+    });
+    const conversationId = ((await room.json()) as { id: string }).id;
+    const started = (await (
+      await call(jordan, 'POST', '/v1/calls', { conversationId, mediaKind: 'audio', clientId: crypto.randomUUID() })
+    ).json()) as { id: string; meetingId: string };
+    expect((await call(chris, 'POST', `/v1/calls/${started.id}/accept`, { clientId: crypto.randomUUID() })).status).toBe(200);
+    expect((await call(jordan, 'POST', `/v1/calls/${started.id}/leave`, {})).status).toBe(200);
+    expect((await call(chris, 'POST', `/v1/calls/${started.id}/leave`, {})).status).toBe(200);
+    expect((await call(chris, 'GET', `/v1/meetings/${started.meetingId}`)).status).toBe(200);
+
+    const removed = await call(jordan, 'DELETE', `/v1/conversations/${conversationId}/members/${chris.userId}`);
+    expect(removed.status).toBe(204);
+
+    expect((await call(chris, 'GET', `/v1/meetings/${started.meetingId}`)).status).toBe(404);
+    expect((await call(chris, 'POST', `/v1/meetings/${started.meetingId}/join`, {})).status).toBe(404);
+    const list = (await (await call(chris, 'GET', '/v1/meetings')).json()) as { data: Array<{ id: string }> };
+    expect(list.data.some((m) => m.id === started.meetingId)).toBe(false);
+  });
+
+  it('refuses an ext_dm call once the contact pair is removed', async () => {
+    const { store, fixtures, person, call } = setup();
+    const a = await person(await fixtures.createOrg('Platform Org'), 'Jordan Lee');
+    const b = await person(await fixtures.createOrg('Northstar Studio'), 'Taylor Scott');
+    const emailOf = (p: { userId: string }) => store.users.get(p.userId)!.email;
+
+    expect((await call(a, 'POST', '/v1/contacts/external', { email: emailOf(b) })).status).toBe(202);
+    const incoming = (await (await call(b, 'GET', '/v1/contacts/external?limit=200')).json()) as {
+      data: Array<{ id: string; direction: string }>;
+    };
+    const request = incoming.data.find((r) => r.direction === 'incoming')!;
+    expect((await call(b, 'POST', `/v1/contacts/external/${request.id}/accept`, {})).status).toBe(200);
+    const ext = (await (await call(a, 'POST', '/v1/conversations', { kind: 'ext_dm', userId: b.userId })).json()) as {
+      id: string;
+    };
+    const first = await call(a, 'POST', '/v1/calls', { conversationId: ext.id, mediaKind: 'audio', clientId: crypto.randomUUID() });
+    expect(first.status).toBe(201);
+    const firstCall = (await first.json()) as { id: string };
+    expect((await call(a, 'POST', `/v1/calls/${firstCall.id}/cancel`, {})).status).toBe(200);
+
+    const rows = (await (await call(b, 'GET', '/v1/contacts/external?limit=200')).json()) as {
+      data: Array<{ id: string; contact: { userId: string } | null }>;
+    };
+    const row = rows.data.find((r) => r.contact?.userId === a.userId)!;
+    expect((await call(b, 'DELETE', `/v1/contacts/external/${row.id}`)).status).toBe(204);
+
+    const refused = await call(a, 'POST', '/v1/calls', { conversationId: ext.id, mediaKind: 'audio', clientId: crypto.randomUUID() });
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe('permission_denied');
+  });
+});
