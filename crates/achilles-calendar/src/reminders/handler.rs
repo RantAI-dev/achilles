@@ -138,7 +138,7 @@ async fn resolve_live_occurrence(
             .and_then(|s| s.parse::<Timestamp>().ok())
             == Some(key_ts)
     }) {
-        if child.cancelled_at.is_some() {
+        if child.cancelled_at.is_some() || child.kind == "ooo" {
             return Ok(None);
         }
         let Some((start_ts, end_ts)) = row_start_end(child, &org_tz) else {
