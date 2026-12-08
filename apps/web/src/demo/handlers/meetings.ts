@@ -21,6 +21,8 @@ import type {
   MeetingResponse,
 } from '../meetingsStore';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import { extDmPairAllowed } from './calls';
+import { requireConversationMember } from './chatShared';
 
 type JoinMeetingResponse = components['schemas']['JoinMeetingResponseSchema'];
 type MeetingPageResponse = components['schemas']['MeetingPageResponse'];
@@ -95,6 +97,13 @@ export async function parseEmptyOrUnitBody(
   return { ok: true };
 }
 
+/** A call's meeting stays readable only to current members of its conversation, as on the server. */
+function canSeeCallMeeting(ctx: RequestContext, caller: CallerContext, meeting: MeetingRecord): boolean {
+  if (meeting.kind !== 'call') return true;
+  if (!meeting.conversationId) return false;
+  return requireConversationMember(ctx.store, meeting.conversationId, caller.orgId, caller.userId) !== null;
+}
+
 export function requireMeetingForParticipant(
   ctx: RequestContext,
   caller: CallerContext,
@@ -114,7 +123,7 @@ export function requireMeetingForParticipant(
     return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   }
   const participant = ctx.store.meetings.findParticipant(meeting, caller.userId);
-  if (!participant) {
+  if (!participant || !canSeeCallMeeting(ctx, caller, meeting)) {
     return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   }
   return { ok: true, meeting, participant };
@@ -347,7 +356,12 @@ export async function handleListMeetings(ctx: RequestContext): Promise<Response>
   }
 
   const matching = [...ctx.store.meetings.meetings.values()]
-    .filter((m) => m.orgId === caller.orgId && ctx.store.meetings.findParticipant(m, caller.userId) !== undefined)
+    .filter(
+      (m) =>
+        m.orgId === caller.orgId &&
+        ctx.store.meetings.findParticipant(m, caller.userId) !== undefined &&
+        canSeeCallMeeting(ctx, caller, m)
+    )
     .sort((a, b) => b.createdOrder - a.createdOrder);
 
   const afterCursor = cursor
@@ -384,6 +398,9 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
   if (!found.ok) return found.response;
   const { meeting, participant } = found;
   const isHost = participant.role === 'host';
+  if (meeting.conversationId && !extDmPairAllowed(ctx.store, auth.caller, meeting.conversationId)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
 
   if (meeting.status === 'ended') {
     return errorResponse('meeting_ended', ctx.requestId);

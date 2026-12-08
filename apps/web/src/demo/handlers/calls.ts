@@ -17,7 +17,7 @@ import { publishRinging, publishRingStopped, publishUpdatedToMembers } from '../
 import { createCallMeeting, setCallAdmission } from '../callsMeeting';
 import type { DemoStore } from '../store';
 import type { CallerContext } from './auth';
-import { requireConversationMember } from './chatShared';
+import { isExtDmSendAllowed, requireConversationMember } from './chatShared';
 
 export interface Failure {
   ok: false;
@@ -46,6 +46,16 @@ export function visibleCall(store: DemoStore, caller: CallerContext, callId: str
   return { ok: true, call };
 }
 
+/**
+ * An `ext_dm` call needs the contact pair accepted on both sides, as the server's `check_ext_dm_pair`;
+ * the caller's membership is checked first, so a non-member still gets 404.
+ */
+export function extDmPairAllowed(store: DemoStore, caller: CallerContext, conversationId: string): boolean {
+  const conv = store.chat.conversations.get(conversationId);
+  if (!conv || conv.kind !== 'ext_dm') return true;
+  return isExtDmSendAllowed(store, conv, caller.orgId, caller.userId);
+}
+
 /** `POST /v1/calls`: starts a call, or joins the live one (`created` false). */
 export function startCall(
   store: DemoStore,
@@ -55,6 +65,7 @@ export function startCall(
   const conv = requireConversationMember(store, input.conversationId, caller.orgId, caller.userId);
   if (!conv) return fail('not_found');
   if (conv.archivedAt !== null) return fail('conversation_archived');
+  if (!extDmPairAllowed(store, caller, conv.id)) return fail('permission_denied');
 
   const live = store.calls.liveCallIn(conv.id);
   if (live) {
@@ -133,6 +144,7 @@ export function startCall(
 export function acceptCall(store: DemoStore, caller: CallerContext, callId: string, clientId: string): CallOutcome {
   const found = visibleCall(store, caller, callId);
   if (!found.ok) return found;
+  if (!extDmPairAllowed(store, caller, found.call.conversationId)) return fail('permission_denied');
   return acceptInTx(store, caller, found.call, clientId);
 }
 
