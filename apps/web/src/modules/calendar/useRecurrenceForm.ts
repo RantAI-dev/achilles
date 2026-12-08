@@ -36,13 +36,19 @@ export function useRecurrenceForm({ open, initial, start, previewStart, hasRoom 
   }, [open, initialKey]);
 
   const startKey = JSON.stringify(start);
-  const built = useMemo(
-    () => buildRepeatRule(state, JSON.parse(startKey) as SeriesStart, hasRoom),
-    [state, startKey, hasRoom]
-  );
+  const altKey = JSON.stringify(previewStart ?? null);
+  // An occurrence edit can send the series start ("all") or its own ("following"); a rule valid from
+  // either may be saved, and the scope dialog checks it against the start of the scope chosen.
+  const built = useMemo(() => {
+    const own = buildRepeatRule(state, JSON.parse(startKey) as SeriesStart, hasRoom);
+    const alt = JSON.parse(altKey) as SeriesStart | null;
+    if (own.ok || alt === null || altKey === startKey) return own;
+    const fromSeries = buildRepeatRule(state, alt, hasRoom);
+    return fromSeries.ok ? fromSeries : own;
+  }, [state, startKey, altKey, hasRoom]);
   const rule = built.ok ? built.rule : null;
   const error = built.ok ? null : built.message;
-  const previewKey = JSON.stringify(previewStart ?? null);
+  const previewKey = altKey;
   const preview = useMemo<RulePreview | null>(
     () => (rule === null ? null : previewRule(rule, (previewStart ?? JSON.parse(startKey) as SeriesStart))),
     [rule, startKey, previewStart, previewKey]
