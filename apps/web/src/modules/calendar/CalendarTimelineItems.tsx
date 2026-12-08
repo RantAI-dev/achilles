@@ -1,6 +1,7 @@
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Building2, FileText, Lock, MapPin, Video } from 'lucide-react';
+import { occurrenceKey } from './calendarOccurrence';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { achillesConferenceOf } from '../../api/queries/useCalendar';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -64,7 +65,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
       .map(
         (ev): TimelineEntry => ({
           kind: 'event',
-          id: ev.id,
+          id: occurrenceKey(ev),
           startHour: ev.startHour,
           durationHours: ev.durationHours,
           event: ev,

@@ -8,10 +8,8 @@ import {
   usePatchEvent,
 } from '../../api/queries/useCalendar';
 import { Button } from '../../components/ui/button';
-import { DatePicker } from '../../components/ui/date-picker';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { Select, type SelectOption } from '../../components/ui/select';
-import { Switch } from '../../components/ui/switch';
 import {
   DURATION_OPTIONS,
   clampEventSlot,
@@ -25,8 +23,17 @@ import { useSession } from '../../auth/SessionContext';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
+import type { SeriesStart } from '../../lib/rrule';
 import { buildStartLocal, type CalendarViewEvent } from './calendarMappers';
+import { EventFormRecurrence } from './EventFormRecurrence';
 import { EventFormRoomAndAttendees } from './EventFormRoomAndAttendees';
+import { EventFormWhen } from './EventFormWhen';
+import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
+import { defaultRepeatState, repeatStateFromRule } from './recurrenceRule';
+import type { SeriesScope } from './recurrenceScope';
+import { useRecurrenceEnabled } from './useRecurrenceEnabled';
+import { useRecurrenceForm } from './useRecurrenceForm';
+import { useSeriesEdit } from './useSeriesEdit';
 import {
   buildEventRequestPayload,
   handleEventMutationError,
@@ -177,6 +184,37 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const startLocal = buildStartLocal(eventDate, modalClampedSlot.startHour);
   const durationMinutes = Math.round(modalClampedSlot.durationHours * 60);
 
+  const recurrenceOn = useRecurrenceEnabled();
+  const hasRoom = !isGuest && !isAllDay && roomId !== '';
+  const formStart: SeriesStart = isAllDay
+    ? { kind: 'allDay', startOn: eventDate, endOn: endDate >= eventDate ? endDate : eventDate }
+    : { kind: 'timed', startLocal, timeZone: ianaTimeZone, durationMinutes };
+  // Only a master (not an exception row) carries a rule the form can edit.
+  const storedRule = editingEvent && !editingEvent.seriesId ? (editingEvent.rrule ?? null) : null;
+  const repeat = useRecurrenceForm({
+    open,
+    initial:
+      storedRule && editingEvent
+        ? repeatStateFromRule(storedRule, editingEvent.date, ianaTimeZone)
+        : defaultRepeatState(prefill?.date || selectedDate || todayIso),
+    start: formStart,
+    hasRoom,
+  });
+  const showRepeat = recurrenceOn && (editingEvent === null || storedRule !== null);
+  const startTouched =
+    editingEvent === null ||
+    (isAllDay
+      ? eventDate !== editingEvent.date || endDate !== editingEvent.endDate
+      : startLocal !== editingEvent.startLocal || durationMinutes !== editingEvent.durationMinutes);
+  const series = useSeriesEdit({
+    enabled: recurrenceOn,
+    open,
+    editingEvent,
+    rule: repeat.rule,
+    ruleChanged: repeat.changed,
+    startTouched,
+  });
+
   const { roomConflicts, roomCheckFailed, refreshRoomAvailability, attendeeWarnings } =
     useEventFormChecks({
     open,
@@ -190,6 +228,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     ianaTimeZone,
     editingEventId: editingEvent?.id ?? null,
     attendeeIds,
+    series: series.seriesCheck,
   });
 
   const availableDurationOptions = useMemo<SelectOption<string>[]>(() => {
@@ -267,6 +306,10 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
     setFieldErrors({});
     setFormError(null);
+    if (recurrenceOn && repeat.error) {
+      setFormError(repeat.error);
+      return;
+    }
 
     const safeLayer: CalendarLayer = isGuest
       ? 'personal'
@@ -318,11 +361,16 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       durationMinutes,
     });
 
+    if (series.seriesEdit) {
+      series.askScope(body);
+      return;
+    }
+
     try {
       if (editingEvent) {
         await patchEventMutation.mutateAsync({ id: editingEvent.id, body });
       } else {
-        await createEventMutation.mutateAsync(body);
+        await createEventMutation.mutateAsync(recurrenceOn && repeat.rule ? { ...body, rrule: repeat.rule } : body);
       }
       onSaved(eventDate);
       onOpenChange(false);
@@ -337,7 +385,27 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     }
   };
 
+  const chooseScope = async (scope: SeriesScope) => {
+    const req = series.scopedFor(scope);
+    if (!req) return;
+    series.setScopeOpen(false);
+    try {
+      await patchEventMutation.mutateAsync(req);
+      onSaved(eventDate);
+      onOpenChange(false);
+    } catch (err) {
+      await handleEventMutationError(err, {
+        resolvedRoomId: !isGuest && !isAllDay && roomId ? roomId : null,
+        isAllDay,
+        refreshRoomAvailability: (targetRoomId) => refreshRoomAvailability(targetRoomId, series.checkFor(scope)),
+        setFieldErrors,
+        setFormError,
+      });
+    }
+  };
+
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title={editingEvent ? 'Edit Event' : 'New Event'}
@@ -375,114 +443,39 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="event-all-day" className="text-xs font-medium text-foreground cursor-pointer">
-                All-day event
-              </label>
-              <Switch
-                id="event-all-day"
-                checked={isAllDay}
-                onCheckedChange={handleToggleAllDay}
-                aria-label="All-day event"
+            <EventFormWhen
+              isAllDay={isAllDay}
+              onToggleAllDay={handleToggleAllDay}
+              eventDate={eventDate}
+              endDate={endDate}
+              setEventDate={setEventDate}
+              setEndDate={setEndDate}
+              startHour={startHour}
+              onStartHourChange={handleStartHourChange}
+              startTimeOptions={startTimeOptions}
+              duration={duration}
+              setDuration={setDuration}
+              availableDurationOptions={availableDurationOptions}
+              calSettings={calSettings}
+              holidayByDate={holidayByDate}
+              selectedDateHoliday={selectedDateHoliday}
+              selectedDateIsWorking={selectedDateIsWorking}
+              fieldErrors={fieldErrors}
+            />
+
+            {showRepeat && (
+              <EventFormRecurrence
+                state={repeat.state}
+                onChange={repeat.setState}
+                error={repeat.error}
+                preview={repeat.preview}
+                timeZone={ianaTimeZone}
+                locked={series.seriesEdit !== null}
+                weekStartsOn={calSettings.weekStartsOn}
+                workingDays={calSettings.workingDays}
+                holidayByDate={holidayByDate}
+                startDate={eventDate}
               />
-            </div>
-
-            {isAllDay ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-foreground block">Start Date</span>
-                  <DatePicker
-                    value={eventDate}
-                    onValueChange={(d) => {
-                      setEventDate(d);
-                      if (endDate < d) setEndDate(d);
-                    }}
-                    weekStartsOn={calSettings.weekStartsOn}
-                    workingDays={calSettings.workingDays}
-                    holidayByDate={holidayByDate}
-                    aria-label="Start date"
-                    className="w-full"
-                  />
-                  {fieldErrors.startOn && (
-                    <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.startOn}</p>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-foreground block">End Date</span>
-                  <DatePicker
-                    value={endDate}
-                    onValueChange={setEndDate}
-                    weekStartsOn={calSettings.weekStartsOn}
-                    workingDays={calSettings.workingDays}
-                    holidayByDate={holidayByDate}
-                    aria-label="End date"
-                    className="w-full"
-                  />
-                  {fieldErrors.endOn && (
-                    <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.endOn}</p>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-foreground block">Date</span>
-                  <DatePicker
-                    value={eventDate}
-                    onValueChange={setEventDate}
-                    weekStartsOn={calSettings.weekStartsOn}
-                    workingDays={calSettings.workingDays}
-                    holidayByDate={holidayByDate}
-                    aria-label="Event date"
-                    className="w-full"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-foreground block">Start Time</span>
-                  <Select
-                    value={startHour}
-                    onValueChange={handleStartHourChange}
-                    options={startTimeOptions}
-                    aria-label="Start time"
-                    className="w-full"
-                  />
-                  {fieldErrors.startLocal && (
-                    <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.startLocal}</p>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-foreground block">Duration</span>
-                  <Select
-                    value={duration}
-                    onValueChange={setDuration}
-                    options={availableDurationOptions}
-                    aria-label="Event duration"
-                    className="w-full"
-                  />
-                  {fieldErrors.durationMinutes && (
-                    <p className="text-xs text-rose-600 dark:text-rose-400">
-                      {fieldErrors.durationMinutes}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {(selectedDateHoliday || !selectedDateIsWorking) && (
-              <div
-                className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
-                  selectedDateHoliday?.kind === 'public'
-                    ? 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                    : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                }`}
-              >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {selectedDateHoliday
-                    ? `${selectedDateHoliday.kind === 'public' ? 'Public holiday' : 'Company off day'}: ${selectedDateHoliday.name}`
-                    : 'This date is outside standard company working days.'}
-                </span>
-              </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -569,7 +562,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               type="submit"
               variant="default"
               size="sm"
-              disabled={!title.trim() || roomConflicts.length > 0 || isSaving}
+              disabled={!title.trim() || roomConflicts.length > 0 || isSaving || (recurrenceOn && repeat.error !== null)}
             >
               {isSaving ? 'Saving…' : editingEvent ? 'Save Changes' : 'Schedule Event'}
             </Button>
@@ -577,5 +570,14 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
         </form>
       </DialogContent>
     </Dialog>
+    <RecurrenceScopeDialog
+      open={series.scopeOpen}
+      onOpenChange={series.setScopeOpen}
+      action="edit"
+      allowThis={!repeat.changed}
+      onChoose={(scope) => void chooseScope(scope)}
+      busy={isSaving}
+    />
+    </>
   );
 };

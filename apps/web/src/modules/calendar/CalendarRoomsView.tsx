@@ -328,7 +328,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                         if (booking.title === null || booking.eventId === null) {
                           return (
                             <div
-                              key={booking.id}
+                              key={`${booking.id}-${booking.startAt}`}
                               style={{
                                 left: `calc(${leftPct}% + 4px)`,
                                 width: `calc(${widthPct}% - 8px)`,
@@ -349,13 +349,13 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                           );
                         }
 
-                        const triggerKey = `room-${room.id}-${booking.id}`;
+                        const triggerKey = `room-${room.id}-${booking.id}-${booking.startAt}`;
                         const isOpen = selectedEventKey === triggerKey;
-                        const existingEvent = events.find((e) => e.id === booking.eventId);
+                        const existingEvent = events.find((e) => e.id === booking.eventId && e.startAt === booking.startAt);
 
                         return (
                           <Popover.Root
-                            key={booking.id}
+                            key={`${booking.id}-${booking.startAt}`}
                             open={isOpen}
                             onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                           >

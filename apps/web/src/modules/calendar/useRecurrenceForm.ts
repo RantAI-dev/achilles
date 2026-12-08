@@ -1,0 +1,56 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { SeriesStart } from '../../lib/rrule';
+import { buildRepeatRule, type RepeatState } from './recurrenceRule';
+import { previewRule, type RulePreview } from './recurrencePreview';
+
+export function sameRepeatState(a: RepeatState, b: RepeatState): boolean {
+  if (a.freq !== b.freq || a.interval !== b.interval) return false;
+  if (a.end.kind !== b.end.kind) return false;
+  if (a.end.kind === 'count' && b.end.kind === 'count' && a.end.count !== b.end.count) return false;
+  if (a.end.kind === 'until' && b.end.kind === 'until' && a.end.date !== b.end.date) return false;
+  const wa = [...a.weekdays].sort((x, y) => x - y).join(',');
+  const wb = [...b.weekdays].sort((x, y) => x - y).join(',');
+  return wa === wb;
+}
+
+interface RecurrenceFormArgs {
+  open: boolean;
+  /** The state the control opens with: the stored rule of a series, or the default for a new event. */
+  initial: RepeatState;
+  start: SeriesStart;
+  hasRoom: boolean;
+}
+
+/**
+ * The repeat control's state, the rule it builds (or the message that stops submit), and the preview.
+ * `changed` tells an edit whether the rule moved away from the stored one.
+ */
+export function useRecurrenceForm({ open, initial, start, hasRoom }: RecurrenceFormArgs) {
+  const [state, setState] = useState<RepeatState>(initial);
+  const initialKey = JSON.stringify(initial);
+
+  useEffect(() => {
+    if (open) setState(JSON.parse(initialKey) as RepeatState);
+  }, [open, initialKey]);
+
+  const startKey = JSON.stringify(start);
+  const built = useMemo(
+    () => buildRepeatRule(state, JSON.parse(startKey) as SeriesStart, hasRoom),
+    [state, startKey, hasRoom]
+  );
+  const rule = built.ok ? built.rule : null;
+  const error = built.ok ? null : built.message;
+  const preview = useMemo<RulePreview | null>(
+    () => (rule === null ? null : previewRule(rule, JSON.parse(startKey) as SeriesStart)),
+    [rule, startKey]
+  );
+
+  return {
+    state,
+    setState,
+    rule,
+    error,
+    preview,
+    changed: !sameRepeatState(state, initial),
+  };
+}
