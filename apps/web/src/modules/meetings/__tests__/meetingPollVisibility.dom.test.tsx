@@ -54,6 +54,7 @@ beforeEach(() => {
   environmentManager.setIsServer(() => false);
   focusManager.setFocused(true);
   Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   timeoutManager.setTimeoutProvider(manualProvider());
 });
 
@@ -63,6 +64,7 @@ afterEach(() => {
   focusManager.setFocused(undefined);
   environmentManager.setIsServer(() => typeof window === 'undefined' || 'Deno' in globalThis);
   Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
 });
 
 async function flushMicrotasks(): Promise<void> {
@@ -136,6 +138,7 @@ describe('meeting detail poll visibility', () => {
     expect(getCalls.count).toBeGreaterThan(afterMount);
 
     Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
       await flushMicrotasks();
@@ -143,6 +146,7 @@ describe('meeting detail poll visibility', () => {
     expect(activeIntervals.filter((record) => record.delay === POLL_MS)).toHaveLength(0);
 
     Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
       await flushMicrotasks();

@@ -1,5 +1,4 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
 import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
@@ -18,22 +17,8 @@ import {
   type MeetingResponse,
   type PatchMeetingRequest,
 } from '../clients/meetings';
+import { useDocumentVisible } from '../../lib/useDocumentVisible';
 import { meetingKeys, useMeetingQueryClient } from './meetingKeys';
-
-function useDocumentVisible(): boolean {
-  const [visible, setVisible] = useState(() =>
-    typeof document === 'undefined' ? true : !document.hidden
-  );
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const onVisibility = () => setVisible(!document.hidden);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
-
-  return visible;
-}
 
 export function useMeetingsList(options?: { enabled?: boolean }) {
   const transport = useFeatureTransport('meetings');
