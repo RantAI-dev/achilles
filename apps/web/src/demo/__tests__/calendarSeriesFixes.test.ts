@@ -155,6 +155,29 @@ describe('demo recurrence parity fixes', () => {
     expect(others.isAvailable).toBe(false);
   });
 
+  test('room availability excluding an exception row ignores only that row hold, not the series', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const cookie = await login(fetch, ALEX.email);
+    const master = await createSeries(fetch, cookie, { roomId: ROOM_ID, ...timed('2027-01-04T10:00:00'), rrule: 'FREQ=WEEKLY;COUNT=6' });
+    const moved = await call(fetch, cookie, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'this',
+      instanceStart: K[1],
+      startLocal: '2027-01-12T15:00:00',
+    });
+    expect(moved.status).toBe(200);
+    const exception = (await moved.json()) as { id: string };
+    const check = async (startLocal: string) => {
+      const { isAllDay: _isAllDay, ...slot } = timed(startLocal);
+      const res = await call(fetch, cookie, 'POST', '/v1/calendar/rooms/availability', { roomId: ROOM_ID, ...slot, excludeEventId: exception.id });
+      return ((await res.json()) as { isAvailable: boolean; conflicts: { startAt: string }[] });
+    };
+    expect((await check('2027-01-12T15:00:00')).isAvailable).toBe(true);
+    const master18 = await check('2027-01-18T10:00:00');
+    expect(master18.isAvailable).toBe(false);
+    expect(master18.conflicts.map((c) => c.startAt)).toEqual([K[2]]);
+  });
+
   test('cancelling this past the end of a bounded series is a no-op, off the rule is 400', async () => {
     const store = new DemoStore();
     const fetch = createDemoFetchWithStore(store, { browserSession: false });
