@@ -1,0 +1,362 @@
+// Edits and cancellations of a recurring series by scope: `this`, `following` or `all`
+// (docs/calendar-meetings.md "Calendar"). A single event keeps its own path in calendarEvents.ts.
+import { canonicalRule, expandRule, type Rule, type SeriesStart } from '../../lib/rrule';
+import { formatIsoInstant } from '../../lib/rrule/date';
+import { splitRuleAt } from '../../lib/rrule/split';
+import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
+import { hasRule, isExceptionRecord, occurrenceKey, seriesStartOf as recordSeriesStart } from '../calendarSeriesRows';
+import { parseRfc3339Instant } from '../calendarTime';
+import {
+  errorResponse,
+  type FieldError,
+  fieldError,
+  jsonResponse,
+  noContentResponse,
+  parseRawQuery,
+} from '../http';
+import type { RequestContext } from './auth';
+import { collectEventUnknownFields, validateEventInput } from './calendarEventsValidate';
+import {
+  applyValidated,
+  type Caller,
+  checkEventReferences,
+  occurrenceSpans,
+  parseRuleField,
+  patchInput,
+  roomClashes,
+  type RuleField,
+  seriesStartOf,
+  singleSpan,
+} from './calendarEventsShared';
+
+type Scope = 'this' | 'following' | 'all';
+
+const SCOPES = new Set<string>(['this', 'following', 'all']);
+const DAY_MS = 86_400_000;
+
+/** The series start and parsed rule of a master, or null when the stored rule does not parse. */
+function ruleOf(ev: CalendarEventRecord): { start: SeriesStart; rule: Rule } | null {
+  if (!hasRule(ev)) return null;
+  const start = recordSeriesStart(ev);
+  if (!start) return null;
+  const parsed = parseRuleField(ev.rrule, start, false);
+  return parsed.ok ? { start, rule: parsed.rule } : null;
+}
+
+function dateOfMs(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** Whether the series' rule generates an occurrence at `keyMs`, whether or not an exception replaces it. */
+function isOccurrence(ev: CalendarEventRecord, keyMs: number): boolean {
+  const parsed = ruleOf(ev);
+  if (!parsed) return false;
+  const key = formatIsoInstant(keyMs);
+  const window =
+    parsed.start.kind === 'timed'
+      ? { fromAt: formatIsoInstant(keyMs - 1), toAt: formatIsoInstant(keyMs + 1) }
+      : { fromOn: dateOfMs(keyMs), toOn: dateOfMs(keyMs + DAY_MS) };
+  return expandRule(parsed.rule, parsed.start, window).some((o) => occurrenceKey(o) === key);
+}
+
+function exceptionsOf(events: Map<string, CalendarEventRecord>, masterId: string): CalendarEventRecord[] {
+  return [...events.values()].filter((e) => e.seriesId === masterId);
+}
+
+function cloneRecord(ev: CalendarEventRecord, now: string): CalendarEventRecord {
+  return {
+    ...ev,
+    slotSeq: newCalendarId(),
+    attendees: ev.attendees.map((a) => ({ ...a })),
+    conference: ev.conference ? { ...ev.conference } : null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function invalid(ctx: RequestContext, errors: FieldError[]): Response {
+  return errorResponse('invalid_request', ctx.requestId, { errors });
+}
+
+/** Scope addressing for a PATCH: which record the body edits, and the key it addresses. */
+function addressPatch(
+  ctx: RequestContext,
+  event: CalendarEventRecord,
+  obj: Record<string, unknown>,
+): { ok: true; scope: Scope | null; keyMs: number | null } | { ok: false; response: Response } {
+  const errors: FieldError[] = [];
+  const isException = event.seriesId !== null;
+  let scope: Scope | null = null;
+  let keyMs: number | null = null;
+
+  if (isException) {
+    if ('editScope' in obj) errors.push(fieldError('/editScope', 'invalid', 'editScope is not allowed on an exception.'));
+    if ('instanceStart' in obj) errors.push(fieldError('/instanceStart', 'invalid', 'instanceStart is not allowed on an exception.'));
+    if ('rrule' in obj) errors.push(fieldError('/rrule', 'invalid', 'rrule is not allowed on an exception.'));
+  } else if (!hasRule(event)) {
+    if ('editScope' in obj) errors.push(fieldError('/editScope', 'invalid', 'editScope is only allowed on recurring events.'));
+    if ('instanceStart' in obj) errors.push(fieldError('/instanceStart', 'invalid', 'instanceStart requires editScope.'));
+  } else {
+    if (!('editScope' in obj)) {
+      errors.push(fieldError('/editScope', 'required', 'editScope is required when editing a recurring series.'));
+    } else if (typeof obj.editScope !== 'string' || !SCOPES.has(obj.editScope)) {
+      errors.push(fieldError('/editScope', 'invalid', 'Use "this", "following", or "all".'));
+    } else {
+      scope = obj.editScope as Scope;
+    }
+    if (scope === 'all' && 'instanceStart' in obj) {
+      errors.push(fieldError('/instanceStart', 'invalid', 'instanceStart is not allowed with editScope "all".'));
+    } else if (scope === 'this' || scope === 'following') {
+      if (!('instanceStart' in obj)) {
+        errors.push(fieldError('/instanceStart', 'required', 'instanceStart is required with editScope "this" or "following".'));
+      } else {
+        const ms = typeof obj.instanceStart === 'string' ? parseRfc3339Instant(obj.instanceStart) : null;
+        if (ms === null) {
+          errors.push(fieldError('/instanceStart', 'invalid_format', 'Use an RFC 3339 instant.'));
+        } else if (!isOccurrence(event, ms)) {
+          errors.push(fieldError('/instanceStart', 'not_an_occurrence', 'instanceStart is not an occurrence of this series.'));
+        } else {
+          keyMs = ms;
+        }
+      }
+    }
+    if (scope === 'this' && 'rrule' in obj) {
+      errors.push(fieldError('/rrule', 'invalid', 'rrule is not allowed with editScope "this".'));
+    }
+  }
+  if (errors.length > 0) return { ok: false, response: invalid(ctx, errors) };
+  return { ok: true, scope, keyMs };
+}
+
+/** PATCH on a series master or an exception. The caller has checked the organizer and the cancellation. */
+export function handleSeriesPatch(
+  ctx: RequestContext,
+  caller: Caller,
+  event: CalendarEventRecord,
+  obj: Record<string, unknown>,
+): Response {
+  const address = addressPatch(ctx, event, obj);
+  if (!address.ok) return address.response;
+  const { scope, keyMs } = address;
+
+  const isException = isExceptionRecord(event);
+  const events = ctx.store.calendar.events;
+  const thisKey = keyMs !== null ? formatIsoInstant(keyMs) : isException ? event.recurrenceInstanceStart : null;
+  const existingThis =
+    scope === 'this' && thisKey !== null
+      ? exceptionsOf(events, event.id).find((e) => e.recurrenceInstanceStart === thisKey)
+      : undefined;
+  if (existingThis?.cancelledAt) {
+    return errorResponse('conflict', ctx.requestId, { message: 'This occurrence is cancelled.' });
+  }
+
+  const body: Record<string, unknown> = { ...obj };
+  delete body.editScope;
+  delete body.instanceStart;
+  delete body.rrule;
+  const validated = validateEventInput(patchInput(existingThis ?? event, body), collectEventUnknownFields(body));
+  if (!validated.ok) return invalid(ctx, validated.errors);
+  const v = validated.value;
+
+  const refErr = checkEventReferences(ctx, caller, validated);
+  if (refErr) return refErr;
+
+  const now = ctx.store.nowIso();
+  const tz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, caller.orgId, caller.userId);
+  const respond = (rec: CalendarEventRecord) =>
+    jsonResponse(ctx.store.calendar.toEventResponse(ctx.store, rec, tz), 200, ctx.requestId);
+
+  if (isException || scope === 'this') {
+    const familyId = isException ? event.seriesId! : event.id;
+    const clash = roomClashes(ctx, caller.orgId, v.roomId, singleSpan(v), (h) => h.familyId === familyId && h.key === thisKey);
+    if (clash) return errorResponse('room_booking_conflict', ctx.requestId);
+
+    if (isException) {
+      applyValidated(event, v, now);
+      ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', event.id);
+      return respond(event);
+    }
+    if (existingThis) {
+      applyValidated(existingThis, v, now);
+      ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', existingThis.id);
+      return respond(existingThis);
+    }
+    const exception: CalendarEventRecord = {
+      ...cloneRecord(event, now),
+      id: newCalendarId(),
+      rrule: null,
+      seriesId: event.id,
+      recurrenceInstanceStart: thisKey,
+    };
+    applyValidated(exception, v, now);
+    events.set(exception.id, exception);
+    ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', exception.id);
+    return respond(exception);
+  }
+
+  const start = seriesStartOf(v);
+  if (!start) return invalid(ctx, [fieldError('/startLocal', 'required', 'startLocal is required.')]);
+  const hasRoom = v.roomId !== null;
+
+  if (scope === 'all') {
+    let next: RuleField | null = null;
+    if (!('rrule' in obj) || obj.rrule !== null) {
+      next = parseRuleField('rrule' in obj ? obj.rrule : event.rrule, start, hasRoom);
+      if (!next.ok) return invalid(ctx, next.errors);
+    }
+    const spans = next?.ok ? occurrenceSpans(next.rule, start) : singleSpan(v);
+    if (roomClashes(ctx, caller.orgId, v.roomId, spans, (h) => h.familyId === event.id)) {
+      return errorResponse('room_booking_conflict', ctx.requestId);
+    }
+    for (const ex of exceptionsOf(events, event.id)) events.delete(ex.id);
+    event.rrule = next?.ok ? next.text : null;
+    applyValidated(event, v, now);
+    ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', event.id);
+    return respond(event);
+  }
+
+  // following: the old series keeps the occurrences before the split; the new one takes the patch.
+  const master = ruleOf(event);
+  if (!master || keyMs === null) return invalid(ctx, [fieldError('/rrule', 'invalid', 'The series has no rule.')]);
+  const split = splitRuleAt(master.rule, master.start, keyMs);
+  let nextRule: RuleField;
+  if ('rrule' in obj) {
+    if (obj.rrule === null) {
+      return invalid(ctx, [fieldError('/rrule', 'invalid', 'rrule cannot be cleared with editScope "following".')]);
+    }
+    nextRule = parseRuleField(obj.rrule, start, hasRoom);
+  } else {
+    if (!split.tail) return invalid(ctx, [fieldError('/instanceStart', 'not_an_occurrence', 'No occurrence is left from this point.')]);
+    nextRule = parseRuleField(canonicalRule(split.tail), start, hasRoom);
+  }
+  if (!nextRule.ok) return invalid(ctx, nextRule.errors);
+
+  const splitMs = keyMs;
+  const clash = roomClashes(
+    ctx,
+    caller.orgId,
+    v.roomId,
+    occurrenceSpans(nextRule.rule, start),
+    (h) => h.familyId === event.id && h.key !== null && Date.parse(h.key) >= splitMs,
+  );
+  if (clash) return errorResponse('room_booking_conflict', ctx.requestId);
+
+  for (const ex of exceptionsOf(events, event.id)) {
+    if (ex.recurrenceInstanceStart !== null && Date.parse(ex.recurrenceInstanceStart) >= splitMs) events.delete(ex.id);
+  }
+  if (split.head) {
+    event.rrule = canonicalRule(split.head);
+  } else {
+    event.cancelledAt = now;
+  }
+  event.updatedAt = now;
+
+  const next = cloneRecord(event, now);
+  next.id = newCalendarId();
+  next.rrule = nextRule.text;
+  next.seriesId = null;
+  next.recurrenceInstanceStart = null;
+  next.cancelledAt = null;
+  applyValidated(next, v, now);
+  events.set(next.id, next);
+  ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', next.id);
+  return respond(next);
+}
+
+/** DELETE with `editScope` and `instanceStart` on a series master. Repeats are no-ops (204). */
+export function handleSeriesDelete(
+  ctx: RequestContext,
+  caller: Caller,
+  event: CalendarEventRecord,
+  rawQuery: string | undefined,
+): Response {
+  const query = parseRawQuery(rawQuery);
+  const scopeRaw = query.values.get('editScope');
+  const instanceRaw = query.values.get('instanceStart');
+  const errors: FieldError[] = [];
+  let scope: Scope | null = null;
+  let keyMs: number | null = null;
+
+  if (isExceptionRecord(event) || !hasRule(event)) {
+    if (scopeRaw !== undefined) errors.push(fieldError('/editScope', 'invalid', 'editScope is only allowed on a recurring series.'));
+    if (instanceRaw !== undefined) errors.push(fieldError('/instanceStart', 'invalid', 'instanceStart requires editScope.'));
+  } else if (scopeRaw === undefined) {
+    errors.push(fieldError('/editScope', 'required', 'editScope is required when cancelling a recurring series.'));
+  } else if (!SCOPES.has(scopeRaw)) {
+    errors.push(fieldError('/editScope', 'invalid', 'Use "this", "following", or "all".'));
+  } else {
+    scope = scopeRaw as Scope;
+    if (scope === 'all' && instanceRaw !== undefined) {
+      errors.push(fieldError('/instanceStart', 'invalid', 'instanceStart is not allowed with editScope "all".'));
+    } else if (scope !== 'all') {
+      const ms = instanceRaw === undefined ? null : parseRfc3339Instant(instanceRaw);
+      if (ms === null) {
+        errors.push(fieldError('/instanceStart', instanceRaw === undefined ? 'required' : 'invalid_format', 'Use an RFC 3339 instant.'));
+      } else if (scope === 'this' && !isOccurrence(event, ms)) {
+        errors.push(fieldError('/instanceStart', 'not_an_occurrence', 'instanceStart is not an occurrence of this series.'));
+      } else {
+        keyMs = ms;
+      }
+    }
+  }
+  if (errors.length > 0) return invalid(ctx, errors);
+
+  const now = ctx.store.nowIso();
+  const events = ctx.store.calendar.events;
+  const noChange = () => noContentResponse(ctx.requestId);
+
+  if (event.cancelledAt !== null) return noChange();
+
+  if (scope === 'all') {
+    event.cancelledAt = now;
+    event.updatedAt = now;
+    ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', event.id);
+    return noChange();
+  }
+
+  if (scope === 'this' && keyMs !== null) {
+    const key = formatIsoInstant(keyMs);
+    const existing = exceptionsOf(events, event.id).find((e) => e.recurrenceInstanceStart === key);
+    if (existing) {
+      if (existing.cancelledAt !== null) return noChange();
+      existing.cancelledAt = now;
+      existing.updatedAt = now;
+      ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', existing.id);
+      return noChange();
+    }
+    const exception: CalendarEventRecord = {
+      ...cloneRecord(event, now),
+      id: newCalendarId(),
+      rrule: null,
+      seriesId: event.id,
+      recurrenceInstanceStart: key,
+      cancelledAt: now,
+    };
+    events.set(exception.id, exception);
+    ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', exception.id);
+    return noChange();
+  }
+
+  // following: keep the occurrences before the split; a repeat finds nothing to change.
+  if (keyMs === null) return noChange();
+  const master = ruleOf(event);
+  if (!master) return noChange();
+  const split = splitRuleAt(master.rule, master.start, keyMs);
+  const nextRule = split.head ? canonicalRule(split.head) : null;
+  const hasTail = [...exceptionsOf(events, event.id)].some(
+    (ex) => ex.recurrenceInstanceStart !== null && Date.parse(ex.recurrenceInstanceStart) >= keyMs,
+  );
+  if (nextRule === event.rrule && !hasTail) return noChange();
+
+  for (const ex of exceptionsOf(events, event.id)) {
+    if (ex.recurrenceInstanceStart !== null && Date.parse(ex.recurrenceInstanceStart) >= keyMs) events.delete(ex.id);
+  }
+  if (nextRule === null) {
+    event.cancelledAt = now;
+  } else {
+    event.rrule = nextRule;
+  }
+  event.updatedAt = now;
+  ctx.store.audit(caller.orgId, 'calendar.event_cancelled', 'calendar_event', event.id);
+  return noChange();
+}

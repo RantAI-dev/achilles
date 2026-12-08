@@ -4,11 +4,8 @@ import {
   requireCalendarCaller,
   sharesTeam,
 } from '../calendarStore';
-import {
-  intervalsOverlap,
-  MAX_WINDOW_MS,
-  parseRfc3339Instant,
-} from '../calendarTime';
+import { MAX_WINDOW_MS, parseRfc3339Instant } from '../calendarTime';
+import { rowsOf } from '../calendarSeriesRows';
 import {
   collectUnknownFields,
   errorResponse,
@@ -117,22 +114,24 @@ export async function handleFreeBusy(ctx: RequestContext): Promise<Response> {
       endAtMs: number;
     }[] = [];
 
-    for (const ev of ctx.store.calendar.events.values()) {
-      if (ev.orgId !== auth.caller.orgId || ev.cancelledAt !== null || ev.showAs === 'free') continue;
+    const all = [...ctx.store.calendar.events.values()];
+    for (const ev of all) {
+      if (ev.orgId !== auth.caller.orgId || ev.cancelledAt !== null) continue;
       const isParticipant =
         ev.organizerId === uid || ev.attendees.some((a) => a.userId === uid && a.rsvp !== 'declined');
       if (!isParticipant) continue;
-      const interval = ctx.store.calendar.resolveEventInterval(ev, targetTz);
-      if (!intervalsOverlap(interval.startAtMs, interval.endAtMs, fromAtMs!, toAtMs!)) continue;
-      rows.push({
-        startAt: interval.startAt,
-        endAt: interval.endAt,
-        showAs: ev.showAs,
-        ownerId: uid,
-        ownerDisplayName: displayName,
-        startAtMs: interval.startAtMs,
-        endAtMs: interval.endAtMs,
-      });
+      for (const row of rowsOf(ev, all, targetTz, { fromMs: fromAtMs!, toMs: toAtMs! })) {
+        if (row.event.showAs === 'free') continue;
+        rows.push({
+          startAt: row.startAt,
+          endAt: row.endAt,
+          showAs: row.event.showAs,
+          ownerId: uid,
+          ownerDisplayName: displayName,
+          startAtMs: row.startAtMs,
+          endAtMs: row.endAtMs,
+        });
+      }
     }
 
     rows.sort((a, b) =>
@@ -188,19 +187,21 @@ export function handleUserAvailability(ctx: RequestContext): Response {
   let hasOoo = false;
 
   const targetTz = ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, targetId);
-  for (const ev of ctx.store.calendar.events.values()) {
-    if (ev.orgId !== auth.caller.orgId || ev.cancelledAt !== null || ev.showAs === 'free') continue;
+  const all = [...ctx.store.calendar.events.values()];
+  for (const ev of all) {
+    if (ev.orgId !== auth.caller.orgId || ev.cancelledAt !== null) continue;
     const isParticipant =
       ev.organizerId === targetId || ev.attendees.some((a) => a.userId === targetId && a.rsvp !== 'declined');
     if (!isParticipant) continue;
-    const interval = ctx.store.calendar.resolveEventInterval(ev, targetTz);
-    if (interval.startAtMs <= nowMs && nowMs < interval.endAtMs) {
-      if (ev.showAs === 'ooo' || ev.kind === 'ooo') {
+    for (const row of rowsOf(ev, all, targetTz, { fromMs: nowMs, toMs: nowMs + 1 })) {
+      if (row.event.showAs === 'free') continue;
+      if (row.event.showAs === 'ooo' || row.event.kind === 'ooo') {
         hasOoo = true;
         break;
       }
       hasBusy = true;
     }
+    if (hasOoo) break;
   }
 
   // Same order as the server: out of office wins, then a live meeting, then a busy event.

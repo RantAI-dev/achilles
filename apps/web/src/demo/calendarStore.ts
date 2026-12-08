@@ -1,11 +1,12 @@
 import type { components } from '../api/schema.gen';
 import {
   DEFAULT_TIME_ZONE,
-  intervalsOverlap,
   projectAllDayRange,
   resolveTimedSlot,
 } from './calendarTime';
 import type { WorkingHours } from './directoryStore';
+import type { SeriesRow } from './calendarSeriesRows';
+import { findHoldConflicts, type RoomHold } from './calendarHolds';
 import calendarFixture from './fixtures/calendar.json';
 import orgFixture from './fixtures/org.json';
 import { type CallerContext, type RequestContext, resolveCaller } from './handlers/auth';
@@ -91,6 +92,14 @@ export interface CalendarEventRecord {
   endOn: string | null;
   attendees: EventAttendeeRecord[];
   cancelledAt: string | null;
+  /** The canonical RRULE of a series master; null for a single event and for an exception. */
+  rrule: string | null;
+  /** The master an exception belongs to; null for a master and a single event. */
+  seriesId: string | null;
+  /** The occurrence key an exception replaces; null for a master and a single event. */
+  recurrenceInstanceStart: string | null;
+  /** Time-ordered id of the room and slot the record holds, renewed when either moves. Breaks ties on the timeline. */
+  slotSeq: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -216,14 +225,12 @@ export class CalendarStore {
   holidays = new Map<string, HolidayRecord>();
   rooms = new Map<string, RoomRecord>();
   events = new Map<string, CalendarEventRecord>();
-  roomBookings = new Map<string, RoomBookingRecord>();
 
   reset(store: DemoStore): void {
     this.settingsByOrg.clear();
     this.holidays.clear();
     this.rooms.clear();
     this.events.clear();
-    this.roomBookings.clear();
     this.seedFixtures(store);
   }
 
@@ -331,25 +338,14 @@ export class CalendarStore {
         endOn: e.isAllDay ? (e.endOn ?? e.startOn ?? null) : null,
         attendees,
         cancelledAt: null,
+        rrule: null,
+        seriesId: null,
+        recurrenceInstanceStart: null,
+        slotSeq: newCalendarId(),
         createdAt: now,
         updatedAt: now,
       };
       this.events.set(record.id, record);
-
-      if (record.roomId && startAt !== null && endAt !== null && startAtMs !== null && endAtMs !== null) {
-        const bookingId = newCalendarId();
-        this.roomBookings.set(record.id, {
-          bookingId,
-          orgId,
-          roomId: record.roomId,
-          eventId: record.id,
-          bookedById: record.organizerId,
-          startAt,
-          endAt,
-          startAtMs,
-          endAtMs,
-        });
-      }
     }
   }
 
@@ -383,8 +379,23 @@ export class CalendarStore {
     return projected;
   }
 
-  toEventResponse(store: DemoStore, event: CalendarEventRecord, timeZone: string): EventResponse {
-    const interval = this.resolveEventInterval(event, timeZone);
+  /** Kept for callers that ask for one event's conflicts; holds are derived in calendarHolds.ts. */
+  findRoomConflicts(
+    orgId: string,
+    roomId: string,
+    startAtMs: number,
+    endAtMs: number,
+    excludeEventId?: string | null
+  ): RoomHold[] {
+    return findHoldConflicts(this.events.values(), orgId, roomId, startAtMs, endAtMs, (h) =>
+      excludeEventId ? h.familyId === excludeEventId : false
+    );
+  }
+
+  /** `row` is the occurrence or exception a read shows; without one, the record itself. */
+  toEventResponse(store: DemoStore, event: CalendarEventRecord, timeZone: string, row?: SeriesRow): EventResponse {
+    const interval = row ?? this.resolveEventInterval(event, timeZone);
+    const dates = row ? { startOn: row.startOn, endOn: row.endOn } : { startOn: event.startOn, endOn: event.endOn };
     const organizer = store.users.get(event.organizerId);
     return {
       id: event.id,
@@ -403,13 +414,13 @@ export class CalendarStore {
       conference: event.conference,
       agendaDocId: event.agendaDocId,
       isAllDay: event.isAllDay,
-      startLocal: event.startLocal,
+      startLocal: row ? row.startLocal : event.startLocal,
       timeZone: event.timeZone,
       durationMinutes: event.durationMinutes,
       startAt: interval.startAt,
       endAt: interval.endAt,
-      startOn: event.startOn,
-      endOn: event.endOn,
+      startOn: dates.startOn,
+      endOn: dates.endOn,
       attendees: event.attendees.map((a) => ({
         userId: a.userId,
         displayName: store.users.get(a.userId)?.displayName ?? '',
@@ -418,67 +429,15 @@ export class CalendarStore {
         proposedStartAt: null,
         proposedEndAt: null,
       })),
-      // Single events only: recurring series and reminders reach the demo with their web rows.
+      // Reminders reach the demo with their web row.
       reminderMinutes: null,
-      rrule: null,
-      seriesId: null,
-      recurrenceInstanceStart: null,
+      rrule: event.rrule,
+      seriesId: row?.occurrence ? event.id : event.seriesId,
+      recurrenceInstanceStart: row ? row.key : event.recurrenceInstanceStart,
       cancelledAt: event.cancelledAt,
       createdAt: event.createdAt,
       updatedAt: event.updatedAt,
     };
-  }
-
-  findRoomConflicts(
-    orgId: string,
-    roomId: string,
-    startAtMs: number,
-    endAtMs: number,
-    excludeEventId?: string | null
-  ): RoomBookingRecord[] {
-    const hits: RoomBookingRecord[] = [];
-    for (const booking of this.roomBookings.values()) {
-      if (booking.orgId !== orgId || booking.roomId !== roomId) continue;
-      if (excludeEventId && booking.eventId === excludeEventId) continue;
-      if (intervalsOverlap(booking.startAtMs, booking.endAtMs, startAtMs, endAtMs)) {
-        hits.push(booking);
-      }
-    }
-    hits.sort((a, b) =>
-      a.startAtMs !== b.startAtMs
-        ? a.startAtMs - b.startAtMs
-        : a.bookingId < b.bookingId
-          ? -1
-          : a.bookingId > b.bookingId
-            ? 1
-            : 0
-    );
-    return hits;
-  }
-
-  setRoomBooking(event: CalendarEventRecord): void {
-    if (event.cancelledAt !== null || !event.roomId || event.startAt === null || event.endAt === null || event.startAtMs === null || event.endAtMs === null) {
-      this.roomBookings.delete(event.id);
-      return;
-    }
-    const existing = this.roomBookings.get(event.id);
-    // The server deletes and re-inserts a hold whose room or slot moved, so it gets a new id.
-    const unchanged =
-      existing !== undefined &&
-      existing.roomId === event.roomId &&
-      existing.startAtMs === event.startAtMs &&
-      existing.endAtMs === event.endAtMs;
-    this.roomBookings.set(event.id, {
-      bookingId: unchanged ? existing.bookingId : newCalendarId(),
-      orgId: event.orgId,
-      roomId: event.roomId,
-      eventId: event.id,
-      bookedById: event.organizerId,
-      startAt: event.startAt,
-      endAt: event.endAt,
-      startAtMs: event.startAtMs,
-      endAtMs: event.endAtMs,
-    });
   }
 }
 

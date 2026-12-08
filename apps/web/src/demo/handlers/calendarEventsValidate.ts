@@ -58,6 +58,7 @@ export const EVENT_BODY_KEYS = new Set([
   'conference',
   'agendaDocId',
   'attendeeIds',
+  'rrule',
   'isAllDay',
   'startLocal',
   'timeZone',
