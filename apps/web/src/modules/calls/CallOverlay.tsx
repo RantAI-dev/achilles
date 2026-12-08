@@ -113,7 +113,7 @@ function IncomingCard({
   );
 }
 
-/** A silent ring (Do Not Disturb): no tone, a small pill with the same two answers. */
+/** A silent ring (Do Not Disturb): no tone, a small pill with the same answers as the card. */
 function SilentPill({ view, actions }: { view: IncomingView; actions: CallOverlayActions }) {
   return (
     <div role="status" aria-label="Silent incoming call" className="flex items-center justify-between gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
@@ -124,6 +124,16 @@ function SilentPill({ view, actions }: { view: IncomingView; actions: CallOverla
         <Button variant="destructive" size="sm" aria-label="Decline call" onClick={() => actions.decline(view.call.id)}>
           <PhoneOff className="h-3.5 w-3.5" />
         </Button>
+        {view.call.mediaKind === 'video' && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Accept with audio only"
+            onClick={() => actions.accept(view.call.id, { audioOnly: true })}
+          >
+            <Phone className="h-3.5 w-3.5" />
+          </Button>
+        )}
         <Button size="sm" aria-label="Accept call" onClick={() => actions.accept(view.call.id)}>
           <Phone className="h-3.5 w-3.5" />
         </Button>
