@@ -148,11 +148,14 @@ describeContract("calls", (target) => {
     expect(missed[0].system as unknown as Record<string, unknown>).toEqual({
       type: "call_missed", actorId: org.member.userId, userIds: [], mediaKind: "audio",
     });
-    const rowsCount = await rows<{ n: number }>(
-      "SELECT count(*)::int AS n FROM messages WHERE conversation_id = $1 AND kind = 'system' AND payload->>'type' = 'call_missed'",
-      conv.id,
-    );
-    expect(rowsCount[0].n).toBe(1);
+    // Row reads need the server's database; the demo transport has none.
+    if (target().name === "server") {
+      const rowsCount = await rows<{ n: number }>(
+        "SELECT count(*)::int AS n FROM messages WHERE conversation_id = $1 AND kind = 'system' AND payload->>'type' = 'call_missed'",
+        conv.id,
+      );
+      expect(rowsCount[0].n).toBe(1);
+    }
 
     const list = await waitForNotifications(target(), org.admin, (l) => l.some((n) => n.kind === "call_missed"));
     const notes = list.filter((n) => n.kind === "call_missed");
@@ -278,7 +281,9 @@ describeContract("calls", (target) => {
     const colleague = await person(target(), "member", a.orgId);
     const group = await json<Conversation>(await createExternalGroup(target(), a, [colleague.userId, b.userId]), 201);
     expect((await start(target(), a, group.id)).scope).toBe("group");
-    expect(await rows("SELECT id FROM calls WHERE conversation_id IN ($1, $2)", extConv.id, group.id)).toHaveLength(2);
+    if (target().name === "server") {
+      expect(await rows("SELECT id FROM calls WHERE conversation_id IN ($1, $2)", extConv.id, group.id)).toHaveLength(2);
+    }
   });
 
   test("guests, outsiders and bad bodies are answered before any call is read", async () => {
@@ -333,13 +338,15 @@ describeContract("calls", (target) => {
     expect((await getCall(target(), owner, call.id)).state).toBe("active");
 
     expect((await dissolve(target(), owner, room.id, {})).status).toBe(204);
-    const [row] = await rows<{ state: string; end_reason: string }>("SELECT state, end_reason FROM calls WHERE id = $1", call.id);
-    expect(row).toEqual({ state: "ended", end_reason: "conversation_closed" });
-    const calls = await rows<{ n: number }>(
-      "SELECT count(*)::int AS n FROM messages WHERE conversation_id = $1 AND kind = 'system' AND payload->>'type' IN ('call_ended', 'call_missed')",
-      room.id,
-    );
-    expect(calls[0].n).toBe(0);
+    if (target().name === "server") {
+      const [row] = await rows<{ state: string; end_reason: string }>("SELECT state, end_reason FROM calls WHERE id = $1", call.id);
+      expect(row).toEqual({ state: "ended", end_reason: "conversation_closed" });
+      const calls = await rows<{ n: number }>(
+        "SELECT count(*)::int AS n FROM messages WHERE conversation_id = $1 AND kind = 'system' AND payload->>'type' IN ('call_ended', 'call_missed')",
+        room.id,
+      );
+      expect(calls[0].n).toBe(0);
+    }
     removedSocket.close();
   });
 
@@ -348,8 +355,10 @@ describeContract("calls", (target) => {
     const room = await createChannel(target(), owner, people.map((p) => p.userId));
     const call = await start(target(), owner, room.id);
     expect((await api(target(), "POST", `/v1/conversations/${room.id}/archive`, { cookie: owner.cookie })).status).toBe(204);
-    const [row] = await rows<{ state: string; end_reason: string }>("SELECT state, end_reason FROM calls WHERE id = $1", call.id);
-    expect(row).toEqual({ state: "ended", end_reason: "conversation_closed" });
+    if (target().name === "server") {
+      const [row] = await rows<{ state: string; end_reason: string }>("SELECT state, end_reason FROM calls WHERE id = $1", call.id);
+      expect(row).toEqual({ state: "ended", end_reason: "conversation_closed" });
+    }
     await expectErrorEnvelope(await startCall(target(), owner, room.id), "conversation_archived");
     expect((await systemMessages(target(), owner, room.id)).some((m) => String(m.system?.type).startsWith("call_"))).toBe(false);
     const direct = await dm(owner, people[0]);
