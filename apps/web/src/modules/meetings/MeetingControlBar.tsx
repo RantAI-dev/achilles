@@ -181,7 +181,8 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
               <span>{handRaised ? 'Lower hand' : 'Raise hand'}</span>
             </Button>
 
-            <div className="relative">
+            {/* Above the stage tiles (badges at z-10) while the menu is open. */}
+            <div className="relative z-40">
               <Button
                 type="button"
                 variant="secondary"
@@ -198,7 +199,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
                 <div
                   role="menu"
                   aria-label="Reactions"
-                  className="absolute bottom-full right-0 mb-2 flex items-center gap-1 rounded-lg border border-white/15 bg-zinc-900 p-1.5 shadow-lg z-20"
+                  className="absolute bottom-full right-0 mb-2 flex items-center gap-1 rounded-lg border border-white/15 bg-zinc-900 p-1.5 shadow-lg z-50"
                 >
                   {MEETING_REACTIONS.map((emoji) => (
                     <button
