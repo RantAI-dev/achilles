@@ -16,6 +16,7 @@ interface EventFormRoomAndAttendeesProps {
   onRoomChange: (roomId: string) => void;
   roomError?: string;
   roomConflicts: readonly RoomConflictResponse[];
+  roomCheckFailed?: boolean;
   eventDate: string;
   slotStartHour: number;
   slotDurationHours: number;
@@ -38,6 +39,7 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
   onRoomChange,
   roomError,
   roomConflicts,
+  roomCheckFailed,
   eventDate,
   slotStartHour,
   slotDurationHours,
@@ -109,6 +111,12 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
           </div>
 
           {roomError && <p className="text-xs text-rose-600 dark:text-rose-400">{roomError}</p>}
+
+          {roomCheckFailed && roomConflicts.length === 0 && (
+            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              Could not check room availability.
+            </div>
+          )}
 
           {roomConflicts.length > 0 && (
             <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 space-y-1">

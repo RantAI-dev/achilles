@@ -177,7 +177,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const startLocal = buildStartLocal(eventDate, modalClampedSlot.startHour);
   const durationMinutes = Math.round(modalClampedSlot.durationHours * 60);
 
-  const { roomConflicts, refreshRoomAvailability, attendeeWarnings } = useEventFormChecks({
+  const { roomConflicts, roomCheckFailed, refreshRoomAvailability, attendeeWarnings } =
+    useEventFormChecks({
     open,
     isGuest,
     isAllDay,
@@ -545,6 +546,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               onRoomChange={setRoomId}
               roomError={fieldErrors.roomId}
               roomConflicts={roomConflicts}
+              roomCheckFailed={roomCheckFailed}
               eventDate={eventDate}
               slotStartHour={modalClampedSlot.startHour}
               slotDurationHours={modalClampedSlot.durationHours}
