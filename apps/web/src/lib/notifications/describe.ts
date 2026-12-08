@@ -46,6 +46,15 @@ export function describeNotification(
     case 'call_missed':
       title = `Missed call from ${name}`;
       break;
+    case 'calendar_rsvp':
+      title = `${name} responded to your event`;
+      break;
+    case 'calendar_time_proposed':
+      title = `${name} proposed a new time`;
+      break;
+    case 'calendar_reminder':
+      title = 'Upcoming event';
+      break;
     default:
       title = `${name} sent you a notification`;
       break;

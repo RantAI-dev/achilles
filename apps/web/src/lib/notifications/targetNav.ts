@@ -1,4 +1,5 @@
 import type { NotificationView } from '../../components/notifications/types';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { chatNav } from '../../modules/chat/state/chatNav';
 import type { ModuleId } from '../../types/achilles';
 
@@ -60,6 +61,12 @@ export function openNotificationTarget(
     if (n.kind === 'chat_thread_reply') {
       chatNav.setOpenThread(n.target.id);
     }
+    return true;
+  }
+  if (n.target.type === 'calendar_event') {
+    // The Calendar reads the focus on mount, so the store is set before the module opens.
+    useCalendarUiStore.getState().focusCalendarEvent(n.target.id, n.target.parentId);
+    navigateToEntity('calendar');
     return true;
   }
   const mod = DIRECT_TARGET_MODULES[n.target.type];
