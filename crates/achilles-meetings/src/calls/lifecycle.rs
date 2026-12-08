@@ -11,9 +11,9 @@ use super::events::{
 };
 use super::queries::{
     CallRow, delete_all_meeting_tuples, delete_user_meeting_tuples, fetch_call_snapshot,
-    lock_live_call_by_conversation,
+    fetch_participants, lock_live_call_by_conversation,
 };
-use super::types::{CallEndReason, CallParticipantState, CallState};
+use super::types::{CallEndReason, CallParticipantState, CallScope, CallState};
 use crate::error::MeetingError;
 use crate::presence::{ReapClock, any_connected, restart_empty_timer};
 use crate::queries::schedule_remove_participant;
@@ -66,13 +66,13 @@ impl ConversationLifecycleHook for CallsLifecycleHook {
 }
 
 async fn handle_member_left(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     audit: &AuditContext,
     conversation_id: Uuid,
     org_id: Uuid,
     user_id: Uuid,
 ) -> Result<(), LifecycleHookError> {
-    let Some(call) = lock_live_call_by_conversation(tx, conversation_id)
+    let Some(call) = lock_live_call_by_conversation(conn, conversation_id)
         .await
         .map_err(map_err)?
     else {
@@ -88,7 +88,7 @@ async fn handle_member_left(
     .bind(call.id)
     .bind(org_id)
     .bind(user_id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *conn)
     .await
     .map_err(map_sqlx)?;
 
@@ -100,7 +100,7 @@ async fn handle_member_left(
     .bind(call.meeting_id)
     .bind(org_id)
     .bind(user_id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *conn)
     .await
     .map_err(map_sqlx)?;
 
@@ -118,76 +118,77 @@ async fn handle_member_left(
         return Ok(());
     }
 
-    revoke_call_participant(tx, &call, org_id, user_id, cp_row.as_ref())
+    revoke_call_participant(conn, &call, org_id, user_id, cp_row.as_ref())
         .await
         .map_err(map_err)?;
 
     let end_reason = match call.state {
         CallState::Ringing => {
-            let any_joined: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND state = 'joined')",
-            )
-            .bind(call.id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(map_sqlx)?;
-            let any_ringing: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND state = 'ringing')",
-            )
-            .bind(call.id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(map_sqlx)?;
-            if !any_joined || !any_ringing {
+            if call.scope == CallScope::Direct {
                 Some(CallEndReason::Cancelled)
             } else {
-                None
+                let any_joined: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND state = 'joined')",
+                )
+                .bind(call.id)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(map_sqlx)?;
+                let any_ringing: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND state = 'ringing')",
+                )
+                .bind(call.id)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(map_sqlx)?;
+                if !any_joined || !any_ringing {
+                    Some(CallEndReason::Cancelled)
+                } else {
+                    None
+                }
             }
         }
         CallState::Active => {
-            let any_joined: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND state = 'joined')",
-            )
-            .bind(call.id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(map_sqlx)?;
-            if !any_joined {
+            if call.scope == CallScope::Direct {
                 Some(CallEndReason::Completed)
             } else {
-                None
+                let any_joined: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM call_participants WHERE call_id = $1 AND state = 'joined')",
+                )
+                .bind(call.id)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(map_sqlx)?;
+                if !any_joined {
+                    Some(CallEndReason::Completed)
+                } else {
+                    None
+                }
             }
         }
         CallState::Ended => None,
     };
 
     let call_will_end = end_reason.is_some();
-    revoke_meeting_access(tx, audit, &call, org_id, user_id, call_will_end)
+    revoke_meeting_access(conn, audit, &call, org_id, user_id, call_will_end)
         .await
         .map_err(map_err)?;
 
     let snapshot = if let Some(reason) = end_reason {
-        end_call_in_tx(tx, call.id, reason, true)
+        end_call_in_tx(conn, call.id, reason, true)
             .await
             .map_err(map_err)?
     } else {
-        let snap = fetch_call_snapshot(tx, call.id).await.map_err(map_err)?;
-        emit_call_updated_aggregate(tx, call.org_id, call.conversation_id, &snap)
+        let snap = fetch_call_snapshot(conn, call.id).await.map_err(map_err)?;
+        emit_call_updated_aggregate(conn, call.conv_org_id, call.conversation_id, &snap)
             .await
             .map_err(map_err)?;
         snap
     };
 
-    emit_call_updated_targeted(
-        tx,
-        call.org_id,
-        call.conversation_id,
-        org_id,
-        user_id,
-        &snapshot,
-    )
-    .await
-    .map_err(map_err)?;
+    emit_call_updated_targeted(conn, call.conversation_id, org_id, user_id, &snapshot)
+        .await
+        .map_err(map_err)?;
 
     Ok(())
 }
@@ -238,29 +239,24 @@ async fn handle_conversation_closed(
     .map_err(map_err)?;
 
     if let Some((dep_org_id, dep_user_id)) = departed {
-        emit_call_updated_targeted(
-            tx,
-            call.org_id,
-            call.conversation_id,
-            dep_org_id,
-            dep_user_id,
-            &snapshot,
-        )
-        .await
-        .map_err(map_err)?;
+        emit_call_updated_targeted(tx, call.conversation_id, dep_org_id, dep_user_id, &snapshot)
+            .await
+            .map_err(map_err)?;
     }
 
     if reason == ConversationCloseReason::Dissolved {
-        delete_all_meeting_tuples(tx, call.org_id, call.meeting_id, audit)
+        delete_all_meeting_tuples(tx, call.meeting_id, audit)
             .await
             .map_err(map_err)?;
-        for participant in &snapshot.participants {
+        let participants = fetch_participants(&mut **tx, call.id, call.initiator_user_id)
+            .await
+            .map_err(map_err)?;
+        for participant in &participants {
             if participant.state != CallParticipantState::Revoked {
                 emit_call_updated_targeted(
                     tx,
-                    call.org_id,
                     call.conversation_id,
-                    call.org_id,
+                    participant.org_id,
                     participant.user_id,
                     &snapshot,
                 )
@@ -276,7 +272,7 @@ async fn handle_conversation_closed(
 async fn revoke_call_participant(
     conn: &mut PgConnection,
     call: &CallRow,
-    _org_id: Uuid,
+    org_id: Uuid,
     user_id: Uuid,
     cp_row: Option<&sqlx::postgres::PgRow>,
 ) -> Result<(), MeetingError> {
@@ -306,7 +302,7 @@ async fn revoke_call_participant(
     if was_ringing {
         emit_call_ring_stopped(
             conn,
-            call.org_id,
+            org_id,
             call.conversation_id,
             call.id,
             user_id,
@@ -320,14 +316,14 @@ async fn revoke_call_participant(
 }
 
 async fn revoke_meeting_access(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     audit: &AuditContext,
     call: &CallRow,
     org_id: Uuid,
     user_id: Uuid,
     call_will_end: bool,
 ) -> Result<(), MeetingError> {
-    delete_user_meeting_tuples(tx, call.org_id, call.meeting_id, user_id, audit).await?;
+    delete_user_meeting_tuples(conn, org_id, call.meeting_id, user_id, audit).await?;
 
     let m_row = sqlx::query(
         "SELECT host_org_id, status, livekit_room_name, reap_epoch, \
@@ -336,7 +332,7 @@ async fn revoke_meeting_access(
          FROM meetings WHERE id = $1 FOR UPDATE",
     )
     .bind(call.meeting_id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *conn)
     .await?;
 
     let Some(m_row) = m_row else {
@@ -358,7 +354,7 @@ async fn revoke_meeting_access(
     .bind(call.meeting_id)
     .bind(org_id)
     .bind(user_id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *conn)
     .await?;
 
     let Some(mp_row) = mp_row else {
@@ -375,22 +371,22 @@ async fn revoke_meeting_access(
              WHERE id = $1",
         )
         .bind(mp_id)
-        .execute(&mut **tx)
+        .execute(&mut *conn)
         .await?;
 
         if !call_will_end {
-            if was_connected && !any_connected(tx, call.meeting_id).await? {
+            if was_connected && !any_connected(conn, call.meeting_id).await? {
                 let clock = ReapClock {
                     host_org_id,
                     reap_epoch,
                     now_ms,
                     started_at_ms,
                 };
-                restart_empty_timer(tx, call.meeting_id, &clock).await?;
+                restart_empty_timer(conn, call.meeting_id, &clock).await?;
             }
             let identity = mp_id.hyphenated().to_string();
             schedule_remove_participant(
-                tx,
+                conn,
                 call.meeting_id,
                 host_org_id,
                 &room_name,
@@ -406,7 +402,7 @@ async fn revoke_meeting_access(
              WHERE id = $1",
         )
         .bind(mp_id)
-        .execute(&mut **tx)
+        .execute(&mut *conn)
         .await?;
     }
 

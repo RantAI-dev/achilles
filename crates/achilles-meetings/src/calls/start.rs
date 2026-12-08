@@ -1,5 +1,7 @@
 //! `POST /v1/calls`: starts a call or joins the conversation's live call (docs/calendar-meetings.md "Calls").
 
+use std::collections::{BTreeMap, HashSet};
+
 use achilles_audit::AuditContext;
 use achilles_auth::OrgRole;
 use achilles_message::MessageService;
@@ -12,9 +14,9 @@ use uuid::Uuid;
 use super::answer::accept_in_tx;
 use super::events::{emit_call_ringing, emit_call_updated_aggregate};
 use super::queries::{
-    bump_idle_epoch_and_schedule, conversation_membership_from, fetch_call_for_viewer,
-    is_conversation_member, lock_counter, lock_live_call_by_conversation, schedule_ring_timeout,
-    subject_for_role,
+    bump_idle_epoch_and_schedule, check_ext_dm_pair, conversation_membership_from,
+    fetch_call_for_viewer, is_conversation_member, lock_counter, lock_live_call_by_conversation,
+    schedule_ring_timeout, subject_for_role,
 };
 use super::types::{CallMediaKind, CallScope, StartCallInput, StartedCall};
 use super::{CALL_CARD_TYPE, CallService, MAX_RINGING_GROUP_MEMBERS};
@@ -22,6 +24,7 @@ use crate::caller::Caller;
 use crate::error::MeetingError;
 
 struct ActiveMember {
+    org_id: Uuid,
     user_id: Uuid,
     role: OrgRole,
 }
@@ -91,8 +94,16 @@ impl CallService {
         if is_archived {
             return Err(MeetingError::ConversationArchived);
         }
-        if conv_kind == "ext_dm" || is_external || conv_org_id != Some(caller.org_id) {
-            return Err(MeetingError::CallCrossOrgUnsupported);
+        let is_cross_org =
+            conv_kind == "ext_dm" || is_external || conv_org_id != Some(caller.org_id);
+        if conv_kind == "ext_dm" {
+            check_ext_dm_pair(
+                &mut tx,
+                input.conversation_id,
+                caller.org_id,
+                caller.user_id,
+            )
+            .await?;
         }
 
         if let Some(existing) =
@@ -110,7 +121,7 @@ impl CallService {
         }
 
         let scope = match conv_kind.as_str() {
-            "dm" => CallScope::Direct,
+            "dm" | "ext_dm" => CallScope::Direct,
             "channel" => CallScope::Group,
             other => {
                 return Err(MeetingError::Internal(format!(
@@ -120,33 +131,58 @@ impl CallService {
         };
 
         let member_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT cm.user_id, om.role, u.display_name {} \
+            "SELECT cm.org_id, cm.user_id, om.role, u.display_name {} \
              ORDER BY cm.user_id ASC",
-            conversation_membership_from("$1", "$2", None)
+            conversation_membership_from("$1", None, None)
         )))
         .bind(input.conversation_id)
-        .bind(caller.org_id)
         .fetch_all(&mut *tx)
         .await?;
 
         let mut members = Vec::with_capacity(member_rows.len());
         let mut initiator_name = String::new();
         for row in member_rows {
+            let org_id: Uuid = row.try_get("org_id")?;
             let user_id: Uuid = row.try_get("user_id")?;
             let role_str: String = row.try_get("role")?;
             let role: OrgRole = role_str
                 .parse()
                 .map_err(|_| MeetingError::Internal(format!("unknown org role: {role_str}")))?;
             let display_name: String = row.try_get("display_name")?;
-            if user_id == caller.user_id {
+            if org_id == caller.org_id && user_id == caller.user_id {
                 initiator_name.clone_from(&display_name);
             }
-            members.push(ActiveMember { user_id, role });
+            members.push(ActiveMember {
+                org_id,
+                user_id,
+                role,
+            });
         }
+
+        let blocked_peers: HashSet<(Uuid, Uuid)> = if scope == CallScope::Group && is_cross_org {
+            let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+                "SELECT CASE WHEN org_id = $1 AND user_id = $2 THEN contact_org_id ELSE org_id END, \
+                        CASE WHEN org_id = $1 AND user_id = $2 THEN contact_user_id ELSE user_id END \
+                 FROM contact_connections \
+                 WHERE status = 'blocked' \
+                   AND ((org_id = $1 AND user_id = $2 AND contact_org_id IS NOT NULL AND contact_user_id IS NOT NULL) \
+                     OR (contact_org_id = $1 AND contact_user_id = $2))",
+            )
+            .bind(caller.org_id)
+            .bind(caller.user_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            rows.into_iter().collect()
+        } else {
+            HashSet::new()
+        };
 
         let callees: Vec<&ActiveMember> = members
             .iter()
-            .filter(|m| m.user_id != caller.user_id)
+            .filter(|m| {
+                !(m.org_id == caller.org_id && m.user_id == caller.user_id)
+                    && !blocked_peers.contains(&(m.org_id, m.user_id))
+            })
             .collect();
 
         if scope == CallScope::Direct && callees.is_empty() {
@@ -163,13 +199,19 @@ impl CallService {
             CallMediaKind::Video => "Video call",
         };
 
+        let meeting_org_id: Option<Uuid> = if is_cross_org {
+            None
+        } else {
+            Some(caller.org_id)
+        };
         sqlx::query(
             "INSERT INTO meetings \
              (id, org_id, host_org_id, kind, status, title, host_user_id, conversation_id, \
               is_lobby_enabled, is_locked, livekit_room_name) \
-             VALUES ($1, $2, $2, 'call', 'idle', $3, $4, $5, false, false, $6)",
+             VALUES ($1, $2, $3, 'call', 'idle', $4, $5, $6, false, false, $7)",
         )
         .bind(meeting_id)
+        .bind(meeting_org_id)
         .bind(caller.org_id)
         .bind(title)
         .bind(caller.user_id)
@@ -212,7 +254,7 @@ impl CallService {
                 )
                 .bind(Uuid::now_v7())
                 .bind(meeting_id)
-                .bind(caller.org_id)
+                .bind(callee.org_id)
                 .bind(callee.user_id)
                 .execute(&mut *tx)
                 .await?;
@@ -271,12 +313,23 @@ impl CallService {
         .execute(&mut *tx)
         .await?;
 
-        let mut rung_callees: Vec<(Uuid, bool)> = Vec::new();
+        let mut rung_callees: Vec<(Uuid, Uuid, bool)> = Vec::new();
         if is_ringing {
-            let callee_ids: Vec<Uuid> = callees.iter().map(|c| c.user_id).collect();
-            let silent_set = dnd_active_user_ids(&mut tx, caller.org_id, &callee_ids).await?;
+            let mut by_org: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
             for callee in &callees {
-                let is_silent = silent_set.contains(&callee.user_id);
+                by_org
+                    .entry(callee.org_id)
+                    .or_default()
+                    .push(callee.user_id);
+            }
+            let mut silent_set: HashSet<(Uuid, Uuid)> = HashSet::new();
+            for (org_id, ids) in &by_org {
+                for uid in dnd_active_user_ids(&mut tx, *org_id, ids).await? {
+                    silent_set.insert((*org_id, uid));
+                }
+            }
+            for callee in &callees {
+                let is_silent = silent_set.contains(&(callee.org_id, callee.user_id));
                 sqlx::query(
                     "INSERT INTO call_participants \
                      (id, call_id, org_id, user_id, state, is_silent) \
@@ -284,12 +337,12 @@ impl CallService {
                 )
                 .bind(Uuid::now_v7())
                 .bind(call_id)
-                .bind(caller.org_id)
+                .bind(callee.org_id)
                 .bind(callee.user_id)
                 .bind(is_silent)
                 .execute(&mut *tx)
                 .await?;
-                rung_callees.push((callee.user_id, is_silent));
+                rung_callees.push((callee.org_id, callee.user_id, is_silent));
             }
             schedule_ring_timeout(&mut tx, call_id, caller.org_id, now_ms).await?;
         } else {
@@ -326,11 +379,11 @@ impl CallService {
                 .await?;
         }
 
-        let call = fetch_call_for_viewer(&mut tx, call_id, caller.user_id).await?;
-        for (callee_id, is_silent) in rung_callees {
+        let call = fetch_call_for_viewer(&mut tx, call_id, caller.org_id, caller.user_id).await?;
+        for (callee_org_id, callee_id, is_silent) in rung_callees {
             emit_call_ringing(
                 &mut tx,
-                caller.org_id,
+                callee_org_id,
                 input.conversation_id,
                 callee_id,
                 &call.snapshot,
@@ -338,13 +391,8 @@ impl CallService {
             )
             .await?;
         }
-        emit_call_updated_aggregate(
-            &mut tx,
-            caller.org_id,
-            input.conversation_id,
-            &call.snapshot,
-        )
-        .await?;
+        emit_call_updated_aggregate(&mut tx, conv_org_id, input.conversation_id, &call.snapshot)
+            .await?;
 
         tx.commit().await?;
         self.notify.notify_one();
@@ -358,39 +406,41 @@ impl CallService {
 
 async fn write_start_meeting_tuples(
     tx: &mut Transaction<'_, Postgres>,
-    org_id: Uuid,
+    initiator_org_id: Uuid,
     meeting_id: Uuid,
     initiator_id: Uuid,
     initiator_role: OrgRole,
     callees: &[&ActiveMember],
     audit: &AuditContext,
 ) -> Result<(), MeetingError> {
-    let org = OrgId::new(org_id)?;
     let meeting_obj = ObjectRef::new(ObjectType::new("meeting")?, meeting_id)?;
     let host_rel = Relation::new("host")?;
     let participant_rel = Relation::new("participant")?;
     let initiator_subj = subject_for_role(initiator_role, initiator_id)?;
 
-    let mut tuples = Vec::with_capacity(2 + callees.len());
-    tuples.push(Tuple {
+    let mut by_org: BTreeMap<Uuid, Vec<Tuple>> = BTreeMap::new();
+    let init_tuples = by_org.entry(initiator_org_id).or_default();
+    init_tuples.push(Tuple {
         object: meeting_obj.clone(),
         relation: host_rel,
         subject: initiator_subj.clone(),
     });
-    tuples.push(Tuple {
+    init_tuples.push(Tuple {
         object: meeting_obj.clone(),
         relation: participant_rel.clone(),
         subject: initiator_subj,
     });
     for callee in callees {
         let subj = subject_for_role(callee.role, callee.user_id)?;
-        tuples.push(Tuple {
+        by_org.entry(callee.org_id).or_default().push(Tuple {
             object: meeting_obj.clone(),
             relation: participant_rel.clone(),
             subject: subj,
         });
     }
 
-    PgTupleWriter::write(tx, org, audit, &tuples).await?;
+    for (org_id, tuples) in by_org {
+        PgTupleWriter::write(&mut **tx, OrgId::new(org_id)?, audit, &tuples).await?;
+    }
     Ok(())
 }

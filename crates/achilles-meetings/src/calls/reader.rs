@@ -22,9 +22,6 @@ impl CallService {
         let Some(call) = fetch_call_row(&self.pool, call_id).await? else {
             return Err(MeetingError::NotFound);
         };
-        if call.org_id != caller.org_id {
-            return Err(MeetingError::NotFound);
-        }
         if !is_conversation_member(
             &self.pool,
             call.conversation_id,
@@ -36,7 +33,12 @@ impl CallService {
             return Err(MeetingError::NotFound);
         }
         let participants = fetch_participants(&self.pool, call.id, call.initiator_user_id).await?;
-        Ok(build_call_for_viewer(&call, &participants, caller.user_id))
+        Ok(build_call_for_viewer(
+            &call,
+            &participants,
+            caller.org_id,
+            caller.user_id,
+        ))
     }
 
     /// `GET /v1/calls/active`: live calls on the caller's conversations, newest first.
@@ -49,11 +51,10 @@ impl CallService {
         let call_ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT cl.id \
              FROM calls cl \
-             WHERE cl.org_id = $1 \
-               AND cl.state <> 'ended' \
+             WHERE cl.state <> 'ended' \
                AND EXISTS (SELECT 1 {}) \
              ORDER BY cl.created_at DESC, cl.id DESC",
-            conversation_membership_from("cl.conversation_id", "$1", Some("$2"))
+            conversation_membership_from("cl.conversation_id", Some("$1"), Some("$2"))
         )))
         .bind(caller.org_id)
         .bind(caller.user_id)
@@ -65,7 +66,12 @@ impl CallService {
             if let Some(call) = fetch_call_row(&self.pool, call_id).await? {
                 let participants =
                     fetch_participants(&self.pool, call.id, call.initiator_user_id).await?;
-                out.push(build_call_for_viewer(&call, &participants, caller.user_id));
+                out.push(build_call_for_viewer(
+                    &call,
+                    &participants,
+                    caller.org_id,
+                    caller.user_id,
+                ));
             }
         }
         Ok(out)
@@ -108,10 +114,9 @@ impl ActiveCallReader for PgActiveCallReader {
                  LEFT JOIN call_participants me \
                    ON me.call_id = cl.id AND me.org_id = $2 AND me.user_id = $3 \
                  WHERE cl.conversation_id = ANY($1) \
-                   AND cl.org_id = $2 \
                    AND cl.state <> 'ended' \
                    AND EXISTS (SELECT 1 {})",
-                conversation_membership_from("cl.conversation_id", "$2", Some("$3"))
+                conversation_membership_from("cl.conversation_id", Some("$2"), Some("$3"))
             )))
             .bind(conversation_ids)
             .bind(org_id)

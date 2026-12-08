@@ -7,9 +7,9 @@ use super::CallService;
 use super::end::end_call_in_tx;
 use super::events::{RingStopReason, emit_call_ring_stopped, emit_call_updated_aggregate};
 use super::queries::{
-    CallRow, bump_idle_epoch_and_schedule, cancel_ring_timeout, fetch_call_for_viewer,
-    fetch_call_snapshot, is_conversation_member, lock_call_by_id, lock_counter,
-    write_participant_tuple,
+    CallRow, bump_idle_epoch_and_schedule, cancel_ring_timeout, check_ext_dm_pair,
+    fetch_call_for_viewer, fetch_call_snapshot, is_conversation_member, lock_call_by_id,
+    lock_counter, write_participant_tuple,
 };
 use super::types::{Call, CallEndReason, CallParticipantState, CallScope, CallState};
 use crate::caller::Caller;
@@ -35,10 +35,13 @@ impl CallService {
             ));
         }
 
-        let conv_id = pre_read_call_conversation(&self.pool, call_id, caller.org_id).await?;
+        let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
         let mut tx = self.pool.begin().await?;
         lock_counter(&mut tx, conv_id).await?;
         let call = lock_and_check_call(&mut tx, call_id, caller).await?;
+        if call.scope == CallScope::Direct && call.conv_org_id.is_none() {
+            check_ext_dm_pair(&mut tx, call.conversation_id, caller.org_id, caller.user_id).await?;
+        }
 
         let (result, emitted) = accept_in_tx(&mut tx, caller, &call, client_id).await?;
         tx.commit().await?;
@@ -51,7 +54,7 @@ impl CallService {
     /// `POST /v1/calls/{id}/decline`.
     pub async fn decline(&self, caller: &Caller, call_id: Uuid) -> Result<Call, MeetingError> {
         let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
-        let conv_id = pre_read_call_conversation(&self.pool, call_id, caller.org_id).await?;
+        let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
 
         let mut tx = self.pool.begin().await?;
         lock_counter(&mut tx, conv_id).await?;
@@ -81,7 +84,8 @@ impl CallService {
             .ok_or_else(|| MeetingError::Internal(format!("unknown state: {state_str}")))?;
 
         if state == CallParticipantState::Declined {
-            let view = fetch_call_for_viewer(&mut tx, call.id, caller.user_id).await?;
+            let view =
+                fetch_call_for_viewer(&mut tx, call.id, caller.org_id, caller.user_id).await?;
             tx.commit().await?;
             return Ok(view);
         }
@@ -98,7 +102,7 @@ impl CallService {
 
         emit_call_ring_stopped(
             &mut tx,
-            call.org_id,
+            caller.org_id,
             call.conversation_id,
             call.id,
             caller.user_id,
@@ -143,11 +147,11 @@ impl CallService {
             .await?;
 
             let snapshot = fetch_call_snapshot(&mut tx, call.id).await?;
-            emit_call_updated_aggregate(&mut tx, call.org_id, call.conversation_id, &snapshot)
+            emit_call_updated_aggregate(&mut tx, call.conv_org_id, call.conversation_id, &snapshot)
                 .await?;
         }
 
-        let view = fetch_call_for_viewer(&mut tx, call.id, caller.user_id).await?;
+        let view = fetch_call_for_viewer(&mut tx, call.id, caller.org_id, caller.user_id).await?;
         tx.commit().await?;
         self.notify.notify_one();
         Ok(view)
@@ -156,13 +160,13 @@ impl CallService {
     /// `POST /v1/calls/{id}/cancel`.
     pub async fn cancel(&self, caller: &Caller, call_id: Uuid) -> Result<Call, MeetingError> {
         let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
-        let conv_id = pre_read_call_conversation(&self.pool, call_id, caller.org_id).await?;
+        let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
 
         let mut tx = self.pool.begin().await?;
         lock_counter(&mut tx, conv_id).await?;
         let call = lock_and_check_call(&mut tx, call_id, caller).await?;
 
-        if call.initiator_user_id != caller.user_id {
+        if (call.org_id, call.initiator_user_id) != (caller.org_id, caller.user_id) {
             return Err(MeetingError::PermissionDenied);
         }
         match call.state {
@@ -172,7 +176,7 @@ impl CallService {
         }
 
         end_call_in_tx(&mut tx, call.id, CallEndReason::Cancelled, true).await?;
-        let view = fetch_call_for_viewer(&mut tx, call.id, caller.user_id).await?;
+        let view = fetch_call_for_viewer(&mut tx, call.id, caller.org_id, caller.user_id).await?;
         tx.commit().await?;
         self.notify.notify_one();
         Ok(view)
@@ -181,14 +185,15 @@ impl CallService {
     /// `POST /v1/calls/{id}/leave`.
     pub async fn leave(&self, caller: &Caller, call_id: Uuid) -> Result<Call, MeetingError> {
         let _media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
-        let conv_id = pre_read_call_conversation(&self.pool, call_id, caller.org_id).await?;
+        let conv_id = pre_read_call_conversation(&self.pool, call_id).await?;
 
         let mut tx = self.pool.begin().await?;
         lock_counter(&mut tx, conv_id).await?;
         let call = lock_and_check_call(&mut tx, call_id, caller).await?;
 
         if call.state == CallState::Ended {
-            let view = fetch_call_for_viewer(&mut tx, call.id, caller.user_id).await?;
+            let view =
+                fetch_call_for_viewer(&mut tx, call.id, caller.org_id, caller.user_id).await?;
             tx.commit().await?;
             return Ok(view);
         }
@@ -205,14 +210,16 @@ impl CallService {
         .await?;
 
         let Some(p_row) = p_row else {
-            let view = fetch_call_for_viewer(&mut tx, call.id, caller.user_id).await?;
+            let view =
+                fetch_call_for_viewer(&mut tx, call.id, caller.org_id, caller.user_id).await?;
             tx.commit().await?;
             return Ok(view);
         };
         let participant_row_id: Uuid = p_row.try_get("id")?;
         let state_str: String = p_row.try_get("state")?;
         if state_str != CallParticipantState::Joined.as_str() {
-            let view = fetch_call_for_viewer(&mut tx, call.id, caller.user_id).await?;
+            let view =
+                fetch_call_for_viewer(&mut tx, call.id, caller.org_id, caller.user_id).await?;
             tx.commit().await?;
             return Ok(view);
         }
@@ -226,7 +233,7 @@ impl CallService {
         .execute(&mut *tx)
         .await?;
 
-        let end_reason = if caller.user_id == call.initiator_user_id
+        let end_reason = if (caller.org_id, caller.user_id) == (call.org_id, call.initiator_user_id)
             && call.state == CallState::Ringing
         {
             Some(CallEndReason::Cancelled)
@@ -338,11 +345,11 @@ impl CallService {
             }
 
             let snapshot = fetch_call_snapshot(&mut tx, call.id).await?;
-            emit_call_updated_aggregate(&mut tx, call.org_id, call.conversation_id, &snapshot)
+            emit_call_updated_aggregate(&mut tx, call.conv_org_id, call.conversation_id, &snapshot)
                 .await?;
         }
 
-        let view = fetch_call_for_viewer(&mut tx, call.id, caller.user_id).await?;
+        let view = fetch_call_for_viewer(&mut tx, call.id, caller.org_id, caller.user_id).await?;
         tx.commit().await?;
         self.notify.notify_one();
         Ok(view)
@@ -378,7 +385,8 @@ pub(crate) async fn accept_in_tx(
         let answered_client_id: Option<Uuid> = row.try_get("answered_client_id")?;
         if state_str == CallParticipantState::Joined.as_str() {
             if answered_client_id == Some(client_id) {
-                let view = fetch_call_for_viewer(tx, call.id, caller.user_id).await?;
+                let view =
+                    fetch_call_for_viewer(tx, call.id, caller.org_id, caller.user_id).await?;
                 return Ok((view, false));
             }
             return Err(MeetingError::CallAlreadyAnswered);
@@ -465,7 +473,7 @@ pub(crate) async fn accept_in_tx(
     if was_ringing {
         emit_call_ring_stopped(
             tx,
-            call.org_id,
+            caller.org_id,
             call.conversation_id,
             call.id,
             caller.user_id,
@@ -475,8 +483,8 @@ pub(crate) async fn accept_in_tx(
         .await?;
     }
 
-    let view = fetch_call_for_viewer(tx, call.id, caller.user_id).await?;
-    emit_call_updated_aggregate(tx, call.org_id, call.conversation_id, &view.snapshot).await?;
+    let view = fetch_call_for_viewer(tx, call.id, caller.org_id, caller.user_id).await?;
+    emit_call_updated_aggregate(tx, call.conv_org_id, call.conversation_id, &view.snapshot).await?;
 
     Ok((view, true))
 }
@@ -484,12 +492,10 @@ pub(crate) async fn accept_in_tx(
 async fn pre_read_call_conversation(
     pool: &sqlx::PgPool,
     call_id: Uuid,
-    org_id: Uuid,
 ) -> Result<Uuid, MeetingError> {
     let conv_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT conversation_id FROM calls WHERE id = $1 AND org_id = $2")
+        sqlx::query_scalar("SELECT conversation_id FROM calls WHERE id = $1")
             .bind(call_id)
-            .bind(org_id)
             .fetch_optional(pool)
             .await?;
     conv_id.ok_or(MeetingError::NotFound)
@@ -503,9 +509,6 @@ async fn lock_and_check_call(
     let Some(call) = lock_call_by_id(conn, call_id).await? else {
         return Err(MeetingError::NotFound);
     };
-    if call.org_id != caller.org_id {
-        return Err(MeetingError::NotFound);
-    }
     if !is_conversation_member(conn, call.conversation_id, caller.org_id, caller.user_id).await? {
         return Err(MeetingError::NotFound);
     }

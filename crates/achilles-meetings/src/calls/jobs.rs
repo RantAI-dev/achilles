@@ -158,8 +158,8 @@ async fn run_ring_timeout(conn: &mut PgConnection, job: &DueJob) -> Result<(), J
         CallState::Active => {}
     }
 
-    let ringing_users: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM call_participants \
+    let ringing_users: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT org_id, user_id FROM call_participants \
          WHERE call_id = $1 AND state = 'ringing' \
          ORDER BY user_id ASC \
          FOR UPDATE",
@@ -195,22 +195,25 @@ async fn run_ring_timeout(conn: &mut PgConnection, job: &DueJob) -> Result<(), J
         .await
         .map_err(|err| JobError::Retry(err.to_string()))?;
 
+    let ringing_orgs: Vec<Uuid> = ringing_users.iter().map(|(o, _)| *o).collect();
+    let ringing_uids: Vec<Uuid> = ringing_users.iter().map(|(_, u)| *u).collect();
     sqlx::query(
         "UPDATE meeting_participants \
          SET admission_state = 'rejected', updated_at = now() \
-         WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = ANY($3)",
+         WHERE meeting_id = $1 \
+           AND (participant_org_id, user_id) IN (SELECT * FROM UNNEST($2::uuid[], $3::uuid[]))",
     )
     .bind(call.meeting_id)
-    .bind(call.org_id)
-    .bind(&ringing_users)
+    .bind(&ringing_orgs)
+    .bind(&ringing_uids)
     .execute(&mut *conn)
     .await
     .map_err(|err| JobError::Retry(err.to_string()))?;
 
-    for user_id in &ringing_users {
+    for (member_org_id, user_id) in &ringing_users {
         emit_call_ring_stopped(
             conn,
-            call.org_id,
+            *member_org_id,
             call.conversation_id,
             call.id,
             *user_id,
@@ -221,7 +224,7 @@ async fn run_ring_timeout(conn: &mut PgConnection, job: &DueJob) -> Result<(), J
         .map_err(|err| JobError::Retry(err.to_string()))?;
         emit_call_missed(
             conn,
-            call.org_id,
+            *member_org_id,
             call.conversation_id,
             call.id,
             call.initiator_user_id,
@@ -235,7 +238,7 @@ async fn run_ring_timeout(conn: &mut PgConnection, job: &DueJob) -> Result<(), J
     let snapshot = fetch_call_snapshot(conn, call.id)
         .await
         .map_err(|err| JobError::Retry(err.to_string()))?;
-    emit_call_updated_aggregate(conn, call.org_id, call.conversation_id, &snapshot)
+    emit_call_updated_aggregate(conn, call.conv_org_id, call.conversation_id, &snapshot)
         .await
         .map_err(|err| JobError::Retry(err.to_string()))?;
 

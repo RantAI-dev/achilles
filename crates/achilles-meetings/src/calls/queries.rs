@@ -8,7 +8,7 @@ use achilles_perm::{
     TupleSubject,
 };
 use serde_json::json;
-use sqlx::{Executor, PgConnection, Postgres, Row, Transaction};
+use sqlx::{Executor, PgConnection, Postgres, Row};
 use uuid::Uuid;
 
 use super::types::{
@@ -30,9 +30,12 @@ pub(crate) const IDLE_TIMEOUT_MS: i64 = 60_000;
 /// driving `FROM` of a member-listing select.
 pub(crate) fn conversation_membership_from(
     conversation_expr: &str,
-    org_param: &str,
+    org_param: Option<&str>,
     user_param: Option<&str>,
 ) -> String {
+    let org = org_param
+        .map(|param| format!("AND cm.org_id = {param} "))
+        .unwrap_or_default();
     let user = user_param
         .map(|param| format!("AND cm.user_id = {param} "))
         .unwrap_or_default();
@@ -43,7 +46,7 @@ pub(crate) fn conversation_membership_from(
          JOIN users u ON u.id = cm.user_id \
          WHERE c.id = {conversation_expr} \
            AND c.dissolved_at IS NULL \
-           AND cm.org_id = {org_param} \
+           {org}\
            {user}\
            AND om.deactivated_at IS NULL \
            AND u.status = 'active' \
@@ -60,16 +63,16 @@ pub(crate) fn conversation_membership_from(
     )
 }
 
-/// Column list shared by every `calls` row select.
-pub(crate) const CALL_ROW_COLUMNS: &str = "id, org_id, conversation_id, meeting_id, \
-        initiator_user_id, media_kind, scope, is_ringing_group, state, end_reason, \
-        card_message_id, \
-        to_char(ring_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ring_expires_at, \
-        to_char(answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS answered_at, \
-        to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
-        idle_epoch, \
-        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+/// Column list shared by every `calls` row select (`cl` joined with `conversations c`).
+pub(crate) const CALL_ROW_COLUMNS: &str = "cl.id, cl.org_id, c.org_id AS conv_org_id, \
+        cl.conversation_id, cl.meeting_id, cl.initiator_user_id, cl.media_kind, cl.scope, \
+        cl.is_ringing_group, cl.state, cl.end_reason, cl.card_message_id, \
+        to_char(cl.ring_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ring_expires_at, \
+        to_char(cl.answered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS answered_at, \
+        to_char(cl.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
+        cl.idle_epoch, \
+        to_char(cl.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+        to_char(cl.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
         trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms";
 
 /// Checks conversation membership on the caller's open transaction or pool.
@@ -84,7 +87,7 @@ where
 {
     let query = format!(
         "SELECT EXISTS (SELECT 1 {})",
-        conversation_membership_from("$1", "$2", Some("$3"))
+        conversation_membership_from("$1", Some("$2"), Some("$3"))
     );
     let allowed: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
         .bind(conversation_id)
@@ -115,6 +118,7 @@ pub(crate) async fn lock_counter(
 pub(crate) struct CallRow {
     pub id: Uuid,
     pub org_id: Uuid,
+    pub conv_org_id: Option<Uuid>,
     pub conversation_id: Uuid,
     pub meeting_id: Uuid,
     pub initiator_user_id: Uuid,
@@ -154,6 +158,7 @@ fn parse_call_row(row: &sqlx::postgres::PgRow) -> Result<CallRow, MeetingError> 
     Ok(CallRow {
         id: row.try_get("id")?,
         org_id: row.try_get("org_id")?,
+        conv_org_id: row.try_get("conv_org_id")?,
         conversation_id: row.try_get("conversation_id")?,
         meeting_id: row.try_get("meeting_id")?,
         initiator_user_id: row.try_get("initiator_user_id")?,
@@ -177,7 +182,11 @@ pub(crate) async fn lock_call_by_id(
     call_id: Uuid,
 ) -> Result<Option<CallRow>, MeetingError> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {CALL_ROW_COLUMNS} FROM calls WHERE id = $1 FOR UPDATE"
+        "SELECT {CALL_ROW_COLUMNS} \
+         FROM calls cl \
+         JOIN conversations c ON c.id = cl.conversation_id \
+         WHERE cl.id = $1 \
+         FOR UPDATE OF cl"
     )))
     .bind(call_id)
     .fetch_optional(&mut *conn)
@@ -191,7 +200,10 @@ pub(crate) async fn lock_live_call_by_conversation(
 ) -> Result<Option<CallRow>, MeetingError> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {CALL_ROW_COLUMNS} \
-         FROM calls WHERE conversation_id = $1 AND state <> 'ended' FOR UPDATE"
+         FROM calls cl \
+         JOIN conversations c ON c.id = cl.conversation_id \
+         WHERE cl.conversation_id = $1 AND cl.state <> 'ended' \
+         FOR UPDATE OF cl"
     )))
     .bind(conversation_id)
     .fetch_optional(&mut *conn)
@@ -204,7 +216,11 @@ pub(crate) async fn lock_call_by_meeting(
     meeting_id: Uuid,
 ) -> Result<Option<CallRow>, MeetingError> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {CALL_ROW_COLUMNS} FROM calls WHERE meeting_id = $1 FOR UPDATE"
+        "SELECT {CALL_ROW_COLUMNS} \
+         FROM calls cl \
+         JOIN conversations c ON c.id = cl.conversation_id \
+         WHERE cl.meeting_id = $1 \
+         FOR UPDATE OF cl"
     )))
     .bind(meeting_id)
     .fetch_optional(&mut *conn)
@@ -220,7 +236,10 @@ where
     E: Executor<'e, Database = Postgres>,
 {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {CALL_ROW_COLUMNS} FROM calls WHERE id = $1"
+        "SELECT {CALL_ROW_COLUMNS} \
+         FROM calls cl \
+         JOIN conversations c ON c.id = cl.conversation_id \
+         WHERE cl.id = $1"
     )))
     .bind(call_id)
     .fetch_optional(executor)
@@ -230,6 +249,7 @@ where
 
 #[derive(Clone, Debug)]
 pub(crate) struct ParticipantDetailRow {
+    pub org_id: Uuid,
     pub user_id: Uuid,
     pub state: CallParticipantState,
     pub is_silent: bool,
@@ -246,7 +266,7 @@ where
     E: Executor<'e, Database = Postgres>,
 {
     let rows = sqlx::query(
-        "SELECT user_id, state, is_silent, \
+        "SELECT org_id, user_id, state, is_silent, \
                 to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS joined_at, \
                 to_char(left_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS left_at \
          FROM call_participants \
@@ -265,6 +285,7 @@ where
             MeetingError::Internal(format!("unknown participant state: {state_str}"))
         })?;
         out.push(ParticipantDetailRow {
+            org_id: row.try_get("org_id")?,
             user_id: row.try_get("user_id")?,
             state,
             is_silent: row.try_get("is_silent")?,
@@ -309,9 +330,12 @@ pub(crate) fn build_call_snapshot(
 pub(crate) fn build_call_for_viewer(
     call: &CallRow,
     participants: &[ParticipantDetailRow],
+    viewer_org_id: Uuid,
     viewer_user_id: Uuid,
 ) -> Call {
-    let mine = participants.iter().find(|p| p.user_id == viewer_user_id);
+    let mine = participants
+        .iter()
+        .find(|p| p.org_id == viewer_org_id && p.user_id == viewer_user_id);
     let my_state = mine.map(|p| p.state);
     let is_silent = call.state != CallState::Ended
         && mine.is_some_and(|p| p.state == CallParticipantState::Ringing && p.is_silent);
@@ -336,13 +360,19 @@ pub(crate) async fn fetch_call_snapshot(
 pub(crate) async fn fetch_call_for_viewer(
     conn: &mut PgConnection,
     call_id: Uuid,
+    viewer_org_id: Uuid,
     viewer_user_id: Uuid,
 ) -> Result<Call, MeetingError> {
     let call = fetch_call_row(&mut *conn, call_id)
         .await?
         .ok_or_else(|| MeetingError::Internal("call disappeared in tx".to_owned()))?;
     let participants = fetch_participants(&mut *conn, call.id, call.initiator_user_id).await?;
-    Ok(build_call_for_viewer(&call, &participants, viewer_user_id))
+    Ok(build_call_for_viewer(
+        &call,
+        &participants,
+        viewer_org_id,
+        viewer_user_id,
+    ))
 }
 
 pub(crate) fn idle_dedupe_key(call_id: Uuid, epoch: i32) -> String {
@@ -474,7 +504,7 @@ pub(crate) fn subject_for_role(role: OrgRole, user_id: Uuid) -> Result<TupleSubj
 }
 
 pub(crate) async fn write_participant_tuple(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     org_id: Uuid,
     meeting_id: Uuid,
     user_id: Uuid,
@@ -490,12 +520,12 @@ pub(crate) async fn write_participant_tuple(
         relation: participant_rel,
         subject,
     }];
-    PgTupleWriter::write(tx, org, audit, &tuples).await?;
+    PgTupleWriter::write(conn, org, audit, &tuples).await?;
     Ok(())
 }
 
 pub(crate) async fn delete_user_meeting_tuples(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     org_id: Uuid,
     meeting_id: Uuid,
     user_id: Uuid,
@@ -529,34 +559,43 @@ pub(crate) async fn delete_user_meeting_tuples(
             subject: guest_subj,
         },
     ];
-    PgTupleWriter::delete(tx, org, audit, &tuples).await?;
+    PgTupleWriter::delete(conn, org, audit, &tuples).await?;
     Ok(())
 }
 
 pub(crate) async fn delete_all_meeting_tuples(
-    tx: &mut Transaction<'_, Postgres>,
-    org_id: Uuid,
+    conn: &mut PgConnection,
     meeting_id: Uuid,
     audit: &AuditContext,
 ) -> Result<(), MeetingError> {
-    let rows: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT user_id FROM meeting_participants WHERE meeting_id = $1 AND participant_org_id = $2",
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT DISTINCT participant_org_id, user_id \
+         FROM meeting_participants \
+         WHERE meeting_id = $1 \
+         ORDER BY participant_org_id ASC, user_id ASC",
     )
     .bind(meeting_id)
-    .bind(org_id)
-    .fetch_all(&mut **tx)
+    .fetch_all(&mut *conn)
     .await?;
 
     if rows.is_empty() {
         return Ok(());
     }
 
-    let org = OrgId::new(org_id)?;
     let meeting_obj = ObjectRef::new(ObjectType::new("meeting")?, meeting_id)?;
     let host_rel = Relation::new("host")?;
     let participant_rel = Relation::new("participant")?;
-    let mut tuples = Vec::with_capacity(rows.len() * 4);
-    for user_id in rows {
+
+    let mut current_org: Option<Uuid> = None;
+    let mut tuples: Vec<Tuple> = Vec::new();
+    for (org_id, user_id) in rows {
+        if current_org.is_some_and(|prev| prev != org_id) {
+            if let Some(prev_org) = current_org.take() {
+                PgTupleWriter::delete(conn, OrgId::new(prev_org)?, audit, &tuples).await?;
+                tuples.clear();
+            }
+        }
+        current_org = Some(org_id);
         let user_subj = TupleSubject::Subject(Subject::new(SubjectType::User, user_id)?);
         let guest_subj = TupleSubject::Subject(Subject::new(SubjectType::Guest, user_id)?);
         tuples.push(Tuple {
@@ -580,6 +619,87 @@ pub(crate) async fn delete_all_meeting_tuples(
             subject: guest_subj,
         });
     }
-    PgTupleWriter::delete(tx, org, audit, &tuples).await?;
+    if let Some(last_org) = current_org {
+        PgTupleWriter::delete(conn, OrgId::new(last_org)?, audit, &tuples).await?;
+    }
+    Ok(())
+}
+
+/// Checks the `ext_dm` pair: both `contact_connections` rows must be `accepted` (else 403
+/// `permission_denied`), then both memberships and users must be active and non-guest (else 409
+/// `conflict`).
+pub(crate) async fn check_ext_dm_pair(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    caller_org_id: Uuid,
+    caller_user_id: Uuid,
+) -> Result<(), MeetingError> {
+    let peer: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT org_id, user_id \
+         FROM conversation_members \
+         WHERE conversation_id = $1 AND (org_id, user_id) <> ($2, $3) \
+         LIMIT 1",
+    )
+    .bind(conversation_id)
+    .bind(caller_org_id)
+    .bind(caller_user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    let Some((peer_org_id, peer_user_id)) = peer else {
+        return Err(MeetingError::PermissionDenied);
+    };
+
+    let contact_ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 \
+             FROM contact_connections c1 \
+             JOIN contact_connections c2 \
+               ON c2.org_id = c1.contact_org_id \
+              AND c2.user_id = c1.contact_user_id \
+              AND c2.contact_org_id = c1.org_id \
+              AND c2.contact_user_id = c1.user_id \
+              AND c2.status = 'accepted' \
+             WHERE c1.org_id = $1 \
+               AND c1.user_id = $2 \
+               AND c1.contact_org_id = $3 \
+               AND c1.contact_user_id = $4 \
+               AND c1.status = 'accepted' \
+         )",
+    )
+    .bind(caller_org_id)
+    .bind(caller_user_id)
+    .bind(peer_org_id)
+    .bind(peer_user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    if !contact_ok {
+        return Err(MeetingError::PermissionDenied);
+    }
+
+    let active_ok: bool = sqlx::query_scalar(
+        "SELECT ( \
+             SELECT count(*) = 2 \
+             FROM org_members om \
+             JOIN users u ON u.id = om.user_id \
+             WHERE ((om.org_id = $1 AND om.user_id = $2) \
+                 OR (om.org_id = $3 AND om.user_id = $4)) \
+               AND om.deactivated_at IS NULL \
+               AND om.role <> 'guest' \
+               AND u.status = 'active' \
+         )",
+    )
+    .bind(caller_org_id)
+    .bind(caller_user_id)
+    .bind(peer_org_id)
+    .bind(peer_user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    if !active_ok {
+        return Err(MeetingError::Conflict("The other participant is inactive."));
+    }
+
     Ok(())
 }
