@@ -47,6 +47,19 @@ function attachPlaceholder(element: HTMLMediaElement, source: MediaTrackSource):
   };
 }
 
+function remoteParticipant(userId: string): MediaParticipantState {
+  return {
+    identity: userId,
+    userId,
+    isLocal: false,
+    micOn: true,
+    cameraOn: false,
+    screenSharing: false,
+    isSpeaking: false,
+    handRaised: false,
+  };
+}
+
 export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessionAdapter {
   return {
     async connect(options): Promise<MediaSession> {
@@ -76,16 +89,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
           isSpeaking: false,
           handRaised: false,
         },
-        ...remoteInvitees.map((inv) => ({
-          identity: inv.userId,
-          userId: inv.userId,
-          isLocal: false,
-          micOn: true,
-          cameraOn: false,
-          screenSharing: false,
-          isSpeaking: false,
-          handRaised: false,
-        })),
+        ...remoteInvitees.map((inv) => remoteParticipant(inv.userId)),
       ];
 
       if (options.cameraOn) {
@@ -148,6 +152,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         stopStream(screenStream);
         screenStream = null;
         unsubscribeHost();
+        unsubscribeRoster();
         for (const p of participants) roster.markConnected(options.meetingId, p.userId, false);
       }
 
@@ -196,6 +201,18 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       }
 
       const unsubscribeHost = roster.onHostAction(options.meetingId, handleHostAction);
+
+      // A callee admitted after connect (they answer later) joins the stage as well.
+      function syncJoined(): void {
+        if (closed) return;
+        const known = new Set(participants.map((p) => p.userId));
+        const joined = roster.invitees(options.meetingId).filter((inv) => !known.has(inv.userId));
+        if (joined.length === 0) return;
+        participants = [...participants, ...joined.map((inv) => remoteParticipant(inv.userId))];
+        for (const inv of joined) roster.markConnected(options.meetingId, inv.userId, true);
+        emit();
+      }
+      const unsubscribeRoster = roster.onRosterChange?.(options.meetingId, syncJoined) ?? (() => {});
 
       return {
         getSnapshot: () => snapshot,

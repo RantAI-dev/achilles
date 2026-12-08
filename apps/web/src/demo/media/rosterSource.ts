@@ -18,6 +18,8 @@ export interface MeetingRosterSource {
   invitees(meetingId: string): MeetingInvitee[];
   markConnected(meetingId: string, userId: string, connected: boolean): void;
   onHostAction(meetingId: string, listener: (e: HostActionEvent) => void): () => void;
+  /** Optional: a roster that can change while the stage is open calls `listener` on each change. */
+  onRosterChange?(meetingId: string, listener: () => void): () => void;
 }
 
 export interface FixtureRosterSource extends MeetingRosterSource {
@@ -94,5 +96,6 @@ export function createStoreRosterSource(store: DemoStore): MeetingRosterSource {
     },
     markConnected: (meetingId, userId, connected) => store.meetings.markConnected(meetingId, userId, connected),
     onHostAction: (meetingId, listener) => store.meetings.onHostAction(meetingId, listener),
+    onRosterChange: (meetingId, listener) => store.meetings.onRosterChange(meetingId, listener),
   };
 }

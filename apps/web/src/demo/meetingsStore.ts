@@ -60,6 +60,7 @@ export class MeetingsStore {
   meetings = new Map<string, MeetingRecord>();
   webhookEventIds = new Map<string, number>();
   private hostListeners = new Map<string, Set<(action: MeetingHostAction) => void>>();
+  private rosterListeners = new Map<string, Set<() => void>>();
   private orderSeq = 0;
 
   nowMs(): number {
@@ -79,6 +80,7 @@ export class MeetingsStore {
     this.meetings.clear();
     this.webhookEventIds.clear();
     this.hostListeners.clear();
+    this.rosterListeners.clear();
     this.orderSeq = 0;
     this.seedFixtures(store);
   }
@@ -268,6 +270,32 @@ export class MeetingsStore {
         this.hostListeners.delete(meetingId);
       }
     };
+  }
+
+  /** Subscribes to admission changes on `meetingId`: someone was admitted, rejected or left the roster. */
+  onRosterChange(meetingId: string, listener: () => void): () => void {
+    let listeners = this.rosterListeners.get(meetingId);
+    if (!listeners) {
+      listeners = new Set();
+      this.rosterListeners.set(meetingId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.rosterListeners.get(meetingId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) {
+        this.rosterListeners.delete(meetingId);
+      }
+    };
+  }
+
+  emitRosterChange(meetingId: string): void {
+    const listeners = this.rosterListeners.get(meetingId);
+    if (!listeners) return;
+    for (const listener of [...listeners]) {
+      listener();
+    }
   }
 
   emitHostAction(meetingId: string, action: MeetingHostAction): void {
