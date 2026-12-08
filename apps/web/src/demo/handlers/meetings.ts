@@ -104,6 +104,20 @@ function canSeeCallMeeting(ctx: RequestContext, caller: CallerContext, meeting: 
   return requireConversationMember(ctx.store, meeting.conversationId, caller.orgId, caller.userId) !== null;
 }
 
+/**
+ * A meeting is in the caller's reach when their org owns it, or when it is a cross-org call (no org).
+ * The caller's row is the one in their own org, so a person of the other org never matches it.
+ */
+function callerParticipant(
+  ctx: RequestContext,
+  caller: CallerContext,
+  meeting: MeetingRecord
+): MeetingParticipantRecord | undefined {
+  const reachable = meeting.orgId === caller.orgId || (meeting.orgId === null && meeting.kind === 'call');
+  if (!reachable) return undefined;
+  return ctx.store.meetings.findParticipantOf(meeting, caller.orgId, caller.userId);
+}
+
 export function requireMeetingForParticipant(
   ctx: RequestContext,
   caller: CallerContext,
@@ -121,10 +135,10 @@ export function requireMeetingForParticipant(
     };
   }
   const meeting = ctx.store.meetings.meetings.get(id);
-  if (!meeting || meeting.orgId !== caller.orgId) {
+  if (!meeting) {
     return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   }
-  const participant = ctx.store.meetings.findParticipant(meeting, caller.userId);
+  const participant = callerParticipant(ctx, caller, meeting);
   if (!participant || (callMembership && !canSeeCallMeeting(ctx, caller, meeting))) {
     return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   }
@@ -359,10 +373,7 @@ export async function handleListMeetings(ctx: RequestContext): Promise<Response>
 
   const matching = [...ctx.store.meetings.meetings.values()]
     .filter(
-      (m) =>
-        m.orgId === caller.orgId &&
-        ctx.store.meetings.findParticipant(m, caller.userId) !== undefined &&
-        canSeeCallMeeting(ctx, caller, m)
+      (m) => callerParticipant(ctx, caller, m) !== undefined && canSeeCallMeeting(ctx, caller, m)
     )
     .sort((a, b) => b.createdOrder - a.createdOrder);
 
@@ -441,11 +452,12 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
   }
 
   const nowSecs = Math.floor(Date.now() / 1000);
-  const metadata = JSON.stringify({
-    meetingId: meeting.id,
-    userId: auth.caller.userId,
-    orgId: auth.caller.orgId,
-  });
+  // A cross-org call's LiveKit metadata names no org: the room shows it to everyone in it.
+  const metadata = JSON.stringify(
+    meeting.orgId === null
+      ? { meetingId: meeting.id, userId: auth.caller.userId }
+      : { meetingId: meeting.id, userId: auth.caller.userId, orgId: auth.caller.orgId }
+  );
   const signed = await signJoinToken(
     meeting.livekitRoomName,
     {

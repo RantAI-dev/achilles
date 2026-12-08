@@ -35,7 +35,7 @@ export function callMemberRemoved(store: DemoStore, conv: ConversationRecord, or
     call.updatedAt = store.nowIso();
     if (wasRinging) publishRingStopped(store, call, row, 'revoked', null);
   }
-  removeCallAccess(store, call.meetingId, userId);
+  removeCallAccess(store, call.meetingId, { orgId, userId });
 
   const endReason = endReasonAfterDeparture(call);
   if (endReason !== null) {

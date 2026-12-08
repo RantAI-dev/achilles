@@ -34,7 +34,8 @@ export interface MeetingParticipantRecord {
 
 export interface MeetingRecord {
   id: string;
-  orgId: string;
+  /** Null for a cross-org call, which no single org owns (the server's `org_id` NULL). */
+  orgId: string | null;
   hostOrgId: string;
   kind: MeetingKind;
   status: MeetingStatus;
@@ -152,15 +153,20 @@ export class MeetingsStore {
     return m.participants.find((p) => p.userId === userId);
   }
 
+  /** The row of one person in their own org. A cross-org meeting can hold the same user id under two orgs. */
+  findParticipantOf(m: MeetingRecord, orgId: string, userId: string): MeetingParticipantRecord | undefined {
+    return m.participants.find((p) => p.orgId === orgId && p.userId === userId);
+  }
+
   findParticipantById(m: MeetingRecord, participantId: string): MeetingParticipantRecord | undefined {
     return m.participants.find((p) => p.id === participantId);
   }
 
-  /** The server's `users_in_meeting`: connected to a live meeting of this org. */
+  /** The server's `users_in_meeting`: connected to a live meeting of this org, or to a cross-org call. */
   isInLiveMeeting(orgId: string, userId: string): boolean {
     for (const m of this.meetings.values()) {
-      if (m.status !== 'live' || m.orgId !== orgId) continue;
-      if (m.participants.some((p) => p.userId === userId && p.connectedAtMs !== null)) return true;
+      if (m.status !== 'live' || (m.orgId !== null && m.orgId !== orgId)) continue;
+      if (m.participants.some((p) => p.orgId === orgId && p.userId === userId && p.connectedAtMs !== null)) return true;
     }
     return false;
   }
