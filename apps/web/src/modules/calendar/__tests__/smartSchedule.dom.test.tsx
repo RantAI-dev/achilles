@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Toaster } from 'sonner';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer';
@@ -157,6 +158,7 @@ function setupSmartSchedule(opts: {
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/calendar', search: '' }}>
         <TooltipProvider>
           <CalendarModule />
+          <Toaster />
         </TooltipProvider>
       </SessionGate>
     </QueryClientProvider>
@@ -259,6 +261,37 @@ describe('Smart Schedule free/busy and room timeline', () => {
     await waitFor(() => expect(creates()).toHaveLength(1));
     expect(creates()[0].body.startLocal).toBe(`${firstDay}T15:00:00`);
     expect(creates()[0].body.roomId).toBe(ROOM_ID);
+  });
+
+  it('reads free/busy and the room timeline for the whole week in day view', async () => {
+    useCalendarUiStore.setState({ viewMode: 'day', selectedDate: '2026-12-07' });
+    const { calls, creates } = setupSmartSchedule({ handlers: {} });
+
+    const user = userEvent.setup();
+    await user.click(await smartScheduleButtonInUtc());
+
+    await waitFor(() => expect(creates()).toHaveLength(1));
+    // The day view reads its own narrow window; only Smart Schedule asks for the whole week.
+    const coversWeek = (fromAt: string | null, toAt: string | null) =>
+      !!fromAt && !!toAt && fromAt <= '2026-12-07T00:00:00.000Z' && toAt >= '2026-12-12T00:00:00.000Z';
+    const freeBusyCalls = calls.filter((c) => c.method === 'POST' && c.path === '/v1/calendar/free-busy');
+    expect(freeBusyCalls.some((c) => coversWeek(c.body.fromAt, c.body.toAt))).toBe(true);
+    const timelineCalls = calls
+      .filter((c) => c.path.startsWith('/v1/calendar/rooms/timeline'))
+      .map((c) => new URL(c.path, 'http://x').searchParams);
+    expect(timelineCalls.some((q) => coversWeek(q.get('fromAt'), q.get('toAt')))).toBe(true);
+  });
+
+  it('says Smart Schedule failed when free/busy cannot be read', async () => {
+    const { creates } = setupSmartSchedule({
+      handlers: { 'POST /v1/calendar/free-busy': () => envelope(500, 'internal') },
+    });
+
+    const user = userEvent.setup();
+    await user.click(await smartScheduleButtonInUtc());
+
+    expect(await screen.findByText('Smart Schedule failed', {}, { timeout: 4000 })).toBeTruthy();
+    expect(creates()).toHaveLength(0);
   });
 
   it('falls back to a roomless slot when every slot has no free room', async () => {
