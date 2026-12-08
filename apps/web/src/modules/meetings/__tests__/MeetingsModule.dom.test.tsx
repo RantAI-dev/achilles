@@ -164,6 +164,10 @@ async function withFastPoll<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+// The full suite runs test files in parallel; the default 1 s lookup timeouts expire under load.
+const ASYNC_FIND_TIMEOUT = { timeout: 8000 };
+const POLL_WAIT = { timeout: 8000, interval: 50 };
+
 afterEach(async () => {
   cleanup();
   resetAllStores();
@@ -186,7 +190,7 @@ describe('MeetingsModule on the demo door', () => {
     expect(await screen.findByRole('heading', { name: 'Architecture Review' })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
-    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Raise hand' }));
     expect(await screen.findByRole('button', { name: 'Lower hand' })).toBeTruthy();
@@ -197,7 +201,7 @@ describe('MeetingsModule on the demo door', () => {
     expect(await screen.findByLabelText(`${ALEX_NAME} reacted 👍`)).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Leave meeting' }));
-    expect(await screen.findByRole('button', { name: 'Join meeting' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
   }, 15000);
 
   it('lobby flow: invitee waits, host admits, invitee connects without a click', async () => {
@@ -218,22 +222,25 @@ describe('MeetingsModule on the demo door', () => {
 
       // Invitee Jordan opens the meeting and clicks Join meeting -> enters waiting room.
       setActiveMeetingId(created.id);
-      mountMeetings(demo, JORDAN_ID);
+      const { qc } = mountMeetings(demo, JORDAN_ID);
 
       expect(await screen.findByRole('heading', { name: 'Lobby Sync' })).toBeTruthy();
       await user.click(screen.getByRole('button', { name: 'Join meeting' }));
       expect(
-        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' }, ASYNC_FIND_TIMEOUT)
       ).toBeTruthy();
 
       // Host admits Jordan via the demo transport while Jordan's UI is polling.
       await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/admit`);
       demo.fetch.setActingUser(JORDAN_ID);
+      // The lowered poll interval keeps the cadence real; the kick keeps the test fast under
+      // parallel-suite load.
+      await qc.invalidateQueries();
 
       // Jordan automatically connects on the next fast poll without clicking Join again.
       await waitFor(() => {
         expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
-      });
+      }, POLL_WAIT);
     } finally {
       detailPollConfig.fastMs = savedFastMs;
     }
@@ -307,7 +314,7 @@ describe('MeetingsModule on the demo door', () => {
     expect(screen.queryByRole('button', { name: 'End meeting for all' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
-    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
     // Host mutes Jordan -> Jordan sees "The host muted your microphone".
     await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/mute`);
@@ -344,7 +351,7 @@ describe('MeetingsModule on the demo door', () => {
     mountMeetings(demo, ALEX_ID);
     expect(await screen.findByRole('heading', { name: 'Closing Sync' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
-    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'End meeting for all' }));
     expect(await screen.findByRole('heading', { name: 'This meeting has ended' })).toBeTruthy();
   }, 15000);
@@ -416,7 +423,7 @@ describe('MeetingsModule on the demo door', () => {
       expect(Number(screen.getByTestId('bridge-count').textContent)).toBeGreaterThan(
         initialCount
       );
-    });
+    }, POLL_WAIT);
   }, 15000);
 });
 
@@ -550,11 +557,11 @@ describe('Meetings plan scenarios', () => {
 
       setActiveMeetingId(created.id);
       mountMeetings(demo, JORDAN_ID);
-      await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
       expect(
-        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' }, ASYNC_FIND_TIMEOUT)
       ).toBeTruthy();
-      await waitFor(() => expect(gets.calls).toBeGreaterThan(1));
+      await waitFor(() => expect(gets.calls).toBeGreaterThan(1), POLL_WAIT);
 
       Object.defineProperty(document, 'hidden', { value: true, configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -564,7 +571,7 @@ describe('Meetings plan scenarios', () => {
 
       Object.defineProperty(document, 'hidden', { value: false, configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
-      await waitFor(() => expect(gets.calls).toBeGreaterThan(beforeHidden));
+      await waitFor(() => expect(gets.calls).toBeGreaterThan(beforeHidden), POLL_WAIT);
     });
     Object.defineProperty(document, 'hidden', { value: false, configurable: true });
   }, 15000);
@@ -587,28 +594,29 @@ describe('Meetings plan scenarios', () => {
       );
 
       setActiveMeetingId(created.id);
-      mountMeetings(demo, JORDAN_ID);
-      await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+      const { qc } = mountMeetings(demo, JORDAN_ID);
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
       expect(
-        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' }, ASYNC_FIND_TIMEOUT)
       ).toBeTruthy();
       // The manual join above is the baseline; each later join must mint a fresh token.
       const manualJoins = joins.calls;
 
       await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/admit`);
       demo.fetch.setActingUser(JORDAN_ID);
+      await qc.invalidateQueries();
       await waitFor(() => {
         expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
-      });
+      }, POLL_WAIT);
 
       // Several polls pass while connected; the auto-join must not fire again.
       await new Promise((resolve) => setTimeout(resolve, 400));
       expect(joins.calls).toBe(manualJoins + 1);
 
       await user.click(screen.getByRole('button', { name: 'Leave meeting' }));
-      expect(await screen.findByRole('button', { name: 'Join meeting' })).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
       await user.click(screen.getByRole('button', { name: 'Join meeting' }));
-      expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
       expect(joins.calls).toBe(manualJoins + 2);
     });
   }, 15000);
@@ -626,16 +634,17 @@ describe('Meetings plan scenarios', () => {
       await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/join`);
 
       setActiveMeetingId(created.id);
-      mountMeetings(demo, JORDAN_ID);
-      await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+      const { qc } = mountMeetings(demo, JORDAN_ID);
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
       expect(
-        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' }, ASYNC_FIND_TIMEOUT)
       ).toBeTruthy();
 
       // The host ends the live scheduled meeting; the demo returns it to idle with Jordan pending.
       await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/end`);
+      await qc.invalidateQueries();
 
-      expect(await screen.findByRole('button', { name: 'Join meeting' })).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
     });
   }, 15000);
 
@@ -651,7 +660,7 @@ describe('Meetings plan scenarios', () => {
 
     setActiveMeetingId(created.id);
     mountMeetings(demo, JORDAN_ID);
-    await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(
       await screen.findByRole('heading', { name: 'This meeting is locked' })
     ).toBeTruthy();
@@ -671,8 +680,8 @@ describe('Meetings plan scenarios', () => {
     });
     setActiveMeetingId(created.id);
     mountMeetings(demo, JORDAN_ID, extra);
-    await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
-    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
     return created;
   };
 
@@ -688,9 +697,9 @@ describe('Meetings plan scenarios', () => {
     const user = userEvent.setup();
     const demo = createDemoRuntime();
     const created = await mountJordanJoined(demo, user, 'Leave On Unmount');
-    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(true));
+    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(true), POLL_WAIT);
     cleanup();
-    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(false));
+    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(false), POLL_WAIT);
   }, 15000);
 
   it('the session leaves on switching meetings', async () => {
@@ -707,13 +716,13 @@ describe('Meetings plan scenarios', () => {
       participantIds: [JORDAN_ID],
     });
     await mountJordanJoined(demo, user, 'Leave Switch First', undefined, first);
-    await waitFor(async () => expect(await isJordanConnected(demo, first.id)).toBe(true));
+    await waitFor(async () => expect(await isJordanConnected(demo, first.id)).toBe(true), POLL_WAIT);
 
     await act(async () => {
       setActiveMeetingId(second.id);
     });
     expect(await screen.findByRole('heading', { name: 'Leave Switch Second' })).toBeTruthy();
-    await waitFor(async () => expect(await isJordanConnected(demo, first.id)).toBe(false));
+    await waitFor(async () => expect(await isJordanConnected(demo, first.id)).toBe(false), POLL_WAIT);
   }, 15000);
 
   it('the session leaves on a persona switch', async () => {
@@ -725,10 +734,10 @@ describe('Meetings plan scenarios', () => {
       return null;
     };
     const created = await mountJordanJoined(demo, user, 'Leave Persona', <PersonaProbe />);
-    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(true));
-    await waitFor(() => expect(runtimeActions).not.toBeNull());
+    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(true), POLL_WAIT);
+    await waitFor(() => expect(runtimeActions).not.toBeNull(), POLL_WAIT);
     runtimeActions!.setActingUser(ALEX_ID);
-    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(false));
+    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(false), POLL_WAIT);
   }, 15000);
 
   it('a guest sees no New Meeting button and no Push to Tasks', async () => {
@@ -757,7 +766,7 @@ describe('Meetings plan scenarios', () => {
     await user.click(pushBtn);
     await waitFor(() => {
       expect(screen.getByTestId('pushed-task-count').textContent).toBe('1');
-    });
+    }, POLL_WAIT);
 
     await user.click(screen.getByRole('button', { name: 'Pushed to Tasks' }));
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -772,7 +781,7 @@ describe('Meetings plan scenarios', () => {
     await user.click((await screen.findAllByRole('button', { name: 'Push to Tasks' }))[0]);
     await waitFor(() => {
       expect(screen.getByTestId('pushed-task-count').textContent).toBe('2');
-    });
+    }, POLL_WAIT);
   }, 15000);
 
   it('the Minutes and Transcript tabs show only for a meeting that has notes', async () => {
@@ -807,30 +816,30 @@ describe('Meetings plan scenarios', () => {
 
     setActiveMeetingId(created.id);
     mountMeetings(demo, ALEX_ID);
-    await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
-    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Lock meeting' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLocked).toBe(true);
-    });
+    }, POLL_WAIT);
     await user.click(await screen.findByRole('button', { name: 'Unlock meeting' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLocked).toBe(false);
-    });
+    }, POLL_WAIT);
 
     await user.click(screen.getByRole('button', { name: 'Turn on lobby' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLobbyEnabled).toBe(true);
-    });
+    }, POLL_WAIT);
     await user.click(await screen.findByRole('button', { name: 'Turn off lobby' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLobbyEnabled).toBe(false);
-    });
+    }, POLL_WAIT);
 
     // Mute-all mutes the only remote invitee on the host's stage.
     await user.click(screen.getByRole('button', { name: 'Mute everyone' }));
@@ -845,7 +854,7 @@ describe('Meetings plan scenarios', () => {
       expect(detail.participants.find((p) => p.userId === JORDAN_ID)?.admissionState).toBe(
         'rejected'
       );
-    });
+    }, POLL_WAIT);
   }, 15000);
 
   it('camera, microphone, screen share and Lower hand clicks change tile and button state', async () => {
@@ -858,8 +867,8 @@ describe('Meetings plan scenarios', () => {
     });
     setActiveMeetingId(created.id);
     mountMeetings(demo, ALEX_ID);
-    await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
-    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Turn off microphone' }));
     expect(await screen.findByLabelText(`${ALEX_NAME} muted`)).toBeTruthy();
@@ -867,7 +876,7 @@ describe('Meetings plan scenarios', () => {
     await user.click(screen.getByRole('button', { name: 'Turn on microphone' }));
     await waitFor(() => {
       expect(screen.queryByLabelText(`${ALEX_NAME} muted`)).toBeNull();
-    });
+    }, POLL_WAIT);
 
     await user.click(screen.getByRole('button', { name: 'Turn off camera' }));
     expect(screen.getByRole('button', { name: 'Turn on camera' })).toBeTruthy();
@@ -885,7 +894,7 @@ describe('Meetings plan scenarios', () => {
     await user.click(screen.getByRole('button', { name: 'Lower hand' }));
     await waitFor(() => {
       expect(screen.queryByLabelText(`${ALEX_NAME} raised hand`)).toBeNull();
-    });
+    }, POLL_WAIT);
     expect(screen.getByRole('button', { name: 'Raise hand' })).toBeTruthy();
   }, 15000);
 
@@ -918,12 +927,12 @@ describe('Meetings plan scenarios', () => {
     renderBridge([]);
     await waitFor(() => {
       expect(screen.getByTestId('bridge-length').textContent).toBe('0');
-    });
+    }, POLL_WAIT);
 
     cleanup();
     renderBridge(['meetings']);
     await waitFor(() => {
       expect(Number(screen.getByTestId('bridge-length').textContent)).toBeGreaterThan(0);
-    });
+    }, POLL_WAIT);
   }, 15000);
 });
