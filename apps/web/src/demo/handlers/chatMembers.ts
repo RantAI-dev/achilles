@@ -4,6 +4,7 @@ import {
   renderConversation,
   renderMember,
 } from '../chatStore';
+import { callMemberRemoved } from '../callsLifecycle';
 import { joinCut } from '../chatHistoryVisibility';
 import { appendSystemMessage } from '../chatSystemMessages';
 import {
@@ -349,6 +350,7 @@ export async function handleLeaveConversation(ctx: RequestContext): Promise<Resp
     (m) => !(m.orgId === caller.orgId && m.userId === caller.userId)
   );
   conv.updatedAt = ctx.store.nowIso();
+  callMemberRemoved(ctx.store, conv, caller.orgId, caller.userId);
   // Same order as the server: the system message, then the audit row and the departure events.
   if (conv.isExternal) {
     appendSystemMessage(ctx.store, conv, {

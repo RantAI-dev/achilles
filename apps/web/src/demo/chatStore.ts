@@ -1,5 +1,6 @@
 import type { Message } from '../api/clients/chat';
 import type { components } from '../api/schema.gen';
+import { activeCallFor } from './callsView';
 import chatFixture from './fixtures/chat.json';
 import { lastMessagePreview } from './chatPreview';
 import { ChatBuzzStore } from './chatStoreBuzz';
@@ -459,7 +460,7 @@ export function renderConversation(
     lastMessageAt: conv.lastMessageAt,
     archivedAt: conv.archivedAt,
     archivedBy: conv.archivedBy,
-    activeCall: null,
+    activeCall: activeCallFor(store, conv, viewerOrgId, viewerUserId),
     lastMessage: lastMessagePreview(store, conv, me),
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
