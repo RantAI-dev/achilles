@@ -105,7 +105,7 @@ Rules:
 - `calls` (meeting id, conversation id, media kind, scope `direct | group`, state `ringing | active | ended`,
   end reason, ring expiry) and `call_participants` (state, `answered_client_id`). A partial unique index allows
   one live call per conversation; a second caller joins it.
-- Every transition is an HTTP mutation. Lock order is `chat_channel_counters` first, then `calls`.
+- Every transition is an HTTP mutation.
 - Rings last 30 s on all of the callee's devices. `clientId` is a per-tab in-memory UUID; a competing accept
   gets 409 `call_already_answered`, the same `clientId` is idempotent.
 - A callee in Do Not Disturb gets `call.ringing` with `isSilent: true`; the call ends as missed after 30 s, so
@@ -120,7 +120,33 @@ Rules:
   calls implementation revokes the user's participant row and tuples, ends the live call on dissolve or
   archive, and queues a LiveKit eviction only when a call is live. Join tokens for call meetings re-check
   conversation membership.
-- Until W3-8, calls in `ext_dm` and external groups are refused and their buttons are hidden.
+- Lock order: the conversation's `chat_channel_counters` row first, before any other row; then `calls`,
+  `call_participants` by user, conversations and messages, `meetings`, `meeting_participants` by user.
+
+### Cross-org calls (W3-8)
+
+A call on an `ext_dm` or an external group is a cross-org call. Its meeting has `org_id` NULL and `host_org_id`
+set to the initiator's org; `calls.org_id` is the initiator's org.
+
+- Every row about a person lives in their own org, the org of their roster row: `call_participants`,
+  `meeting_participants`, the `meeting:{id}#host` and `#participant` tuples with their `permission.granted` and
+  `permission.revoked` audit rows, `call_missed` notifications and targeted events (`call.ringing`,
+  `call.ring_stopped`, `call.missed`). Ring timeouts and other call jobs run under the initiator's org.
+- Starting or answering a call in an `ext_dm`, and minting its join token, needs the contact pair accepted on both
+  sides (else 403 `permission_denied`), then both memberships active and non-guest (else 409 `conflict`, as for an
+  in-org DM whose peer is inactive). The contact check answers first.
+- An external group rings every active member of every org, at most 12 in all, except a member who has blocked
+  the caller or whom the caller blocked. That member may still join the call. DND is read in each callee's org.
+- Blocking or removing a contact ends a ringing or live call on that pair's `ext_dm` with `conversation_closed`:
+  no system message and no missed-call notification. In an external group it stops only the other person's ring on
+  a call one of the two started, and a ringing call left with nobody ringing ends `cancelled`. Deactivating a member revokes them from every live call; a direct call ends
+  (`cancelled` while ringing, `completed` once answered). Both run as jobs after the block or deactivation commits.
+- What one org may read about the other side of a call: per participant `userId`, `state`, `joinedAt`, `leftAt`,
+  and on the meeting `userId`, `role`, `admissionState`, `isConnected`. Each person sees only their own `myState`,
+  `isSilent` and answering device. LiveKit metadata of a cross-org call is `{ meetingId, userId }`, with no org id.
+  Org ids, tuples, audit rows, notifications, DND state and job rows never cross; LiveKit identities do, because
+  the room shows them to everyone in it.
+- Admins of either org who are not in the conversation get 404 on the call and its meeting.
 
 ## Recording (optional)
 
