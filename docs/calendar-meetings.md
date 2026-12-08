@@ -139,8 +139,10 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   the caller or whom the caller blocked. That member may still join the call. DND is read in each callee's org.
 - Blocking or removing a contact ends a ringing or live call on that pair's `ext_dm` with `conversation_closed`:
   no system message and no missed-call notification. In an external group it stops only the other person's ring on
-  a call one of the two started, and a ringing call left with nobody ringing ends `cancelled`. Deactivating a member revokes them from every live call; a direct call ends
-  (`cancelled` while ringing, `completed` once answered). Both run as jobs after the block or deactivation commits.
+  a call one of the two started, and a ringing call left with nobody ringing ends `cancelled`. A call started
+  after the block or remove is left alone. Deactivating a member revokes them from every live call; a direct call
+  ends (`cancelled` while ringing, `completed` once answered). Both run as jobs after the block or deactivation
+  commits.
 - What one org may read about the other side of a call: per participant `userId`, `state`, `joinedAt`, `leftAt`,
   and on the meeting `userId`, `role`, `admissionState`, `isConnected`. Each person sees only their own `myState`,
   `isSilent` and answering device. LiveKit metadata of a cross-org call is `{ meetingId, userId }`, with no org id.
