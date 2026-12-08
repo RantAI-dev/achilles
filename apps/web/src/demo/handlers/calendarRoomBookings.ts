@@ -1,4 +1,7 @@
-import { requireCalendarCaller } from '../calendarStore';
+import { type CalendarEventRecord, requireCalendarCaller } from '../calendarStore';
+import { findHoldConflicts, type RoomHold, roomHolds } from '../calendarHolds';
+import type { Rule, SeriesStart } from '../../lib/rrule';
+import { formatIsoInstant } from '../../lib/rrule/date';
 import {
   intervalsOverlap,
   MAX_DURATION_MINUTES,
@@ -20,6 +23,8 @@ import {
   rejectBody,
 } from '../http';
 import type { RequestContext } from './auth';
+import { occurrenceSpans, parseRuleField } from './calendarEventsShared';
+import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
 import { isValidTimeZone } from './directoryValidate';
 
 const ROOM_AVAILABILITY_KEYS = new Set([
@@ -28,7 +33,29 @@ const ROOM_AVAILABILITY_KEYS = new Set([
   'timeZone',
   'durationMinutes',
   'excludeEventId',
+  'rrule',
+  'editScope',
+  'instanceStart',
 ]);
+
+type AvailabilityScope = 'this' | 'following' | 'all';
+
+/** Which holds an availability check ignores: the excluded event's own, as an edit with a scope replaces them. */
+function ignoredHolds(
+  excluded: CalendarEventRecord | undefined,
+  scope: AvailabilityScope | null,
+  instanceMs: number | null,
+): (h: Pick<RoomHold, 'familyId' | 'key' | 'recordId'>) => boolean {
+  if (!excluded) return () => false;
+  const series = hasRule(excluded) || isExceptionRecord(excluded);
+  const family = hasRule(excluded) || !isExceptionRecord(excluded) ? excluded.id : excluded.seriesId!;
+  if (!series) return (h) => h.familyId === family;
+  if (scope === null) return () => false;
+  const key = instanceMs === null ? null : formatIsoInstant(instanceMs);
+  if (scope === 'all') return (h) => h.familyId === family;
+  if (scope === 'this') return (h) => h.familyId === family && h.key === key;
+  return (h) => h.familyId === family && h.key !== null && Date.parse(h.key) >= instanceMs!;
+}
 
 function encodeTimelineCursor(startAt: string, bookingId: string): string {
   const raw = `${startAt}|${bookingId}`;
@@ -126,6 +153,35 @@ export async function handleRoomAvailability(ctx: RequestContext): Promise<Respo
     }
   }
 
+  // The series fields are checked as the edit scope is checked on a PATCH (queries.rs): scope needs an excluded event.
+  let scope: AvailabilityScope | null = null;
+  let instanceMs: number | null = null;
+  let rule: Rule | null = null;
+  const start: SeriesStart = { kind: 'timed', startLocal, timeZone, durationMinutes };
+  if ('editScope' in obj) {
+    if (excludeEventId === null) errors.push(fieldError('/editScope', 'invalid', 'editScope requires excludeEventId.'));
+    if (obj.editScope === 'this' || obj.editScope === 'following' || obj.editScope === 'all') scope = obj.editScope;
+    else errors.push(fieldError('/editScope', 'invalid', 'Use "this", "following", or "all".'));
+  }
+  if (scope === null && 'instanceStart' in obj) {
+    errors.push(fieldError('/instanceStart', 'invalid', 'instanceStart requires editScope.'));
+  } else if (scope === 'all' && 'instanceStart' in obj) {
+    errors.push(fieldError('/instanceStart', 'invalid', 'instanceStart is not allowed with editScope "all".'));
+  } else if (scope === 'this' || scope === 'following') {
+    const ms = typeof obj.instanceStart === 'string' ? parseRfc3339Instant(obj.instanceStart) : null;
+    if (!('instanceStart' in obj)) errors.push(fieldError('/instanceStart', 'required', 'instanceStart is required with editScope "this" or "following".'));
+    else if (ms === null) errors.push(fieldError('/instanceStart', 'invalid_format', 'Use an RFC 3339 instant.'));
+    else instanceMs = ms;
+  }
+  if (scope === 'this' && 'rrule' in obj) {
+    errors.push(fieldError('/rrule', 'invalid', 'rrule is not allowed with editScope "this".'));
+  }
+  if (errors.length === 0 && 'rrule' in obj && obj.rrule !== null) {
+    const parsed = parseRuleField(obj.rrule, start, true);
+    if (!parsed.ok) errors.push(...parsed.errors);
+    else rule = parsed.rule;
+  }
+
   if (errors.length > 0) {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
@@ -145,16 +201,24 @@ export async function handleRoomAvailability(ctx: RequestContext): Promise<Respo
     });
   }
 
-  let effectiveExcludeId: string | null = null;
+  let excluded: CalendarEventRecord | undefined;
   if (excludeEventId) {
-    const excluded = ctx.store.calendar.events.get(excludeEventId);
-    if (excluded && excluded.orgId === auth.caller.orgId && excluded.organizerId === auth.caller.userId) {
-      effectiveExcludeId = excluded.id;
+    const found = ctx.store.calendar.events.get(excludeEventId);
+    if (found && found.orgId === auth.caller.orgId && found.organizerId === auth.caller.userId) {
+      excluded = found;
     }
   }
 
-  const conflicts = ctx.store.calendar
-    .findRoomConflicts(auth.caller.orgId, room.id, slot.startAtMs, slot.endAtMs, effectiveExcludeId)
+  const spans = rule ? occurrenceSpans(rule, start) : [{ startAtMs: slot.startAtMs, endAtMs: slot.endAtMs }];
+  const ignore = ignoredHolds(excluded, scope, instanceMs);
+  const found = new Map<string, RoomHold>();
+  for (const span of spans) {
+    for (const h of findHoldConflicts(ctx.store.calendar.events.values(), auth.caller.orgId, room.id, span.startAtMs, span.endAtMs, ignore)) {
+      found.set(h.holdId, h);
+    }
+  }
+  const conflicts = [...found.values()]
+    .sort((a, b) => a.startAtMs - b.startAtMs)
     .map((b) => ({
       startAt: b.startAt,
       endAt: b.endAt,
@@ -239,7 +303,7 @@ export function handleRoomTimeline(ctx: RequestContext): Response {
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
-  const matching = [...ctx.store.calendar.roomBookings.values()].filter((b) => {
+  const matching = roomHolds(ctx.store.calendar.events.values(), auth.caller.orgId, roomIdFilter).filter((b) => {
     if (b.orgId !== auth.caller.orgId) return false;
     if (roomIdFilter && b.roomId !== roomIdFilter) return false;
     return intervalsOverlap(b.startAtMs, b.endAtMs, fromAtMs!, toAtMs!);
@@ -250,22 +314,22 @@ export function handleRoomTimeline(ctx: RequestContext): Response {
       ? a.startAt < b.startAt
         ? -1
         : 1
-      : a.bookingId < b.bookingId
+      : a.holdId < b.holdId
         ? -1
-        : a.bookingId > b.bookingId
+        : a.holdId > b.holdId
           ? 1
           : 0
   );
 
   const filtered = after
-    ? matching.filter((b) => b.startAt > after!.startAt || (b.startAt === after!.startAt && b.bookingId > after!.bookingId))
+    ? matching.filter((b) => b.startAt > after!.startAt || (b.startAt === after!.startAt && b.holdId > after!.bookingId))
     : matching;
   const limit = pageRes.page.limit;
   const hasMore = filtered.length > limit;
   const pageItems = hasMore ? filtered.slice(0, limit) : filtered;
 
   const data = pageItems.map((b) => {
-    const event = ctx.store.calendar.events.get(b.eventId);
+    const event = ctx.store.calendar.events.get(b.recordId);
     const isAttendee = event ? event.attendees.some((a) => a.userId === auth.caller.userId) : false;
     const fullAccess =
       event !== undefined &&
@@ -283,7 +347,7 @@ export function handleRoomTimeline(ctx: RequestContext): Response {
 
   const nextCursor =
     hasMore && pageItems.length > 0
-      ? encodeTimelineCursor(pageItems[pageItems.length - 1].startAt, pageItems[pageItems.length - 1].bookingId)
+      ? encodeTimelineCursor(pageItems[pageItems.length - 1].startAt, pageItems[pageItems.length - 1].holdId)
       : null;
 
   return jsonResponse({ data, nextCursor }, 200, ctx.requestId);
