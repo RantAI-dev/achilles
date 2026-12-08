@@ -9,6 +9,7 @@ import { clampEventSlot, formatHour } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CalendarBusyBlock, CalendarEventColor, CalendarViewEvent } from './calendarMappers';
 import { BusyPopoverBody, EventPopoverBody } from './EventPopoverContent';
+import { SeriesMark } from './SeriesMark';
 
 export const COLOR_STYLES: Record<CalendarEventColor, string> = {
   blue: 'bg-primary/[0.08] border-primary/25 text-foreground hover:border-primary/45',
@@ -134,6 +135,12 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
         const room = ev?.roomId ? roomById.get(ev.roomId) : undefined;
         const hasConference = ev ? achillesConferenceOf(ev.conference) !== null : false;
         const displayTitle = busy ? `Busy · ${busy.ownerDisplayName}` : ev!.title;
+        const titleNode = (
+          <>
+            {ev && <SeriesMark row={ev} />}
+            {displayTitle}
+          </>
+        );
 
         return (
           <Popover.Root
@@ -175,7 +182,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                       </span>
                       <span className="text-xs font-semibold truncate inline-flex items-center gap-1 min-w-0 leading-none">
                         {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
-                        <span className="truncate">{displayTitle}</span>
+                        <span className="truncate">{titleNode}</span>
                       </span>
                     </div>
                     {ev && (
@@ -215,7 +222,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                         <div className="flex items-center gap-1.5 mt-1 min-w-0">
                           {isBusyOnly && <Lock className="h-3.5 w-3.5 shrink-0 opacity-75" />}
                           <span className="text-sm font-semibold truncate leading-snug">
-                            {displayTitle}
+                            {titleNode}
                           </span>
                         </div>
                       </div>
@@ -282,7 +289,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                       <div className="flex items-center gap-2 mt-0.5 min-w-0">
                         <span className="text-sm font-semibold truncate leading-snug inline-flex items-center gap-1.5 min-w-0">
                           {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
-                          <span className="truncate">{displayTitle}</span>
+                          <span className="truncate">{titleNode}</span>
                         </span>
                         {ev && !room && ev.location && (
                           <span className="text-xs text-muted-foreground truncate leading-snug hidden sm:inline">
@@ -297,7 +304,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                 <div className="h-full flex items-center justify-between gap-1.5 min-w-0">
                   <span className="text-xs font-semibold truncate inline-flex items-center gap-1 min-w-0 leading-none">
                     {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
-                    <span className="truncate">{displayTitle}</span>
+                    <span className="truncate">{titleNode}</span>
                   </span>
                   <span className="text-[11px] font-mono text-muted-foreground shrink-0 tabular-nums leading-none">
                     {formatHour(clampedSlot.startHour)}
@@ -309,7 +316,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                     <div className="flex items-center justify-between gap-1 min-w-0">
                       <span className="text-xs font-semibold truncate inline-flex items-center gap-1 leading-tight min-w-0">
                         {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
-                        <span className="truncate">{displayTitle}</span>
+                        <span className="truncate">{titleNode}</span>
                       </span>
                     </div>
                     <div className="flex items-center gap-1 mt-0.5 text-[11px] text-muted-foreground truncate tabular-nums leading-tight">
