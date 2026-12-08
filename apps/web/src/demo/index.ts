@@ -1,4 +1,6 @@
 import type { DemoRuntime } from '../api/demoRuntimeTypes';
+import { attachDemoCallPeers } from './callPeers';
+import orgFixture from './fixtures/org.json';
 import { createStoreRosterSource } from './media/rosterSource';
 import { createSimulatedAdapter } from './media/simulatedSession';
 import { demoNotify, setDemoNotifyStore } from './notifyBridge';
@@ -12,6 +14,8 @@ import { createDemoWs } from './ws';
 export function createDemoRuntime(store: DemoStore = new DemoStore()): DemoRuntime {
   setDemoNotifyStore(store);
   const fetch = createDemoFetchWithStore(store);
+  // Door 1 only: the simulated colleagues answer calls. The contract transport never gets them.
+  attachDemoCallPeers(fetch, store, orgFixture.id, DEFAULT_DEMO_USER.id);
   const WebSocketImpl = createContractSocketClass(store);
   return {
     seedDataSource: seedWorkspaceDataSource,
