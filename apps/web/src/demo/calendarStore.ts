@@ -415,6 +415,10 @@ export class CalendarStore {
         displayName: store.users.get(a.userId)?.displayName ?? '',
         rsvp: a.rsvp,
       })),
+      // Single events only: recurring series reach the demo with the recurrence web row.
+      rrule: null,
+      seriesId: null,
+      recurrenceInstanceStart: null,
       cancelledAt: event.cancelledAt,
       createdAt: event.createdAt,
       updatedAt: event.updatedAt,
