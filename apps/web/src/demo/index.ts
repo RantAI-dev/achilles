@@ -1,5 +1,5 @@
 import type { DemoRuntime } from '../api/demoRuntimeTypes';
-import { createFixtureRosterSource } from './media/rosterSource';
+import { createStoreRosterSource } from './media/rosterSource';
 import { createSimulatedAdapter } from './media/simulatedSession';
 import { demoNotify, setDemoNotifyStore } from './notifyBridge';
 import { seedWorkspaceDataSource } from './seedDataSource';
@@ -19,6 +19,6 @@ export function createDemoRuntime(): DemoRuntime {
     initialMe: buildDemoMe(DEFAULT_DEMO_USER),
     ws: createDemoWs({ fetch, WebSocketImpl }),
     notify: (draft) => demoNotify(draft, { store }),
-    mediaAdapter: createSimulatedAdapter(createFixtureRosterSource()),
+    mediaAdapter: createSimulatedAdapter(createStoreRosterSource(store)),
   };
 }

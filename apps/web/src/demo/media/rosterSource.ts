@@ -1,4 +1,5 @@
 import meetingsFixture from '../fixtures/meetings.json';
+import type { DemoStore } from '../store';
 import usersFixture from '../fixtures/users.json';
 
 export type HostActionEvent = {
@@ -73,5 +74,23 @@ export function createFixtureRosterSource(): FixtureRosterSource {
         listener(event);
       }
     },
+  };
+}
+
+/**
+ * The Door 1 roster: the demo store's admitted participants, with presence and host actions going
+ * through the store the way LiveKit webhooks and room events do on the server.
+ */
+export function createStoreRosterSource(store: DemoStore): MeetingRosterSource {
+  return {
+    invitees(meetingId: string): MeetingInvitee[] {
+      const meeting = store.meetings.meetings.get(meetingId);
+      if (!meeting) return [];
+      return meeting.participants
+        .filter((p) => p.admissionState === 'admitted')
+        .map((p) => ({ userId: p.userId, name: store.users.get(p.userId)?.displayName ?? 'Guest' }));
+    },
+    markConnected: (meetingId, userId, connected) => store.meetings.markConnected(meetingId, userId, connected),
+    onHostAction: (meetingId, listener) => store.meetings.onHostAction(meetingId, listener),
   };
 }
