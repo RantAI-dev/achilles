@@ -1,16 +1,32 @@
-//! Membership hook that evicts deactivated org members from live meetings.
+//! Membership hook that evicts deactivated org members from live meetings and schedules
+//! call cleanup.
+
+use std::sync::Arc;
 
 use achilles_auth::{BoxFuture, MembershipHook, MembershipHookError};
 use sqlx::{PgConnection, Row};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
+use crate::calls::closers::schedule_member_deactivated;
 use crate::error::MeetingError;
 use crate::presence::{ReapClock, any_connected, restart_empty_timer};
 use crate::queries::schedule_remove_participant;
 
-/// Evicts connected participants from live meetings when their org membership is deactivated.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct MeetingsMembershipHook;
+/// Evicts connected participants from live meetings and schedules `calls.member_deactivated`
+/// when their org membership is deactivated.
+#[derive(Clone, Debug, Default)]
+pub struct MeetingsMembershipHook {
+    wake: Option<Arc<Notify>>,
+}
+
+impl MeetingsMembershipHook {
+    /// A hook that wakes the job sweeper waiting on `wake` after each committed deactivation.
+    #[must_use]
+    pub fn with_wake(wake: Arc<Notify>) -> Self {
+        Self { wake: Some(wake) }
+    }
+}
 
 impl MembershipHook for MeetingsMembershipHook {
     fn membership_changed<'a>(
@@ -26,8 +42,17 @@ impl MembershipHook for MeetingsMembershipHook {
             }
             evict_deactivated_member(tx, org_id, user_id)
                 .await
+                .map_err(|err| MembershipHookError(err.to_string()))?;
+            schedule_member_deactivated(tx, org_id, user_id)
+                .await
                 .map_err(|err| MembershipHookError(err.to_string()))
         })
+    }
+
+    fn committed(&self) {
+        if let Some(wake) = &self.wake {
+            wake.notify_one();
+        }
     }
 }
 

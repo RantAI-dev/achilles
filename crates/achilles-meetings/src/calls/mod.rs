@@ -4,6 +4,7 @@
 
 mod answer;
 mod card;
+pub(crate) mod closers;
 pub(crate) mod end;
 mod events;
 mod jobs;
@@ -15,6 +16,7 @@ mod types;
 
 use std::sync::Arc;
 
+use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_message::{CardRegistry, CardRegistryError};
 use achilles_perm::PermissionService;
 use sqlx::PgPool;
@@ -22,7 +24,7 @@ use tokio::sync::Notify;
 
 pub use achilles_message::CALL_CARD_TYPE;
 pub use card::CallCardHandler;
-pub use jobs::register_call_job_handlers;
+pub use closers::{CallsContactPairHook, KIND_CONTACT_CLOSED, KIND_MEMBER_DEACTIVATED};
 pub use lifecycle::CallsLifecycleHook;
 pub use reader::PgActiveCallReader;
 pub use types::{
@@ -40,6 +42,16 @@ pub const KIND_IDLE_TIMEOUT: &str = "calls.idle_timeout";
 pub const KIND_CARD_ENDED: &str = "calls.card_ended";
 /// A channel rings when it has at most this many active members, the initiator included.
 pub const MAX_RINGING_GROUP_MEMBERS: usize = 12;
+
+/// Registers all call scheduled job handlers (`calls.ring_timeout`, `calls.idle_timeout`,
+/// `calls.card_ended`, `calls.contact_closed`, and `calls.member_deactivated`) on `registry`.
+pub fn register_call_job_handlers(
+    registry: JobRegistry,
+    media: Option<Arc<dyn MediaPlane>>,
+) -> Result<JobRegistry, JobRegistryError> {
+    let registry = jobs::register_call_job_handlers(registry, media)?;
+    closers::register_closer_job_handlers(registry)
+}
 
 /// Registers the `calls.call` card handler on `registry`.
 pub fn register_call_card(registry: &mut CardRegistry) -> Result<(), CardRegistryError> {
