@@ -58,6 +58,24 @@ describe('describeNotification', () => {
     });
   });
 
+  it('titles call_missed from the caller and shows the server preview as the body', () => {
+    expect(
+      describeNotification(
+        makeNotification({ kind: 'call_missed', source: 'calls', preview: 'Missed video call', count: 1 }),
+        ALICE
+      )
+    ).toEqual({
+      title: 'Missed call from Alice Chen',
+      body: 'Missed video call',
+    });
+    expect(
+      describeNotification(makeNotification({ kind: 'call_missed', source: 'calls', preview: null }), null)
+    ).toEqual({
+      title: 'Missed call from Someone',
+      body: null,
+    });
+  });
+
   it('describes chat_thread_reply with the reply count, and chat_reaction', () => {
     expect(
       describeNotification(makeNotification({ kind: 'chat_thread_reply', count: 1 }), ALICE)

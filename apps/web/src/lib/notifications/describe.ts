@@ -41,6 +41,11 @@ export function describeNotification(
     case 'chat_reaction':
       title = `${name} reacted to your message`;
       break;
+    // The title does not say audio or video: the notification carries no media kind. The body is the
+    // server's preview, shown as it is.
+    case 'call_missed':
+      title = `Missed call from ${name}`;
+      break;
     default:
       title = `${name} sent you a notification`;
       break;

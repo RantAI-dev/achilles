@@ -69,6 +69,21 @@ describe('openNotificationTarget', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('opens the conversation of a missed call', () => {
+    const navigate = mock(() => {});
+    expect(
+      openNotificationTarget(
+        makeNotification({
+          kind: 'call_missed',
+          source: 'calls',
+          target: { type: 'conversation', id: 'conv-dm-jordan', parentId: null },
+        }),
+        navigate
+      )
+    ).toBe(true);
+    expect(navigate).toHaveBeenCalledWith('chat', 'conv-dm-jordan');
+  });
+
   it('opens a thread reply with its thread open, and a reaction as the conversation alone', () => {
     const navigate = mock(() => {});
     chatNav.setOpenThread(null);
