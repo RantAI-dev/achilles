@@ -1,6 +1,6 @@
 // W3-7 acceptance: in-org calls (docs/calendar-meetings.md "Calls") on the noop media plane: ringing on
 // every device, accept, decline, cancel, the 30 s missed timeout, DND, groups, system messages,
-// missed-call notifications, GET /v1/calls/active and the lifecycle hook. Cross-org calls (W3-8) have their own suite.
+// missed-call notifications, GET /v1/calls/active and the lifecycle hook. Cross-org calls have their own suite.
 // Written by the lead before the build.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
@@ -266,7 +266,7 @@ describeContract("calls", (target) => {
     expect((await getConversation(target(), org.admin, conv.id) as unknown as { activeCall: unknown }).activeCall).toBeNull();
   });
 
-  test("cross-org conversations start a call (W3-8; the cross-org rules are in calls.crossOrg)", async () => {
+  test("cross-org conversations start a call (the cross-org rules are in calls.crossOrg)", async () => {
     const a = await person(target(), "member", await target().fixtures.createOrg());
     const b = await person(target(), "member", await target().fixtures.createOrg());
     await connectContacts(target(), a, b);
