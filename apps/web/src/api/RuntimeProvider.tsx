@@ -10,7 +10,7 @@ import { createNotifyDemo, type AppRuntime } from './runtime';
  * and notifications, the socket. A handle without `ws` gets the no-op socket.
  */
 export type RuntimeHandle = Pick<AppRuntime, 'router' | 'setActingUser' | 'resetDemo'> &
-  Partial<Pick<AppRuntime, 'ws' | 'notifyDemo'>>;
+  Partial<Pick<AppRuntime, 'ws' | 'notifyDemo' | 'mediaAdapter'>>;
 
 export interface RuntimeActions {
   setActingUser(userId: string): void;
@@ -55,6 +55,12 @@ function fallbackRuntime(): RuntimeHandle {
       ),
       setActingUser: (userId) => demo?.fetch.setActingUser(userId),
       resetDemo: () => demo?.fetch.reset(),
+      mediaAdapter: () => {
+        if (!demo?.mediaAdapter) {
+          throw new Error('Meetings media is not available.');
+        }
+        return demo.mediaAdapter;
+      },
     };
   }
   return fallback;
