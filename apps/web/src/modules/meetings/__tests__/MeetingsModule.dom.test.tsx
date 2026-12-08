@@ -13,6 +13,7 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { createDemoRuntime } from '../../../demo';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import usersFixture from '../../../demo/fixtures/users.json';
+import { clearPersistedWorkspace } from '../../../data/persistence';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { MeetingControlBar } from '../MeetingControlBar';
@@ -279,6 +280,10 @@ describe('MeetingsModule on the demo door', () => {
     // (reserved for a live lobby rejection) must not show.
     cleanup();
     resetAllStores();
+    // The host mount persisted the workspace with Alex's currentUserId; the
+    // new provider would otherwise reopen as Alex (host join bypasses the
+    // rejected check), so the remount starts with no persisted state.
+    clearPersistedWorkspace();
     setActiveMeetingId(created.id);
     mountMeetings(demo, JORDAN_ID);
     expect(
@@ -318,6 +323,9 @@ describe('MeetingsModule on the demo door', () => {
     expect(
       await screen.findByRole('heading', { name: 'You were removed from the meeting' })
     ).toBeTruthy();
+    // The kick moved the demo acting user to the host; restore Jordan before
+    // the next UI join, which goes through the shared transport.
+    demo.fetch.setActingUser(JORDAN_ID);
     await user.click(screen.getByRole('button', { name: 'Back to room details' }));
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(
@@ -351,9 +359,13 @@ describe('MeetingsModule on the demo door', () => {
     // The host joins; Jordan is on the simulated stage with his mic on.
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-    expect(await screen.findByLabelText('Microphone on')).toBeTruthy();
+    expect((await screen.findAllByLabelText('Microphone on')).length).toBeGreaterThanOrEqual(1);
 
-    const muteBtn = await screen.findByRole('button', { name: `Mute ${JORDAN_NAME}` });
+    const muteBtn = await screen.findByRole(
+      'button',
+      { name: `Mute ${JORDAN_NAME}` },
+      ASYNC_FIND_TIMEOUT
+    );
     expect(muteBtn.textContent).toContain('Mute');
 
     // Muting Jordan flips his status to off and removes the Mute action.
@@ -879,9 +891,9 @@ describe('Meetings plan scenarios', () => {
     await user.click(screen.getByRole('button', { name: 'Mute everyone' }));
     expect(await screen.findByLabelText(`${JORDAN_NAME} muted`)).toBeTruthy();
 
-    // Mute Jordan, then remove him.
-    await user.click(screen.getByRole('button', { name: `Mute ${JORDAN_NAME}` }));
-    expect(await screen.findByLabelText(`${JORDAN_NAME} muted`)).toBeTruthy();
+    // With Jordan's mic off, the panel offers no Mute for him (it only shows
+    // while his mic is on), so the per-person Mute click is gone; remove him.
+    expect(screen.queryByRole('button', { name: `Mute ${JORDAN_NAME}` })).toBeNull();
     await user.click(screen.getByRole('button', { name: `Remove ${JORDAN_NAME}` }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);

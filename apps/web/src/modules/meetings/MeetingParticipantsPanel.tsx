@@ -1,6 +1,7 @@
 import React from 'react';
-import { Check, MicOff, PhoneOff, UserMinus, VolumeX, X } from 'lucide-react';
+import { Check, Mic, MicOff, PhoneOff, UserMinus, VolumeX, X } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
+import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
@@ -9,6 +10,7 @@ interface MeetingParticipantsPanelProps {
   meeting: MeetingDetail;
   isHost: boolean;
   isBusy: boolean;
+  snapshot: MediaSessionSnapshot | null;
   getUserById: (id: string) => UserProfile;
   onAdmit: (userId: string) => void;
   onDeny: (userId: string) => void;
@@ -22,6 +24,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   meeting,
   isHost,
   isBusy,
+  snapshot,
   getUserById,
   onAdmit,
   onDeny,
@@ -35,6 +38,9 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   );
   const rosterParticipants = meeting.participants.filter(
     (p) => p.admissionState !== 'waiting' && p.admissionState !== 'rejected'
+  );
+  const micOnByUserId = new Map(
+    (snapshot?.participants ?? []).map((p) => [p.userId, p.micOn] as const)
   );
 
   return (
@@ -125,6 +131,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
           {rosterParticipants.map((p) => {
             const user = getUserById(p.userId);
             const isParticipantHost = p.userId === meeting.hostId;
+            const micOn = micOnByUserId.get(p.userId);
             return (
               <div
                 key={p.userId}
@@ -143,20 +150,32 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
                   </div>
                 </div>
 
-                {isHost && !isParticipantHost && meeting.status !== 'ended' && (
-                  <div className="flex items-center gap-1 shrink-0">
-                    {meeting.status === 'live' && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={isBusy}
-                        aria-label={`Mute ${user.name}`}
-                        onClick={() => onMute(p.userId)}
-                      >
-                        <MicOff className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
+                <div className="flex items-center gap-1 shrink-0">
+                  {micOn !== undefined &&
+                    (micOn ? (
+                      <span aria-label="Microphone on" role="img">
+                        <Mic className="h-3.5 w-3.5 text-emerald-500" />
+                      </span>
+                    ) : (
+                      <span aria-label="Microphone off" role="img">
+                        <MicOff className="h-3.5 w-3.5 text-rose-500" />
+                      </span>
+                    ))}
+                  {isHost && !isParticipantHost && meeting.status !== 'ended' && (
+                    <>
+                      {meeting.status === 'live' && micOn === true && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={isBusy}
+                          aria-label={`Mute ${user.name}`}
+                          onClick={() => onMute(p.userId)}
+                        >
+                          <MicOff className="h-3.5 w-3.5" />
+                          <span>Mute</span>
+                        </Button>
+                      )}
                     <Button
                       type="button"
                       variant="ghost"
@@ -167,8 +186,9 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
                     >
                       <UserMinus className="h-3.5 w-3.5 text-rose-500" />
                     </Button>
-                  </div>
-                )}
+                    </>
+                  )}
+                </div>
               </div>
             );
           })}
