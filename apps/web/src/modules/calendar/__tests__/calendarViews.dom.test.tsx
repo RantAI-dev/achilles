@@ -465,11 +465,28 @@ describe('CalendarModule views and transport wiring', () => {
     await user.click(screen.getByRole('button', { name: /None \(No physical room\)/i }));
     mode = '409_archived';
     await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
-    expect(await screen.findByText('This room is archived.')).toBeTruthy();
+    expect(await screen.findByText('This event was cancelled or its room was archived.')).toBeTruthy();
 
     mode = '400_fields';
     await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
     expect(await screen.findByText('Title is too short')).toBeTruthy();
+  });
+
+  it('warns when the room availability check fails and keeps save allowed', async () => {
+    setupCalendar({
+      handlers: {
+        'POST /v1/calendar/rooms/availability': () => envelope(500, 'internal_error'),
+      },
+    });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /New Event/i }));
+    await user.type(await screen.findByLabelText('Title'), 'Sync');
+    await user.click(screen.getByRole('button', { name: /Boardroom/i }));
+
+    expect(await screen.findByText('Could not check room availability.')).toBeTruthy();
+    const saveBtn = screen.getByRole('button', { name: 'Schedule Event' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
   });
 
   it('lets the organizer edit and cancel an event while non-organizers see read-only', async () => {

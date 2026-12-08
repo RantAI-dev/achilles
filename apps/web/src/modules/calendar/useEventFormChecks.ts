@@ -84,10 +84,12 @@ export function useEventFormChecks({
   const { getUserById } = useAchilles();
   const { mutateAsync: checkRoomAvailability } = useRoomAvailabilityCheck();
   const [roomConflicts, setRoomConflicts] = useState<RoomConflictResponse[]>([]);
+  const [roomCheckFailed, setRoomCheckFailed] = useState(false);
 
   useEffect(() => {
     if (!open || isGuest || isAllDay || !roomId) {
       setRoomConflicts([]);
+      setRoomCheckFailed(false);
       return;
     }
     let cancelled = false;
@@ -99,10 +101,16 @@ export function useEventFormChecks({
       excludeEventId: editingEventId,
     })
       .then((res) => {
-        if (!cancelled) setRoomConflicts(res.isAvailable ? [] : res.conflicts);
+        if (!cancelled) {
+          setRoomConflicts(res.isAvailable ? [] : res.conflicts);
+          setRoomCheckFailed(false);
+        }
       })
       .catch(() => {
-        if (!cancelled) setRoomConflicts([]);
+        if (!cancelled) {
+          setRoomConflicts([]);
+          setRoomCheckFailed(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -128,7 +136,12 @@ export function useEventFormChecks({
       durationMinutes,
       excludeEventId: editingEventId,
     }).catch(() => null);
-    if (avail) setRoomConflicts(avail.conflicts);
+    if (avail) {
+      setRoomConflicts(avail.conflicts);
+      setRoomCheckFailed(false);
+    } else {
+      setRoomCheckFailed(true);
+    }
   };
 
   const slotWindow = useMemo(() => {
@@ -167,6 +180,7 @@ export function useEventFormChecks({
 
   return {
     roomConflicts,
+    roomCheckFailed,
     refreshRoomAvailability,
     attendeeWarnings,
   };
@@ -194,7 +208,7 @@ export async function handleEventMutationError(
     return;
   }
   if (err.status === 409 && err.code === 'conflict') {
-    opts.setFormError('This room is archived.');
+    opts.setFormError('This event was cancelled or its room was archived.');
     return;
   }
   if (err.status === 400 && err.code === 'invalid_request') {
