@@ -120,7 +120,7 @@ export function createDemoCallPeers(options: {
 
   function tick(): void {
     const fixtures = store.contractFixtures();
-    for (const kind of ['calls.ring_timeout', 'meetings.reap']) {
+    for (const kind of ['calls.ring_timeout', 'meetings.reap', 'calls.contact_closed', 'calls.member_deactivated']) {
       fixtures.advanceScheduledJobs({ orgId, kind, advanceSeconds: 0 }).catch(() => undefined);
     }
   }

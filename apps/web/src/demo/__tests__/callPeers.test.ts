@@ -117,6 +117,20 @@ describe('Door 1 colleagues answer calls', () => {
     expect(messages.some((m) => m.system?.type === 'call_missed')).toBe(true);
   });
 
+  it('ends a call with a colleague the admin deactivates through the ticker', async () => {
+    const store = new DemoStore();
+    const demo = createDemoRuntime(store);
+    const call = await startCall(demo, dmOf(store, JORDAN));
+    await advance(3_000);
+    expect((await readCall(demo, call.id)).state).toBe('active');
+
+    expect((await request(demo, `/v1/admin/users/${JORDAN}/deactivate`, 'POST')).status).toBe(200);
+    await advance(5_000);
+    const ended = await readCall(demo, call.id);
+    expect(ended.state).toBe('ended');
+    expect(ended.endReason).toBe('completed');
+  });
+
   it('calls the acting user back once, 8 s after Elena Rossi declined', async () => {
     const store = new DemoStore();
     const demo = createDemoRuntime(store);
