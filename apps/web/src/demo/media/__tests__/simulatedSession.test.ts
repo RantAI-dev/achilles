@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
-import { createFixtureRosterSource } from '../rosterSource';
+import { DemoStore } from '../../store';
+import { createFixtureRosterSource, createStoreRosterSource } from '../rosterSource';
 import { createSimulatedAdapter } from '../simulatedSession';
 
 const MEETING_ID = '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01';
@@ -115,5 +116,29 @@ describe('createSimulatedAdapter', () => {
     expect(session.getSnapshot().participants.some((p) => !p.isLocal && p.isSpeaking)).toBe(true);
 
     await session.leave();
+  });
+
+  it('reads the stage from the demo store and marks presence there, as LiveKit webhooks do', async () => {
+    const store = new DemoStore();
+    const adapter = createSimulatedAdapter(createStoreRosterSource(store));
+    const session = await adapter.connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: ALEX_ID,
+      userId: ALEX_ID,
+      meetingId: MEETING_ID,
+      micOn: true,
+      cameraOn: false,
+    });
+    const meeting = store.meetings.meetings.get(MEETING_ID);
+    const alex = meeting && store.meetings.findParticipant(meeting, ALEX_ID);
+    expect(alex?.connectedAtMs).not.toBeNull();
+    expect(session.getSnapshot().participants.some((p) => !p.isLocal && p.userId === JORDAN_ID)).toBe(true);
+
+    store.meetings.emitHostAction(MEETING_ID, { kind: 'mute', userId: ALEX_ID });
+    expect(session.getSnapshot().mutedByHost).toBe(true);
+
+    await session.leave();
+    expect(alex?.connectedAtMs).toBeNull();
   });
 });
