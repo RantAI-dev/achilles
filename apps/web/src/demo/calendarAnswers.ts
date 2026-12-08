@@ -95,8 +95,10 @@ export function writeRecordAnswer(
 }
 
 /**
- * Writes a whole-series answer: the master's attendee, every override of the master for that user, and
- * the attendee of each exception. Proposals on occurrences keep their times; an accepted answer clears them.
+ * Writes a whole-series answer. A whole-series proposal writes the master only, matching the server's
+ * `apply_to_single_row(master)` for proposals. A whole-series RSVP writes the master and each live
+ * exception attendee, drops every per-occurrence override of that user so each occurrence falls back
+ * to its own row, matching `apply_rsvp_to_whole_series`.
  */
 export function writeSeriesAnswer(
   store: DemoStore,
@@ -106,13 +108,19 @@ export function writeSeriesAnswer(
 ): { before: AttendeeAnswer; after: AttendeeAnswer } | null {
   const result = writeAttendee(master, userId, change);
   if (!result) return null;
-  for (const ex of exceptionsOf(store, master.id)) writeAttendee(ex, userId, change);
+  if ('proposedStartAt' in change || 'proposedEndAt' in change) return result;
+  for (const ex of exceptionsOf(store, master.id)) {
+    if (ex.cancelledAt !== null) continue;
+    writeAttendee(ex, userId, change);
+  }
   const byKey = store.calendar.occurrenceAnswers.get(master.id);
   if (byKey) {
-    for (const byUser of byKey.values()) {
-      const current = byUser.get(userId);
-      if (current) byUser.set(userId, applyChange(current, change));
+    for (const key of [...byKey.keys()]) {
+      const byUser = byKey.get(key)!;
+      byUser.delete(userId);
+      if (byUser.size === 0) byKey.delete(key);
     }
+    if (byKey.size === 0) store.calendar.occurrenceAnswers.delete(master.id);
   }
   return result;
 }
