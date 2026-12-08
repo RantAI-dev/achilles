@@ -441,6 +441,28 @@ describe('recurring events in the Calendar form and views', () => {
     });
   });
 
+  it('a rule valid only from the series start can be saved from an occurrence and sends for "All events"', async () => {
+    const { calls } = await setupRecurrence({
+      events: [occurrence(K0), occurrence(K1)],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByText('Next occurrences (6 in total)');
+    await user.click(screen.getByRole('button', { name: 'Thu' }));
+    const save = screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    const sent = writes(calls, 'PATCH')[0];
+    expect(sent.path).toBe(`/v1/calendar/events/${MASTER}`);
+    expect(sent.body).toMatchObject({ editScope: 'all', rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6' });
+    expect(sent.body).not.toHaveProperty('instanceStart');
+  });
+
   it('"All events" cannot be chosen while the series start is still loading', async () => {
     const { calls } = await setupRecurrence({
       events: [occurrence(K0), occurrence(K1)],
