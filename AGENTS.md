@@ -98,6 +98,7 @@ once a lint rule or a test catches it.
 - Editing `docs/REQUIREMENTS.md` or `docs/ARCHITECTURE.md` without running `(cd apps/web && bun run sync-docs)` breaks the docs drift check in `scripts/check.sh`.
 - Several prototype files (`AchillesContext.tsx`, `seedData.ts`, module views) are already > 600 lines and frozen in `.agents/size-baseline.tsv`; extract new code into focused files instead of appending.
 - Never add `Co-Authored-By:` or AI tool attribution lines to commits or PRs; `.githooks/commit-msg` rejects them.
+- Two gates or workers sharing one `CARGO_TARGET_DIR` run each other's stale test binaries; give each lead and worker its own target dir and touch `CARGO_MANIFEST_DIR` users before the gate.
 
 ## Roles
 
