@@ -213,6 +213,25 @@ async fn invite_accept_login_me_and_logout() {
 }
 
 #[tokio::test]
+async fn a_user_without_a_membership_cannot_sign_in() {
+    // The login reads the user and their oldest membership in one statement; a user who lost
+    // their membership must be refused as unauthenticated, never signed into an empty organization.
+    let f = fixture().await;
+    let (user_id, email, _session) = active_user(&f).await;
+    sqlx::query("DELETE FROM org_members WHERE user_id = $1")
+        .bind(user_id)
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+    let err = f
+        .service
+        .login(&email, PASSWORD, &client(&fresh_ip()))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AuthError::Unauthenticated), "{err:?}");
+}
+
+#[tokio::test]
 async fn an_email_can_be_invited_once() {
     let f = fixture().await;
     let email = unique_email();
