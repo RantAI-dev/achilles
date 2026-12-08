@@ -1,6 +1,8 @@
 import React, { Suspense, lazy, useEffect } from 'react';
 import { Toaster } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
+import { CallLayer } from '../../modules/calls/CallLayer';
+import { CallsProvider } from '../../modules/calls/CallsProvider';
 import { useChatNav } from '../../modules/chat/state/chatNav';
 import { ChatSyncProvider } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
@@ -121,64 +123,67 @@ export const AchillesShell: React.FC = () => {
         onOpenNotification={openNotification}
         getActiveConversationId={getActiveConversationId}
       >
-        <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
-          <TopBar />
+        <CallsProvider>
+          <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
+            <TopBar />
     
-          <div className="flex-1 flex min-h-0 overflow-hidden relative">
-            {effectiveAppMode === 'prototype' ? (
-              <>
-                <AppRail />
-                <ContextSidebar className={chatSidebarClass} />
-                <div className={`relative flex-1 min-w-0 h-full overflow-hidden flex flex-col ${chatMainHiddenClass}`}>
-                  <main className="flex-1 min-w-0 h-full overflow-hidden">
-                    {effectiveModule === null ? (
-                      <EmptyWorkspaceState />
-                    ) : (
-                      <Suspense fallback={<ModuleLoadingFallback />}>
-                        {effectiveModule === 'home' && <HomeModule />}
-                        {effectiveModule === 'agents' && <AgentsModule />}
-                        {effectiveModule === 'chat' && <ChatModule />}
-                        {effectiveModule === 'calendar' && <CalendarModule />}
-                        {effectiveModule === 'meetings' && <MeetingsModule />}
-                        {effectiveModule === 'workspace' && <WorkspaceModule />}
-                        {effectiveModule === 'tasks' && <TasksModule />}
-                        {effectiveModule === 'approvals' && <ApprovalsModule />}
-                        {effectiveModule === 'contacts' && <ContactsModule />}
-                        {effectiveModule === 'mail' && <MailModule />}
-                        {effectiveModule === 'admin' && <AdminModule />}
-                      </Suspense>
-                    )}
-                  </main>
+            <div className="flex-1 flex min-h-0 overflow-hidden relative">
+              {effectiveAppMode === 'prototype' ? (
+                <>
+                  <AppRail />
+                  <ContextSidebar className={chatSidebarClass} />
+                  <div className={`relative flex-1 min-w-0 h-full overflow-hidden flex flex-col ${chatMainHiddenClass}`}>
+                    <main className="flex-1 min-w-0 h-full overflow-hidden">
+                      {effectiveModule === null ? (
+                        <EmptyWorkspaceState />
+                      ) : (
+                        <Suspense fallback={<ModuleLoadingFallback />}>
+                          {effectiveModule === 'home' && <HomeModule />}
+                          {effectiveModule === 'agents' && <AgentsModule />}
+                          {effectiveModule === 'chat' && <ChatModule />}
+                          {effectiveModule === 'calendar' && <CalendarModule />}
+                          {effectiveModule === 'meetings' && <MeetingsModule />}
+                          {effectiveModule === 'workspace' && <WorkspaceModule />}
+                          {effectiveModule === 'tasks' && <TasksModule />}
+                          {effectiveModule === 'approvals' && <ApprovalsModule />}
+                          {effectiveModule === 'contacts' && <ContactsModule />}
+                          {effectiveModule === 'mail' && <MailModule />}
+                          {effectiveModule === 'admin' && <AdminModule />}
+                        </Suspense>
+                      )}
+                    </main>
+                    {canCopilot && <CopilotDrawer dockLayer="bottom" />}
+                  </div>
+                </>
+              ) : (
+                <div className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
+                  <Suspense fallback={<ModuleLoadingFallback />}>
+                    <DocsViewerModule />
+                  </Suspense>
                   {canCopilot && <CopilotDrawer dockLayer="bottom" />}
                 </div>
-              </>
-            ) : (
-              <div className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
-                <Suspense fallback={<ModuleLoadingFallback />}>
-                  <DocsViewerModule />
-                </Suspense>
-                {canCopilot && <CopilotDrawer dockLayer="bottom" />}
-              </div>
-            )}
+              )}
     
-            {canCopilot && <CopilotDrawer dockLayer="right" />}
+              {canCopilot && <CopilotDrawer dockLayer="right" />}
+            </div>
+    
+            {canSearch && <CommandPalette />}
+            <ProfileCardHost />
+            <CallLayer />
+            {canWorkspace && <GuestShareModal />}
+            {canWorkspace && <BaseTemplateModal />}
+            {canTasks && <ProjectDialog />}
+            {canAgents && <AgentDialog />}
+            {canDlp && <WatermarkOverlay />}
+            <Toaster
+              {...TOASTER_PLACEMENT}
+              theme={darkMode ? 'dark' : 'light'}
+              richColors
+              closeButton
+              visibleToasts={3}
+            />
           </div>
-    
-          {canSearch && <CommandPalette />}
-          <ProfileCardHost />
-          {canWorkspace && <GuestShareModal />}
-          {canWorkspace && <BaseTemplateModal />}
-          {canTasks && <ProjectDialog />}
-          {canAgents && <AgentDialog />}
-          {canDlp && <WatermarkOverlay />}
-          <Toaster
-            {...TOASTER_PLACEMENT}
-            theme={darkMode ? 'dark' : 'light'}
-            richColors
-            closeButton
-            visibleToasts={3}
-          />
-        </div>
+        </CallsProvider>
       </NotificationSyncBridge>
     </ChatSyncProvider>
   );
