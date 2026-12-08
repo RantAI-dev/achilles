@@ -147,4 +147,32 @@ describe('createSimulatedAdapter', () => {
     await session.leave();
     expect(alex?.connectedAtMs).toBeNull();
   });
+
+  it('marks the simulated remote participants present in the demo store while the stage runs', async () => {
+    const store = new DemoStore();
+    const adapter = createSimulatedAdapter(createStoreRosterSource(store));
+    const session = await adapter.connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: ALEX_ID,
+      userId: ALEX_ID,
+      meetingId: MEETING_ID,
+      micOn: true,
+      cameraOn: false,
+    });
+    const meeting = store.meetings.meetings.get(MEETING_ID)!;
+    const remotes = session.getSnapshot().participants.filter((p) => !p.isLocal);
+    expect(remotes.length).toBeGreaterThan(1);
+    for (const remote of remotes) {
+      expect(store.meetings.findParticipant(meeting, remote.userId)?.connectedAtMs).not.toBeNull();
+    }
+
+    store.meetings.emitHostAction(MEETING_ID, { kind: 'kick', userId: JORDAN_ID });
+    expect(store.meetings.findParticipant(meeting, JORDAN_ID)?.connectedAtMs).toBeNull();
+
+    await session.leave();
+    for (const remote of remotes) {
+      expect(store.meetings.findParticipant(meeting, remote.userId)?.connectedAtMs).toBeNull();
+    }
+  });
 });
