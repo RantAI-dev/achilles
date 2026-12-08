@@ -1,6 +1,7 @@
 import type { Conversation, Member } from '../../api/clients/chat';
 import { getInitials } from '../../lib/initials';
 import type { UserProfile } from '../../types/achilles';
+import { callSystemMessageView } from '../calls/callSystemMessageView';
 import { createDayKeyFormatter, formatDayKey, resolveIanaTimeZone } from './state/messageGroups';
 
 export type ChatFilter = 'all' | 'unread' | 'groups' | 'dms';
@@ -97,7 +98,16 @@ export function formatConversationPreview(c: Conversation, selfUserId: string): 
   if (preview) {
     const normalizedBody = preview.body.replace(/\s+/g, ' ').trim();
     // An attachment-only message shows the notification wording ("Sent a file: plan.pdf"), from the server.
-    const content = normalizedBody.length > 0 ? normalizedBody : (preview.attachmentPreview ?? '');
+    // A call line reads from the viewer's side ("You missed a video call"), not from the server's body.
+    const call =
+      preview.kind === 'system'
+        ? callSystemMessageView(preview.system ?? null, selfUserId)
+        : null;
+    const content = call
+      ? call.label
+      : normalizedBody.length > 0
+        ? normalizedBody
+        : (preview.attachmentPreview ?? '');
     if (content) {
       // A system message's body is already a full sentence that names its actor.
       const prefix =

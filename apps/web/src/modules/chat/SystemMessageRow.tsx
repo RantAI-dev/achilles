@@ -6,6 +6,8 @@ import type { ChatMessage } from './mentionBuzzTypes';
 export interface SystemMessageRowProps {
   message: ChatMessage;
   isHighlighted?: boolean;
+  /** The viewer's user id, so a call line reads as the caller or as anyone else. */
+  selfUserId: string;
 }
 
 /**
@@ -16,8 +18,9 @@ export interface SystemMessageRowProps {
 export const SystemMessageRow: React.FC<SystemMessageRowProps> = ({
   message,
   isHighlighted = false,
+  selfUserId,
 }) => {
-  const call = callSystemMessageView(message.system);
+  const call = callSystemMessageView(message.system, selfUserId);
   const Icon = call?.media === 'video' ? Video : Phone;
   return (
     <div

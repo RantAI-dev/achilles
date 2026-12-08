@@ -112,6 +112,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
               key={segment.message.id}
               message={segment.message}
               isHighlighted={highlightedMessageId === segment.message.id}
+              selfUserId={selfUserId ?? ''}
             />
           );
         }
