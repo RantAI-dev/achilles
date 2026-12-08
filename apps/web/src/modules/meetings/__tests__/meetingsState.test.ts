@@ -11,7 +11,7 @@ import {
   seedMeetingNotes,
   usePushedMeetingActions,
 } from '../state/meetingNotes';
-import { mapJoinErrorToPhase } from '../state/useMeetingSession';
+import { joinNotice, mapJoinErrorToPhase } from '../state/useMeetingSession';
 import {
   getMeetingsNavSnapshot,
   setActiveMeetingId,
@@ -173,5 +173,25 @@ describe('formatMeetingStatusLabel', () => {
       'Ended · Ended by host'
     );
     expect(formatMeetingStatusLabel({ status: 'ended', endReason: null })).toBe('Ended');
+  });
+});
+
+describe('joinNotice', () => {
+  const local = (micOn: boolean, cameraOn: boolean) => ({
+    identity: 'p1', userId: 'u1', isLocal: true, micOn, cameraOn, screenSharing: false, isSpeaking: false, handRaised: false,
+  });
+
+  it('is null when every requested device started', () => {
+    expect(joinNotice({ micOn: true, cameraOn: true }, [local(true, true)])).toBeNull();
+    expect(joinNotice({ micOn: false, cameraOn: false }, [local(false, false)])).toBeNull();
+  });
+
+  it('names each requested device that did not start', () => {
+    expect(joinNotice({ micOn: true, cameraOn: true }, [local(true, false)])).toBe(
+      'Your camera could not start, so you joined with it off.'
+    );
+    expect(joinNotice({ micOn: true, cameraOn: true }, [local(false, false)])).toBe(
+      'Your microphone and camera could not start, so you joined with them off.'
+    );
   });
 });

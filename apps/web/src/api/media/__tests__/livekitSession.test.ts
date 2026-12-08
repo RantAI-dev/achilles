@@ -206,16 +206,24 @@ describe('createLiveKitAdapter', () => {
     await session.leave();
   });
 
-  it('leaves the room when a device is refused right after connecting', async () => {
-    const original = FakeLocalParticipant.prototype.setMicrophoneEnabled;
+  it('stays in the room with a refused device turned off', async () => {
+    const originalMic = FakeLocalParticipant.prototype.setMicrophoneEnabled;
+    const originalCam = FakeLocalParticipant.prototype.setCameraEnabled;
     FakeLocalParticipant.prototype.setMicrophoneEnabled = async () => {
       throw new Error('NotAllowedError');
     };
+    FakeLocalParticipant.prototype.setCameraEnabled = async () => {
+      throw new Error('NotFoundError');
+    };
     try {
-      await expect(createLiveKitAdapter().connect(baseOptions)).rejects.toThrow('NotAllowedError');
-      expect(FakeRoom.lastInstance!.disconnectCalls).toBe(1);
+      const session = await createLiveKitAdapter().connect({ ...baseOptions, micOn: true, cameraOn: true });
+      expect(FakeRoom.lastInstance!.disconnectCalls).toBe(0);
+      expect(session.getSnapshot().connection).toBe('connected');
+      expect(session.getSnapshot().participants[0]).toMatchObject({ isLocal: true, micOn: false, cameraOn: false });
+      await session.leave();
     } finally {
-      FakeLocalParticipant.prototype.setMicrophoneEnabled = original;
+      FakeLocalParticipant.prototype.setMicrophoneEnabled = originalMic;
+      FakeLocalParticipant.prototype.setCameraEnabled = originalCam;
     }
   });
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import { isApiError } from '../../../api/errors';
-import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import type { MediaParticipantState, MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import {
   useFeatureTransport,
   useMediaAdapter,
@@ -151,6 +151,8 @@ export function useMeetingSession(
         }
       });
       setPhase('connected');
+      const notice = joinNotice(opts, nextSession.getSnapshot().participants);
+      if (notice) setErrorMessage(notice);
     },
     [transport, mediaAdapter, currentUserId, cleanupSession]
   );
@@ -242,4 +244,20 @@ export function useMeetingSession(
     leave,
     resetPhase,
   };
+}
+
+/** Tells the user which requested device did not start, since the join goes ahead without it. */
+export function joinNotice(
+  requested: { micOn: boolean; cameraOn: boolean },
+  participants: MediaParticipantState[]
+): string | null {
+  const local = participants.find((p) => p.isLocal);
+  if (!local) return null;
+  const missing = [
+    requested.micOn && !local.micOn ? 'microphone' : null,
+    requested.cameraOn && !local.cameraOn ? 'camera' : null,
+  ].filter((d): d is string => d !== null);
+  if (missing.length === 0) return null;
+  const pronoun = missing.length === 1 ? 'it' : 'them';
+  return `Your ${missing.join(' and ')} could not start, so you joined with ${pronoun} off.`;
 }

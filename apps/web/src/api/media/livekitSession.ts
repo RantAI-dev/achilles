@@ -337,14 +337,10 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       await room.connect(options.serverUrl, options.token);
       connection = mapConnectionState(lk, room.state ?? lk.ConnectionState.Connected);
 
-      try {
-        await room.localParticipant.setMicrophoneEnabled(options.micOn);
-        await room.localParticipant.setCameraEnabled(options.cameraOn);
-      } catch (err) {
-        // A denied device would otherwise leave us in the room with no session to leave from.
-        await room.disconnect();
-        throw err;
-      }
+      // A refused or missing device must not cost the join: the user stays in with it off, and the
+      // snapshot shows it off, which the UI turns into a notice.
+      await room.localParticipant.setMicrophoneEnabled(options.micOn).catch(() => undefined);
+      await room.localParticipant.setCameraEnabled(options.cameraOn).catch(() => undefined);
       emit();
 
       return {
