@@ -215,7 +215,6 @@ export const AchillesProvider: React.FC<{
   const calendarShowNonWorkingDays = useCalendarUiStore((s) => s.showNonWorkingDays);
   const primaryIanaTz = getTimezoneIana(primaryTimezone);
   const orgCalSettings = useOrgCalendarSettings();
-  const { data: roomsData = [] } = useRooms({ enabled: canAccess('calendar.settings') });
   const currentWeekWindow = useMemo(() => {
     const today = getTodayIso();
     const fromDate = addDays(today, -1);
@@ -444,6 +443,10 @@ export const AchillesProvider: React.FC<{
     () => users.find((u) => u.id === currentUserId) ?? users[0],
     [users, currentUserId]
   );
+  // The server forbids guests the room endpoints and audits each attempt.
+  const { data: roomsData = [] } = useRooms({
+    enabled: canAccess('calendar.settings') && currentUser?.orgRole !== 'guest',
+  });
 
   const getUserById = useCallback(
     (id: string) => users.find((u) => u.id === id) ?? users[0],
