@@ -1,0 +1,131 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Toaster } from 'sonner';
+import { createAppRuntime } from '../../../api/runtime';
+import { SessionGate } from '../../../auth/SessionGate';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { createDemoRuntime } from '../../../demo';
+import usersFixture from '../../../demo/fixtures/users.json';
+import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { DemoStore } from '../../../demo/store';
+import { addDays, getTodayIso } from '../../../lib/schedule';
+import { AchillesProvider } from '../../../store/AchillesContext';
+import { resetAllStores } from '../../../store/resetRegistry';
+import { MeetingsModule } from '../MeetingsModule';
+import { setActiveMeetingId } from '../state/meetingsNav';
+
+const ALEX_ID = usersFixture[0].id;
+const AGENDA = seedWorkspaceDataSource.loadInitialSnapshot().assets[0];
+
+function mount(demo: ReturnType<typeof createDemoRuntime>) {
+  demo.fetch.setActingUser(ALEX_ID);
+  const runtime = createAppRuntime({ mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' }, demo);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/meetings', search: '' }}>
+          <AchillesProvider
+            dataSource={{
+              ...seedWorkspaceDataSource,
+              id: `seed-${ALEX_ID}`,
+              loadInitialSnapshot: () => ({ ...seedWorkspaceDataSource.loadInitialSnapshot(), defaultUserId: ALEX_ID }),
+            }}
+          >
+            <MeetingsModule />
+            <Toaster />
+          </AchillesProvider>
+        </SessionGate>
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
+async function post(demo: ReturnType<typeof createDemoRuntime>, path: string, body: unknown): Promise<{ id: string }> {
+  demo.fetch.setActingUser(ALEX_ID);
+  const res = await demo.fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()) as { id: string };
+}
+
+/** A meeting and its calendar event, both dated `daysAgo` days back, the event carrying an agenda doc. */
+async function arrangeOldMeeting(store: DemoStore, demo: ReturnType<typeof createDemoRuntime>, daysAgo: number) {
+  const meeting = await post(demo, '/v1/meetings', { title: 'Vendor renewal retro', kind: 'scheduled', participantIds: [] });
+  const day = addDays(getTodayIso(), -daysAgo);
+  const event = await post(demo, '/v1/calendar/events', {
+    title: 'Vendor renewal retro',
+    startLocal: `${day}T10:00:00`,
+    timeZone: 'UTC',
+    durationMinutes: 60,
+    attendeeIds: [],
+    conference: { provider: 'achilles', meetingId: meeting.id },
+    agendaDocId: AGENDA.id,
+  });
+  store.meetings.meetings.get(meeting.id)!.createdAt = `${day}T09:00:00.000Z`;
+  setActiveMeetingId(meeting.id);
+  return { meetingId: meeting.id, eventId: event.id };
+}
+
+afterEach(async () => {
+  cleanup();
+  resetAllStores();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+});
+
+describe('MeetingsModule and the calendar', () => {
+  it('shows the agenda of a meeting whose calendar event is more than a week old', async () => {
+    const store = new DemoStore();
+    const demo = createDemoRuntime(store);
+    await arrangeOldMeeting(store, demo, 20);
+    mount(demo);
+
+    expect(await screen.findByText(`Open ${AGENDA.title} →`, undefined, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it('reads the agenda from the linked calendar event, whatever its date', async () => {
+    const store = new DemoStore();
+    const demo = createDemoRuntime(store);
+    const { meetingId, eventId } = await arrangeOldMeeting(store, demo, 90);
+    const meeting = store.meetings.meetings.get(meetingId)!;
+    meeting.createdAt = new Date().toISOString();
+    meeting.calendarEventId = eventId;
+    mount(demo);
+
+    expect(await screen.findByText(`Open ${AGENDA.title} →`, undefined, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it('says so when the meeting is created but its calendar event is refused', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const realFetch = demo.fetch;
+    const failingFetch = Object.assign(
+      (path: string, init?: RequestInit) =>
+        path.startsWith('/v1/calendar/events') && init?.method === 'POST'
+          ? Promise.resolve(
+              new Response(JSON.stringify({ error: { code: 'internal', message: 'Something went wrong.', requestId: 'req-test' } }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              })
+            )
+          : realFetch(path, init),
+      realFetch
+    );
+    mount({ ...demo, fetch: failingFetch as typeof demo.fetch });
+
+    await screen.findByRole('button', { name: 'Join meeting' }, { timeout: 4000 });
+    await user.click(screen.getByRole('button', { name: 'New Meeting' }));
+    await user.type(await screen.findByLabelText('Meeting Title'), 'Northstar pilot check-in');
+    await user.click(screen.getByRole('button', { name: 'Scheduled' }));
+    expect(screen.getByRole('switch', { name: 'Add to Calendar (Work Week)' }).getAttribute('aria-checked')).toBe('true');
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    expect(await screen.findByRole('heading', { name: 'Northstar pilot check-in' })).toBeTruthy();
+    expect(await screen.findByText('Meeting created, calendar event not added')).toBeTruthy();
+  });
+});

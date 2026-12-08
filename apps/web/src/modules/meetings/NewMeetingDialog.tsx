@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, Check, Video } from 'lucide-react';
+import { useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useCreateMeeting } from '../../api/queries/useMeetings';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Switch } from '../../components/ui/switch';
 import { UserAvatar } from '../../components/ui/UserAvatar';
+import { getStartTimeOptions, getTimezoneIana, getTodayIso } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
+import { NewMeetingCalendarFields, resolveStartHour } from './NewMeetingCalendarFields';
 import { setActiveMeetingId } from './state/meetingsNav';
 
 interface NewMeetingDialogProps {
@@ -17,11 +21,18 @@ interface NewMeetingDialogProps {
 export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpenChange }) => {
   const { currentUser, users, showToast } = useAchilles();
   const createMeeting = useCreateMeeting();
+  const createEvent = useCreateEvent();
+  const calendarSelectedDate = useCalendarUiStore((s) => s.selectedDate);
+  const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
+  const { workStartHour, workEndHour } = useOrgCalendarSettings();
 
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<'instant' | 'scheduled'>('instant');
   const [participantIds, setParticipantIds] = useState<string[]>([]);
   const [isLobbyEnabled, setIsLobbyEnabled] = useState(false);
+  const [meetingDate, setMeetingDate] = useState<string>(getTodayIso());
+  const [startHour, setStartHour] = useState<string>('15');
+  const [addToCalendar, setAddToCalendar] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -29,8 +40,20 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
       setKind('instant');
       setParticipantIds([]);
       setIsLobbyEnabled(false);
+      setMeetingDate(calendarSelectedDate || getTodayIso());
+      setStartHour('15');
+      setAddToCalendar(false);
     }
-  }, [open]);
+  }, [open, calendarSelectedDate]);
+
+  const handleKindChange = (next: 'instant' | 'scheduled') => {
+    setKind(next);
+    if (next === 'instant') setMeetingDate(getTodayIso());
+    setAddToCalendar(next === 'scheduled');
+  };
+
+  // Instant rooms always start today; scheduled meetings use the picked date.
+  const displayDate = kind === 'instant' ? getTodayIso() : meetingDate || getTodayIso();
 
   const otherUsers = useMemo(
     () => users.filter((u) => u.id !== currentUser.id),
@@ -54,6 +77,30 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
         isLobbyEnabled,
       });
       setActiveMeetingId(created.id);
+      if (addToCalendar) {
+        const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour), workStartHour));
+        const hh = String(Math.floor(hour)).padStart(2, '0');
+        const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
+        createEvent.mutate(
+          {
+            title: created.title,
+            layer: 'personal',
+            color: 'blue',
+            location: kind === 'instant' ? 'Achilles Video Room · Live' : 'Achilles Video Room',
+            attendeeIds: [currentUser.id, ...participantIds],
+            roomId: null,
+            conference: { provider: 'achilles', meetingId: created.id },
+            isAllDay: false,
+            startLocal: `${displayDate}T${hh}:${mm}:00`,
+            timeZone: primaryIanaTz,
+            durationMinutes: 60,
+          },
+          {
+            onError: () =>
+              showToast('Meeting created, calendar event not added', 'Add it from the Calendar instead.', 'info'),
+          }
+        );
+      }
       onOpenChange(false);
     } catch {
       showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
@@ -91,7 +138,7 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
                 size="md"
                 fullWidth
                 value={kind}
-                onValueChange={setKind}
+                onValueChange={handleKindChange}
                 ariaLabel="Meeting type"
                 options={[
                   {
@@ -107,6 +154,16 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
                 ]}
               />
             </div>
+
+            <NewMeetingCalendarFields
+              isInstant={kind === 'instant'}
+              date={displayDate}
+              onDateChange={setMeetingDate}
+              startHour={startHour}
+              onStartHourChange={setStartHour}
+              addToCalendar={addToCalendar}
+              onAddToCalendarChange={setAddToCalendar}
+            />
 
             <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/35 px-3.5 py-2.5">
               <label htmlFor="new-meeting-lobby" className="min-w-0 cursor-pointer">
