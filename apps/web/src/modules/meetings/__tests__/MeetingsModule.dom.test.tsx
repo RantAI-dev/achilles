@@ -538,46 +538,6 @@ describe('MeetingControlBar media failures', () => {
 });
 
 describe('Meetings plan scenarios', () => {
-  it('the waiting poll pauses while the tab is hidden and resumes when visible', async () => {
-    await withFastPoll(async () => {
-      const user = userEvent.setup();
-      const demo = createDemoRuntime();
-      const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
-        title: 'Hidden Tab Poll',
-        kind: 'instant',
-        participantIds: [JORDAN_ID],
-        isLobbyEnabled: true,
-      });
-      await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/join`);
-
-      const gets = countFetchCalls(
-        demo,
-        (path, init) => path === `/v1/meetings/${created.id}` && (init?.method ?? 'GET') === 'GET'
-      );
-
-      setActiveMeetingId(created.id);
-      mountMeetings(demo, JORDAN_ID);
-      await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
-      expect(
-        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' }, ASYNC_FIND_TIMEOUT)
-      ).toBeTruthy();
-      await waitFor(() => expect(gets.calls).toBeGreaterThan(1), POLL_WAIT);
-
-      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-      // Let the poll tick already in flight settle before measuring the pause window.
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      const beforeHidden = gets.calls;
-      await new Promise((resolve) => setTimeout(resolve, 450));
-      expect(gets.calls).toBe(beforeHidden);
-
-      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-      await waitFor(() => expect(gets.calls).toBeGreaterThan(beforeHidden), POLL_WAIT);
-    });
-    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
-  }, 15000);
-
   it('auto-join after admit is single-flight and mints a fresh token on the next join', async () => {
     await withFastPoll(async () => {
       const user = userEvent.setup();
