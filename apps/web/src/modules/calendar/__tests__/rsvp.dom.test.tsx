@@ -616,7 +616,46 @@ describe('Achilles Meeting on the event form', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /New Event/ })).toBeNull());
   });
 
+  it('turning the switch on with "This and following" adds the meeting to the series the save returned', async () => {
+    const { calls } = await setupRsvp({
+      events: [occurrence()],
+      handlers: {
+        [`PATCH ${EVENT_PATH}`]: () => Response.json(eventRow({ id: NEW_MASTER, seriesId: null, conference: null })),
+        [`POST /v1/calendar/events/${NEW_MASTER}/conference`]: () => Response.json(eventRow({ id: NEW_MASTER, conference: CONFERENCE })),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Weekly product sync'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.type(await screen.findByLabelText('Title'), ' notes');
+    await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This and following/ }));
 
+    await waitFor(() => expect(callsTo(calls, 'POST', `/v1/calendar/events/${NEW_MASTER}/conference`).length).toBe(1));
+    expect(callsTo(calls, 'POST', `/v1/calendar/events/${EVENT}/conference`)).toEqual([]);
+  });
+
+  it('turning the switch off with "This and following" removes the new series meeting', async () => {
+    const { calls } = await setupRsvp({
+      events: [{ ...occurrence(), conference: CONFERENCE }],
+      handlers: {
+        [`PATCH ${EVENT_PATH}`]: () => Response.json(eventRow({ id: NEW_MASTER, seriesId: null, conference: CONFERENCE })),
+        [`DELETE /v1/calendar/events/${NEW_MASTER}/conference`]: () => new Response(null, { status: 204 }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Weekly product sync'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('switch', { name: 'Add Achilles Meeting' }).getAttribute('aria-checked')).toBe('true');
+    await user.type(await screen.findByLabelText('Title'), ' notes');
+    await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This and following/ }));
+
+    await waitFor(() => expect(callsTo(calls, 'DELETE', `/v1/calendar/events/${NEW_MASTER}/conference`).length).toBe(1));
+    expect(callsTo(calls, 'DELETE', `${EVENT_PATH}/conference`)).toEqual([]);
+  });
 
   it('shows Join Meeting for the event meeting to someone with meetings access', async () => {
     await setupRsvp({ events: [invited({ conference: CONFERENCE })] });

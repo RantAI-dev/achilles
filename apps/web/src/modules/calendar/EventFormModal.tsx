@@ -395,8 +395,9 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     if (!req) return;
     series.setScopeOpen(false);
     try {
-      await patchEventMutation.mutateAsync(req);
-      await finishSave(meetingTargetOf(editingEvent as CalendarViewEvent));
+      const saved = await patchEventMutation.mutateAsync(req);
+      // The split hands the meeting to the series the save returned; an exception row ("this") keeps the master's.
+      await finishSave(saved.seriesId === null ? saved.id : meetingTargetOf(editingEvent as CalendarViewEvent));
     } catch (err) {
       await handleEventMutationError(err, {
         resolvedRoomId: !isGuest && !isAllDay && roomId ? roomId : null,
