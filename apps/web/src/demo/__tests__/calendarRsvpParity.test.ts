@@ -161,3 +161,67 @@ describe('occurrence access matches the server', () => {
     expect(await errCode(fetch, asAlex)).toBe('permission_denied');
   });
 });
+describe('conference guard order matches the server', () => {
+  async function setup() {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const alex = await login(fetch, ALEX.email);
+    const chris = await login(fetch, CHRIS.email);
+    return { store, fetch, alex, chris };
+  }
+
+  test('POST on an exception row or out-of-office answers 400 on eventId, before any cancellation check', async () => {
+    const { fetch, alex, chris } = await setup();
+    const master = await createSeries(fetch, alex, { attendeeIds: [CHRIS.id] });
+    const moved = await call(fetch, alex, 'PATCH', `/v1/calendar/events/${master.id}`, {
+      editScope: 'this', instanceStart: K[1], title: 'Platform standup (demo day)',
+    });
+    expect(moved.status).toBe(200);
+    const exception = (await moved.json()) as { id: string };
+
+    const onException = await call(fetch, alex, 'POST', `/v1/calendar/events/${exception.id}/conference`);
+    expect(onException.status).toBe(400);
+    const onExceptionBody = (await onException.json()) as { error: { code: string; errors: { field: string; code: string }[] } };
+    expect(onExceptionBody.error.code).toBe('invalid_request');
+    expect(onExceptionBody.error.errors.map((e) => e.field)).toEqual(['eventId']);
+    expect(onExceptionBody.error.errors.map((e) => e.code)).toEqual(['invalid']);
+
+    const oooRes = await call(fetch, alex, 'POST', '/v1/calendar/events', {
+      title: 'Leave', kind: 'ooo', showAs: 'ooo', isAllDay: true, startOn: '2027-01-06', endOn: '2027-01-08',
+    });
+    expect(oooRes.status).toBe(201);
+    const ooo = (await oooRes.json()) as { id: string };
+    const onOoo = await call(fetch, alex, 'POST', `/v1/calendar/events/${ooo.id}/conference`);
+    expect(onOoo.status).toBe(400);
+    expect(((await onOoo.json()) as { error: { errors: { field: string }[] } }).error.errors.map((e) => e.field)).toEqual(['eventId']);
+
+    expect((await call(fetch, alex, 'DELETE', `/v1/calendar/events/${ooo.id}`)).status).toBe(204);
+    const onCancelledOoo = await call(fetch, alex, 'POST', `/v1/calendar/events/${ooo.id}/conference`);
+    expect(onCancelledOoo.status).toBe(400);
+    expect(((await onCancelledOoo.json()) as { error: { errors: { field: string }[] } }).error.errors.map((e) => e.field)).toEqual(['eventId']);
+  });
+
+  test('DELETE on a cancelled or out-of-office event matches the server instead of answering 204', async () => {
+    const { fetch, alex } = await setup();
+    const single = await call(fetch, alex, 'POST', '/v1/calendar/events', {
+      title: 'Weekly product sync', isAllDay: false, startLocal: '2027-01-06T10:00:00', timeZone: 'Asia/Jakarta', durationMinutes: 60,
+    });
+    expect(single.status).toBe(201);
+    const ev = (await single.json()) as { id: string };
+    expect((await call(fetch, alex, 'DELETE', `/v1/calendar/events/${ev.id}`)).status).toBe(204);
+    const onCancelled = await call(fetch, alex, 'DELETE', `/v1/calendar/events/${ev.id}/conference`);
+    expect(onCancelled.status).toBe(409);
+    expect(await errCode(fetch, onCancelled)).toBe('conflict');
+
+    const oooRes = await call(fetch, alex, 'POST', '/v1/calendar/events', {
+      title: 'Leave', kind: 'ooo', showAs: 'ooo', isAllDay: true, startOn: '2027-01-06', endOn: '2027-01-08',
+    });
+    expect(oooRes.status).toBe(201);
+    const ooo = (await oooRes.json()) as { id: string };
+    const onOoo = await call(fetch, alex, 'DELETE', `/v1/calendar/events/${ooo.id}/conference`);
+    expect(onOoo.status).toBe(400);
+    const onOooBody = (await onOoo.json()) as { error: { code: string; errors: { field: string; code: string }[] } };
+    expect(onOooBody.error.code).toBe('invalid_request');
+    expect(onOooBody.error.errors.map((e) => e.field)).toEqual(['eventId']);
+  });
+});
