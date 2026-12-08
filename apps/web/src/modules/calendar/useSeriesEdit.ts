@@ -3,7 +3,7 @@ import type { EventResponse, PatchEventRequest } from '../../api/clients/calenda
 import { useCalendarEvent } from '../../api/queries/useCalendar';
 import type { SeriesStart } from '../../lib/rrule';
 import type { SeriesCheck } from './useEventFormChecks';
-import { isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
+import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { masterSeriesStart, scopedPatchRequest, type ScopedPatch } from './scopedPatch';
 import type { CalendarViewEvent } from './calendarMappers';
 
@@ -68,6 +68,11 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
   const checkFor = (scope: SeriesScope): SeriesCheck | null => {
     if (!seriesEdit) return seriesCheck;
     const target = scopeTargetFor(seriesEdit, scope);
+    if (scope === 'this' && isExceptionRow(seriesEdit)) {
+      // No scope: the availability call rejects "this" without an instanceStart, and the exception row
+      // itself is the hold the edit replaces.
+      return { rrule: null, excludeEventId: seriesEdit.id, editScope: null, instanceStart: null };
+    }
     return {
       rrule: scope !== 'this' && ruleChanged ? rule : null,
       excludeEventId: target.id,
