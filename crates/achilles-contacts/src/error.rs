@@ -1,7 +1,7 @@
 //! The contacts error type and its mapping onto the API's error envelope.
 
 use achilles_audit::AuditError;
-use achilles_auth::{AuthError, MembershipHookError};
+use achilles_auth::{AuthError, ContactPairHookError, MembershipHookError};
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_perm::PermError;
@@ -36,6 +36,9 @@ pub enum ContactsError {
     Perm(#[from] PermError),
     #[error("audit failed: {0}")]
     Audit(#[from] AuditError),
+    /// Downstream contact pair hook failed; the cause is for the server log only.
+    #[error("contact pair hook failed: {0}")]
+    ContactPairHook(#[from] ContactPairHookError),
     /// Downstream membership hook failed; the cause is for the server log only.
     #[error("membership hook failed: {0}")]
     MembershipHook(#[from] MembershipHookError),
@@ -71,6 +74,9 @@ impl From<ContactsError> for ApiError {
             ContactsError::Perm(err) => Self::from(err),
             // 5xx responses always show the registry message; the cause is for the server log.
             ContactsError::Audit(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            ContactsError::ContactPairHook(cause) => {
+                Self::new(ErrorCode::Internal).with_cause(cause)
+            }
             ContactsError::MembershipHook(cause) => {
                 Self::new(ErrorCode::Internal).with_cause(cause)
             }
@@ -126,5 +132,15 @@ mod tests {
         assert_eq!(hook_api.code(), ErrorCode::Internal);
         assert_eq!(hook_api.status(), 500);
         assert!(!hook_api.public_message().contains("secret_hook_detail"));
+    }
+
+    #[test]
+    fn contact_pair_hook_error_maps_to_internal_and_hides_cause() {
+        let hook_api = ApiError::from(ContactsError::ContactPairHook(ContactPairHookError(
+            "secret_pair_detail".to_owned(),
+        )));
+        assert_eq!(hook_api.code(), ErrorCode::Internal);
+        assert_eq!(hook_api.status(), 500);
+        assert!(!hook_api.public_message().contains("secret_pair_detail"));
     }
 }

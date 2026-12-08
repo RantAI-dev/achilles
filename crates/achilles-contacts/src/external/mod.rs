@@ -2,6 +2,9 @@
 
 mod queries;
 
+use std::sync::Arc;
+
+use achilles_auth::{ContactPairHook, NoopContactPairHook};
 use achilles_core::error::FieldError;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -215,15 +218,33 @@ pub fn validate_request_email(raw: &str) -> Result<(String, String), ContactsErr
 }
 
 /// Domain service for external contact connections.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ExternalContactService {
     pool: PgPool,
+    pair_hook: Arc<dyn ContactPairHook>,
+}
+
+impl std::fmt::Debug for ExternalContactService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalContactService")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ExternalContactService {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            pair_hook: Arc::new(NoopContactPairHook),
+        }
+    }
+
+    /// Attaches a hook notified inside `block` and accepted `remove` transactions before commit.
+    #[must_use]
+    pub fn with_pair_hook(mut self, pair_hook: Arc<dyn ContactPairHook>) -> Self {
+        self.pair_hook = pair_hook;
+        self
     }
 
     /// Lists the caller's external contact rows, filtered by `status` and `direction` when given.
@@ -520,6 +541,14 @@ impl ExternalContactService {
 
         delete_counterpart_in_tx(&mut tx, caller, other_user_id, other_org_id).await?;
 
+        self.pair_hook
+            .pair_closed(
+                &mut tx,
+                (caller.org_id, caller.user_id),
+                (other_org_id, other_user_id),
+            )
+            .await?;
+
         caller
             .audit(
                 &mut tx,
@@ -535,6 +564,7 @@ impl ExternalContactService {
 
         let blocked = fetch_contact_by_id(&mut tx, caller.org_id, caller.user_id, id).await?;
         tx.commit().await?;
+        self.pair_hook.committed();
         Ok(blocked)
     }
 
@@ -587,6 +617,18 @@ impl ExternalContactService {
             return Err(ContactsError::NotFound);
         }
 
+        let removed_accepted = match (row.contact_user_id, row.contact_org_id, row.status) {
+            (Some(other_user_id), Some(other_org_id), ContactStatus::Accepted) => {
+                Some((other_org_id, other_user_id))
+            }
+            _ => None,
+        };
+        if let Some(other) = removed_accepted {
+            self.pair_hook
+                .pair_closed(&mut tx, (caller.org_id, caller.user_id), other)
+                .await?;
+        }
+
         caller
             .audit(
                 &mut tx,
@@ -598,6 +640,9 @@ impl ExternalContactService {
             .await?;
 
         tx.commit().await?;
+        if removed_accepted.is_some() {
+            self.pair_hook.committed();
+        }
         Ok(())
     }
 }
