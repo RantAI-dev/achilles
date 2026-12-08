@@ -25,7 +25,7 @@ impl MeetingService {
         let m_row = sqlx::query(
             "SELECT kind, status, is_locked, is_lobby_enabled \
              FROM meetings \
-             WHERE id = $1 AND org_id = $2 \
+             WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call')) \
              FOR UPDATE",
         )
         .bind(meeting_id)
@@ -88,7 +88,7 @@ impl MeetingService {
             .await?;
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id)
+        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
@@ -108,7 +108,7 @@ impl MeetingService {
 
         let mut tx = self.pool.begin().await?;
         let m_row = sqlx::query(
-            "SELECT kind, status FROM meetings WHERE id = $1 AND org_id = $2 FOR UPDATE",
+            "SELECT kind, status FROM meetings WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call')) FOR UPDATE",
         )
         .bind(meeting_id)
         .bind(caller.org_id)
@@ -160,7 +160,7 @@ impl MeetingService {
             .await?;
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id)
+        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
@@ -180,7 +180,7 @@ impl MeetingService {
 
         let mut tx = self.pool.begin().await?;
         let m_row = sqlx::query(
-            "SELECT kind, status FROM meetings WHERE id = $1 AND org_id = $2 FOR UPDATE",
+            "SELECT kind, status FROM meetings WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call')) FOR UPDATE",
         )
         .bind(meeting_id)
         .bind(caller.org_id)
@@ -237,7 +237,7 @@ impl MeetingService {
             .await?;
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id)
+        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
