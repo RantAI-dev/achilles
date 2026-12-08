@@ -14,6 +14,7 @@ import {
   mapFreeBusyToBusyBlocks,
   mapRoomTimelineToBookings,
 } from '../calendarMappers';
+import { buildEventRequestPayload } from '../useEventFormChecks';
 
 function makeEventResponse(overrides: Partial<EventResponse> = {}): EventResponse {
   return {
@@ -47,6 +48,7 @@ function makeEventResponse(overrides: Partial<EventResponse> = {}): EventRespons
     rrule: null,
     seriesId: null,
     recurrenceInstanceStart: null,
+    reminderMinutes: 15,
     cancelledAt: null,
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -72,6 +74,7 @@ describe('mapEventResponseToView', () => {
     expect(mapped.rrule).toBeNull();
     expect(mapped.seriesId).toBeNull();
     expect(mapped.recurrenceInstanceStart).toBeNull();
+    expect(mapped.reminderMinutes).toBe(15);
 
     const recurring = mapEventResponseToView(
       makeEventResponse({
@@ -110,6 +113,40 @@ describe('mapEventResponseToView', () => {
     expect(eventOccursOnDate(mapped, '2026-12-11')).toBe(true);
     expect(eventOccursOnDate(mapped, '2026-12-12')).toBe(true);
     expect(eventOccursOnDate(mapped, '2026-12-13')).toBe(false);
+  });
+});
+
+describe('reminderMinutes', () => {
+  it('carries reminderMinutes into the view model and keeps it out of a PATCH body', () => {
+    const mapped = mapEventResponseToView(
+      makeEventResponse({ reminderMinutes: 30 }),
+      'Asia/Jakarta'
+    );
+    expect(mapped.reminderMinutes).toBe(30);
+
+    const noReminder = mapEventResponseToView(
+      makeEventResponse({ reminderMinutes: null }),
+      'Asia/Jakarta'
+    );
+    expect(noReminder.reminderMinutes).toBeNull();
+
+    // A PATCH built from the view model must not send reminderMinutes.
+    const body = buildEventRequestPayload({
+      title: 'Sync',
+      layer: 'personal',
+      location: '',
+      attendeeIds: [],
+      teamId: null,
+      roomId: null,
+      conference: null,
+      isAllDay: false,
+      eventDate: '2026-12-07',
+      endDate: '2026-12-07',
+      startLocal: '2026-12-07T14:00:00',
+      ianaTimeZone: 'UTC',
+      durationMinutes: 60,
+    });
+    expect('reminderMinutes' in body).toBe(false);
   });
 });
 

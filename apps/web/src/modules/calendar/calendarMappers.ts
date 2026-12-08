@@ -53,6 +53,7 @@ export interface CalendarViewEvent {
   rrule: string | null;
   seriesId: string | null;
   recurrenceInstanceStart: string | null;
+  reminderMinutes: number | null;
 }
 
 export interface CalendarBusyBlock {
@@ -193,6 +194,7 @@ export function mapEventResponseToView(event: EventResponse, viewerTimeZone: str
       rrule: event.rrule,
       seriesId: event.seriesId,
       recurrenceInstanceStart: event.recurrenceInstanceStart,
+      reminderMinutes: event.reminderMinutes,
     };
   }
 
@@ -232,6 +234,7 @@ export function mapEventResponseToView(event: EventResponse, viewerTimeZone: str
     rrule: event.rrule,
     seriesId: event.seriesId,
     recurrenceInstanceStart: event.recurrenceInstanceStart,
+    reminderMinutes: event.reminderMinutes,
   };
 }
 
