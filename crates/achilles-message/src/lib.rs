@@ -29,7 +29,8 @@ mod validation;
 
 pub use admin_query::{AdminChatPageRequest, AdminChatRow, AdminChatState, parse_admin_chat_query};
 pub use call_messages::{
-    CALL_CARD_TYPE, CallSystemMessage, insert_call_system_message, mark_call_card_ended,
+    CALL_CARD_TYPE, CallOutcome, CallSystemMessage, insert_call_system_message,
+    mark_call_card_ended,
 };
 pub use caller::Caller;
 pub use cards::{

@@ -26,8 +26,18 @@ pub struct CallSystemMessage {
     pub initiator_id: Uuid,
     /// `"audio"` or `"video"`.
     pub media_kind: &'static str,
-    /// `None` writes `call_missed` (the call was never answered); `Some` writes `call_ended`.
-    pub duration_seconds: Option<i64>,
+    pub outcome: CallOutcome,
+}
+
+/// How a call ended, which picks the system message type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallOutcome {
+    /// Ended unanswered: writes `call_missed`.
+    Missed,
+    /// The callee declined a direct call: writes `call_declined`.
+    Declined,
+    /// Answered: writes `call_ended` with the whole seconds from answer to end.
+    Ended { duration_seconds: i64 },
 }
 
 /// Writes one `call_missed` or `call_ended` system message on `conn`, which the caller's
@@ -69,12 +79,17 @@ pub async fn insert_call_system_message(
         }
     };
 
-    let (body, info) = match input.duration_seconds {
-        None => {
+    let (body, info) = match input.outcome {
+        CallOutcome::Missed | CallOutcome::Declined => {
+            let (word, system_type) = if input.outcome == CallOutcome::Declined {
+                ("Declined", SystemMessageType::CallDeclined)
+            } else {
+                ("Missed", SystemMessageType::CallMissed)
+            };
             let actor_name = display_name(conn, input.initiator_id).await?;
-            let body = format!("Missed {media_lower} call from {actor_name}.");
+            let body = format!("{word} {media_lower} call from {actor_name}.");
             let info = SystemInfo {
-                r#type: SystemMessageType::CallMissed,
+                r#type: system_type,
                 actor_id: input.initiator_id,
                 user_ids: Vec::new(),
                 media_kind: Some(media_lower.to_owned()),
@@ -82,8 +97,8 @@ pub async fn insert_call_system_message(
             };
             (body, info)
         }
-        Some(secs) => {
-            let clamped = secs.max(0);
+        CallOutcome::Ended { duration_seconds } => {
+            let clamped = duration_seconds.max(0);
             let body = format!(
                 "{media_title} call ended ({}).",
                 format_call_duration(clamped)

@@ -1,6 +1,6 @@
 //! The single shared call-end transition (docs/calendar-meetings.md "Calls").
 
-use achilles_message::{CallSystemMessage, insert_call_system_message};
+use achilles_message::{CallOutcome, CallSystemMessage, insert_call_system_message};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -110,6 +110,11 @@ pub(crate) async fn end_call_in_tx(
     cancel_idle_timeout(conn, call_id, org_id, idle_epoch).await?;
 
     if reason != CallEndReason::ConversationClosed {
+        let outcome = match (reason, duration_seconds) {
+            (CallEndReason::Declined, _) => CallOutcome::Declined,
+            (_, Some(duration_seconds)) => CallOutcome::Ended { duration_seconds },
+            (_, None) => CallOutcome::Missed,
+        };
         insert_call_system_message(
             conn,
             CallSystemMessage {
@@ -117,7 +122,7 @@ pub(crate) async fn end_call_in_tx(
                 initiator_org_id: org_id,
                 initiator_id: initiator_user_id,
                 media_kind: media_kind.as_str(),
-                duration_seconds,
+                outcome,
             },
         )
         .await
