@@ -44,6 +44,9 @@ function makeEventResponse(overrides: Partial<EventResponse> = {}): EventRespons
     visibility: 'default',
     conference: { provider: 'achilles', meetingId: 'mtg-42' },
     agendaDocId: 'doc-9',
+    rrule: null,
+    seriesId: null,
+    recurrenceInstanceStart: null,
     cancelledAt: null,
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
@@ -66,6 +69,21 @@ describe('mapEventResponseToView', () => {
     expect(mapped.showAs).toBe('busy');
     expect(mapped.conference).toEqual({ provider: 'achilles', meetingId: 'mtg-42' });
     expect(mapped.agendaDocId).toBe('doc-9');
+    expect(mapped.rrule).toBeNull();
+    expect(mapped.seriesId).toBeNull();
+    expect(mapped.recurrenceInstanceStart).toBeNull();
+
+    const recurring = mapEventResponseToView(
+      makeEventResponse({
+        rrule: 'FREQ=WEEKLY;BYDAY=MO',
+        seriesId: 'series-1',
+        recurrenceInstanceStart: '2026-12-07T02:00:00.000Z',
+      }),
+      'Asia/Jakarta'
+    );
+    expect(recurring.rrule).toBe('FREQ=WEEKLY;BYDAY=MO');
+    expect(recurring.seriesId).toBe('series-1');
+    expect(recurring.recurrenceInstanceStart).toBe('2026-12-07T02:00:00.000Z');
 
     // Same instant in UTC -> 02:00
     const mappedUtc = mapEventResponseToView(makeEventResponse(), 'UTC');

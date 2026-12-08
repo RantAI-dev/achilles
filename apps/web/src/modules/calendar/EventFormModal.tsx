@@ -21,6 +21,7 @@ import {
   getTodayIso,
   getWeekday,
 } from '../../lib/schedule';
+import { useSession } from '../../auth/SessionContext';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
@@ -62,6 +63,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   onSaved,
 }) => {
   const { currentUser, users, createMeeting } = useAchilles();
+  const { me } = useSession();
+  const callerId = me?.user.id ?? currentUser.id;
   const createEventMutation = useCreateEvent();
   const patchEventMutation = usePatchEvent();
 
@@ -114,7 +117,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
           ? []
           : editingEvent.attendees
               .map((a) => a.userId)
-              .filter((id) => id !== currentUser.id)
+              .filter((id) => id !== callerId)
       );
       setAddVideoRoom(achillesConferenceOf(editingEvent.conference) !== null);
       return;
@@ -157,7 +160,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     isGuest,
     roomById,
     callerTeams,
-    currentUser.id,
+    callerId,
   ]);
 
   const modalClampedSlot = useMemo(
@@ -242,8 +245,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   );
 
   const permittedAttendees = useMemo(
-    () => (isGuest ? [] : users.filter((u) => u.id !== currentUser.id)),
-    [isGuest, users, currentUser.id]
+    () => (isGuest ? [] : users.filter((u) => u.id !== callerId)),
+    [isGuest, users, callerId]
   );
 
   const toggleAttendee = (uid: string) => {
@@ -285,7 +288,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
           timeLabel: isAllDay
             ? formatShortDate(eventDate)
             : `${formatShortDate(eventDate)} · ${formatHour(modalClampedSlot.startHour)}`,
-          participantIds: Array.from(new Set([currentUser.id, ...resolvedAttendees])),
+          participantIds: Array.from(new Set([callerId, ...resolvedAttendees])),
           addToCalendar: false,
           date: eventDate,
           startHour: modalClampedSlot.startHour,

@@ -50,6 +50,9 @@ export interface CalendarViewEvent {
   visibility: string;
   conference: unknown;
   agendaDocId: string | null;
+  rrule: string | null;
+  seriesId: string | null;
+  recurrenceInstanceStart: string | null;
 }
 
 export interface CalendarBusyBlock {
@@ -187,6 +190,9 @@ export function mapEventResponseToView(event: EventResponse, viewerTimeZone: str
       visibility: event.visibility,
       conference: event.conference,
       agendaDocId: event.agendaDocId,
+      rrule: event.rrule,
+      seriesId: event.seriesId,
+      recurrenceInstanceStart: event.recurrenceInstanceStart,
     };
   }
 
@@ -223,6 +229,9 @@ export function mapEventResponseToView(event: EventResponse, viewerTimeZone: str
     visibility: event.visibility,
     conference: event.conference,
     agendaDocId: event.agendaDocId,
+    rrule: event.rrule,
+    seriesId: event.seriesId,
+    recurrenceInstanceStart: event.recurrenceInstanceStart,
   };
 }
 
