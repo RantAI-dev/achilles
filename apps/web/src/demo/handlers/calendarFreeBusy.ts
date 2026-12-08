@@ -203,6 +203,8 @@ export function handleUserAvailability(ctx: RequestContext): Response {
     }
   }
 
-  const status = hasOoo ? 'ooo' : hasBusy ? 'busy' : 'available';
+  // Same order as the server: out of office wins, then a live meeting, then a busy event.
+  const inMeeting = !hasOoo && ctx.store.meetings.isInLiveMeeting(auth.caller.orgId, targetId);
+  const status = hasOoo ? 'ooo' : inMeeting ? 'in_meeting' : hasBusy ? 'busy' : 'available';
   return jsonResponse({ userId: targetId, status }, 200, ctx.requestId);
 }
