@@ -121,9 +121,9 @@ Rules:
   archive, and queues a LiveKit eviction only when a call is live. Join tokens for call meetings re-check
   conversation membership.
 - Lock order: the conversation's `chat_channel_counters` row first, before any other row; then the contact pair
-  advisory locks (shared) of a cross-org pair check, and the `org_members` rows (shared) of the people a call may
-  ring; then `calls`, `call_participants` by user, conversations and messages, `meetings`, `meeting_participants`
-  by user.
+  advisory locks (shared) of a cross-org pair check; then the `org_members` rows (shared, `SKIP LOCKED`) of the
+  people a call may ring, so a member whose row an admin route is changing is not rung; then `calls`,
+  `call_participants` by user, conversations and messages, `meetings`, `meeting_participants` by user.
 
 ### Cross-org calls (W3-8)
 

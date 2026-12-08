@@ -1,5 +1,7 @@
 //! Shared SQL queries, lock helpers, snapshot hydration, and scheduled-job helpers for calls.
 
+use std::collections::HashSet;
+
 use achilles_audit::AuditContext;
 use achilles_auth::OrgRole;
 use achilles_db::jobs::{NewScheduledJob, cancel_job, schedule_job};
@@ -651,28 +653,31 @@ pub(crate) async fn lock_contact_pairs_shared(
     Ok(())
 }
 
-/// Share-locks the `org_members` rows of `members` (`(org_id, user_id)` pairs) in key order, so a
-/// deactivation of any of them waits for this transaction and its close job then sees its call.
+/// Share-locks the `org_members` rows of `members` (`(org_id, user_id)` pairs) that nobody is
+/// changing right now, and returns those it locked. A deactivation of a locked member then waits for
+/// this transaction, so its close job sees the call. A row being changed (a deactivation, a role
+/// change) is skipped rather than waited on: admin routes lock several `org_members` rows in their
+/// own orders, and waiting here could close a cycle with them.
 pub(crate) async fn lock_memberships_shared(
     conn: &mut PgConnection,
     members: &[(Uuid, Uuid)],
-) -> Result<(), sqlx::Error> {
+) -> Result<HashSet<(Uuid, Uuid)>, sqlx::Error> {
     if members.is_empty() {
-        return Ok(());
+        return Ok(HashSet::new());
     }
     let (orgs, users): (Vec<Uuid>, Vec<Uuid>) = members.iter().copied().unzip();
-    sqlx::query(
-        "SELECT 1 FROM org_members om \
+    let locked: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT om.org_id, om.user_id FROM org_members om \
          JOIN unnest($1::uuid[], $2::uuid[]) AS k(org_id, user_id) \
            ON om.org_id = k.org_id AND om.user_id = k.user_id \
-         ORDER BY om.org_id, om.user_id \
-         FOR SHARE OF om",
+         ORDER BY om.id \
+         FOR SHARE OF om SKIP LOCKED",
     )
     .bind(orgs)
     .bind(users)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
-    Ok(())
+    Ok(locked.into_iter().collect())
 }
 
 /// True when the conversation is an `ext_dm`.
@@ -748,7 +753,7 @@ pub(crate) async fn check_ext_dm_pair(
          JOIN users u ON u.id = om.user_id \
          WHERE (om.org_id = $1 AND om.user_id = $2) \
             OR (om.org_id = $3 AND om.user_id = $4) \
-         ORDER BY om.user_id \
+         ORDER BY om.id \
          FOR SHARE OF om",
     )
     .bind(caller_org_id)
