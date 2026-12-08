@@ -628,7 +628,8 @@ pub(crate) async fn delete_all_meeting_tuples(
 /// Takes the contact pair lock between `user_id` and each of `others`, shared. A block or remove
 /// holds it exclusively until it commits, so a reader that holds it sees the pair's last committed
 /// state, and a close that starts later waits for this transaction and its call rows. The calls
-/// lock order puts it right after the conversation counter.
+/// lock order puts it right after the conversation counter and before any `org_members` row, the
+/// order `ExternalContactService::request_with_ids` takes them in.
 pub(crate) async fn lock_contact_pairs_shared(
     conn: &mut PgConnection,
     user_id: Uuid,

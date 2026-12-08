@@ -1289,3 +1289,62 @@ async fn group_start_waits_for_a_deactivation_in_flight_and_does_not_ring_the_me
     assert!(call.participants.iter().all(|p| p.user_id != dave));
     assert_eq!(participant_state(&call, bob), CallParticipantState::Ringing);
 }
+
+#[tokio::test]
+async fn group_start_and_a_contact_request_take_pair_then_membership_locks_without_deadlock() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    let group = insert_external_channel(&db.pool, org1, alice, &[(org2, bob)]).await;
+
+    // A contact request between Alice and Bob takes the pair lock, then Alice's membership row,
+    // as `ExternalContactService::request_with_ids` does.
+    let mut request = db.pool.begin().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_advisory_xact_lock({})",
+        achilles_auth::contact_pair_lock_key_sql("$1", "$2")
+    )))
+    .bind(alice)
+    .bind(bob)
+    .execute(&mut *request)
+    .await
+    .unwrap();
+
+    let svc = Arc::new(make_call_service(
+        db.pool.clone(),
+        Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
+    ));
+    let start = tokio::spawn({
+        let svc = Arc::clone(&svc);
+        let alice_c = caller(org1, alice, OrgRole::Member);
+        async move {
+            svc.start_call(
+                &alice_c,
+                StartCallInput {
+                    conversation_id: group,
+                    media_kind: CallMediaKind::Audio,
+                    client_id: Uuid::now_v7(),
+                },
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!start.is_finished(), "start must wait for the pair lock");
+
+    sqlx::query("SELECT 1 FROM org_members WHERE org_id = $1 AND user_id = $2 FOR NO KEY UPDATE")
+        .bind(org1)
+        .bind(alice)
+        .execute(&mut *request)
+        .await
+        .expect("the request must not deadlock with the start");
+    request.commit().await.unwrap();
+
+    let call = start.await.unwrap().expect("the start must not deadlock");
+    assert_eq!(
+        participant_state(&call.call.snapshot, bob),
+        CallParticipantState::Ringing
+    );
+}

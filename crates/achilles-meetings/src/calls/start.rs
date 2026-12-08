@@ -137,6 +137,16 @@ impl CallService {
         // them again: a deactivation either commits first and is seen, or waits for this call and
         // its close job then finds it. A bigger group rings nobody and locks nothing.
         let may_ring = members.len() <= MAX_RINGING_GROUP_MEMBERS;
+        let checks_blocked = may_ring && scope == CallScope::Group && is_cross_org;
+        if checks_blocked {
+            // Pair locks before `org_members`, as the contacts service takes them (calls lock order).
+            let others: Vec<Uuid> = members
+                .iter()
+                .filter(|m| m.user_id != caller.user_id)
+                .map(|m| m.user_id)
+                .collect();
+            lock_contact_pairs_shared(&mut tx, caller.user_id, &others).await?;
+        }
         if may_ring {
             let keys: Vec<(Uuid, Uuid)> = members.iter().map(|m| (m.org_id, m.user_id)).collect();
             lock_memberships_shared(&mut tx, &keys).await?;
@@ -144,16 +154,7 @@ impl CallService {
                 read_active_members(&mut tx, input.conversation_id, caller).await?;
         }
 
-        let blocked_peers: HashSet<(Uuid, Uuid)> = if may_ring
-            && scope == CallScope::Group
-            && is_cross_org
-        {
-            let others: Vec<Uuid> = members
-                .iter()
-                .filter(|m| m.user_id != caller.user_id)
-                .map(|m| m.user_id)
-                .collect();
-            lock_contact_pairs_shared(&mut tx, caller.user_id, &others).await?;
+        let blocked_peers: HashSet<(Uuid, Uuid)> = if checks_blocked {
             let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
                 "SELECT CASE WHEN org_id = $1 AND user_id = $2 THEN contact_org_id ELSE org_id END, \
                         CASE WHEN org_id = $1 AND user_id = $2 THEN contact_user_id ELSE user_id END \
