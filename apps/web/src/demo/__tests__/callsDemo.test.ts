@@ -4,6 +4,8 @@ import { describe, expect, it } from 'bun:test';
 import type { CallRecord } from '../callsStore';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
+import { createStoreRosterSource } from '../media/rosterSource';
+import { createSimulatedAdapter } from '../media/simulatedSession';
 
 interface Person {
   userId: string;
@@ -168,6 +170,42 @@ describe('calls lifecycle hook on the demo chat handlers', () => {
     expect(live?.participants.find((p) => p.userId === chris.userId)?.state).toBe('revoked');
     expect((await call(chris, 'GET', `/v1/meetings/${started.meetingId}`)).status).toBe(404);
     expect((await call(jordan, 'GET', `/v1/calls/${started.id}`)).status).toBe(200);
+  });
+
+  it('takes a member who leaves the group off the caller\'s simulated stage at once', async () => {
+    const { store, fixtures, person, call } = setup();
+    const orgId = await fixtures.createOrg('Platform Org');
+    const jordan = await person(orgId, 'Jordan Lee');
+    const chris = await person(orgId, 'Chris Tan');
+    const sam = await person(orgId, 'Sam Rivera');
+    const room = await call(jordan, 'POST', '/v1/conversations', {
+      kind: 'channel',
+      name: 'Platform launch',
+      memberIds: [chris.userId, sam.userId],
+    });
+    const conversationId = ((await room.json()) as { id: string }).id;
+    const started = (await (
+      await call(jordan, 'POST', '/v1/calls', { conversationId, mediaKind: 'audio', clientId: crypto.randomUUID() })
+    ).json()) as { id: string; meetingId: string };
+    for (const who of [chris, sam]) {
+      await call(who, 'POST', `/v1/calls/${started.id}/accept`, { clientId: crypto.randomUUID() });
+    }
+    const session = await createSimulatedAdapter(createStoreRosterSource(store)).connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: jordan.userId,
+      userId: jordan.userId,
+      meetingId: started.meetingId,
+      micOn: false,
+      cameraOn: false,
+    });
+    const onStage = () => session.getSnapshot().participants.map((p) => p.userId);
+    expect(onStage()).toContain(chris.userId);
+
+    expect((await call(chris, 'POST', `/v1/conversations/${conversationId}/leave`, {})).status).toBe(204);
+    expect(onStage()).not.toContain(chris.userId);
+    expect(onStage()).toContain(sam.userId);
+    session.leave();
   });
 
   it('dissolving a group with a ring still on ends the call with no call message and no missed-call notification', async () => {

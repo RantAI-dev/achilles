@@ -112,6 +112,37 @@ describe('simulated stage roster', () => {
     session.leave();
   });
 
+  it('shows a lobby guest once the host turns the lobby off', async () => {
+    const store = new DemoStore();
+    const demo = createDemoFetchWithStore(store, { browserSession: true });
+    const [meeting] = [...store.meetings.meetings.values()];
+    demo.setActingUser(meeting.hostId);
+    expect((await demo(`/v1/meetings/${meeting.id}/join`, { method: 'POST' })).status).toBe(200);
+    meeting.isLobbyEnabled = true;
+    const guestId = meeting.participants.find((p) => p.userId !== meeting.hostId)!.userId;
+    store.meetings.findParticipant(meeting, guestId)!.admissionState = 'pending';
+
+    const session = await createSimulatedAdapter(createStoreRosterSource(store)).connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: meeting.hostId,
+      userId: meeting.hostId,
+      meetingId: meeting.id,
+      micOn: false,
+      cameraOn: false,
+    });
+    expect(onStage(session)).not.toContain(guestId);
+
+    const res = await demo(`/v1/meetings/${meeting.id}`, {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ isLobbyEnabled: false }),
+    });
+    expect(res.status).toBe(200);
+    expect(onStage(session)).toContain(guestId);
+    session.leave();
+  });
+
   it('removes a participant who leaves the call on a roster change', async () => {
     const { demo, store, call, session } = await openStageFor(JORDAN);
     demo.setActingUser(JORDAN);

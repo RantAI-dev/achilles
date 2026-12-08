@@ -102,6 +102,7 @@ export function removeCallAccess(store: DemoStore, meetingId: string, userId: st
   if (!meeting) return;
   meeting.participants = meeting.participants.filter((p) => p.userId !== userId);
   meeting.updatedAt = store.nowIso();
+  store.meetings.emitRosterChange(meetingId);
 }
 
 /** The meeting's end reason for a call end: only a reaper-style end keeps its own name. */
