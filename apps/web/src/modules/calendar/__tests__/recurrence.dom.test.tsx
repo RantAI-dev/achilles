@@ -441,6 +441,36 @@ describe('recurring events in the Calendar form and views', () => {
     });
   });
 
+  it('"All events" cannot be chosen while the series start is still loading', async () => {
+    const { calls } = await setupRecurrence({
+      events: [occurrence(K0), occurrence(K1)],
+      handlers: { [`GET /v1/calendar/events/${MASTER}`]: () => new Promise<Response>(() => {}) },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: 'Save Changes' }));
+
+    expect((await screen.findByRole('button', { name: /All events/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(await screen.findByText('Loading the series…')).toBeTruthy();
+    expect(writes(calls, 'PATCH')).toEqual([]);
+  });
+
+  it('"All events" shows an error when the series cannot be loaded', async () => {
+    const { calls } = await setupRecurrence({
+      events: [occurrence(K0), occurrence(K1)],
+      handlers: { [`GET /v1/calendar/events/${MASTER}`]: () => envelope(404, 'not_found') },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: 'Save Changes' }));
+
+    expect((await screen.findByRole('button', { name: /All events/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(await screen.findByText('The series could not be loaded.')).toBeTruthy();
+    expect(writes(calls, 'PATCH')).toEqual([]);
+  });
+
   it('a 409 on an exception edit lists the clashing dates via the exception row itself', async () => {
     let clash = false;
     const { calls } = await setupRecurrence({

@@ -583,6 +583,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       allowThis={!repeat.changed}
       onChoose={(scope) => void chooseScope(scope)}
       busy={isSaving}
+      allDisabledReason={series.allDisabledReason}
     />
     </>
   );

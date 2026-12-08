@@ -94,6 +94,15 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
     });
   };
 
+  /** Why "All events" is off: the series start has not loaded, or failed to. */
+  const allDisabledReason = !seriesEdit
+    ? null
+    : masterSeries.isError
+      ? 'The series could not be loaded.'
+      : masterSeries.isLoading
+        ? 'Loading the series…'
+        : null;
+
   return {
     seriesEdit,
     seriesCheck,
@@ -107,5 +116,6 @@ export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startT
       setScopeOpen(true);
     },
     masterStart: masterSeries.masterStart,
+    allDisabledReason,
   };
 }
