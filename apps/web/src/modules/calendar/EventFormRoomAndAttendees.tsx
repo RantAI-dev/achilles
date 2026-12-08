@@ -5,6 +5,7 @@ import { Switch } from '../../components/ui/switch';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { formatHour, formatShortDate } from '../../lib/schedule';
 import type { CalendarLayer, UserProfile } from '../../types/achilles';
+import { instantToWallClock } from '../../lib/zonedTime';
 import { formatInstantRange } from './calendarMappers';
 
 interface EventFormRoomAndAttendeesProps {
@@ -123,6 +124,7 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
               <p className="font-medium">Room conflicts:</p>
               {roomConflicts.map((c, idx) => (
                 <p key={`${c.bookedById}-${c.startAt}-${idx}`} className="tabular-nums">
+                  {formatShortDate(instantToWallClock(c.startAt, ianaTimeZone).slice(0, 10))} ·{' '}
                   {formatInstantRange(c.startAt, c.endAt, ianaTimeZone)} · Booked by{' '}
                   {c.bookedByDisplayName}
                 </p>
