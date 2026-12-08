@@ -7,6 +7,7 @@ import { clearPersistedWorkspace, loadPersistedWorkspace, savePersistedWorkspace
 import usersFixture from '../../demo/fixtures/users.json';
 import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../AchillesContext';
+import { DEFAULT_PRIMARY_TIMEZONE, DEFAULT_SECONDARY_TIMEZONE } from '../../lib/schedule';
 import { useCalendarUiStore } from '../calendarUiStore';
 import { resetAllStores } from '../resetRegistry';
 import { initUiStore, useUiStore } from '../uiStore';
@@ -115,9 +116,11 @@ describe('uiStore and AchillesProvider DOM integration', () => {
     expect(saved?.preferences.secondaryTimezone).toBe('WIB (GMT+7)');
     expect(saved?.preferences.calendarShowNonWorkingDays).toBe(false);
 
+    act(() => useCalendarUiStore.getState().setShowNonWorkingDays(true));
     act(() => latest!.resetDemoData());
-    expect(useCalendarUiStore.getState().primaryTimezone).not.toBe('JST (GMT+9)');
-    expect(useCalendarUiStore.getState().secondaryTimezone).not.toBe('WIB (GMT+7)');
+    expect(useCalendarUiStore.getState().primaryTimezone).toBe(DEFAULT_PRIMARY_TIMEZONE);
+    expect(useCalendarUiStore.getState().secondaryTimezone).toBe(DEFAULT_SECONDARY_TIMEZONE);
+    expect(useCalendarUiStore.getState().showNonWorkingDays).toBe(false);
 
     demoRender.unmount();
     clearPersistedWorkspace();
