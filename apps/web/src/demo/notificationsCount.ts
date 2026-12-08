@@ -6,7 +6,8 @@ import type { DemoStore } from './store';
 /**
  * The same visibility question the list asks (docs/notifications.md, W2-14): a chat row counts
  * only while its viewer is still on the conversation's roster. Writers from unmigrated modules
- * (`demo` source) are never restricted.
+ * (`demo` source) are never restricted. A `calls` row targets its conversation, so it follows the same
+ * roster rule.
  */
 export function isTargetVisible(
   store: DemoStore,
@@ -14,7 +15,7 @@ export function isTargetVisible(
   orgId: string,
   userId: string
 ): boolean {
-  if (row.source === 'chat') {
+  if (row.source === 'chat' || row.source === 'calls') {
     const convId = row.target.type === 'conversation' ? row.target.id : row.target.parentId;
     if (!convId || convId === NIL_UUID) return false;
     const conv = requireConversationMember(store, convId, orgId, userId);
