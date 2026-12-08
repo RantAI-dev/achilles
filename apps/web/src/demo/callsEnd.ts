@@ -41,7 +41,7 @@ export function endCall(store: DemoStore, call: CallRecord, reason: CallEndReaso
   const meeting = store.meetings.meetings.get(call.meetingId);
   if (meeting) {
     for (const person of ringing) {
-      const row = store.meetings.findParticipant(meeting, person.userId);
+      const row = store.meetings.findParticipantOf(meeting, person.orgId, person.userId);
       if (row) row.admissionState = 'rejected';
     }
     store.meetings.closeMeeting(meeting, callMeetingEndReason(reason), Date.now());

@@ -10,13 +10,17 @@ interface Person {
   userId: string;
 }
 
-/** The host is the initiator, admitted. Each callee who rings waits as `pending` until they accept. */
+/**
+ * The host is the initiator, admitted. Each callee who rings waits as `pending` until they accept.
+ * A cross-org call has no org of its own (`orgId` null); `hostOrgId` stays the initiator's org.
+ */
 export function createCallMeeting(
   store: DemoStore,
   initiator: Person,
   conversationId: string,
   title: string,
-  callees: readonly Person[]
+  callees: readonly Person[],
+  crossOrg: boolean
 ): MeetingRecord {
   const id = crypto.randomUUID();
   const now = store.nowIso();
@@ -44,7 +48,7 @@ export function createCallMeeting(
   ];
   const meeting: MeetingRecord = {
     id,
-    orgId: initiator.orgId,
+    orgId: crossOrg ? null : initiator.orgId,
     hostOrgId: initiator.orgId,
     kind: 'call',
     status: 'idle',
@@ -78,7 +82,7 @@ export function setCallAdmission(
 ): void {
   const meeting = store.meetings.meetings.get(meetingId);
   if (!meeting) return;
-  const row = store.meetings.findParticipant(meeting, person.userId);
+  const row = store.meetings.findParticipantOf(meeting, person.orgId, person.userId);
   if (row) {
     row.admissionState = admission;
   } else if (admission === 'admitted') {
@@ -97,10 +101,10 @@ export function setCallAdmission(
 }
 
 /** A removed member loses the meeting: the server deletes their tuples, so the meeting reads as not found. */
-export function removeCallAccess(store: DemoStore, meetingId: string, userId: string): void {
+export function removeCallAccess(store: DemoStore, meetingId: string, person: Person): void {
   const meeting = store.meetings.meetings.get(meetingId);
   if (!meeting) return;
-  meeting.participants = meeting.participants.filter((p) => p.userId !== userId);
+  meeting.participants = meeting.participants.filter((p) => !(p.orgId === person.orgId && p.userId === person.userId));
   meeting.updatedAt = store.nowIso();
   store.meetings.emitRosterChange(meetingId);
 }

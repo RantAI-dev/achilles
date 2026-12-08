@@ -110,7 +110,9 @@ export function startCall(
 
   const now = store.nowIso();
   const title = input.mediaKind === 'video' ? 'Video call' : 'Audio call';
-  const meeting = createCallMeeting(store, caller, conv.id, title, ringing ? callees : []);
+  // The server's `is_cross_org` (start.rs): an ext_dm, an external conversation, or one another org owns.
+  const crossOrg = conv.kind === 'ext_dm' || conv.isExternal || conv.orgId !== caller.orgId;
+  const meeting = createCallMeeting(store, caller, conv.id, title, ringing ? callees : [], crossOrg);
   const call: CallRecord = {
     id: crypto.randomUUID(),
     orgId: caller.orgId,
