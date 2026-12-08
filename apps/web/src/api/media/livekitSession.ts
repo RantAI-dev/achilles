@@ -266,8 +266,30 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         lk.RoomEvent.ActiveSpeakersChanged,
       ] as const;
 
+      // A track can arrive after its tile asked for it (a remote camera is subscribed a moment after
+      // the participant shows up), so every attach is a binding that follows the current track.
+      interface TrackBinding {
+        identity: string;
+        source: MediaTrackSource;
+        element: HTMLMediaElement;
+        track: Track | null;
+      }
+      const bindings = new Set<TrackBinding>();
+      const rebind = (binding: TrackBinding) => {
+        const participant =
+          binding.identity === room.localParticipant.identity
+            ? room.localParticipant
+            : room.remoteParticipants.get(binding.identity);
+        const track = participant?.getTrackPublication(mapTrackSource(lk, binding.source))?.track ?? null;
+        if (track === binding.track) return;
+        binding.track?.detach(binding.element);
+        binding.track = track;
+        track?.attach(binding.element);
+      };
+
       for (const eventName of refreshEvents) {
         room.on(eventName, () => {
+          for (const binding of bindings) rebind(binding);
           emit();
         });
       }
@@ -383,17 +405,13 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           });
         },
         attach(identity, source, element) {
-          const participant =
-            identity === room.localParticipant.identity
-              ? room.localParticipant
-              : room.remoteParticipants.get(identity);
-          const track = participant?.getTrackPublication(mapTrackSource(lk, source))?.track;
-          if (!track) {
-            return () => {};
-          }
-          track.attach(element);
+          const binding: TrackBinding = { identity, source, element, track: null };
+          bindings.add(binding);
+          rebind(binding);
           return () => {
-            track.detach(element);
+            bindings.delete(binding);
+            binding.track?.detach(element);
+            binding.track = null;
           };
         },
         async leave() {

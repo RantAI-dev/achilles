@@ -400,4 +400,34 @@ describe('createLiveKitAdapter', () => {
 
     await session.leave();
   });
+
+  it('attaches a remote camera that is subscribed after its tile asked for it', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+
+    const element = {} as HTMLMediaElement;
+    const detach = session.attach('jordan-lee', 'camera', element);
+
+    const camera: FakeTrack = {
+      attachCalls: [],
+      detachCalls: [],
+      attach(el) {
+        this.attachCalls.push(el);
+      },
+      detach(el) {
+        this.detachCalls.push(el);
+      },
+    };
+    jordan.publications.set(Track.Source.Camera, { source: Track.Source.Camera, isMuted: false, track: camera });
+    room.emit(RoomEvent.TrackSubscribed, camera, jordan.publications.get(Track.Source.Camera), jordan);
+    expect(camera.attachCalls).toEqual([element]);
+
+    room.emit(RoomEvent.TrackSubscribed, camera, jordan.publications.get(Track.Source.Camera), jordan);
+    expect(camera.attachCalls).toHaveLength(1);
+    detach();
+    expect(camera.detachCalls).toEqual([element]);
+    await session.leave();
+  });
 });
