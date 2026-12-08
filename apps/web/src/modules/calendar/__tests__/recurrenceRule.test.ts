@@ -95,6 +95,11 @@ describe('summarizeRule', () => {
     );
   });
 
+  it('names no weekday the rule does not state', () => {
+    expect(summarizeRule('FREQ=WEEKLY;COUNT=6', '2026-12-10', 'UTC')).toBe('Weekly, 6 times');
+    expect(summarizeRule('FREQ=MONTHLY;BYMONTHDAY=4;COUNT=3', '2027-03-04', 'UTC')).toBe('Monthly on day 4, 3 times');
+  });
+
   it('describes an interval and an end date', () => {
     expect(summarizeRule('FREQ=DAILY;INTERVAL=2;UNTIL=20270319T130000Z', '2027-03-08', 'America/New_York')).toBe(
       'Every 2 days until 2027-03-19',
