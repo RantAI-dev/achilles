@@ -94,8 +94,8 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
       </div>
 
       {viewedUser && (
-        <div className="flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pl-3 pr-1 text-xs font-medium text-foreground min-w-0">
-          <span className="truncate">
+        <div className="flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pl-3 pr-1 text-xs font-medium text-foreground shrink-0 max-w-full">
+          <span className="truncate max-w-[52ch]">
             {viewedUser.name ? `Showing ${viewedUser.name}'s calendar` : "Showing this person's calendar"}
           </span>
           <button
