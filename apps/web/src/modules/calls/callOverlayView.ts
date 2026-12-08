@@ -30,11 +30,20 @@ export function peerIdOf(call: CallSnapshot, userId: string): string {
   return call.participants.find((p) => p.userId !== userId)?.userId ?? call.initiatorId;
 }
 
+/** What a call is called on screen: the group name, or the other person's name on a direct call. */
+export function titleOfCall(
+  call: CallSnapshot,
+  userId: string,
+  nameOf: (userId: string) => string,
+  groupNameOf: (conversationId: string) => string
+): string {
+  return call.scope === 'group' ? groupNameOf(call.conversationId) : nameOf(peerIdOf(call, userId));
+}
+
 export function overlayViewOf(input: OverlayInput): OverlayView | null {
   const { state, userId, nameOf, groupNameOf } = input;
   const { phase, call, waiting, notice } = state;
-  const titleOf = (c: CallSnapshot) =>
-    c.scope === 'group' ? groupNameOf(c.conversationId) : nameOf(peerIdOf(c, userId));
+  const titleOf = (c: CallSnapshot) => titleOfCall(c, userId, nameOf, groupNameOf);
   const incomingOf = (c: CallSnapshot, silent: boolean): OverlayView => ({
     kind: 'incoming',
     call: c,
