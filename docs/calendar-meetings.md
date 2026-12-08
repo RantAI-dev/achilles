@@ -113,8 +113,10 @@ Rules:
 - Groups ring when they have at most 12 active members; larger groups get a "Join call" banner and a card.
 - `GET /v1/calls/active` and an `activeCall` field on conversation reads (filled through an
   `ActiveCallReader` port, null without a media plane) restore the ring and banner after a reload.
-- Ended and missed calls write system messages (`CallEnded`, `CallMissed`, optional `mediaKind` and
-  `durationSeconds`, skipped when absent) unless the conversation is dissolved or archived.
+- Ended, missed and declined calls write system messages (`CallEnded`, `CallMissed`, `CallDeclined`,
+  optional `mediaKind` and `durationSeconds`, skipped when absent) unless the conversation is dissolved or
+  archived. A declined direct call writes `CallDeclined`, never `CallMissed`. A conversation's
+  `lastMessage` carries the system payload, so the list words a call line for the viewer.
   `ChatNotificationSource` skips system messages; `CallsNotificationSource` produces `call_missed`.
 - `achilles-message` calls a `ConversationLifecycleHook` inside removal, leave, dissolve and archive. The
   calls implementation revokes the user's participant row and tuples, ends the live call on dissolve or
