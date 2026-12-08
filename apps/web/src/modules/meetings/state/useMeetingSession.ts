@@ -28,7 +28,7 @@ export interface MeetingSessionState {
   resetPhase: () => void;
 }
 
-function mapJoinErrorToPhase(code: string): MeetingSessionPhase | null {
+export function mapJoinErrorToPhase(code: string): MeetingSessionPhase | null {
   switch (code) {
     case 'meeting_not_admitted':
       return 'waiting';
