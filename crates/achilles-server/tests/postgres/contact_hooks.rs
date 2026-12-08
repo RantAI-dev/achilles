@@ -121,9 +121,11 @@ async fn make_accepted_pair(
     (outgoing.id, bob_row.id)
 }
 
+type PairCall = ((Uuid, Uuid), (Uuid, Uuid));
+
 #[derive(Clone, Default)]
 struct RecordingPairHook {
-    calls: Arc<Mutex<Vec<((Uuid, Uuid), (Uuid, Uuid))>>>,
+    calls: Arc<Mutex<Vec<PairCall>>>,
     seen_statuses: Arc<Mutex<Vec<String>>>,
     committed: Arc<AtomicUsize>,
     fail: bool,
