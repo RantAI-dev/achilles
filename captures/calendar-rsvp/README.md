@@ -15,7 +15,8 @@ Desktop 1440x900, light theme. Door 1 is the demo in the browser. Door 2 is the 
 - `05-alex-notifications-reminder.png`: older capture (Vendor call prep, 16:25 UTC). The reminder did not appear.
 - `06-profile-card-chris.png`: Chris's profile card, after. Availability "Available" and View Calendar.
 - `06b-view-calendar-chip.png`: retake 2026-12-09 (Jakarta). Calendar after View Calendar. The chip row "Showing Chris Walker's calendar" with Clear sits above the week header, fully visible.
-- Not retaken: `05d-reminder-notification.png` and `05e-reminder-opens-event.png`. The New Event form offers start times from 09:00 to 17:30 only, and its date defaults to Tue 8 Dec. No event could start 8 minutes after 00:50 Jakarta on 9 Dec, so no reminder was created. See the handoff.
+- `05d-reminder-notification.png`: Alex's notifications, 30 s after saving "Design review" (Wed 9 Dec, 09:00, 1 day before) at 18:42:03 UTC on 8 Dec. The panel lists "Upcoming event, now, Design review" (the reminder was delivered within about 11 s of saving).
+- `05e-reminder-opens-event.png`: Clicking that notification opens the Calendar on Design review, Wed 9 Dec 09:00-10:00 (1h), with Alex Morgan · Accepted.
 
 ## door2/before
 - `01-chris-popover.png`: Chris's popover on the weekly event, before.
