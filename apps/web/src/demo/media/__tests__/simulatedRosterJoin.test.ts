@@ -3,8 +3,12 @@ import usersFixture from '../../fixtures/users.json';
 import { directConversationBetween } from '../../callPeerPersonas';
 import { DemoStore } from '../../store';
 import { createDemoFetchWithStore } from '../../transport';
-import { createStoreRosterSource } from '../rosterSource';
+import { createFixtureRosterSource, createStoreRosterSource } from '../rosterSource';
 import { createSimulatedAdapter } from '../simulatedSession';
+
+const MEETING_ID = '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01';
+const ALEX_ID = '94bcde57-5863-5a56-8dac-48bc39c90cef';
+const JORDAN_ID = 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e';
 
 const ALEX = usersFixture.find((u) => u.name === 'Alex Morgan')!.id;
 const JORDAN = usersFixture.find((u) => u.name === 'Jordan Lee')!.id;
@@ -33,7 +37,7 @@ async function openStageFor(callee: string) {
     micOn: false,
     cameraOn: false,
   });
-  return { demo, call, session };
+  return { demo, store, call, session };
 }
 
 function onStage(session: { getSnapshot(): { participants: Array<{ userId: string }> } }): string[] {
@@ -54,6 +58,49 @@ describe('simulated stage roster', () => {
     expect(res.status).toBe(200);
 
     expect(onStage(session).sort()).toEqual([ALEX, JORDAN].sort());
+    session.leave();
+  });
+
+  it('keeps a kicked participant off the stage across roster changes', async () => {
+    const roster = createFixtureRosterSource();
+    const adapter = createSimulatedAdapter(roster);
+    const session = await adapter.connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: ALEX_ID,
+      userId: ALEX_ID,
+      meetingId: MEETING_ID,
+      micOn: true,
+      cameraOn: false,
+    });
+    expect(onStage(session)).toContain(JORDAN_ID);
+
+    roster.emitHostAction(MEETING_ID, { kind: 'kick', userId: JORDAN_ID });
+    expect(onStage(session)).not.toContain(JORDAN_ID);
+
+    roster.emitRosterChange(MEETING_ID);
+    expect(onStage(session)).not.toContain(JORDAN_ID);
+    session.leave();
+  });
+
+  it('removes a participant who leaves the call on a roster change', async () => {
+    const { demo, store, call, session } = await openStageFor(JORDAN);
+    demo.setActingUser(JORDAN);
+    await demo(`/v1/calls/${call.id}/accept`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ clientId: crypto.randomUUID() }),
+    });
+    expect(onStage(session)).toContain(JORDAN);
+
+    // Jordan leaves: their admission is revoked, which emits a roster change.
+    const meeting = store.meetings.meetings.get(call.meetingId)!;
+    const jordanRow = store.meetings.findParticipant(meeting, JORDAN)!;
+    jordanRow.admissionState = 'rejected';
+    store.meetings.emitRosterChange(call.meetingId);
+
+    expect(onStage(session)).not.toContain(JORDAN);
+    expect(onStage(session)).toContain(ALEX);
     session.leave();
   });
 

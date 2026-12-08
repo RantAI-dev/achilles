@@ -24,6 +24,7 @@ export interface MeetingRosterSource {
 
 export interface FixtureRosterSource extends MeetingRosterSource {
   emitHostAction(meetingId: string, event: HostActionEvent): void;
+  emitRosterChange(meetingId: string): void;
   isConnected(meetingId: string, userId: string): boolean;
 }
 
@@ -31,6 +32,7 @@ const userNamesById = new Map(usersFixture.map((u) => [u.id, u.name]));
 
 export function createFixtureRosterSource(): FixtureRosterSource {
   const listeners = new Map<string, Set<(e: HostActionEvent) => void>>();
+  const rosterListeners = new Map<string, Set<() => void>>();
   const connectedUsers = new Map<string, Set<string>>();
 
   return {
@@ -76,6 +78,27 @@ export function createFixtureRosterSource(): FixtureRosterSource {
       if (!set) return;
       for (const listener of [...set]) {
         listener(event);
+      }
+    },
+    onRosterChange(meetingId: string, listener: () => void): () => void {
+      let set = rosterListeners.get(meetingId);
+      if (!set) {
+        set = new Set();
+        rosterListeners.set(meetingId, set);
+      }
+      set.add(listener);
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) {
+          rosterListeners.delete(meetingId);
+        }
+      };
+    },
+    emitRosterChange(meetingId: string): void {
+      const set = rosterListeners.get(meetingId);
+      if (!set) return;
+      for (const listener of [...set]) {
+        listener();
       }
     },
   };

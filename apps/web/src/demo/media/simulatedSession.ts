@@ -73,6 +73,8 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       let closed = false;
       let cameraStream: MediaStream | null = null;
       let screenStream: MediaStream | null = null;
+      /** People the host kicked: they stay off the stage even though the roster still admits them. */
+      const kicked = new Set<string>();
 
       const remoteInvitees = roster
         .invitees(options.meetingId)
@@ -186,6 +188,9 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
             emit();
             return;
           }
+          // The kick changes nothing in the roster's admitted state, so remember it: the next
+          // roster change must not put the kicked person back on the stage.
+          kicked.add(event.userId);
           participants = participants.filter((p) => p.userId !== event.userId);
           roster.markConnected(options.meetingId, event.userId, false);
           emit();
@@ -202,14 +207,21 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
 
       const unsubscribeHost = roster.onHostAction(options.meetingId, handleHostAction);
 
-      // A callee admitted after connect (they answer later) joins the stage as well.
+      // The stage mirrors the roster: a callee admitted after connect (they answer later) joins,
+      // and one who left the call or is no longer admitted leaves. A kicked participant stays off.
       function syncJoined(): void {
         if (closed) return;
+        const invitees = roster.invitees(options.meetingId);
+        const admitted = new Set(invitees.map((inv) => inv.userId));
+        const left = participants.some((p) => !p.isLocal && !admitted.has(p.userId));
         const known = new Set(participants.map((p) => p.userId));
-        const joined = roster.invitees(options.meetingId).filter((inv) => !known.has(inv.userId));
-        if (joined.length === 0) return;
-        participants = [...participants, ...joined.map((inv) => remoteParticipant(inv.userId))];
-        for (const inv of joined) roster.markConnected(options.meetingId, inv.userId, true);
+        const joined = invitees.filter((inv) => !known.has(inv.userId) && !kicked.has(inv.userId));
+        if (!left && joined.length === 0) return;
+        if (left) participants = participants.filter((p) => p.isLocal || admitted.has(p.userId));
+        if (joined.length > 0) {
+          participants = [...participants, ...joined.map((inv) => remoteParticipant(inv.userId))];
+          for (const inv of joined) roster.markConnected(options.meetingId, inv.userId, true);
+        }
         emit();
       }
       const unsubscribeRoster = roster.onRosterChange?.(options.meetingId, syncJoined) ?? (() => {});
