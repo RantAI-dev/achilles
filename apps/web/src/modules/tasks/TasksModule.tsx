@@ -36,6 +36,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 import { useAchilles } from '../../store/AchillesContext';
 import { DatePicker } from '../../components/ui/date-picker';
@@ -325,7 +326,6 @@ const DueDatePresetPills: React.FC<{
 
 export const TasksModule: React.FC = () => {
   const {
-    organization,
     currentUser,
     createIssueModalOpen,
     setCreateIssueModalOpen,
@@ -363,10 +363,11 @@ export const TasksModule: React.FC = () => {
     getUserById,
     showToast,
   } = useAchilles();
+  const calSettings = useOrgCalendarSettings();
 
   const holidayByDate = useMemo(
-    () => new Map(organization.calendarSettings.holidays.map((h) => [h.date, h] as const)),
-    [organization.calendarSettings.holidays]
+    () => new Map(calSettings.holidays.map((h) => [h.date, h] as const)),
+    [calSettings.holidays]
   );
 
   const [projectView, setProjectView] = useState<ProjectViewTab>('board');
@@ -2163,8 +2164,8 @@ export const TasksModule: React.FC = () => {
                                 onValueChange={setTriageDraftDueDate}
                                 disabled={!canTriage}
                                 clearable
-                                weekStartsOn={organization.calendarSettings.weekStartsOn}
-                                workingDays={organization.calendarSettings.workingDays}
+                                weekStartsOn={calSettings.weekStartsOn}
+                                workingDays={calSettings.workingDays}
                                 holidayByDate={holidayByDate}
                                 aria-label="Triage due date"
                               />
@@ -3391,8 +3392,8 @@ export const TasksModule: React.FC = () => {
                   value={selectedTask.startDate ?? ''}
                   onValueChange={(next) => updateTask(selectedTask.id, { startDate: next })}
                   clearable
-                  weekStartsOn={organization.calendarSettings.weekStartsOn}
-                  workingDays={organization.calendarSettings.workingDays}
+                  weekStartsOn={calSettings.weekStartsOn}
+                  workingDays={calSettings.workingDays}
                   holidayByDate={holidayByDate}
                   aria-label="Start date"
                 />
@@ -3417,8 +3418,8 @@ export const TasksModule: React.FC = () => {
                   value={selectedTask.dueDate}
                   onValueChange={(next) => updateTask(selectedTask.id, { dueDate: next })}
                   clearable
-                  weekStartsOn={organization.calendarSettings.weekStartsOn}
-                  workingDays={organization.calendarSettings.workingDays}
+                  weekStartsOn={calSettings.weekStartsOn}
+                  workingDays={calSettings.workingDays}
                   holidayByDate={holidayByDate}
                   aria-label="Due date"
                 />
@@ -3709,8 +3710,8 @@ export const TasksModule: React.FC = () => {
                     value={reportDueDate}
                     onValueChange={setReportDueDate}
                     clearable
-                    weekStartsOn={organization.calendarSettings.weekStartsOn}
-                    workingDays={organization.calendarSettings.workingDays}
+                    weekStartsOn={calSettings.weekStartsOn}
+                    workingDays={calSettings.workingDays}
                     holidayByDate={holidayByDate}
                     aria-label="Target due date"
                   />
@@ -3946,8 +3947,8 @@ export const TasksModule: React.FC = () => {
                       value={draftStartDate}
                       onValueChange={setDraftStartDate}
                       clearable
-                      weekStartsOn={organization.calendarSettings.weekStartsOn}
-                      workingDays={organization.calendarSettings.workingDays}
+                      weekStartsOn={calSettings.weekStartsOn}
+                      workingDays={calSettings.workingDays}
                       holidayByDate={holidayByDate}
                       aria-label="Start date"
                     />
@@ -3962,8 +3963,8 @@ export const TasksModule: React.FC = () => {
                       value={draftDueDate}
                       onValueChange={setDraftDueDate}
                       clearable
-                      weekStartsOn={organization.calendarSettings.weekStartsOn}
-                      workingDays={organization.calendarSettings.workingDays}
+                      weekStartsOn={calSettings.weekStartsOn}
+                      workingDays={calSettings.workingDays}
                       holidayByDate={holidayByDate}
                       aria-label="Due date"
                     />

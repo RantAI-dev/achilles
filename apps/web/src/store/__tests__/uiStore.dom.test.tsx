@@ -3,10 +3,11 @@ import { act, render } from '@testing-library/react';
 import { AccessProvider } from '../../api/AccessProvider';
 import type { ApiConfig } from '../../api/config';
 import type { WorkspaceDataSource } from '../../data/dataSource';
-import { clearPersistedWorkspace, savePersistedWorkspace } from '../../data/persistence';
+import { clearPersistedWorkspace, loadPersistedWorkspace, savePersistedWorkspace } from '../../data/persistence';
 import usersFixture from '../../demo/fixtures/users.json';
 import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../AchillesContext';
+import { useCalendarUiStore } from '../calendarUiStore';
 import { resetAllStores } from '../resetRegistry';
 import { initUiStore, useUiStore } from '../uiStore';
 
@@ -77,6 +78,44 @@ describe('uiStore and AchillesProvider DOM integration', () => {
       </AchillesProvider>
     );
     expect(latest!.darkMode).toBe(false);
+    clearPersistedWorkspace();
+  });
+
+  it('loads persisted calendar preferences into useCalendarUiStore and saves updates from the store', async () => {
+    clearPersistedWorkspace();
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    savePersistedWorkspace(snap, {
+      currentUserId: snap.defaultUserId,
+      darkMode: false,
+      primaryTimezone: 'SGT (GMT+8)',
+      secondaryTimezone: 'UTC (GMT+0)',
+      calendarShowNonWorkingDays: true,
+    });
+
+    window.history.replaceState(null, '', '/calendar');
+    const demoRender = render(
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <Probe />
+      </AchillesProvider>
+    );
+
+    expect(useCalendarUiStore.getState().primaryTimezone).toBe('SGT (GMT+8)');
+    expect(useCalendarUiStore.getState().secondaryTimezone).toBe('UTC (GMT+0)');
+    expect(useCalendarUiStore.getState().showNonWorkingDays).toBe(true);
+
+    act(() => {
+      useCalendarUiStore.getState().setPrimaryTimezone('JST (GMT+9)');
+      useCalendarUiStore.getState().setSecondaryTimezone('WIB (GMT+7)');
+      useCalendarUiStore.getState().setShowNonWorkingDays(false);
+    });
+
+    await new Promise((r) => setTimeout(r, 450));
+    const saved = loadPersistedWorkspace();
+    expect(saved?.preferences.primaryTimezone).toBe('JST (GMT+9)');
+    expect(saved?.preferences.secondaryTimezone).toBe('WIB (GMT+7)');
+    expect(saved?.preferences.calendarShowNonWorkingDays).toBe(false);
+
+    demoRender.unmount();
     clearPersistedWorkspace();
   });
 

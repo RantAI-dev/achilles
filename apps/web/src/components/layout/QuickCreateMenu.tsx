@@ -20,6 +20,7 @@ import { useAccess } from '../../api/AccessProvider';
 import { getAllowedAgentVisibilities } from '../../lib/permissions';
 import { chatNav } from '../../modules/chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { Tooltip } from '../ui/tooltip';
 
 interface QuickCreateItem {
@@ -43,10 +44,10 @@ export const QuickCreateMenu: React.FC<{ navExpanded: boolean }> = ({ navExpande
     openComposeMail,
     setAgentDialogOpen,
     setCreateIssueModalOpen,
-    setCreateEventModalOpen,
     setCreateMeetingModalOpen,
     setCreateApprovalModalOpen,
   } = useAchilles();
+  const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
   const { canAccess } = useAccess();
 
   const canCreateAgent = getAllowedAgentVisibilities(currentUser, teams).length > 0;

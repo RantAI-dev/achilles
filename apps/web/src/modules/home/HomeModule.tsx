@@ -36,10 +36,14 @@ import {
   useUnreadNotificationCount,
   useUpdateNotificationSettings,
 } from '../../api/queries/useNotifications';
+import { achillesConferenceOf, useCalendarEvents } from '../../api/queries/useCalendar';
+import { addDays, getTimezoneIana, getTodayIso } from '../../lib/schedule';
+import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 import { openNotificationTarget } from '../../lib/notifications/targetNav';
 import { HomeNotificationRow } from './HomeNotificationRow';
 import { chatNav } from '../chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CopilotScope, WorkspaceAssetType } from '../../types/achilles';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { ASSET_META, AssetIcon } from '../../components/ui/AssetBadge';
@@ -111,7 +115,6 @@ export const HomeModule: React.FC = () => {
     decideApproval,
     tasks,
     toggleTask,
-    calendarEvents,
     meetings,
     getUserById,
     setActiveModule,
@@ -289,12 +292,35 @@ export const HomeModule: React.FC = () => {
     [meetings, currentUser]
   );
 
+  const primaryTimezone = useCalendarUiStore((s) => s.primaryTimezone);
+  const primaryIanaTz = getTimezoneIana(primaryTimezone);
+  const todayWindow = useMemo(() => {
+    const today = getTodayIso();
+    const fromInstant = startOfDayInstant(today, primaryIanaTz) ?? new Date(`${today}T00:00:00Z`);
+    const nextDay = addDays(today, 1);
+    const toInstant = startOfDayInstant(nextDay, primaryIanaTz) ?? new Date(`${nextDay}T00:00:00Z`);
+    return { fromAt: toWireInstant(fromInstant), toAt: toWireInstant(toInstant) };
+  }, [primaryIanaTz]);
+  const { data: todayCalendarEvents = [] } = useCalendarEvents(todayWindow);
+
   const todayEvents = useMemo(
     () =>
-      calendarEvents
-        .filter((e) => e.attendeeIds.includes(currentUser.id))
-        .slice(0, 4),
-    [calendarEvents, currentUser.id]
+      todayCalendarEvents
+        .filter((e) => e.attendees.some((a) => a.userId === currentUser.id))
+        .slice(0, 4)
+        .map((e) => {
+          const wall = e.isAllDay ? null : instantToWallClock(e.startAt, primaryIanaTz);
+          const hh = wall ? Number(wall.slice(11, 13)) || 0 : 0;
+          const mm = wall ? Number(wall.slice(14, 16)) || 0 : 0;
+          return {
+            id: e.id,
+            title: e.title,
+            location: e.location,
+            startHour: hh + mm / 60,
+            meetingId: achillesConferenceOf(e.conference)?.meetingId,
+          };
+        }),
+    [todayCalendarEvents, currentUser.id, primaryIanaTz]
   );
 
   const allAccessibleAssets = useMemo(

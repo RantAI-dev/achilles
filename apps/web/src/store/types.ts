@@ -1,5 +1,4 @@
 import type { components } from '../api/schema.gen';
-import type { SecondaryTimezoneId, TimezoneId } from '../lib/schedule';
 import type {
   AgentAuditEntry,
   AgentAuditSurface,
@@ -20,9 +19,6 @@ import type {
   BaseStage,
   BaseTemplateId,
   BaseViewMode,
-  CalendarEvent,
-  CalendarLayer,
-  CalendarViewMode,
   CopilotMessage,
   CopilotScope,
   CopilotSession,
@@ -33,9 +29,7 @@ import type {
   EmailMessage,
   MailFolder,
   MeetingRecord,
-  MeetingRoom,
   ModuleId,
-  OrganizationCalendarSettings,
   PresenceStatus,
   SharedGuest,
   SpaceCreationPolicy,
@@ -123,7 +117,6 @@ export interface AchillesContextValue {
 
   // Current User & Contacts & Organization Teams
   organization: WorkspaceOrganization;
-  updateOrganizationCalendarSettings: (patch: Partial<OrganizationCalendarSettings>) => boolean;
   isDemoMode: boolean;
   currentUser: UserProfile;
   switchCurrentUser: (userId: string) => void;
@@ -159,34 +152,6 @@ export interface AchillesContextValue {
   archiveEmail: (emailId: string) => void;
   markEmailRead: (emailId: string, unread?: boolean) => void;
   convertEmailToTask: (emailId: string) => void;
-
-  // Calendar
-  calendarLayers: Record<CalendarLayer, boolean>;
-  toggleCalendarLayer: (layer: CalendarLayer) => void;
-  calendarEvents: CalendarEvent[];
-  meetingRooms: MeetingRoom[];
-  calendarSelectedDate: string;
-  setCalendarSelectedDate: (iso: string) => void;
-  calendarViewMode: CalendarViewMode;
-  setCalendarViewMode: (mode: CalendarViewMode) => void;
-  calendarShowNonWorkingDays: boolean;
-  setCalendarShowNonWorkingDays: (v: boolean) => void;
-  createEventPrefill: { date?: string; startHour?: number; roomId?: string } | null;
-  openCreateEventModal: (prefill?: { date?: string; startHour?: number; roomId?: string }) => void;
-  createEventModalOpen: boolean;
-  setCreateEventModalOpen: (open: boolean) => void;
-  addCalendarEvent: (
-    ev: Omit<CalendarEvent, 'id' | 'date' | 'dayIndex'> & {
-      date?: string;
-      dayIndex?: number;
-      roomId?: string;
-    },
-    options?: { skipToast?: boolean }
-  ) => boolean;
-  primaryTimezone: TimezoneId;
-  setPrimaryTimezone: (tz: TimezoneId) => void;
-  secondaryTimezone: SecondaryTimezoneId;
-  setSecondaryTimezone: (tz: SecondaryTimezoneId) => void;
 
   // Meetings
   meetings: MeetingRecord[];

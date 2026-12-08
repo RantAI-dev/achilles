@@ -13,11 +13,9 @@ import type {
   BaseMilestone,
   BaseRecord,
   BaseTemplateDefinition,
-  CalendarEvent,
   CopilotSession,
   EmailMessage,
   MeetingRecord,
-  MeetingRoom,
   TaskItem,
   TaskProject,
   TaskSprint,
@@ -44,8 +42,6 @@ export interface WorkspaceSnapshot {
   baseAutomations: BaseAutomationRule[];
   baseTemplates: BaseTemplateDefinition[];
   emails: EmailMessage[];
-  calendarEvents: CalendarEvent[];
-  meetingRooms: MeetingRoom[];
   meetings: MeetingRecord[];
   tasks: TaskItem[];
   approvals: ApprovalRequest[];

@@ -4,31 +4,5 @@
   "domain": "rantai.test",
   "appBaseUrl": "https://apps.rantai.test",
   "webBaseUrl": "https://rantai.test",
-  "monogram": "R",
-  "calendarSettings": {
-    "workingDays": [
-      1,
-      2,
-      3,
-      4,
-      5
-    ],
-    "workStartHour": 9,
-    "workEndHour": 18,
-    "weekStartsOn": 1,
-    "holidays": [
-      {
-        "id": "4fc5d287-e634-5f83-adea-9acdfabdede4",
-        "date": "2026-12-18",
-        "name": "Company Recharge Day",
-        "kind": "company"
-      },
-      {
-        "id": "b17a1405-d128-53a7-bcae-080d6ace1839",
-        "date": "2026-12-25",
-        "name": "National Holiday",
-        "kind": "public"
-      }
-    ]
-  }
+  "monogram": "R"
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import calendarFixture from '../../demo/fixtures/calendar.json';
 import chatFixture from '../../demo/fixtures/chat.json';
 import departmentsFixture from '../../demo/fixtures/departments.json';
 import orgFixture from '../../demo/fixtures/org.json';
@@ -36,7 +37,6 @@ function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
   const baseAssetIds = new Set(snap.assets.filter((a) => a.type === 'base').map((a) => a.id));
   const channelIds = new Set(chatFixture.conversations.map((c) => c.id));
   const approvalIds = new Set(snap.approvals.map((a) => a.id));
-  const roomIds = new Set(snap.meetingRooms.map((r) => r.id));
   const meetingIds = new Set(snap.meetings.map((m) => m.id));
   const projectIds = new Set(snap.projects.map((p) => p.id));
   const sprintIds = new Set(snap.sprints.map((s) => s.id));
@@ -106,13 +106,6 @@ function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
     assertRef(apr.baseRecordId, baseRecordIds, `approval(${apr.code}).baseRecordId`);
     assertRef(apr.archiveBaseId, baseAssetIds, `approval(${apr.code}).archiveBaseId`);
     for (const step of apr.chain) assertRef(step.approverId, userIds, `approval(${apr.code}).chain.approverId`);
-  }
-
-  for (const ev of snap.calendarEvents) {
-    assertRef(ev.roomId, roomIds, `calendarEvent(${ev.title}).roomId`);
-    assertRef(ev.meetingId, meetingIds, `calendarEvent(${ev.title}).meetingId`);
-    assertRef(ev.agendaDocId, assetIds, `calendarEvent(${ev.title}).agendaDocId`);
-    for (const att of ev.attendeeIds) assertRef(att, userIds, `calendarEvent(${ev.title}).attendeeIds`);
   }
 
   for (const mtg of snap.meetings) {
@@ -299,15 +292,6 @@ describe('seedData UUIDs and fixtures', () => {
       for (const step of apr.chain) assertUuid(step.approverId, `approval ${apr.code} step.approverId`);
     }
 
-    for (const room of snap.meetingRooms) assertUuid(room.id, `room ${room.name}`);
-    for (const ev of snap.calendarEvents) {
-      assertUuid(ev.id, `event ${ev.title}`);
-      if (ev.roomId) assertUuid(ev.roomId, `event ${ev.title} roomId`);
-      if (ev.meetingId) assertUuid(ev.meetingId, `event ${ev.title} meetingId`);
-      if (ev.agendaDocId) assertUuid(ev.agendaDocId, `event ${ev.title} agendaDocId`);
-      for (const att of ev.attendeeIds) assertUuid(att, `event ${ev.title} attendeeId`);
-    }
-
     for (const mtg of snap.meetings) {
       assertUuid(mtg.id, `meeting ${mtg.title}`);
       assertUuid(mtg.hostId, `meeting ${mtg.title} hostId`);
@@ -468,5 +452,22 @@ describe('seedData UUIDs and fixtures', () => {
     expect(INITIAL_TEAMS).toEqual(teamsFixture as typeof INITIAL_TEAMS);
     expect(CURRENT_USER_ID).toBe(SEED_USERS[0].id);
     expect(PERSISTENCE_SCHEMA_VERSION).toBe(2);
+  });
+
+  it('builds SEED_ORGANIZATION.calendarSettings from calendar.json settings and holidays', () => {
+    const [sh, sm] = calendarFixture.settings.workingHours.start.split(':').map(Number);
+    const [eh, em] = calendarFixture.settings.workingHours.end.split(':').map(Number);
+    expect(SEED_ORGANIZATION.calendarSettings).toEqual({
+      workingDays: calendarFixture.settings.workingHours.days.map((d) => d % 7).sort((a, b) => a - b),
+      workStartHour: sh + (sm || 0) / 60,
+      workEndHour: eh + (em || 0) / 60,
+      weekStartsOn: calendarFixture.settings.weekStartsOn === 'sunday' ? 0 : 1,
+      holidays: calendarFixture.holidays.map((h) => ({
+        id: h.id,
+        date: h.occursOn,
+        name: h.name,
+        kind: h.kind as 'public' | 'company',
+      })),
+    });
   });
 });

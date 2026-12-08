@@ -67,8 +67,6 @@ export function emptyDataSource(me: MeResponse, origin = ''): WorkspaceDataSourc
       baseAutomations: [],
       baseTemplates: [],
       emails: [],
-      calendarEvents: [],
-      meetingRooms: [],
       meetings: [],
       tasks: [],
       approvals: [],
