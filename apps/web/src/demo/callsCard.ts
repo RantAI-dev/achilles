@@ -19,7 +19,8 @@ export function postCallCard(store: DemoStore, conv: ConversationRecord, call: C
     status: 'live',
     fields: [],
     actions: [
-      { id: 'join', label: 'Join call', style: 'primary', value: null, isDisabled: false, allowedUserIds: null, selectedUserIds: [] },
+      // The schema types a card action's `value` as `Record<string, never> | null`; the server writes `{ callId }`.
+      { id: 'join', label: 'Join call', style: 'primary', value: { callId: call.id } as unknown as Record<string, never>, isDisabled: false, allowedUserIds: null, selectedUserIds: [] },
     ],
   };
 
@@ -46,7 +47,7 @@ export function postCallCard(store: DemoStore, conv: ConversationRecord, call: C
     store.chat.messagesByConversation.set(conv.id, [record]);
   }
   store.chat.extras.initMessage(record.id, null);
-  store.chat.cards.setState(record.id, { cardType: CALL_CARD_TYPE, state: { callId: call.id, status: 'live' } });
+  store.chat.cards.setState(record.id, { cardType: CALL_CARD_TYPE, state: { callId: call.id, mediaKind: call.mediaKind, status: 'live' } });
 
   const sender = store.chat.findMember(conv, call.orgId, call.initiatorId);
   if (sender) sender.lastReadSeq = Math.max(sender.lastReadSeq, seq);
