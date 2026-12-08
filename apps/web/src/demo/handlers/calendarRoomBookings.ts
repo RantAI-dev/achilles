@@ -49,8 +49,9 @@ function ignoredHolds(
   if (!excluded) return () => false;
   const series = hasRule(excluded) || isExceptionRecord(excluded);
   const family = hasRule(excluded) || !isExceptionRecord(excluded) ? excluded.id : excluded.seriesId!;
-  if (!series) return (h) => h.familyId === family;
-  if (scope === null) return () => false;
+  // Without a scope the caller's own series holds are still ignored: the request is a self-check,
+  // and a stranger's exclude id never reaches here because the caller is not the organizer.
+  if (!series || scope === null) return (h) => h.familyId === family;
   const key = instanceMs === null ? null : formatIsoInstant(instanceMs);
   if (scope === 'all') return (h) => h.familyId === family;
   if (scope === 'this') return (h) => h.familyId === family && h.key === key;
