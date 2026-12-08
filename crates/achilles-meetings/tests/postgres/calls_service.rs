@@ -252,8 +252,28 @@ async fn two_devices_accept_stops_ring_and_rejects_competing_client() {
     assert!(matches!(err, MeetingError::CallAlreadyAnswered), "{err:?}");
 }
 
+pub async fn insert_accepted_contact(pool: &PgPool, org1: Uuid, u1: Uuid, org2: Uuid, u2: Uuid) {
+    for (o_a, u_a, o_b, u_b) in [(org1, u1, org2, u2), (org2, u2, org1, u1)] {
+        let email = format!("{u_b}@test.local");
+        sqlx::query(
+            "INSERT INTO contact_connections \
+             (id, org_id, user_id, contact_org_id, contact_user_id, contact_email, contact_email_normalized, direction, status) \
+             VALUES ($1, $2, $3, $4, $5, $6, $6, 'outgoing', 'accepted')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(o_a)
+        .bind(u_a)
+        .bind(o_b)
+        .bind(u_b)
+        .bind(email)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
 #[tokio::test]
-async fn cross_org_conversations_return_call_cross_org_unsupported() {
+async fn cross_org_ext_dm_and_external_group_calls_work_across_orgs() {
     let db = TestDb::new().await;
     let org1 = insert_org(&db.pool, "Org1").await;
     let org2 = insert_org(&db.pool, "Org2").await;
@@ -261,21 +281,12 @@ async fn cross_org_conversations_return_call_cross_org_unsupported() {
     let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
     let ext_dm = insert_ext_dm(&db.pool, org1, alice, org2, bob).await;
 
-    let carol = insert_member(&db.pool, org1, "Carol", OrgRole::Member).await;
-    let ext_group = insert_channel(
-        &db.pool,
-        org1,
-        "ext-chan",
-        alice,
-        &[(alice, "user"), (carol, "user")],
-        true,
-    )
-    .await;
-
     let media = FakeMediaPlane::new();
-    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let svc = make_call_service(db.pool.clone(), Some(media.clone() as Arc<dyn MediaPlane>));
     let alice_c = caller(org1, alice, OrgRole::Member);
+    let bob_c = caller(org2, bob, OrgRole::Member);
 
+    // Without accepted contacts, ext_dm start returns PermissionDenied.
     let err1 = svc
         .start_call(
             &alice_c,
@@ -287,12 +298,58 @@ async fn cross_org_conversations_return_call_cross_org_unsupported() {
         )
         .await
         .unwrap_err();
-    assert!(
-        matches!(err1, MeetingError::CallCrossOrgUnsupported),
-        "{err1:?}"
-    );
+    assert!(matches!(err1, MeetingError::PermissionDenied), "{err1:?}");
 
-    let err2 = svc
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: ext_dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(started.created);
+    assert_eq!(started.call.snapshot.scope, CallScope::Direct);
+    assert_eq!(started.call.snapshot.state, CallState::Ringing);
+
+    // Bob accepts, then cancels/leaves.
+    let accepted = svc
+        .accept(&bob_c, started.call.snapshot.id, Uuid::now_v7())
+        .await
+        .unwrap();
+    assert_eq!(accepted.snapshot.state, CallState::Active);
+
+    let ended = svc.leave(&bob_c, started.call.snapshot.id).await.unwrap();
+    assert_eq!(ended.snapshot.state, CallState::Ended);
+    assert_eq!(ended.snapshot.end_reason, Some(CallEndReason::Completed));
+
+    // External group: if the only other member is blocked, it starts active with a card (no ring).
+    let carol = insert_member(&db.pool, org2, "Carol", OrgRole::Member).await;
+    let ext_group =
+        insert_channel(&db.pool, org1, "ext-chan", alice, &[(alice, "user")], true).await;
+    add_conv_member(&db.pool, ext_group, org2, carol, "user").await;
+    let alice_email = format!("{alice}@test.local");
+    sqlx::query(
+        "INSERT INTO contact_connections \
+         (id, org_id, user_id, contact_org_id, contact_user_id, contact_email, contact_email_normalized, direction, status) \
+         VALUES ($1, $2, $3, $4, $5, $6, $6, 'outgoing', 'blocked')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org2)
+    .bind(carol)
+    .bind(org1)
+    .bind(alice)
+    .bind(alice_email)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let group_started = svc
         .start_call(
             &alice_c,
             StartCallInput {
@@ -302,11 +359,10 @@ async fn cross_org_conversations_return_call_cross_org_unsupported() {
             },
         )
         .await
-        .unwrap_err();
-    assert!(
-        matches!(err2, MeetingError::CallCrossOrgUnsupported),
-        "{err2:?}"
-    );
+        .unwrap();
+    assert_eq!(group_started.call.snapshot.state, CallState::Active);
+    assert!(!group_started.call.snapshot.is_ringing_group);
+    assert_eq!(group_started.call.snapshot.participants.len(), 1);
 }
 
 #[tokio::test]
