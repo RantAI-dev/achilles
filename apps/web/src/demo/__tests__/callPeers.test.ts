@@ -97,6 +97,12 @@ describe('Door 1 colleagues answer calls', () => {
     const ended = await readCall(demo, call.id);
     expect(ended.state).toBe('ended');
     expect(ended.endReason).toBe('declined');
+
+    const messages = store.chat.messagesByConversation.get(dmOf(store, ELENA)) ?? [];
+    expect(messages.filter((m) => m.system?.type === 'call_declined').map((m) => m.body)).toEqual([
+      'Declined audio call from Alex Morgan.',
+    ]);
+    expect(messages.some((m) => m.system?.type === 'call_missed')).toBe(false);
   });
 
   it('ends a ring that nobody answers as missed through the ticker after 30 s', async () => {
