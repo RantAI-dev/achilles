@@ -121,8 +121,7 @@ Rules:
   archive, and queues a LiveKit eviction only when a call is live. Join tokens for call meetings re-check
   conversation membership.
 - Lock order: the conversation's `chat_channel_counters` row first, before any other row; then the contact pair
-  advisory locks (shared) of a cross-org pair check; then the `org_members` rows (shared, `SKIP LOCKED`) of the
-  people a call may ring, so a member whose row an admin route is changing is not rung; then `calls`,
+  advisory locks (shared) of a cross-org pair check, then the pair's two `org_members` rows (shared); then `calls`,
   `call_participants` by user, conversations and messages, `meetings`, `meeting_participants` by user.
 
 ### Cross-org calls (W3-8)
@@ -146,7 +145,8 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   a call one of the two started, and a ringing call left with nobody ringing ends `cancelled`. A call started
   after the block or remove is left alone. Deactivating a member revokes them from every live call; a direct call
   ends (`cancelled` while ringing, `completed` once answered). Both run as jobs after the block or deactivation
-  commits.
+  commits; deactivation queues a second job 15 s later for a call start that read the member as active and
+  committed after the first job.
 - What one org may read about the other side of a call: per participant `userId`, `state`, `joinedAt`, `leftAt`,
   and on the meeting `userId`, `role`, `admissionState`, `isConnected`. Each person sees only their own `myState`,
   `isSilent` and answering device. LiveKit metadata of a cross-org call is `{ meetingId, userId }`, with no org id.

@@ -16,8 +16,7 @@ use super::events::{emit_call_ringing, emit_call_updated_aggregate};
 use super::queries::{
     bump_idle_epoch_and_schedule, check_ext_dm_pair, conversation_membership_from,
     fetch_call_for_viewer, is_conversation_member, lock_contact_pairs_shared, lock_counter,
-    lock_live_call_by_conversation, lock_memberships_shared, schedule_ring_timeout,
-    subject_for_role,
+    lock_live_call_by_conversation, schedule_ring_timeout, subject_for_role,
 };
 use super::types::{CallMediaKind, CallScope, StartCallInput, StartedCall};
 use super::{CALL_CARD_TYPE, CallService, MAX_RINGING_GROUP_MEMBERS};
@@ -131,33 +130,23 @@ impl CallService {
             }
         };
 
-        let (mut members, mut initiator_name) =
+        let (members, initiator_name) =
             read_active_members(&mut tx, input.conversation_id, caller).await?;
-        // Only a call that can ring writes rows for other people. Hold their memberships, then read
-        // them again: a deactivation either commits first and is seen, or waits for this call and
-        // its close job then finds it. A member whose row is being changed right now is not rung
-        // (`lock_memberships_shared`). A bigger group rings nobody and locks nothing.
+        // A group too big to ring takes no pair locks (`MAX_RINGING_GROUP_MEMBERS`). A deactivation
+        // that commits while this start is open is caught by its follow-up close job
+        // (`schedule_member_deactivated`), not by a lock here: admin and profile routes lock
+        // `org_members` rows in their own orders.
         let may_ring = members.len() <= MAX_RINGING_GROUP_MEMBERS;
         let checks_blocked = may_ring && scope == CallScope::Group && is_cross_org;
         if checks_blocked {
-            // Pair locks before `org_members`, as the contacts service takes them (calls lock order).
+            // Right after the counter (calls lock order): the contacts service holds the pair lock
+            // exclusively while it changes the pair.
             let others: Vec<Uuid> = members
                 .iter()
                 .filter(|m| m.user_id != caller.user_id)
                 .map(|m| m.user_id)
                 .collect();
             lock_contact_pairs_shared(&mut tx, caller.user_id, &others).await?;
-        }
-        let mut held_members: Option<HashSet<(Uuid, Uuid)>> = None;
-        if may_ring {
-            let keys: Vec<(Uuid, Uuid)> = members
-                .iter()
-                .filter(|m| !(m.org_id == caller.org_id && m.user_id == caller.user_id))
-                .map(|m| (m.org_id, m.user_id))
-                .collect();
-            held_members = Some(lock_memberships_shared(&mut tx, &keys).await?);
-            (members, initiator_name) =
-                read_active_members(&mut tx, input.conversation_id, caller).await?;
         }
 
         let blocked_peers: HashSet<(Uuid, Uuid)> = if checks_blocked {
@@ -183,9 +172,6 @@ impl CallService {
             .filter(|m| {
                 !(m.org_id == caller.org_id && m.user_id == caller.user_id)
                     && !blocked_peers.contains(&(m.org_id, m.user_id))
-                    && held_members
-                        .as_ref()
-                        .is_none_or(|held| held.contains(&(m.org_id, m.user_id)))
             })
             .collect();
 

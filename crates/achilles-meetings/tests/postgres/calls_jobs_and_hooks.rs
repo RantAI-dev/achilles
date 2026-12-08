@@ -510,7 +510,8 @@ async fn deactivating_member_schedules_calls_member_deactivated_job_and_wakes() 
         .unwrap();
     assert_eq!(count, 0);
 
-    // Deactivation writes one job in the deactivated membership's org and committed() wakes.
+    // Deactivation writes a job and a 15 s follow-up in the deactivated membership's org, and
+    // committed() wakes.
     let mut tx = db.pool.begin().await.unwrap();
     hook.membership_changed(&mut tx, org, alice, false)
         .await
@@ -522,14 +523,22 @@ async fn deactivating_member_schedules_calls_member_deactivated_job_and_wakes() 
         .await
         .expect("committed should wake");
 
-    let row = sqlx::query(
-        "SELECT org_id, kind, dedupe_key, payload \
-         FROM scheduled_jobs WHERE kind = $1",
+    let rows = sqlx::query(
+        "SELECT org_id, kind, dedupe_key, payload, \
+                (extract(epoch FROM run_at - min(run_at) OVER ()) * 1000)::bigint AS delay_ms \
+         FROM scheduled_jobs WHERE kind = $1 ORDER BY run_at",
     )
     .bind(KIND_MEMBER_DEACTIVATED)
-    .fetch_one(&db.pool)
+    .fetch_all(&db.pool)
     .await
     .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].try_get::<i64, _>("delay_ms").unwrap(), 15_000);
+    assert_eq!(
+        rows[0].try_get::<serde_json::Value, _>("payload").unwrap(),
+        rows[1].try_get::<serde_json::Value, _>("payload").unwrap()
+    );
+    let row = &rows[0];
     assert_eq!(row.try_get::<Uuid, _>("org_id").unwrap(), org);
     assert_eq!(
         row.try_get::<Option<String>, _>("dedupe_key").unwrap(),
@@ -1052,7 +1061,8 @@ async fn deactivated_member_with_two_live_calls_ends_both_through_the_continuati
         run_close_jobs(&db.pool, org2, KIND_MEMBER_DEACTIVATED).await,
         2
     );
-    assert_eq!(pending_jobs(&db.pool, KIND_MEMBER_DEACTIVATED).await, 0);
+    // Only the 15 s follow-up is left.
+    assert_eq!(pending_jobs(&db.pool, KIND_MEMBER_DEACTIVATED).await, 1);
 
     let active = svc.get_call(&alice_c, active).await.unwrap().snapshot;
     assert_eq!(active.state, CallState::Ended);
@@ -1237,7 +1247,7 @@ async fn block_job_revokes_a_blocked_ring_whenever_its_group_call_started() {
 }
 
 #[tokio::test]
-async fn group_start_skips_a_member_whose_deactivation_is_in_flight() {
+async fn follow_up_deactivation_job_revokes_a_ring_from_a_start_that_committed_late() {
     let db = TestDb::new().await;
     let org = insert_org(&db.pool, "Org").await;
     let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
@@ -1253,50 +1263,73 @@ async fn group_start_skips_a_member_whose_deactivation_is_in_flight() {
     )
     .await;
 
-    // Dave's deactivation holds his membership row until it commits.
-    let mut deactivation = db.pool.begin().await.unwrap();
-    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
+    // Dave's deactivation commits and its first job runs before a start that read Dave as active
+    // commits: replay that by restoring Dave for the start without the hook.
+    deactivate_member(&db.pool, org, dave).await;
+    assert_eq!(
+        run_close_jobs(&db.pool, org, KIND_MEMBER_DEACTIVATED).await,
+        1
+    );
+    let set_deactivated = |at: Option<&'static str>| {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE org_members SET deactivated_at = {} WHERE org_id = $1 AND user_id = $2",
+            at.unwrap_or("NULL")
+        )))
         .bind(org)
         .bind(dave)
-        .execute(&mut *deactivation)
-        .await
-        .unwrap();
-
-    let svc = Arc::new(make_call_service(
+    };
+    set_deactivated(None).execute(&db.pool).await.unwrap();
+    let svc = make_call_service(
         db.pool.clone(),
         Some(FakeMediaPlane::new() as Arc<dyn MediaPlane>),
-    ));
-    let start = tokio::spawn({
-        let svc = Arc::clone(&svc);
-        let alice_c = caller(org, alice, OrgRole::Member);
-        async move {
-            svc.start_call(
-                &alice_c,
-                StartCallInput {
-                    conversation_id: channel,
-                    media_kind: CallMediaKind::Audio,
-                    client_id: Uuid::now_v7(),
-                },
-            )
-            .await
-        }
-    });
-
-    // The start does not wait on a membership row being changed; it leaves Dave out.
-    let call = tokio::time::timeout(std::time::Duration::from_secs(5), start)
+    );
+    let alice_c = caller(org, alice, OrgRole::Member);
+    let call_id = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: channel,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
         .await
-        .expect("start must not wait for the deactivation")
-        .unwrap()
         .unwrap()
         .call
-        .snapshot;
-    deactivation.commit().await.unwrap();
-    assert!(call.participants.iter().all(|p| p.user_id != dave));
+        .snapshot
+        .id;
+    set_deactivated(Some("now()"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(
+        participant_state(&call, dave),
+        CallParticipantState::Ringing
+    );
+
+    let registry = register_call_job_handlers(JobRegistry::new(), None).unwrap();
+    let report = run_due_jobs_for_org(
+        &db.pool,
+        &registry,
+        org,
+        Some(KIND_MEMBER_DEACTIVATED),
+        20,
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.succeeded, 1);
+    let call = svc.get_call(&alice_c, call_id).await.unwrap().snapshot;
+    assert_eq!(
+        participant_state(&call, dave),
+        CallParticipantState::Revoked
+    );
     assert_eq!(participant_state(&call, bob), CallParticipantState::Ringing);
 }
 
 #[tokio::test]
-async fn deactivation_waits_for_a_start_that_holds_the_member_and_its_job_revokes_them() {
+async fn deactivating_a_rung_group_member_revokes_their_ring() {
     let db = TestDb::new().await;
     let org = insert_org(&db.pool, "Org").await;
     let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
@@ -1404,7 +1437,7 @@ async fn group_start_and_a_contact_request_take_pair_then_membership_locks_witho
 }
 
 #[tokio::test]
-async fn start_never_waits_on_member_rows_an_admin_route_locks_in_its_own_order() {
+async fn start_does_not_deadlock_with_an_admin_route_locking_member_rows() {
     let db = TestDb::new().await;
     let org = insert_org(&db.pool, "Org").await;
     let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;

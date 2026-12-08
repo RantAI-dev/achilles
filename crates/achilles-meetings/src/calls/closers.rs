@@ -31,6 +31,9 @@ pub const KIND_CONTACT_CLOSED: &str = "calls.contact_closed";
 pub const KIND_MEMBER_DEACTIVATED: &str = "calls.member_deactivated";
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(10);
+/// Delay of the second `calls.member_deactivated` job. A call start that read the member as active
+/// before the deactivation committed may commit after the first job ran; this one finds its rows.
+const DEACTIVATION_FOLLOW_UP_MS: i64 = 15_000;
 
 /// One `(org_id, user_id)` end of a closed external contact pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,29 +121,32 @@ impl ContactPairHook for CallsContactPairHook {
     }
 }
 
-/// Schedules a `calls.member_deactivated` job in `org_id` to run at `now()`.
+/// Schedules two `calls.member_deactivated` jobs in `org_id`: one to run at `now()`, and a
+/// follow-up [`DEACTIVATION_FOLLOW_UP_MS`] later for a call start that commits after the first.
 pub(crate) async fn schedule_member_deactivated(
     conn: &mut PgConnection,
     org_id: Uuid,
     user_id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    let run_at_ms = db_now_ms(conn).await?;
+    let now_ms = db_now_ms(conn).await?;
     let payload = json!({
         "orgId": org_id,
         "userId": user_id,
     });
-    schedule_job(
-        conn,
-        &NewScheduledJob {
-            id: Uuid::now_v7(),
-            org_id,
-            kind: KIND_MEMBER_DEACTIVATED.to_owned(),
-            run_at_ms,
-            payload,
-            dedupe_key: None,
-        },
-    )
-    .await?;
+    for run_at_ms in [now_ms, now_ms + DEACTIVATION_FOLLOW_UP_MS] {
+        schedule_job(
+            conn,
+            &NewScheduledJob {
+                id: Uuid::now_v7(),
+                org_id,
+                kind: KIND_MEMBER_DEACTIVATED.to_owned(),
+                run_at_ms,
+                payload: payload.clone(),
+                dedupe_key: None,
+            },
+        )
+        .await?;
+    }
     Ok(())
 }
 
