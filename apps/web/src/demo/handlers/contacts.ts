@@ -26,6 +26,7 @@ import {
   type ExternalContactRecord,
 } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import { queueContactClosed } from '../callsClosers';
 
 type DirectoryEntryResponse = components['schemas']['DirectoryEntryResponse'];
 type ExternalContactResponse = components['schemas']['ExternalContact'];
@@ -499,6 +500,7 @@ export function handleBlockExternalContact(ctx: RequestContext): Response {
   row.status = 'blocked';
   row.updatedAt = ctx.store.nowIso();
   deleteCounterpart(ctx.store, caller, row.contactUserId, row.contactOrgId);
+  queueContactClosed(ctx.store, caller, { orgId: row.contactOrgId, userId: row.contactUserId });
   ctx.store.audit(caller.orgId, 'contact.blocked', 'contact_connection', row.id);
 
   return jsonResponse(toExternalContactResponse(ctx.store, row), 200, ctx.requestId);
@@ -512,6 +514,9 @@ export function handleDeleteExternalContact(ctx: RequestContext): Response {
   ctx.store.externalContacts = ctx.store.externalContacts.filter((c) => c.id !== row.id);
   if (row.contactUserId && row.contactOrgId && (row.status === 'pending' || row.status === 'accepted')) {
     deleteCounterpart(ctx.store, caller, row.contactUserId, row.contactOrgId);
+  }
+  if (row.contactUserId && row.contactOrgId && row.status === 'accepted') {
+    queueContactClosed(ctx.store, caller, { orgId: row.contactOrgId, userId: row.contactUserId });
   }
   ctx.store.audit(caller.orgId, 'contact.removed', 'contact_connection', row.id);
 
