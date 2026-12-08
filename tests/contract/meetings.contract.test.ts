@@ -4,10 +4,10 @@
 import { expect, test } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
 
-import { exec } from "./fixtures.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import {
-  connected, create, event, join, LIVEKIT_KEY, LIVEKIT_SECRET, type MeetingDetail, postWebhook, read, send, webhookToken,
+  connected, create, event, join, LIVEKIT_KEY, LIVEKIT_SECRET, type MeetingDetail, participant, postWebhook, read, send,
+  webhookToken,
 } from "./meetings-fixtures.ts";
 import { api, deactivateInDb, json, orgWithRoles, person } from "./org-fixtures.ts";
 
@@ -116,13 +116,16 @@ describeContract("meetings", (target) => {
   test("lock and lobby stop a participant before any token, never the host", async () => {
     const org = await orgWithRoles(target());
     const m = await create(target(), org.member, { kind: "scheduled", title: "Budget sign-off", participantIds: [org.admin.userId] });
-    await exec("UPDATE meetings SET is_locked = true WHERE id = $1", m.id);
+    // The host routes set lock, lobby and admission, so the demo transport runs this test too.
+    const patch = (body: Record<string, unknown>) =>
+      api(target(), "PATCH", `/v1/meetings/${m.id}`, { cookie: org.member.cookie, body });
+    await json(await patch({ isLocked: true }), 200);
     await expectErrorEnvelope(await api(target(), "POST", `/v1/meetings/${m.id}/join`, { cookie: org.admin.cookie, body: {} }), "meeting_locked");
     await join(target(), org.member, m.id);
-    await exec("UPDATE meetings SET is_locked = false, is_lobby_enabled = true WHERE id = $1", m.id);
-    await exec("UPDATE meeting_participants SET admission_state = 'waiting' WHERE meeting_id = $1 AND user_id = $2", m.id, org.admin.userId);
+    await json(await patch({ isLocked: false, isLobbyEnabled: true }), 200);
     await expectErrorEnvelope(await api(target(), "POST", `/v1/meetings/${m.id}/join`, { cookie: org.admin.cookie, body: {} }), "meeting_not_admitted");
-    await exec("UPDATE meeting_participants SET admission_state = 'admitted' WHERE meeting_id = $1 AND user_id = $2", m.id, org.admin.userId);
+    expect(participant(await read(target(), org.member, m.id), org.admin.userId).admissionState).toBe("waiting");
+    await json(await api(target(), "POST", `/v1/meetings/${m.id}/participants/${org.admin.userId}/admit`, { cookie: org.member.cookie, body: {} }), 200);
     await join(target(), org.admin, m.id);
   });
 

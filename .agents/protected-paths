@@ -128,3 +128,7 @@
 ^apps/web/src/lib/__tests__/rrule\.test\.ts$
 ^crates/achilles-calendar/tests/rrule_fixture\.rs$
 ^crates/achilles-calendar/tests/postgres/recurrence\.rs$
+
+# Web meetings acceptance tests, written by the lead before the build (the contract suite edit is under
+# tests/contract/).
+^apps/web/src/api/__tests__/(meetingsRoute|livekitImport)\.test\.ts$
