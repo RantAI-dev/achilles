@@ -7,6 +7,7 @@ import {
 import type { WorkingHours } from './directoryStore';
 import type { SeriesRow } from './calendarSeriesRows';
 import { findHoldConflicts, type RoomHold } from './calendarHolds';
+import { type AttendeeAnswer, rowAnswers } from './calendarAnswers';
 import calendarFixture from './fixtures/calendar.json';
 import orgFixture from './fixtures/org.json';
 import { type CallerContext, type RequestContext, resolveCaller } from './handlers/auth';
@@ -62,6 +63,9 @@ export interface RoomRecord {
 export interface EventAttendeeRecord {
   userId: string;
   rsvp: RsvpStatus;
+  /** The time this attendee proposed for the event; null when none is pending. */
+  proposedStartAt?: string | null;
+  proposedEndAt?: string | null;
 }
 
 export interface CalendarEventRecord {
@@ -98,6 +102,8 @@ export interface CalendarEventRecord {
   seriesId: string | null;
   /** The occurrence key an exception replaces; null for a master and a single event. */
   recurrenceInstanceStart: string | null;
+  /** Minutes before start that the reminder fires; series-wide, null for out-of-office and when unset. */
+  reminderMinutes: number | null;
   /** Time-ordered id of the room and slot the record holds, renewed when either moves. Breaks ties on the timeline. */
   slotSeq: string;
   createdAt: string;
@@ -213,12 +219,21 @@ export class CalendarStore {
   holidays = new Map<string, HolidayRecord>();
   rooms = new Map<string, RoomRecord>();
   events = new Map<string, CalendarEventRecord>();
+  /** Overrides per series master, per occurrence key, per attendee (calendarAnswers.ts). */
+  occurrenceAnswers = new Map<string, Map<string, Map<string, AttendeeAnswer>>>();
+  /** Reminders already delivered, keyed by record and occurrence (calendarReminders.ts). */
+  deliveredReminders = new Set<string>();
+  /** The reminder clock of each org: the time the demo has been moved forward by `advanceScheduledJobs`. */
+  reminderOffsetMs = new Map<string, number>();
 
   reset(store: DemoStore): void {
     this.settingsByOrg.clear();
     this.holidays.clear();
     this.rooms.clear();
     this.events.clear();
+    this.occurrenceAnswers.clear();
+    this.deliveredReminders.clear();
+    this.reminderOffsetMs.clear();
     this.seedFixtures(store);
   }
 
@@ -329,6 +344,7 @@ export class CalendarStore {
         rrule: null,
         seriesId: null,
         recurrenceInstanceStart: null,
+        reminderMinutes: null,
         slotSeq: newCalendarId(),
         createdAt: now,
         updatedAt: now,
@@ -409,16 +425,16 @@ export class CalendarStore {
       endAt: interval.endAt,
       startOn: dates.startOn,
       endOn: dates.endOn,
-      attendees: event.attendees.map((a) => ({
-        userId: a.userId,
-        displayName: store.users.get(a.userId)?.displayName ?? '',
-        rsvp: a.rsvp,
-        // Propose-time is not in the demo yet (RSVP web row).
-        proposedStartAt: null,
-        proposedEndAt: null,
-      })),
-      // Reminders reach the demo with their web row.
-      reminderMinutes: null,
+      attendees: [...rowAnswers(store, { event, occurrence: row?.occurrence ?? false, key: row?.key ?? null })].map(
+        ([userId, answer]) => ({
+          userId,
+          displayName: store.users.get(userId)?.displayName ?? '',
+          rsvp: answer.rsvp,
+          proposedStartAt: answer.proposedStartAt,
+          proposedEndAt: answer.proposedEndAt,
+        })
+      ),
+      reminderMinutes: event.reminderMinutes,
       rrule: event.rrule,
       seriesId: row?.occurrence ? event.id : event.seriesId,
       recurrenceInstanceStart: row ? row.key : event.recurrenceInstanceStart,

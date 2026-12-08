@@ -3,7 +3,9 @@
 import { canonicalRule, expandRule, type Occurrence, type Rule, type SeriesStart } from '../../lib/rrule';
 import { formatIsoInstant } from '../../lib/rrule/date';
 import { occurrenceKeyMs, splitRuleAt } from '../../lib/rrule/split';
+import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswers';
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
+import { conferenceMeetingId, provisionMeeting } from './calendarConference';
 import { hasRule, isExceptionRecord, occurrenceKey, seriesStartOf as recordSeriesStart, wallClockIn } from '../calendarSeriesRows';
 import { parseRfc3339Instant, resolveTimedSlot } from '../calendarTime';
 import {
@@ -48,7 +50,7 @@ function dateOfMs(ms: number): string {
 }
 
 /** Whether the series' rule generates an occurrence at `keyMs`, whether or not an exception replaces it. */
-function isOccurrence(ev: CalendarEventRecord, keyMs: number): boolean {
+export function isOccurrence(ev: CalendarEventRecord, keyMs: number): boolean {
   const parsed = ruleOf(ev);
   if (!parsed) return false;
   return occurrenceAt(parsed.rule, parsed.start, keyMs) !== null;
@@ -85,6 +87,7 @@ function validatedMatches(base: CalendarEventRecord, v: ValidatedEventData): boo
   const attendees = new Set([...base.attendees.filter((a) => a.userId !== base.organizerId).map((a) => a.userId)]);
   const next = new Set(v.attendeeIds);
   return (
+    base.reminderMinutes === v.reminderMinutes &&
     base.title === v.title &&
     base.layer === v.layer &&
     base.teamId === v.teamId &&
@@ -196,6 +199,10 @@ export function handleSeriesPatch(
   const address = addressPatch(ctx, event, obj);
   if (!address.ok) return address.response;
   let { scope, keyMs } = address;
+  // Reminders are series-wide: an exception or a this-edit cannot carry its own.
+  if ('reminderMinutes' in obj && (isExceptionRecord(event) || scope === 'this')) {
+    return invalid(ctx, [fieldError('/reminderMinutes', 'invalid', 'Reminders apply to the whole series.')]);
+  }
   if (scope === 'following' && keyMs !== null && keyMs === firstKeyMs(event)) scope = 'all';
 
   const isException = isExceptionRecord(event);
@@ -268,6 +275,7 @@ export function handleSeriesPatch(
       seriesId: event.id,
       recurrenceInstanceStart: thisKey,
     };
+    if (thisKey !== null) adoptOccurrenceAnswers(ctx.store, event.id, thisKey, exception);
     applyValidated(exception, v, now);
     events.set(exception.id, exception);
     ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', exception.id);
@@ -368,6 +376,8 @@ export function handleSeriesPatch(
     (ex) => ex.recurrenceInstanceStart !== null && Date.parse(ex.recurrenceInstanceStart) >= splitMs,
   );
   const nextId = newCalendarId();
+  moveOccurrenceAnswers(ctx.store, event.id, nextId, (key) => Date.parse(key) >= splitMs);
+  const hadMeeting = conferenceMeetingId(event.conference) !== null;
   for (const ex of tail) {
     if (ex.cancelledAt === null) {
       events.delete(ex.id);
@@ -392,6 +402,8 @@ export function handleSeriesPatch(
   next.recurrenceInstanceStart = null;
   next.cancelledAt = null;
   applyValidated(next, v, now);
+  // The new series gets a meeting of its own; the old one stays with the occurrences before the split.
+  if (hadMeeting) next.conference = provisionMeeting(ctx.store, next);
   events.set(next.id, next);
   ctx.store.audit(caller.orgId, 'calendar.event_updated', 'calendar_event', next.id);
   return respond(next);

@@ -25,6 +25,11 @@ export function isTargetVisible(
     const msg = store.chat.messagesByConversation.get(conv.id)?.find((m) => m.id === row.target.id);
     return msg === undefined || isVisibleToMember(store.chat.findMember(conv, orgId, userId), msg);
   }
+  if (row.source === 'calendar') {
+    // A calendar row stays readable while the viewer is still on the event (the organizer or an attendee).
+    const ev = store.calendar.events.get(row.target.id);
+    return ev !== undefined && ev.orgId === orgId && (ev.organizerId === userId || ev.attendees.some((a) => a.userId === userId));
+  }
   return row.source === 'demo';
 }
 

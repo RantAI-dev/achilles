@@ -37,6 +37,9 @@ import {
   handleListEvents,
   handlePatchEvent,
 } from './handlers/calendarEvents';
+import { handleAddConference, handleRemoveConference } from './handlers/calendarConference';
+import { handlePropose, handleRsvp } from './handlers/calendarRsvp';
+import { startReminderClock } from './calendarReminders';
 import {
   handleFreeBusy,
   handleUserAvailability,
@@ -307,6 +310,12 @@ const ROUTES: RouteEntry[] = [
     PATCH: handlePatchEvent,
     DELETE: handleDeleteEvent,
   }),
+  route('/v1/calendar/events/:eventId/rsvp', true, { POST: handleRsvp }),
+  route('/v1/calendar/events/:eventId/propose-time', true, { POST: handlePropose }),
+  route('/v1/calendar/events/:eventId/conference', true, {
+    POST: handleAddConference,
+    DELETE: handleRemoveConference,
+  }),
   route('/v1/calendar/free-busy', true, { POST: handleFreeBusy }),
   route('/v1/calendar/availability/:userId', true, { GET: handleUserAvailability }),
   ...MEETING_ROUTES,
@@ -416,6 +425,8 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
   };
 
   const env = { store, browserSession, capabilities };
+  // Browser sessions fire reminders on the wall clock; the contract store is moved by its fixtures instead.
+  if (browserSessionEnabled) startReminderClock(store);
 
   const demoFetch = async (path: string, init: RequestInit = {}): Promise<Response> => {
     const requestId = resolveRequestId(init.headers);
@@ -445,6 +456,10 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
           pathname === '/v1/calendar/availability' ||
           pathname.startsWith('/v1/calendar/availability/')
         ) {
+          return errorResponse('permission_denied', requestId);
+        }
+        // Guests get permission_denied on every conference path before the path is read (the server's guard order).
+        if (/^\/v1\/calendar\/events\/[^/]+\/conference(\/|$)/.test(pathname)) {
           return errorResponse('permission_denied', requestId);
         }
       }
