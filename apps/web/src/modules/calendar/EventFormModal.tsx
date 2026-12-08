@@ -383,10 +383,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
   /** Runs after the event is saved: the meeting follows the switch, and the form closes either way. */
   const finishSave = async (savedId: string) => {
-    // An out-of-office save never touches the conference endpoint, whatever the switch holds.
-    if (!isOoo) {
-      await syncConference(savedId, showMeetingSwitch ? addVideoRoom : hadMeeting, hadMeeting);
-    }
+    await syncConference(savedId, showMeetingSwitch ? addVideoRoom : hadMeeting, hadMeeting);
     onSaved(eventDate);
     onOpenChange(false);
   };
