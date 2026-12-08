@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -168,6 +168,13 @@ function setupSmartSchedule(opts: {
   return { calls, creates, unmount: view.unmount };
 }
 
+// AchillesProvider loads the saved calendar preferences when it mounts, after beforeEach ran.
+async function smartScheduleButtonInUtc() {
+  const button = await screen.findByRole('button', { name: /Smart Schedule/i });
+  act(() => useCalendarUiStore.setState({ primaryTimezone: 'UTC (GMT+0)' }));
+  return button;
+}
+
 beforeEach(() => {
   useCalendarUiStore.setState({
     selectedDate: '2026-12-07',
@@ -210,7 +217,7 @@ describe('Smart Schedule free/busy and room timeline', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
+    await user.click(await smartScheduleButtonInUtc());
 
     await waitFor(() => expect(creates()).toHaveLength(1));
     const body = creates()[0].body;
@@ -247,7 +254,7 @@ describe('Smart Schedule free/busy and room timeline', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
+    await user.click(await smartScheduleButtonInUtc());
 
     await waitFor(() => expect(creates()).toHaveLength(1));
     expect(creates()[0].body.startLocal).toBe(`${firstDay}T15:00:00`);
@@ -275,7 +282,7 @@ describe('Smart Schedule free/busy and room timeline', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
+    await user.click(await smartScheduleButtonInUtc());
 
     await waitFor(() => expect(creates()).toHaveLength(1));
     expect(creates()[0].body.roomId).toBeNull();
@@ -286,7 +293,7 @@ describe('Smart Schedule free/busy and room timeline', () => {
     const { calls, creates } = setupSmartSchedule({ role: 'guest', handlers: {} });
 
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /Smart Schedule/i }));
+    await user.click(await smartScheduleButtonInUtc());
 
     await waitFor(() => expect(creates()).toHaveLength(1));
     expect(creates()[0].body.roomId).toBeNull();
