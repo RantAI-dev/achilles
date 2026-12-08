@@ -8,7 +8,7 @@ import {
   ACTIVE_CALL_KEYS, accept, action, activeCalls, CALL_KEYS, callEvents, getCall, isCallEvent, meetingJoin, nextCallEvent,
   PARTICIPANT_KEYS, participantOf, SNAPSHOT_KEYS, start, startCall, type Call, type CallSnapshot,
 } from "./calls-fixtures.ts";
-import { type Conversation, createChannel, getConversation, type Message, openDm, rows, say } from "./chat-fixtures.ts";
+import { type Conversation, createChannel, getConversation, listAll, type Message, openDm, rows, say } from "./chat-fixtures.ts";
 import { dissolve } from "./chat-w2-dissolve-actions.ts";
 import { connectContacts, createExternalGroup, systemMessages } from "./chat-w2-pr3b-actions.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
@@ -148,6 +148,7 @@ describeContract("calls", (target) => {
     expect(missed[0].system as unknown as Record<string, unknown>).toEqual({
       type: "call_missed", actorId: org.member.userId, userIds: [], mediaKind: "audio",
     });
+    expect((await getConversation(target(), org.member, conv.id)).lastMessage?.system).toMatchObject({ type: "call_missed" });
     // Row reads need the server's database; the demo transport has none.
     if (target().name === "server") {
       const rowsCount = await rows<{ n: number }>(
@@ -166,14 +167,25 @@ describeContract("calls", (target) => {
     socket.close();
   });
 
-  test("a declined DM call ends declined with a call_missed message and no missed-call notification", async () => {
+  test("a declined DM call ends declined with one call_declined message, no call_missed and no missed-call notification", async () => {
     const org = await orgWithRoles(target());
     const conv = await dm(org.member, org.admin);
     const call = await start(target(), org.member, conv.id);
     await expectErrorEnvelope(await action(target(), org.member, call.id, "decline"), "call_not_ringing");
     const declined = await json<Call>(await action(target(), org.admin, call.id, "decline", {}), 200);
     expect(declined).toMatchObject({ state: "ended", endReason: "declined", myState: "declined" });
-    expect((await systemMessages(target(), org.member, conv.id)).filter((m) => m.system?.type === "call_missed")).toHaveLength(1);
+
+    const sys = await systemMessages(target(), org.member, conv.id);
+    expect(sys.filter((m) => m.system?.type === "call_missed")).toHaveLength(0);
+    const declinedMessages = sys.filter((m) => m.system?.type === "call_declined");
+    expect(declinedMessages).toHaveLength(1);
+    expect(declinedMessages[0].system as unknown as Record<string, unknown>).toEqual({
+      type: "call_declined", actorId: org.member.userId, userIds: [], mediaKind: "audio",
+    });
+    const single = await getConversation(target(), org.member, conv.id);
+    expect(single.lastMessage?.system).toMatchObject({ type: "call_declined", actorId: org.member.userId, mediaKind: "audio" });
+    const listed = (await listAll(target(), org.member)).find((c) => c.id === conv.id);
+    expect(listed?.lastMessage?.system).toMatchObject({ type: "call_declined", actorId: org.member.userId, mediaKind: "audio" });
     await Bun.sleep(1500);
     expect((await listAllNotifications(target(), org.admin)).some((n) => n.kind === "call_missed")).toBe(false);
     await expectErrorEnvelope(await action(target(), org.admin, call.id, "decline"), "call_ended");

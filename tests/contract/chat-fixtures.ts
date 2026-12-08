@@ -60,6 +60,8 @@ export interface MessagePreview {
   threadRootId: string | null;
   /** W2-1 PR3a: message kind (`"text"`, `"system"`, or `"card"`). */
   kind: MessageKind;
+  /** W3-22: the `system` payload when the latest message is a system message; `null` otherwise. */
+  system: SystemInfo | null;
 }
 
 export const CONVERSATION_KEYS = [
