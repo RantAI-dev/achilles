@@ -8,8 +8,8 @@ import { DemoStore } from './store';
 import { buildDemoMe, createDemoFetchWithStore, DEFAULT_DEMO_USER } from './transport';
 import { createDemoWs } from './ws';
 
-export function createDemoRuntime(): DemoRuntime {
-  const store = new DemoStore();
+/** Tests pass their own store to arrange state the API cannot reach, such as an old `createdAt`. */
+export function createDemoRuntime(store: DemoStore = new DemoStore()): DemoRuntime {
   setDemoNotifyStore(store);
   const fetch = createDemoFetchWithStore(store);
   const WebSocketImpl = createContractSocketClass(store);

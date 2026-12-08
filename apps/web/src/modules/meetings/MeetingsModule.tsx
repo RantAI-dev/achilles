@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect } from 'react';
 import { Plus, Video } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
-import { achillesConferenceOf, useCalendarEvents } from '../../api/queries/useCalendar';
 import {
   useAdmitParticipant,
   useDenyParticipant,
@@ -14,9 +13,6 @@ import {
   usePatchMeeting,
 } from '../../api/queries/useMeetings';
 import { Button } from '../../components/ui/button';
-import { addDays, getTimezoneIana, getTodayIso } from '../../lib/schedule';
-import { startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
-import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { canViewAsset } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
 import { MeetingControlBar } from './MeetingControlBar';
@@ -25,6 +21,7 @@ import { MeetingNotesPanel } from './MeetingNotesPanel';
 import { MeetingParticipantsPanel } from './MeetingParticipantsPanel';
 import { MeetingStage } from './MeetingStage';
 import { NewMeetingDialog } from './NewMeetingDialog';
+import { useMeetingAgendaDocId } from './state/meetingAgenda';
 import { useMeetingNotes } from './state/meetingNotes';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
@@ -41,14 +38,6 @@ export const MeetingsModule: React.FC = () => {
     showToast,
   } = useAchilles();
   const { canAccess } = useAccess();
-  const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
-  const agendaWindow = useMemo(() => {
-    const today = getTodayIso();
-    const fromAt = toWireInstant(startOfDayInstant(addDays(today, -7), primaryIanaTz) ?? new Date());
-    const toAt = toWireInstant(startOfDayInstant(addDays(today, 30), primaryIanaTz) ?? new Date());
-    return { fromAt, toAt };
-  }, [primaryIanaTz]);
-  const { data: calEvents = [] } = useCalendarEvents(agendaWindow);
   const { activeMeetingId, createDialogOpen } = useMeetingsNav();
   const isGuest = currentUser.orgRole === 'guest';
   const canCreate = !isGuest && canAccess('meetings');
@@ -72,6 +61,7 @@ export const MeetingsModule: React.FC = () => {
 
   const { data: meeting = initialDetail } = useMeetingDetail(resolvedId, { pollMs });
   const notes = useMeetingNotes(meeting?.id);
+  const eventAgendaId = useMeetingAgendaDocId(meeting);
 
   const patchMeeting = usePatchMeeting();
   const admitParticipant = useAdmitParticipant();
@@ -125,9 +115,6 @@ export const MeetingsModule: React.FC = () => {
     );
   }
 
-  const eventAgendaId = calEvents.find(
-    (ev) => achillesConferenceOf(ev.conference)?.meetingId === meeting.id && ev.agendaDocId
-  )?.agendaDocId;
   const linkedAssetId = eventAgendaId ?? notes?.linkedAssetId;
   const linkedAsset = linkedAssetId ? assets.find((a) => a.id === linkedAssetId) : undefined;
   const canViewLinkedAsset = Boolean(
