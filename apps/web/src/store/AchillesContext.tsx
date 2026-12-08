@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { toast } from 'sonner';
 import { useAccess } from '../api/AccessProvider';
 import { useRuntime, useRuntimeActions, useSessionEpoch } from '../api/RuntimeProvider';
+import { useSession } from '../auth/SessionContext';
 import type { components } from '../api/schema.gen';
 import type { Conversation } from '../api/clients/chat';
 import {
@@ -443,9 +444,11 @@ export const AchillesProvider: React.FC<{
     () => users.find((u) => u.id === currentUserId) ?? users[0],
     [users, currentUserId]
   );
-  // The server forbids guests the room endpoints and audits each attempt.
+  // The server forbids guests the room endpoints and audits each attempt. Before the directory
+  // loads, currentUser is a fallback row, so the session's role decides first.
+  const sessionRole = useSession().me?.organization.role;
   const { data: roomsData = [] } = useRooms({
-    enabled: canAccess('calendar.settings') && currentUser?.orgRole !== 'guest',
+    enabled: canAccess('calendar.settings') && (sessionRole ?? currentUser?.orgRole) !== 'guest',
   });
 
   const getUserById = useCallback(
