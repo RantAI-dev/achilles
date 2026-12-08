@@ -103,26 +103,32 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
     }
   };
 
-  // A meeting is linked to a calendar event only through the conference endpoint, which provisions
-  // the meeting itself; writing `conference.meetingId` on create is refused (400 `/conference`).
-  const handleSubmitWithCalendar = async () => {
+  // The calendar event both submit paths create: one hour at the chosen start, the creator and the
+  // participants invited.
+  const eventInput = (eventTitle: string): Parameters<typeof createEvent.mutateAsync>[0] => {
     const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour), workStartHour));
     const hh = String(Math.floor(hour)).padStart(2, '0');
     const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
+    return {
+      title: eventTitle,
+      layer: 'personal',
+      color: 'blue',
+      location: kind === 'instant' ? 'Achilles Video Room · Live' : 'Achilles Video Room',
+      attendeeIds: [currentUser.id, ...participantIds],
+      roomId: null,
+      isAllDay: false,
+      startLocal: `${displayDate}T${hh}:${mm}:00`,
+      timeZone: primaryIanaTz,
+      durationMinutes: 60,
+    };
+  };
+
+  // A meeting is linked to a calendar event only through the conference endpoint, which provisions
+  // the meeting itself; writing `conference.meetingId` on create is refused (400 `/conference`).
+  const handleSubmitWithCalendar = async () => {
     let event;
     try {
-      event = await createEvent.mutateAsync({
-        title: title.trim(),
-        layer: 'personal',
-        color: 'blue',
-        location: kind === 'instant' ? 'Achilles Video Room · Live' : 'Achilles Video Room',
-        attendeeIds: [currentUser.id, ...participantIds],
-        roomId: null,
-        isAllDay: false,
-        startLocal: `${displayDate}T${hh}:${mm}:00`,
-        timeZone: primaryIanaTz,
-        durationMinutes: 60,
-      });
+      event = await createEvent.mutateAsync(eventInput(title.trim()));
     } catch {
       showToast('Could not add to calendar', 'Please check the event details and try again.', 'info');
       return;
@@ -165,22 +171,8 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
       return;
     }
     setActiveMeetingId(created.id);
-    const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour), workStartHour));
-    const hh = String(Math.floor(hour)).padStart(2, '0');
-    const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
     try {
-      await createEvent.mutateAsync({
-        title: created.title,
-        layer: 'personal',
-        color: 'blue',
-        location: kind === 'instant' ? 'Achilles Video Room · Live' : 'Achilles Video Room',
-        attendeeIds: [currentUser.id, ...participantIds],
-        roomId: null,
-        isAllDay: false,
-        startLocal: `${displayDate}T${hh}:${mm}:00`,
-        timeZone: primaryIanaTz,
-        durationMinutes: 60,
-      });
+      await createEvent.mutateAsync(eventInput(created.title));
     } catch {
       showToast('Meeting created, calendar event not added', 'Add it from the Calendar instead.', 'info');
     }
