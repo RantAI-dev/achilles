@@ -178,7 +178,10 @@ pub(crate) async fn run_post_commit_conference(
                 };
                 match load_event_by_id(&mut conn, caller.org_id, new_master_id, &caller_tz).await {
                     Ok(Some(updated)) => return Ok(updated),
-                    Ok(None) => return Ok(ev),
+                    Ok(None) => {
+                        tracing::error!(new_master_id = %new_master_id, error = "event not found", "calendar split conference reload failed");
+                        return Ok(ev);
+                    }
                     Err(err) => {
                         tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference reload failed");
                         return Ok(ev);
@@ -304,29 +307,35 @@ async fn provision_split_master(svc: &EventService, caller: &Caller, new_master_
         return false;
     }
 
-    let current_attendees = fetch_event_attendees(&mut tx, new_master_id).await.ok();
+    let current_attendees = match fetch_event_attendees(&mut tx, new_master_id).await {
+        Ok(attendees) => attendees,
+        Err(err) => {
+            let _ = tx.rollback().await;
+            tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference attendee read failed");
+            cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
+            return false;
+        }
+    };
     if let Err(err) = tx.commit().await {
         tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference commit failed");
         cancel_quietly(&*svc.conference, caller.org_id, link.meeting_id).await;
         return false;
     }
 
-    if let Some(atts) = current_attendees {
-        let current_non_org = non_org_attendee_ids(&atts, locked.organizer_id);
-        if (locked.title != step1_title || current_non_org != step1_attendees)
-            && let Err(err) = svc
-                .conference
-                .provision(ProvisionConferenceRequest {
-                    org_id: caller.org_id,
-                    host_user_id: locked.organizer_id,
-                    calendar_event_id: new_master_id,
-                    title: locked.title,
-                    attendee_user_ids: current_non_org,
-                })
-                .await
-        {
-            tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference resync failed");
-        }
+    let current_non_org = non_org_attendee_ids(&current_attendees, locked.organizer_id);
+    if (locked.title != step1_title || current_non_org != step1_attendees)
+        && let Err(err) = svc
+            .conference
+            .provision(ProvisionConferenceRequest {
+                org_id: caller.org_id,
+                host_user_id: locked.organizer_id,
+                calendar_event_id: new_master_id,
+                title: locked.title,
+                attendee_user_ids: current_non_org,
+            })
+            .await
+    {
+        tracing::error!(new_master_id = %new_master_id, error = %err, "calendar split conference resync failed");
     }
 
     true
