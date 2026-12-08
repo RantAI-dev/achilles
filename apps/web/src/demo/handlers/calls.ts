@@ -103,11 +103,12 @@ export function startCall(
 
   const members = activeEligibleMembers(store, conv);
   const scope: CallScope = conv.kind === 'channel' ? 'group' : 'direct';
+  // The server's `is_cross_org` (start.rs): an ext_dm, an external conversation, or one another org owns.
+  const crossOrg = conv.kind === 'ext_dm' || conv.isExternal || conv.orgId !== caller.orgId;
   // A cross-org group that can ring skips a member blocked either way (start.rs, blocked_peers). Such a member
   // may still join the live call, which is why this filter sits here and not in acceptInTx.
-  const isCrossOrg = conv.kind === 'ext_dm' || conv.isExternal || conv.orgId !== caller.orgId;
   const blocked =
-    scope === 'group' && isCrossOrg && members.length <= MAX_RINGING_GROUP_MEMBERS
+    scope === 'group' && crossOrg && members.length <= MAX_RINGING_GROUP_MEMBERS
       ? blockedPeerKeys(store, caller)
       : new Set<string>();
   const callees = members.filter(
@@ -120,8 +121,6 @@ export function startCall(
 
   const now = store.nowIso();
   const title = input.mediaKind === 'video' ? 'Video call' : 'Audio call';
-  // The server's `is_cross_org` (start.rs): an ext_dm, an external conversation, or one another org owns.
-  const crossOrg = conv.kind === 'ext_dm' || conv.isExternal || conv.orgId !== caller.orgId;
   const meeting = createCallMeeting(store, caller, conv.id, title, ringing ? callees : [], crossOrg);
   const call: CallRecord = {
     id: crypto.randomUUID(),
