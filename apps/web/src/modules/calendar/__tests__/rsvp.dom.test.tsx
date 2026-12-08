@@ -18,6 +18,8 @@ const CHRIS_ID = '0193b2c4-0000-7000-8000-0000000000c1';
 const ALEX_ID = '0193b2c4-0000-7000-8000-0000000000c2';
 const EVENT = '0193b2c4-0000-7000-8000-0000000000e1';
 const NEW_EVENT = '0193b2c4-0000-7000-8000-0000000000e9';
+const EXCEPTION = '0193b2c4-0000-7000-8000-0000000000e7';
+const NEW_MASTER = '0193b2c4-0000-7000-8000-0000000000e8';
 const MEETING = '0193b2c4-0000-7000-8000-0000000000f1';
 /** Tuesday 8 Dec, 10:00 to 11:00 UTC: the single event in these tests. */
 const START = '2026-12-08T10:00:00.000Z';
@@ -87,10 +89,11 @@ function invited(over: Record<string, unknown> = {}, adaRsvp = 'needs_action'): 
   });
 }
 
-/** Occurrence K0 of a series Ada is invited to: the master's id, its own start, no rule of its own. */
+/** Occurrence K0 of a series Ada is invited to, as the server sends it: master's id, seriesId = master, the master's rule, the occurrence's key. */
 function invitedOccurrence(over: Record<string, unknown> = {}): Record<string, unknown> {
   return invited({
     id: EVENT,
+    seriesId: EVENT,
     rrule: SERIES_RULE,
     startAt: K0,
     endAt: '2026-12-07T11:00:00.000Z',
@@ -278,6 +281,24 @@ describe('answering an invitation', () => {
     expect(callsTo(calls, 'POST', `${EVENT_PATH}/rsvp`)[0].body).toEqual({ rsvp: 'declined', instanceStart: K0 });
   });
 
+  it('an exception row posts its own id with no instance key for "This event"', async () => {
+    const { calls } = await setupRsvp({
+      events: [invitedOccurrence({ id: EXCEPTION, seriesId: EVENT, rrule: null })],
+      handlers: {
+        [`POST /v1/calendar/events/${EXCEPTION}/rsvp`]: (req) => Response.json(rsvpBody(req.body, EXCEPTION)),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Weekly product sync'));
+    await user.click(await screen.findByRole('button', { name: 'Decline' }));
+
+    expect(await screen.findByRole('button', { name: /All events/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /This event/ }));
+
+    await waitFor(() => expect(callsTo(calls, 'POST', `/v1/calendar/events/${EXCEPTION}/rsvp`).length).toBe(1));
+    expect(callsTo(calls, 'POST', `/v1/calendar/events/${EXCEPTION}/rsvp`)[0].body).toEqual({ rsvp: 'declined' });
+  });
+
   it('"All events" on an occurrence posts the series id with no instance key', async () => {
     const { calls } = await setupRsvp({
       events: [invitedOccurrence()],
@@ -424,6 +445,33 @@ describe('attendees and proposals', () => {
     expect(patch).toMatchObject({ startLocal: '2026-12-08T11:00:00', timeZone: 'UTC', durationMinutes: 60 });
     expect(patch).not.toHaveProperty('editScope');
   });
+
+  it('the organizer moves an occurrence to a proposal with "this" and its instance key', async () => {
+    const { calls } = await setupRsvp({
+      events: [
+        eventRow({
+          seriesId: EVENT,
+          rrule: SERIES_RULE,
+          startAt: K0,
+          endAt: '2026-12-07T11:00:00.000Z',
+          startLocal: '2026-12-07T10:00:00',
+          recurrenceInstanceStart: K0,
+          attendees: [
+            { userId: ME.user.id, displayName: ME.user.displayName, rsvp: 'accepted', proposedStartAt: null, proposedEndAt: null },
+            { userId: CHRIS_ID, displayName: 'Chris Lin', rsvp: 'tentative', proposedStartAt: '2026-12-07T12:00:00.000Z', proposedEndAt: '2026-12-07T13:00:00.000Z' },
+          ],
+        }),
+      ],
+      handlers: { [`PATCH ${EVENT_PATH}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Weekly product sync'));
+    await user.click(await screen.findByRole('button', { name: 'Use this time' }));
+
+    await waitFor(() => expect(callsTo(calls, 'PATCH', EVENT_PATH).length).toBe(1));
+    const patch = callsTo(calls, 'PATCH', EVENT_PATH)[0].body as Record<string, unknown>;
+    expect(patch).toMatchObject({ startLocal: '2026-12-07T12:00:00', timeZone: 'UTC', durationMinutes: 60, editScope: 'this', instanceStart: K0 });
+  });
 });
 
 describe('reminders', () => {
@@ -498,6 +546,7 @@ describe('reminders', () => {
 /** A series occurrence Ada organizes, for the reminder scope test. */
 function occurrence(): Record<string, unknown> {
   return eventRow({
+    seriesId: EVENT,
     rrule: SERIES_RULE,
     startAt: K0,
     endAt: '2026-12-07T11:00:00.000Z',
@@ -566,6 +615,8 @@ describe('Achilles Meeting on the event form', () => {
     expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /New Event/ })).toBeNull());
   });
+
+
 
   it('shows Join Meeting for the event meeting to someone with meetings access', async () => {
     await setupRsvp({ events: [invited({ conference: CONFERENCE })] });

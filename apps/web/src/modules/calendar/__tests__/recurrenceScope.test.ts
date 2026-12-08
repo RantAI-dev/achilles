@@ -6,7 +6,7 @@ const MASTER = '0193b2c4-0000-7000-8000-0000000000b1';
 const MOVED = '0193b2c4-0000-7000-8000-0000000000b2';
 const K = '2027-01-11T03:00:00.000Z';
 
-const occurrence: SeriesRowRef = { id: MASTER, seriesId: null, rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: K };
+const occurrence: SeriesRowRef = { id: MASTER, seriesId: MASTER, rrule: 'FREQ=WEEKLY;COUNT=6', recurrenceInstanceStart: K };
 const exception: SeriesRowRef = { id: MOVED, seriesId: MASTER, rrule: null, recurrenceInstanceStart: K };
 
 describe('scopeTargetFor', () => {
