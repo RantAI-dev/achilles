@@ -394,6 +394,53 @@ describe('recurring events in the Calendar form and views', () => {
     expect(writes(calls, 'DELETE')[1].path).toBe(`/v1/calendar/events/${MASTER}?editScope=all`);
   });
 
+  it('an all-events rule that drops the series start is refused with the readable message, and nothing is sent', async () => {
+    const { calls } = await setupRecurrence({
+      events: [occurrence(K0), occurrence(K1)],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    // The Thursday occurrence opens with the whole series: chips and preview from its Monday start.
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect((await screen.findByRole('button', { name: 'Mon' })).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Thu' }).getAttribute('aria-pressed')).toBe('true');
+    expect(await screen.findByText('Next occurrences (6 in total)')).toBeTruthy();
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)[0]).toBe('Mon, Dec 7 · 10:00');
+
+    await user.click(screen.getByRole('button', { name: 'Mon' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /All events/ }));
+
+    expect(await screen.findByText('The first occurrence must fall on one of the repeat days.')).toBeTruthy();
+    expect(writes(calls, 'PATCH')).toEqual([]);
+  });
+
+  it('the same Thursday rule is valid from the occurrence and sends for "This and following events"', async () => {
+    const { calls } = await setupRecurrence({
+      events: [occurrence(K0), occurrence(K1)],
+      handlers: { [`PATCH /v1/calendar/events/${MASTER}`]: () => Response.json(eventRow({})) },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByText('Next occurrences (6 in total)');
+    await user.click(screen.getByRole('button', { name: 'Mon' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This and following events/ }));
+
+    await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
+    expect(writes(calls, 'PATCH')[0]).toMatchObject({
+      path: `/v1/calendar/events/${MASTER}`,
+      body: expect.objectContaining({
+        editScope: 'following',
+        instanceStart: K1,
+        rrule: 'FREQ=WEEKLY;BYDAY=TH;COUNT=6',
+        startLocal: '2026-12-10T10:00:00',
+      }),
+    });
+  });
+
   it('a 409 on a scoped edit lists each clashing occurrence date from availability', async () => {
     let clash = false;
     const { calls } = await setupRecurrence({

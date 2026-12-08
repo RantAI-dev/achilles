@@ -1,31 +1,60 @@
 import { useMemo, useState } from 'react';
-import type { PatchEventRequest } from '../../api/clients/calendar';
+import type { EventResponse, PatchEventRequest } from '../../api/clients/calendar';
 import { useCalendarEvent } from '../../api/queries/useCalendar';
+import type { SeriesStart } from '../../lib/rrule';
 import type { SeriesCheck } from './useEventFormChecks';
 import { isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
-import { scopedPatchRequest, type ScopedPatch } from './scopedPatch';
+import { masterSeriesStart, scopedPatchRequest, type ScopedPatch } from './scopedPatch';
 import type { CalendarViewEvent } from './calendarMappers';
+
+/** The series master row behind an occurrence, once loaded. */
+export interface MasterSeries {
+  masterId: string | null;
+  master: EventResponse | null;
+  masterStart: SeriesStart | null;
+  isLoading: boolean;
+  isError: boolean;
+}
+
+/** Loads the series master for an occurrence edit: its rule (for "all") and its start (for saves, checks and the preview). */
+export function useMasterSeries({ enabled, open, editingEvent }: {
+  enabled: boolean;
+  open: boolean;
+  editingEvent: CalendarViewEvent | null;
+}) {
+  const masterId = enabled && editingEvent !== null && isSeriesOccurrence(editingEvent)
+    ? (editingEvent.seriesId ?? editingEvent.id)
+    : null;
+  const masterQuery = useCalendarEvent(masterId, { enabled: open && masterId !== null });
+  const master = masterQuery.data ?? null;
+  return {
+    masterId,
+    master,
+    masterStart: master ? masterSeriesStart(master) : null,
+    isLoading: masterQuery.isPending && master === null,
+    isError: masterQuery.isError,
+  } satisfies MasterSeries;
+}
 
 interface SeriesEditArgs {
   /** The gate: false keeps the form on its single-event path. */
   enabled: boolean;
-  open: boolean;
   editingEvent: CalendarViewEvent | null;
   /** The rule the repeat control built, and whether it moved away from the stored one. */
   rule: string | null;
   ruleChanged: boolean;
   /** Whether the start fields moved from the occurrence's own start. */
   startTouched: boolean;
+  masterSeries: MasterSeries;
 }
 
 /**
  * Save and cancel for one occurrence of a series: which row to address, which scope to send, and the
  * room check that goes with each scope. The dialog opens on save; `scopedFor` builds the PATCH.
  */
-export function useSeriesEdit({ enabled, open, editingEvent, rule, ruleChanged, startTouched }: SeriesEditArgs) {
+export function useSeriesEdit({ enabled, editingEvent, rule, ruleChanged, startTouched, masterSeries }: SeriesEditArgs) {
   const seriesEdit = enabled && editingEvent !== null && isSeriesOccurrence(editingEvent) ? editingEvent : null;
-  const masterId = seriesEdit ? (seriesEdit.seriesId ?? seriesEdit.id) : null;
-  const masterQuery = useCalendarEvent(masterId, { enabled: open && masterId !== null });
+  const masterId = masterSeries.masterId;
   const [scopeOpen, setScopeOpen] = useState(false);
   const [pendingBody, setPendingBody] = useState<PatchEventRequest | null>(null);
 
@@ -55,7 +84,7 @@ export function useSeriesEdit({ enabled, open, editingEvent, rule, ruleChanged, 
       scope,
       rule,
       ruleChanged,
-      master: masterQuery.data ?? null,
+      master: masterSeries.master,
       startTouched,
     });
   };
@@ -72,5 +101,6 @@ export function useSeriesEdit({ enabled, open, editingEvent, rule, ruleChanged, 
       setPendingBody(body);
       setScopeOpen(true);
     },
+    masterStart: masterSeries.masterStart,
   };
 }

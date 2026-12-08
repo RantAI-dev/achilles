@@ -50,6 +50,17 @@ export function defaultRepeatState(startDate: string): RepeatState {
 
 export type RuleResult = { ok: true; rule: string | null } | { ok: false; message: string };
 
+/** The date a series starts on, for all-day and timed starts alike. */
+export function seriesStartDate(start: SeriesStart): string {
+  return start.kind === 'timed' ? start.startLocal.slice(0, 10) : start.startOn;
+}
+
+/** The readable message when `raw` is refused against `start`, or null when it parses. */
+export function ruleProblemsAgainst(raw: string, start: SeriesStart, hasRoom: boolean): string | null {
+  const parsed = parseRule(raw, start, hasRoom);
+  return parsed.ok ? null : (RULE_MESSAGES[parsed.code] ?? RULE_MESSAGES.unsupported);
+}
+
 /** The compact UTC instant `YYYYMMDDTHHMMSSZ` that a timed UNTIL takes. */
 function compactUtc(ms: number): string {
   return new Date(ms).toISOString().replace(/[-:]/g, '').replace('.000Z', 'Z');

@@ -1,4 +1,6 @@
 import type { EventResponse, PatchEventRequest } from '../../api/clients/calendar';
+import type { SeriesStart } from '../../lib/rrule';
+import { ruleProblemsAgainst } from './recurrenceRule';
 import { scopeTargetFor, type SeriesRowRef, type SeriesScope } from './recurrenceScope';
 
 export interface ScopedPatchArgs {
@@ -19,6 +21,15 @@ export interface ScopedPatchArgs {
 export interface ScopedPatch {
   id: string;
   body: PatchEventRequest;
+}
+
+/** The master's own start as a series start, or null when the row cannot describe one. */
+export function masterSeriesStart(master: EventResponse): SeriesStart | null {
+  if (master.isAllDay) {
+    return master.startOn && master.endOn ? { kind: 'allDay', startOn: master.startOn, endOn: master.endOn } : null;
+  }
+  if (master.startLocal === null || master.timeZone === null || master.durationMinutes === null) return null;
+  return { kind: 'timed', startLocal: master.startLocal, timeZone: master.timeZone, durationMinutes: master.durationMinutes };
 }
 
 /**
@@ -50,4 +61,23 @@ export function scopedPatchRequest(args: ScopedPatchArgs): ScopedPatch {
   }
 
   return { id: target.id, body };
+}
+
+/**
+ * The parser's message when the rule a scoped save would send is refused against the start that save
+ * would send, or null when it parses. "All" sends the series start ("following" and "this" the form's
+ * start), so an edited weekday set can be valid for one scope and refused for another.
+ */
+export function validateScopedRule(args: {
+  scope: SeriesScope;
+  rule: string | null;
+  ruleChanged: boolean;
+  startTouched: boolean;
+  formStart: SeriesStart;
+  masterStart: SeriesStart | null;
+  hasRoom: boolean;
+}): string | null {
+  if (args.scope === 'this' || !args.ruleChanged || args.rule === null) return null;
+  const effective = args.scope === 'all' && !args.startTouched ? args.masterStart : args.formStart;
+  return effective === null ? null : ruleProblemsAgainst(args.rule, effective, args.hasRoom);
 }
