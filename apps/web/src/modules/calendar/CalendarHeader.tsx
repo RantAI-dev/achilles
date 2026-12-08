@@ -93,21 +93,6 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
         </h1>
       </div>
 
-      {viewedUser && (
-        <div className="flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pl-3 pr-1 text-xs font-medium text-foreground shrink-0 max-w-full">
-          <span className="truncate max-w-[52ch]">
-            {viewedUser.name ? `Showing ${viewedUser.name}'s calendar` : "Showing this person's calendar"}
-          </span>
-          <button
-            type="button"
-            onClick={onClearViewedUser}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground shrink-0"
-          >
-            <X className="h-3 w-3" />
-            Clear
-          </button>
-        </div>
-      )}
     </div>
 
     <div className="flex items-center gap-2 shrink-0">
@@ -147,6 +132,23 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
       </Button>
     </div>
   </header>
+  {viewedUser && (
+    <div className="px-6 py-1.5 border-b border-border bg-card flex items-center">
+      <div className="flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pl-3 pr-1 text-xs font-medium text-foreground min-w-0 max-w-full">
+        <span className="truncate">
+          {viewedUser.name ? `Showing ${viewedUser.name}'s calendar` : "Showing this person's calendar"}
+        </span>
+        <button
+          type="button"
+          onClick={onClearViewedUser}
+          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground shrink-0"
+        >
+          <X className="h-3 w-3" />
+          Clear
+        </button>
+      </div>
+    </div>
+  )}
   {focusUnavailable && (
     <div role="status" className="px-6 py-2 border-b border-border bg-muted/40 flex items-center justify-between gap-3 text-sm text-muted-foreground">
       <span>This event is no longer available</span>

@@ -40,7 +40,7 @@ function renderHeader(cleared: { count: number }) {
 afterEach(() => cleanup());
 
 describe('viewed user chip', () => {
-  it('shows the full long name with the Clear button, and the chip keeps its own width', async () => {
+  it('shows the full long name with the Clear button, and the chip has its own row under the header', async () => {
     const cleared = { count: 0 };
     renderHeader(cleared);
 
@@ -49,13 +49,10 @@ describe('viewed user chip', () => {
     const clear = screen.getByRole('button', { name: 'Clear' });
     expect(clear).toBeTruthy();
 
-    // The chip must not shrink to a sliver: it keeps its width and only the name may
-    // truncate, within a cap wide enough for a ~30 character name.
-    const chip = chipText.closest('div');
-    expect(chip).not.toBeNull();
-    expect(chip!.className).toContain('shrink-0');
-    expect(chipText.className).toContain('truncate');
-    expect(chipText.className).toContain('max-w-');
+    // The chip sits on its own row under the header, so the header's toolbar never covers it
+    // (at 1440 px it ran under Day/Week/Month when it shared the header row).
+    expect(chipText.closest('header')).toBeNull();
+    expect(clear.closest('header')).toBeNull();
 
     const user = userEvent.setup();
     await user.click(clear);
