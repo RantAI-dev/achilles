@@ -1,0 +1,16 @@
+// The test clock's `advanceScheduledJobs` for the demo transport: one entry per job kind the demo runs.
+import { advanceRingTimeouts, type JobRunReport } from './callsJobs';
+import type { DemoStore } from './store';
+
+export function runScheduledJobs(
+  store: DemoStore,
+  body: { orgId: string; advanceSeconds?: number; kind?: string }
+): JobRunReport {
+  if (body.kind === 'meetings.reap') {
+    return store.meetings.advanceReap(body.orgId, body.advanceSeconds ?? 0);
+  }
+  if (body.kind === 'calls.ring_timeout') {
+    return advanceRingTimeouts(store, body.orgId, body.advanceSeconds ?? 0);
+  }
+  return { processed: 0, succeeded: 0, failed: 0, retried: 0 };
+}
