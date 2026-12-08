@@ -177,6 +177,7 @@ export const MeetingsModule: React.FC = () => {
               meeting={meeting}
               isHost={isHost}
               isBusy={isHostBusy}
+              snapshot={sessionState.snapshot}
               getUserById={getUserById}
               onAdmit={(userId) =>
                 void runHostAction(
