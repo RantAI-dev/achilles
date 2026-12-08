@@ -82,7 +82,7 @@ export function useEventFormChecks({
   attendeeIds,
 }: UseEventFormChecksArgs) {
   const { getUserById } = useAchilles();
-  const roomAvailabilityCheck = useRoomAvailabilityCheck();
+  const { mutateAsync: checkRoomAvailability } = useRoomAvailabilityCheck();
   const [roomConflicts, setRoomConflicts] = useState<RoomConflictResponse[]>([]);
 
   useEffect(() => {
@@ -91,14 +91,13 @@ export function useEventFormChecks({
       return;
     }
     let cancelled = false;
-    roomAvailabilityCheck
-      .mutateAsync({
-        roomId,
-        startLocal,
-        timeZone: ianaTimeZone,
-        durationMinutes,
-        excludeEventId: editingEventId,
-      })
+    checkRoomAvailability({
+      roomId,
+      startLocal,
+      timeZone: ianaTimeZone,
+      durationMinutes,
+      excludeEventId: editingEventId,
+    })
       .then((res) => {
         if (!cancelled) setRoomConflicts(res.isAvailable ? [] : res.conflicts);
       })
@@ -108,20 +107,27 @@ export function useEventFormChecks({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isGuest, isAllDay, roomId, startLocal, ianaTimeZone, durationMinutes, editingEventId]);
+  }, [
+    open,
+    isGuest,
+    isAllDay,
+    roomId,
+    startLocal,
+    ianaTimeZone,
+    durationMinutes,
+    editingEventId,
+    checkRoomAvailability,
+  ]);
 
   const refreshRoomAvailability = async (targetRoomId: string) => {
     if (!targetRoomId || isAllDay) return;
-    const avail = await roomAvailabilityCheck
-      .mutateAsync({
-        roomId: targetRoomId,
-        startLocal,
-        timeZone: ianaTimeZone,
-        durationMinutes,
-        excludeEventId: editingEventId,
-      })
-      .catch(() => null);
+    const avail = await checkRoomAvailability({
+      roomId: targetRoomId,
+      startLocal,
+      timeZone: ianaTimeZone,
+      durationMinutes,
+      excludeEventId: editingEventId,
+    }).catch(() => null);
     if (avail) setRoomConflicts(avail.conflicts);
   };
 
