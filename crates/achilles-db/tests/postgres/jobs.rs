@@ -313,6 +313,7 @@ async fn a_job_cut_off_before_commit_runs_once_after_a_restart_and_never_again()
         first.clone(),
         Arc::new(held),
         Arc::new(Notify::new()),
+        Arc::new(Notify::new()),
         Duration::from_millis(50),
         shutdown,
     ));
@@ -530,6 +531,7 @@ async fn a_panicking_handler_records_an_attempt_and_the_sweeper_runs_the_next_or
     let sweeper = tokio::spawn(run_sweeper_every(
         db.pool.clone(),
         Arc::new(reg),
+        Arc::new(Notify::new()),
         Arc::new(Notify::new()),
         Duration::from_millis(50),
         shutdown,
@@ -885,6 +887,7 @@ async fn the_sweeper_wakes_the_outbox_dispatcher_after_a_job_commits() {
     let sweeper = tokio::spawn(run_sweeper_every(
         db.pool.clone(),
         Arc::new(record()),
+        Arc::new(Notify::new()),
         Arc::clone(&wake),
         Duration::from_millis(50),
         shutdown,
@@ -931,4 +934,36 @@ fn a_second_handler_for_one_kind_is_refused() {
         }))
         .unwrap_err();
     assert!(err.to_string().contains("test.record"), "{err}");
+}
+
+#[tokio::test]
+async fn sweeper_wakes_promptly_on_notify_before_long_poll() {
+    let db = setup().await;
+    let org_id = org(&db.pool).await;
+    let wake = Arc::new(Notify::new());
+    let outbox_wake = Arc::new(Notify::new());
+    let (stop, shutdown) = watch::channel(false);
+    let sweeper = tokio::spawn(run_sweeper_every(
+        db.pool.clone(),
+        Arc::new(record()),
+        Arc::clone(&wake),
+        Arc::clone(&outbox_wake),
+        Duration::from_secs(60),
+        shutdown,
+    ));
+
+    // Give the sweeper a moment to complete its initial empty pass and park on select!.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let job_id = schedule(&db.pool, org_id, "test.record", 0, None).await;
+    wake.notify_one();
+
+    tokio::time::timeout(Duration::from_millis(500), outbox_wake.notified())
+        .await
+        .expect("sweeper should wake promptly on notify_one() without waiting for 60s poll");
+    assert_eq!(effects(&db.pool, job_id).await, 1);
+
+    stop.send(true).unwrap();
+    sweeper.await.unwrap();
+    db.finish().await;
 }

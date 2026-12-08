@@ -49,21 +49,31 @@ impl RunReport {
 
 /// Runs the background sweeper until `shutdown` becomes `true`.
 ///
-/// Polls every 2 seconds, draining up to 100 due jobs per wake, waking `outbox_wake` after each
-/// committed job that succeeded, and pruning finished jobs once a minute.
+/// Wakes on `wake` or every 2 seconds, draining up to 100 due jobs per wake, waking `outbox_wake`
+/// after each committed job that succeeded, and pruning finished jobs once a minute.
 pub async fn run_sweeper(
     pool: PgPool,
     registry: Arc<JobRegistry>,
+    wake: Arc<Notify>,
     outbox_wake: Arc<Notify>,
     shutdown: watch::Receiver<bool>,
 ) {
-    run_sweeper_every(pool, registry, outbox_wake, SWEEPER_POLL_INTERVAL, shutdown).await;
+    run_sweeper_every(
+        pool,
+        registry,
+        wake,
+        outbox_wake,
+        SWEEPER_POLL_INTERVAL,
+        shutdown,
+    )
+    .await;
 }
 
 /// [`run_sweeper`] with a configurable poll interval, so tests can trigger sweeps quickly.
 pub async fn run_sweeper_every(
     pool: PgPool,
     registry: Arc<JobRegistry>,
+    wake: Arc<Notify>,
     outbox_wake: Arc<Notify>,
     poll: Duration,
     mut shutdown: watch::Receiver<bool>,
@@ -82,6 +92,7 @@ pub async fn run_sweeper_every(
             last_prune = Some(Instant::now());
         }
 
+        let mut drained_full_batch = false;
         for _ in 0..SWEEPER_BATCH_LIMIT {
             if *shutdown.borrow() {
                 return;
@@ -91,16 +102,26 @@ pub async fn run_sweeper_every(
                     if outcome == JobOutcome::Succeeded {
                         outbox_wake.notify_one();
                     }
+                    drained_full_batch = true;
                 }
-                Ok(None) => break,
+                Ok(None) => {
+                    drained_full_batch = false;
+                    break;
+                }
                 Err(err) => {
                     tracing::warn!(error = %err, "scheduled jobs sweeper step error");
+                    drained_full_batch = false;
                     break;
                 }
             }
         }
 
+        if drained_full_batch {
+            continue;
+        }
+
         tokio::select! {
+            () = wake.notified() => {}
             () = tokio::time::sleep(poll) => {}
             changed = shutdown.changed() => {
                 if changed.is_err() || *shutdown.borrow() {
