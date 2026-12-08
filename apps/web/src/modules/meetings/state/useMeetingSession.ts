@@ -19,6 +19,7 @@ export type MeetingSessionPhase =
   | 'waiting'
   | 'connected'
   | 'declined'
+  | 'not_admitted'
   | 'locked'
   | 'removed'
   | 'ended';
@@ -38,7 +39,7 @@ export function mapJoinErrorToPhase(code: string): MeetingSessionPhase | null {
     case 'meeting_not_admitted':
       return 'waiting';
     case 'meeting_rejected':
-      return 'declined';
+      return 'not_admitted';
     case 'meeting_locked':
       return 'locked';
     case 'meeting_ended':

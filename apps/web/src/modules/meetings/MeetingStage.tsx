@@ -30,6 +30,7 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
   if (
     phase === 'waiting' ||
     phase === 'declined' ||
+    phase === 'not_admitted' ||
     phase === 'locked' ||
     phase === 'removed' ||
     phase === 'ended'
