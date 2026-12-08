@@ -9,11 +9,11 @@ use achilles_audit::{Actor, AuditContext};
 use achilles_auth::{BoxFuture, OrgRole};
 use achilles_core::calls::{ActiveCallError, ActiveCallReader, ActiveCallSummary};
 use achilles_message::{
-    CallSystemMessage, CardAction, CardActionContext, CardActionInput, CardActionStyle,
-    CardCreateContext, CardCreated, CardError, CardHandler, CardOutcome, CardRegistry, CardView,
-    ConversationCloseReason, ConversationLifecycleHook, ConversationOutcome, CreateChannelInput,
-    LifecycleHookError, MessageError, MessageKind, MessageService, SystemMessageType,
-    insert_call_system_message, mark_call_card_ended,
+    CallOutcome, CallSystemMessage, CardAction, CardActionContext, CardActionInput,
+    CardActionStyle, CardCreateContext, CardCreated, CardError, CardHandler, CardOutcome,
+    CardRegistry, CardView, ConversationCloseReason, ConversationLifecycleHook,
+    ConversationOutcome, CreateChannelInput, LifecycleHookError, MessageError, MessageKind,
+    MessageService, SystemMessageType, insert_call_system_message, mark_call_card_ended,
 };
 use achilles_perm::PgPermissionService;
 use serde_json::{Value, json};
@@ -374,7 +374,7 @@ async fn insert_call_system_message_writes_missed_and_ended_without_touching_rea
             initiator_org_id: org_id,
             initiator_id: alice,
             media_kind: "audio",
-            duration_seconds: None,
+            outcome: CallOutcome::Missed,
         },
     )
     .await
@@ -402,7 +402,31 @@ async fn insert_call_system_message_writes_missed_and_ended_without_touching_rea
     assert_eq!(payload["mediaKind"], "audio");
     assert!(payload.get("durationSeconds").is_none());
 
-    // 2. Ended video call (>= 1 hour formats as h:mm:ss).
+    // 2. Declined audio call: `call_declined`, with the caller as actor and no duration.
+    let mut tx = f.db.pool.begin().await.unwrap();
+    let declined = insert_call_system_message(
+        &mut tx,
+        CallSystemMessage {
+            conversation_id: ch.id,
+            initiator_org_id: org_id,
+            initiator_id: alice,
+            media_kind: "audio",
+            outcome: CallOutcome::Declined,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("active conversation writes declined call message");
+    tx.commit().await.unwrap();
+
+    assert_eq!(declined.body, "Declined audio call from Alice.");
+    let declined_sys = declined.system.as_ref().expect("system info");
+    assert_eq!(declined_sys.r#type, SystemMessageType::CallDeclined);
+    assert_eq!(declined_sys.actor_id, alice);
+    assert_eq!(declined_sys.media_kind.as_deref(), Some("audio"));
+    assert_eq!(declined_sys.duration_seconds, None);
+
+    // 3. Ended video call (>= 1 hour formats as h:mm:ss).
     let mut tx = f.db.pool.begin().await.unwrap();
     let ended = insert_call_system_message(
         &mut tx,
@@ -411,7 +435,9 @@ async fn insert_call_system_message_writes_missed_and_ended_without_touching_rea
             initiator_org_id: org_id,
             initiator_id: alice,
             media_kind: "video",
-            duration_seconds: Some(3909),
+            outcome: CallOutcome::Ended {
+                duration_seconds: 3909,
+            },
         },
     )
     .await
@@ -444,9 +470,9 @@ async fn insert_call_system_message_writes_missed_and_ended_without_touching_rea
     .fetch_one(&f.db.pool)
     .await
     .unwrap();
-    assert_eq!(outbox_count, 2);
+    assert_eq!(outbox_count, 3);
 
-    // 3. Archived conversation returns Ok(None) and writes nothing.
+    // 4. Archived conversation returns Ok(None) and writes nothing.
     f.service
         .archive_conversation(&c_alice, ch.id)
         .await
@@ -459,7 +485,9 @@ async fn insert_call_system_message_writes_missed_and_ended_without_touching_rea
             initiator_org_id: org_id,
             initiator_id: alice,
             media_kind: "audio",
-            duration_seconds: Some(12),
+            outcome: CallOutcome::Ended {
+                duration_seconds: 12,
+            },
         },
     )
     .await
@@ -473,7 +501,7 @@ async fn insert_call_system_message_writes_missed_and_ended_without_touching_rea
             .fetch_one(&f.db.pool)
             .await
             .unwrap();
-    assert_eq!(msg_count, 2);
+    assert_eq!(msg_count, 3);
 
     f.finish().await;
 }
@@ -802,7 +830,7 @@ async fn conversation_reads_carry_the_call_system_payload_as_last_message_system
             initiator_org_id: org_id,
             initiator_id: alice,
             media_kind: "audio",
-            duration_seconds: None,
+            outcome: CallOutcome::Missed,
         },
     )
     .await
