@@ -1,0 +1,44 @@
+# Calendar RSVP and reminder captures
+
+Desktop 1440x900, light theme. Door 1 is the demo in the browser. Door 2 is the server on localhost:8080 (the 503 case is on localhost:8081 through port 5735).
+
+## door1/before
+- `01-chris-popover.png`: Weekly product sync popover as Chris, before. No answer buttons.
+- `04-event-form.png`: New Event form, before. No Reminder select.
+- `06-profile-card-chris.png`: Chris's profile card, before. No availability line, no View Calendar.
+
+## door1/after
+- `00-scheduled.png`: Weekly product sync saved on Wednesday 9 Dec, 10:00, weekly.
+- `01-chris-popover-answer.png`: Chris's popover. It shows no Going? bar, because the demo still treats Alex as the viewer (see the defect list in the handoff).
+- `04-event-form.png`: New Event form, after. Reminder select shows "10 minutes before", Add Achilles Meeting switch.
+- `05-alex-notifications-reminder.png`: Alex's notifications before the 5-minute reminder for Vendor call prep (16:25 UTC). The reminder did not appear.
+- `06-profile-card-chris.png`: Chris's profile card, after. Availability "Available" and View Calendar.
+- `06b-view-calendar-chip.png`: Calendar after View Calendar, with the "Showing Chris Walker's calendar" chip truncated to "S...".
+
+## door2/before
+- `01-chris-popover.png`: Chris's popover on the weekly event, before.
+- `04-event-form.png`: New Event form, before.
+- `06-profile-card-chris.png`: Chris's profile card as Alex, before.
+
+## door2/after
+- `01-chris-popover-answer.png`: Chris's popover with Going? Accept, Maybe, Decline and Propose new time.
+- `02-answer-scope-choice.png`: Maybe on an occurrence asks This event or All events.
+- `02b-after-all-events-maybe.png`: Maybe pressed after choosing All events.
+- `03a-propose-form.png`: Propose new time form, prefilled for 9 Dec 10:00-11:00.
+- `03b-propose-filled.png`: Propose form with 02:00 PM to 03:00 PM typed into Start and End.
+- `03c-after-send.png`: Proposal sent confirmation in the popover.
+- `03d-alex-sees-proposal.png`: Alex after reload, showing "Proposed Wed 9 Dec, 14:00-15:00" and Use this time.
+- `04-event-form.png`: New Event form with Reminder set to 5 minutes before, Add Achilles Meeting switch off.
+- `05a-alex-notifications-answer.png`: Alex's notifications: proposed time, Tentative answer, reminder.
+- `05b-notification-opens-event.png`: Clicking the proposal notification opens the Calendar on the event (answer state stale until reload).
+- `05c-reminder-notification.png`: Alex's notifications after 16:25. The Vendor call prep reminder is not listed.
+- `06-profile-card-chris.png`: Alex's view of Chris's card, after. Availability "Available" and View Calendar.
+- `06b-view-calendar-chip.png`: Calendar after View Calendar, with the chip truncated to "S...".
+- `07a-scheduled-with-meeting.png`: Weekly event saved with Add Achilles Meeting on.
+- `07b-event-popover-meeting.png`: Popover with Join Meeting.
+- `07c-join-meeting.png`: Meetings module opened on the event, before joining.
+- `07d-in-meeting.png`: Alex joined with camera and microphone off. The header still reads Not started.
+- `07e-chris-sees-alex-in-meeting.png`: Chris's card for Alex shows "Available", not "In a meeting".
+
+## door2-503
+- `door2/after/08-503-toast.png`: Saving with Add Achilles Meeting on localhost:8081 shows "Event saved without an Achilles Meeting..." and the event stays in the calendar.
