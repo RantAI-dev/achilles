@@ -120,9 +120,10 @@ Rules:
   calls implementation revokes the user's participant row and tuples, ends the live call on dissolve or
   archive, and queues a LiveKit eviction only when a call is live. Join tokens for call meetings re-check
   conversation membership.
-- Lock order: the conversation's `chat_channel_counters` row first, before any other row; then, for a cross-org
-  pair check, the contact pair advisory locks (shared) and the two `org_members` rows; then `calls`,
-  `call_participants` by user, conversations and messages, `meetings`, `meeting_participants` by user.
+- Lock order: the conversation's `chat_channel_counters` row first, before any other row; then the contact pair
+  advisory locks (shared) of a cross-org pair check, and the `org_members` rows (shared) of the people a call may
+  ring; then `calls`, `call_participants` by user, conversations and messages, `meetings`, `meeting_participants`
+  by user.
 
 ### Cross-org calls (W3-8)
 

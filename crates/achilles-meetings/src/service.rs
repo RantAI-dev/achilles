@@ -325,11 +325,6 @@ impl MeetingService {
         if pre_kind == MeetingKind::Call {
             let conv_id = pre_conversation_id.ok_or(MeetingError::NotFound)?;
             crate::calls::queries::lock_counter(&mut tx, conv_id).await?;
-            let call_state: Option<String> =
-                sqlx::query_scalar("SELECT state FROM calls WHERE meeting_id = $1 FOR UPDATE")
-                    .bind(meeting_id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
             if !crate::calls::queries::is_conversation_member(
                 &mut *tx,
                 conv_id,
@@ -340,12 +335,8 @@ impl MeetingService {
             {
                 return Err(MeetingError::NotFound);
             }
-            let conv_kind: Option<String> =
-                sqlx::query_scalar("SELECT kind FROM conversations WHERE id = $1")
-                    .bind(conv_id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            if conv_kind.as_deref() == Some("ext_dm") {
+            // The pair check takes its locks before the call row (calls lock order).
+            if crate::calls::queries::conversation_is_ext_dm(&mut tx, conv_id).await? {
                 crate::calls::queries::check_ext_dm_pair(
                     &mut tx,
                     conv_id,
@@ -354,6 +345,11 @@ impl MeetingService {
                 )
                 .await?;
             }
+            let call_state: Option<String> =
+                sqlx::query_scalar("SELECT state FROM calls WHERE meeting_id = $1 FOR UPDATE")
+                    .bind(meeting_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
             match call_state.as_deref() {
                 None => return Err(MeetingError::NotFound),
                 Some("ended") => return Err(MeetingError::MeetingEnded),
