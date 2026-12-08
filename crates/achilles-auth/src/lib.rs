@@ -3,6 +3,7 @@
 //!
 //! Mail types live in [`achilles_core::mail`]; `LogOnly` below is this crate's transport.
 
+mod contact_pair;
 pub mod email;
 mod error;
 mod invite_resend;
@@ -14,6 +15,7 @@ mod rate_limit;
 mod service;
 mod token;
 
+pub use crate::contact_pair::{ContactPairHook, ContactPairHookError, NoopContactPairHook};
 pub use crate::error::AuthError;
 pub use crate::log_only::LogOnly;
 pub use crate::membership::{
