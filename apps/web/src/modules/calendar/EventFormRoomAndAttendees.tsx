@@ -22,6 +22,7 @@ interface EventFormRoomAndAttendeesProps {
   slotStartHour: number;
   slotDurationHours: number;
   ianaTimeZone: string;
+  showMeetingSwitch: boolean;
   addVideoRoom: boolean;
   onAddVideoRoomChange: (checked: boolean) => void;
   currentUser: UserProfile;
@@ -45,6 +46,7 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
   slotStartHour,
   slotDurationHours,
   ianaTimeZone,
+  showMeetingSwitch,
   addVideoRoom,
   onAddVideoRoomChange,
   currentUser,
@@ -134,28 +136,30 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/35 px-3.5 py-2.5">
-        <label
-          htmlFor="new-event-video-room"
-          className="flex items-center gap-2.5 min-w-0 cursor-pointer"
-        >
-          <div className="h-7 w-7 rounded-md border border-primary/25 bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <Video className="h-3.5 w-3.5" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-foreground">Add Achilles Meeting</p>
-            <p className="text-[11px] text-muted-foreground truncate">
-              Creates a synced upcoming room with AI notes
-            </p>
-          </div>
-        </label>
-        <Switch
-          id="new-event-video-room"
-          checked={addVideoRoom}
-          onCheckedChange={onAddVideoRoomChange}
-          aria-label="Add Achilles Meeting"
-        />
-      </div>
+      {showMeetingSwitch && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/35 px-3.5 py-2.5">
+          <label
+            htmlFor="new-event-video-room"
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+          >
+            <div className="h-7 w-7 rounded-md border border-primary/25 bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Video className="h-3.5 w-3.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">Add Achilles Meeting</p>
+              <p className="text-[11px] text-muted-foreground truncate">
+                Creates a synced upcoming room with AI notes
+              </p>
+            </div>
+          </label>
+          <Switch
+            id="new-event-video-room"
+            checked={addVideoRoom}
+            onCheckedChange={onAddVideoRoomChange}
+            aria-label="Add Achilles Meeting"
+          />
+        </div>
+      )}
 
       <div className="space-y-2">
         <span className="text-xs font-medium text-foreground tabular-nums block">

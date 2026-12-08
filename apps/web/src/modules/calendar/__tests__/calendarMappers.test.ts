@@ -138,7 +138,6 @@ describe('reminderMinutes', () => {
       attendeeIds: [],
       teamId: null,
       roomId: null,
-      conference: null,
       isAllDay: false,
       eventDate: '2026-12-07',
       endDate: '2026-12-07',

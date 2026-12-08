@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import type { TeamResponse } from '../../api/clients/teams';
+import { useAccess } from '../../api/AccessProvider';
 import {
   achillesConferenceOf,
   useCreateEvent,
@@ -13,8 +14,6 @@ import { Select, type SelectOption } from '../../components/ui/select';
 import {
   DURATION_OPTIONS,
   clampEventSlot,
-  formatHour,
-  formatShortDate,
   getStartTimeOptions,
   getTodayIso,
   getWeekday,
@@ -26,6 +25,7 @@ import type { CalendarLayer, CompanyHoliday, OrganizationCalendarSettings } from
 import type { SeriesStart } from '../../lib/rrule';
 import { buildStartLocal, type CalendarViewEvent } from './calendarMappers';
 import { EventFormRecurrence } from './EventFormRecurrence';
+import { EventFormReminder, DEFAULT_REMINDER, reminderPatch, reminderValueOf } from './EventFormReminder';
 import { EventFormRoomAndAttendees } from './EventFormRoomAndAttendees';
 import { EventFormWhen } from './EventFormWhen';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
@@ -35,6 +35,8 @@ import { validateScopedRule } from './scopedPatch';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRecurrenceForm } from './useRecurrenceForm';
 import { useMasterSeries, useSeriesEdit } from './useSeriesEdit';
+import { useConferenceLink } from './useConferenceLink';
+import { useRsvpEnabled } from './useRsvpEnabled';
 import {
   buildEventRequestPayload,
   handleEventMutationError,
@@ -70,11 +72,13 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   isGuest,
   onSaved,
 }) => {
-  const { currentUser, users, createMeeting } = useAchilles();
+  const { currentUser, users } = useAchilles();
+  const { canAccess } = useAccess();
   const { me } = useSession();
   const callerId = me?.user.id ?? currentUser.id;
   const createEventMutation = useCreateEvent();
   const patchEventMutation = usePatchEvent();
+  const syncConference = useConferenceLink();
 
   const todayIso = getTodayIso();
   const roomById = useMemo(() => new Map(rooms.map((r) => [r.id, r])), [rooms]);
@@ -95,6 +99,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const [location, setLocation] = useState('');
   const [attendeeIds, setAttendeeIds] = useState<string[]>([]);
   const [addVideoRoom, setAddVideoRoom] = useState(false);
+  const [reminder, setReminder] = useState(DEFAULT_REMINDER);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -128,6 +133,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               .filter((id) => id !== callerId)
       );
       setAddVideoRoom(achillesConferenceOf(editingEvent.conference) !== null);
+      setReminder(reminderValueOf(editingEvent.reminderMinutes));
       return;
     }
 
@@ -157,6 +163,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     setLocation('');
     setAttendeeIds(isGuest ? [] : (prefill?.attendeeIds ?? []));
     setAddVideoRoom(false);
+    setReminder(DEFAULT_REMINDER);
   }, [
     open,
     editingEvent,
@@ -186,6 +193,13 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const durationMinutes = Math.round(modalClampedSlot.durationHours * 60);
 
   const recurrenceOn = useRecurrenceEnabled();
+  const rsvpOn = useRsvpEnabled();
+  const hadMeeting = editingEvent !== null && achillesConferenceOf(editingEvent.conference) !== null;
+  // The reminder is for the organizer's own events; an out-of-office row has none.
+  const showReminder = rsvpOn && editingEvent?.kind !== 'ooo';
+  const showMeetingSwitch = rsvpOn && !isGuest && canAccess('meetings') && (editingEvent === null || editingEvent.organizerId === callerId);
+  const reminderSend = showReminder ? reminderPatch(reminder, editingEvent) : undefined;
+  const reminderChanged = reminderSend !== undefined && editingEvent !== null;
   const hasRoom = !isGuest && !isAllDay && roomId !== '';
   const formStart: SeriesStart = isAllDay
     ? { kind: 'allDay', startOn: eventDate, endOn: endDate >= eventDate ? endDate : eventDate }
@@ -323,31 +337,6 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     const resolvedTeamId = !isGuest && safeLayer === 'team' && teamId ? teamId : null;
     const resolvedAttendees = isGuest ? [] : attendeeIds;
 
-    let conference: unknown = editingEvent?.conference ?? null;
-    if (!isGuest && addVideoRoom) {
-      const existingConf = editingEvent ? achillesConferenceOf(editingEvent.conference) : null;
-      if (existingConf) {
-        conference = existingConf;
-      } else {
-        const createdMeeting = createMeeting({
-          title: trimmed,
-          status: 'upcoming',
-          timeLabel: isAllDay
-            ? formatShortDate(eventDate)
-            : `${formatShortDate(eventDate)} · ${formatHour(modalClampedSlot.startHour)}`,
-          participantIds: Array.from(new Set([callerId, ...resolvedAttendees])),
-          addToCalendar: false,
-          date: eventDate,
-          startHour: modalClampedSlot.startHour,
-        });
-        if (createdMeeting) {
-          conference = { provider: 'achilles', meetingId: createdMeeting.id };
-        }
-      }
-    } else if (!addVideoRoom) {
-      conference = null;
-    }
-
     const body = buildEventRequestPayload({
       title: trimmed,
       layer: safeLayer,
@@ -355,7 +344,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       attendeeIds: resolvedAttendees,
       teamId: resolvedTeamId,
       roomId: resolvedRoomId,
-      conference,
+      ...(reminderSend !== undefined ? { reminderMinutes: reminderSend } : {}),
       isAllDay,
       eventDate,
       endDate,
@@ -372,11 +361,11 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     try {
       if (editingEvent) {
         await patchEventMutation.mutateAsync({ id: editingEvent.id, body });
+        await finishSave(meetingTargetOf(editingEvent));
       } else {
-        await createEventMutation.mutateAsync(recurrenceOn && repeat.rule ? { ...body, rrule: repeat.rule } : body);
+        const saved = await createEventMutation.mutateAsync(recurrenceOn && repeat.rule ? { ...body, rrule: repeat.rule } : body);
+        await finishSave(saved.id);
       }
-      onSaved(eventDate);
-      onOpenChange(false);
     } catch (err) {
       await handleEventMutationError(err, {
         resolvedRoomId,
@@ -388,6 +377,16 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     }
   };
 
+  /** The meeting goes on the series master, the row an occurrence or exception belongs to. */
+  const meetingTargetOf = (ev: CalendarViewEvent) => ev.seriesId ?? ev.id;
+
+  /** Runs after the event is saved: the meeting follows the switch, and the form closes either way. */
+  const finishSave = async (savedId: string) => {
+    await syncConference(savedId, showMeetingSwitch ? addVideoRoom : hadMeeting, hadMeeting);
+    onSaved(eventDate);
+    onOpenChange(false);
+  };
+
   const chooseScope = async (scope: SeriesScope) => {
     // The rule must parse against the start this scope sends, not just the form's start.
     const problem = validateScopedRule({ scope, rule: repeat.rule, ruleChanged: repeat.changed, startTouched, formStart, masterStart: series.masterStart, hasRoom });
@@ -397,8 +396,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     series.setScopeOpen(false);
     try {
       await patchEventMutation.mutateAsync(req);
-      onSaved(eventDate);
-      onOpenChange(false);
+      await finishSave(meetingTargetOf(editingEvent as CalendarViewEvent));
     } catch (err) {
       await handleEventMutationError(err, {
         resolvedRoomId: !isGuest && !isAllDay && roomId ? roomId : null,
@@ -536,6 +534,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               </div>
             )}
 
+            {showReminder && <EventFormReminder value={reminder} onChange={setReminder} />}
+
             <EventFormRoomAndAttendees
               isGuest={isGuest}
               isAllDay={isAllDay}
@@ -550,6 +550,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               slotStartHour={modalClampedSlot.startHour}
               slotDurationHours={modalClampedSlot.durationHours}
               ianaTimeZone={ianaTimeZone}
+              showMeetingSwitch={showMeetingSwitch}
               addVideoRoom={addVideoRoom}
               onAddVideoRoomChange={setAddVideoRoom}
               currentUser={currentUser}
@@ -580,7 +581,9 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       open={series.scopeOpen}
       onOpenChange={series.setScopeOpen}
       action="edit"
-      allowThis={!repeat.changed}
+      allowThis={!repeat.changed && !reminderChanged}
+      allowFollowing={repeat.changed || !reminderChanged}
+      note={reminderChanged && !repeat.changed ? 'Reminders apply to the whole series' : null}
       onChoose={(scope) => void chooseScope(scope)}
       busy={isSaving}
       allDisabledReason={series.allDisabledReason}
