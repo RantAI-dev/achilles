@@ -808,6 +808,7 @@ describe('chatSync (scripted transport & fake ws)', () => {
       createdAt: m1.createdAt,
       threadRootId: null,
       kind: 'text',
+      system: null,
     });
     expect(Array.from(updated?.lastMessage?.body ?? '')).toHaveLength(200);
 
