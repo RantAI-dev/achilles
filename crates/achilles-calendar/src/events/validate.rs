@@ -104,6 +104,7 @@ pub fn validate_create_event(
         start_on: input.start_on.as_deref(),
         end_on: input.end_on.as_deref(),
         reminder_minutes: input.reminder_minutes,
+        exception_row: false,
     };
 
     check_conference_forgery(input.conference.as_ref(), None, &mut errors);
@@ -121,6 +122,26 @@ pub fn validate_patch_event(
     organizer_id: Uuid,
     existing: &ExistingEventValues,
     patch: &UpdateEvent,
+) -> Result<ValidatedEvent, ContactsError> {
+    validate_patch_event_inner(organizer_id, existing, patch, false)
+}
+
+/// Like `validate_patch_event`, but for a patch addressing an exception row: the row stores no
+/// reminder of its own (item 18), so the master's inherited reminder must not fail the
+/// out-of-office reminder check.
+pub fn validate_patch_event_for_exception(
+    organizer_id: Uuid,
+    existing: &ExistingEventValues,
+    patch: &UpdateEvent,
+) -> Result<ValidatedEvent, ContactsError> {
+    validate_patch_event_inner(organizer_id, existing, patch, true)
+}
+
+fn validate_patch_event_inner(
+    organizer_id: Uuid,
+    existing: &ExistingEventValues,
+    patch: &UpdateEvent,
+    exception_row: bool,
 ) -> Result<ValidatedEvent, ContactsError> {
     let mut errors = Vec::new();
 
@@ -383,6 +404,7 @@ pub fn validate_patch_event(
         start_on: start_on_owned.as_deref(),
         end_on: end_on_owned.as_deref(),
         reminder_minutes,
+        exception_row,
     };
 
     validate_merged(organizer_id, &raw, &mut errors)
@@ -409,6 +431,7 @@ struct RawMergedEvent<'a> {
     start_on: Option<&'a str>,
     end_on: Option<&'a str>,
     reminder_minutes: Option<i64>,
+    exception_row: bool,
 }
 
 fn validate_merged(
@@ -473,7 +496,8 @@ fn validate_merged(
     let agenda_doc_id = parse_opt_uuid(raw.agenda_doc_id, "/agendaDocId", errors);
     let conference = validate_conference(raw.conference, errors);
     let attendee_ids = validate_attendee_ids(organizer_id, raw.attendee_ids, errors);
-    let reminder_minutes = validate_reminder_minutes(raw.reminder_minutes, raw.kind, errors);
+    let reminder_minutes =
+        validate_reminder_minutes(raw.reminder_minutes, raw.kind, errors, raw.exception_row);
 
     // Combination rules.
     if kind_ok && raw.kind == "ooo" {
