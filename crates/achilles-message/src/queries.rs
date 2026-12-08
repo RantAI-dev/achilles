@@ -96,6 +96,7 @@ macro_rules! select_conversation_sql {
                 to_char(lm.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS lm_created_at, \
                 lm.thread_root_id AS lm_thread_root_id, \
                 lm.kind AS lm_kind, \
+                lm.payload AS lm_payload, \
                 to_char(c.last_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_lma, \
                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
          FROM conversations c \
@@ -184,6 +185,14 @@ fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, 
     let kind_raw: String = row.try_get("lm_kind")?;
     let kind = MessageKind::parse(&kind_raw)
         .ok_or_else(|| MessageError::Internal(format!("unknown message kind: {kind_raw}")))?;
+    // Only a system message carries a payload the list needs; a card payload stays on its own read.
+    let system = match kind {
+        MessageKind::System => {
+            let payload: Option<serde_json::Value> = row.try_get("lm_payload")?;
+            parse_payload(kind, payload.as_ref())?.1
+        }
+        MessageKind::Text | MessageKind::Card => None,
+    };
     let filenames: Vec<String> = row.try_get("lm_attachment_filenames")?;
     let content_types: Vec<String> = row.try_get("lm_attachment_content_types")?;
     let attachments = filenames
@@ -205,8 +214,7 @@ fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, 
         created_at: row.try_get("lm_created_at")?,
         thread_root_id: row.try_get("lm_thread_root_id")?,
         kind,
-        // Filled from the payload by the next commit; `None` keeps the list shape valid meanwhile.
-        system: None,
+        system,
     }))
 }
 
