@@ -1,6 +1,8 @@
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Plus } from 'lucide-react';
+import { occurrenceKey } from './calendarOccurrence';
+import { SeriesMark } from './SeriesMark';
 import type { RoomResponse } from '../../api/clients/calendar';
 import {
   formatDayHeader,
@@ -181,16 +183,17 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   className="px-1.5 py-1 border-r border-border last:border-r-0 flex flex-col gap-1 min-w-0"
                 >
                   {dayAllDay.map((ev) => {
-                    const triggerKey = `week-allday-${iso}-${ev.id}`;
+                    const triggerKey = `week-allday-${iso}-${occurrenceKey(ev)}`;
                     return (
                       <Popover.Root
-                        key={ev.id}
+                        key={occurrenceKey(ev)}
                         open={selectedEventKey === triggerKey}
                         onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                       >
                         <Popover.Trigger
                           className={`w-full truncate rounded border px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${COLOR_STYLES[ev.color]}`}
                         >
+                          <SeriesMark row={ev} />
                           {ev.title}
                         </Popover.Trigger>
                         <Popover.Portal>

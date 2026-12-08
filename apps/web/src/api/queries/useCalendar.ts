@@ -25,6 +25,7 @@ import {
   unarchiveRoom,
   userAvailability,
   type CalendarSettingsResponse,
+  type CancelScope,
   type CreateEventRequest,
   type CreateHolidayRequest,
   type CreateRoomRequest,
@@ -244,10 +245,17 @@ export function usePatchEvent() {
   );
 }
 
+/** Cancels one event; `scope` (for a recurring series) picks the occurrences, see `CancelScope`. */
 export function useCancelEvent() {
   const transport = useFeatureTransport('calendar');
   const invalidate = useInvalidate(EVENT_READS);
-  return useMutation({ mutationFn: (id: string) => cancelEvent(transport, id), onSuccess: () => invalidate() }, useCalendarQueryClient());
+  return useMutation(
+    {
+      mutationFn: ({ id, scope }: { id: string; scope?: CancelScope }) => cancelEvent(transport, id, scope),
+      onSuccess: () => invalidate(),
+    },
+    useCalendarQueryClient()
+  );
 }
 
 /** The `conference` object the calendar writes for an Achilles meeting; null means none. */

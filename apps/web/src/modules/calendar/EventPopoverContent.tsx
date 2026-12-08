@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Building2, FileText, Lock, MapPin, Pencil, Trash2, Video, X } from 'lucide-react';
+import { Building2, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatMutationError } from '../../api/errors';
 import {
@@ -15,6 +15,10 @@ import { canViewAsset, canViewMeeting } from '../../lib/permissions';
 import { formatHour, formatShortDate } from '../../lib/schedule';
 import { useSession } from '../../auth/SessionContext';
 import { useAchilles } from '../../store/AchillesContext';
+import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
+import { summarizeRule } from './recurrenceSummary';
+import { cancelScopeQuery, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
+import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import {
   mapEventResponseToView,
   type CalendarBusyBlock,
@@ -88,6 +92,8 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
 
   const { me } = useSession();
   const cancelMutation = useCancelEvent();
+  const recurrenceOn = useRecurrenceEnabled();
+  const [scopeOpen, setScopeOpen] = useState(false);
   const callerId = me?.user.id ?? currentUser.id;
   const isOrganizer = ev.organizerId === callerId;
   const room = ev.roomId ? roomById.get(ev.roomId) : undefined;
@@ -103,8 +109,23 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
     : false;
 
   const handleCancel = async () => {
+    if (recurrenceOn && isSeriesOccurrence(ev)) {
+      setScopeOpen(true);
+      return;
+    }
     try {
-      await cancelMutation.mutateAsync(ev.id);
+      await cancelMutation.mutateAsync({ id: ev.id });
+      onClose();
+    } catch (err) {
+      showToast('Could not cancel event', formatMutationError(err), 'info');
+    }
+  };
+
+  const cancelScope = async (scope: SeriesScope) => {
+    const target = scopeTargetFor(ev, scope);
+    setScopeOpen(false);
+    try {
+      await cancelMutation.mutateAsync({ id: target.id, scope: cancelScopeQuery(target) });
       onClose();
     } catch (err) {
       showToast('Could not cancel event', formatMutationError(err), 'info');
@@ -135,6 +156,16 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
           ? `All day · ${formatShortDate(ev.date)}${ev.endDate !== ev.date ? ` – ${formatShortDate(ev.endDate)}` : ''}`
           : `${formatShortDate(ev.date)} · ${formatHour(ev.startHour)}–${formatHour(endHour)} (${Number(ev.durationHours.toFixed(1))}h)`}
       </p>
+      {isSeriesOccurrence(ev) && (
+        <p className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <Repeat className="h-3 w-3 shrink-0" aria-hidden />
+          <span>
+            {ev.rrule
+              ? summarizeRule(ev.rrule, ev.date, ev.timeZone ?? 'UTC')
+              : 'Moved occurrence of a repeating event'}
+          </span>
+        </p>
+      )}
 
       {room && (
         <div className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-xs font-medium text-foreground">
@@ -225,6 +256,14 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
           )}
         </div>
       )}
+      <RecurrenceScopeDialog
+        open={scopeOpen}
+        onOpenChange={setScopeOpen}
+        action="cancel"
+        allowThis
+        busy={cancelMutation.isPending}
+        onChoose={(scope) => void cancelScope(scope)}
+      />
     </>
   );
 };
