@@ -214,11 +214,93 @@ async fn invite_accept_login_me_and_logout() {
 
 #[tokio::test]
 async fn a_user_without_a_membership_cannot_sign_in() {
-    // The login reads the user and their oldest membership in one statement; a user who lost
-    // their membership must be refused as unauthenticated, never signed into an empty organization.
+    // Characterization test, not a proof of the race fix: it pins how the joined login read
+    // treats a user with no active membership (refused as unauthenticated).
     let f = fixture().await;
     let (user_id, email, _session) = active_user(&f).await;
     sqlx::query("DELETE FROM org_members WHERE user_id = $1")
+        .bind(user_id)
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+    let err = f
+        .service
+        .login(&email, PASSWORD, &client(&fresh_ip()))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AuthError::Unauthenticated), "{err:?}");
+}
+
+/// Creates a second organization for a user to belong to.
+async fn other_org(f: &Fixture) -> Uuid {
+    let org_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+        .bind(org_id)
+        .bind("Other Org")
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+    org_id
+}
+
+/// Adds a membership for `user_id` in `org_id` with an explicit `created_at`, so the login's
+/// ordering by oldest membership is deterministic.
+async fn add_membership(f: &Fixture, user_id: Uuid, org_id: Uuid, age_minutes: i64) {
+    sqlx::query(
+        "INSERT INTO org_members (id, org_id, user_id, role, created_at) \
+         VALUES ($1, $2, $3, 'member', now() - ($4 * interval '1 minute'))",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org_id)
+    .bind(user_id)
+    .bind(age_minutes)
+    .execute(f.db.pool())
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn login_signs_into_the_oldest_of_two_memberships() {
+    let f = fixture().await;
+    let (user_id, email, _session) = active_user(&f).await;
+    // A second membership, older than the invite one: the login must pick it.
+    let other = other_org(&f).await;
+    add_membership(&f, user_id, other, 2).await;
+    let login = f
+        .service
+        .login(&email, PASSWORD, &client(&fresh_ip()))
+        .await
+        .unwrap();
+    assert_eq!(login.me.organization.id, other);
+}
+
+#[tokio::test]
+async fn a_deactivated_oldest_membership_yields_the_next_one() {
+    let f = fixture().await;
+    let (user_id, email, session) = active_user(&f).await;
+    assert_eq!(session.me.organization.id, f.org_id);
+    // An older second membership, then deactivate it: the login falls back to the invite org.
+    let other = other_org(&f).await;
+    add_membership(&f, user_id, other, 2).await;
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE user_id = $1 AND org_id = $2")
+        .bind(user_id)
+        .bind(other)
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+    let login = f
+        .service
+        .login(&email, PASSWORD, &client(&fresh_ip()))
+        .await
+        .unwrap();
+    assert_eq!(login.me.organization.id, f.org_id);
+}
+
+#[tokio::test]
+async fn a_user_with_only_a_deactivated_membership_cannot_sign_in() {
+    let f = fixture().await;
+    let (user_id, email, _session) = active_user(&f).await;
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE user_id = $1")
         .bind(user_id)
         .execute(f.db.pool())
         .await

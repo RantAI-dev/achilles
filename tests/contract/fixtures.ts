@@ -80,9 +80,12 @@ export async function createUser(opts: { orgId?: string; role?: string; status?:
   // together. Split across statements, a sign-in issued right away can observe the user before
   // its membership lands under parallel load and fails as if the account had no organization.
   await exec(
-    "WITH u AS (INSERT INTO users (id, display_name, password_hash, status) VALUES ($1, $2, $3, $4) RETURNING id), " +
-      "e AS (INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) SELECT $5, id, $6, $7, true FROM u RETURNING id), " +
-      "m AS (INSERT INTO org_members (id, org_id, user_id, role) SELECT $8, $9, id, $10 FROM u RETURNING id) SELECT COUNT(*) FROM u",
+    "WITH u AS (INSERT INTO users (id, display_name, password_hash, status) " +
+      "VALUES ($1, $2, $3, $4) RETURNING id), " +
+      "e AS (INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) " +
+      "SELECT $5, id, $6, $7, true FROM u RETURNING id), " +
+      "m AS (INSERT INTO org_members (id, org_id, user_id, role) " +
+      "SELECT $8, $9, id, $10 FROM u RETURNING id) SELECT COUNT(*) FROM u",
     userId,
     "Contract User",
     hash,
