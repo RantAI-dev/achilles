@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
+import { AccessProvider } from '../../../api/AccessProvider';
+import { RuntimeProvider, useRuntimeActions } from '../../../api/RuntimeProvider';
 import { createAppRuntime } from '../../../api/runtime';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -15,6 +17,7 @@ import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { MeetingControlBar } from '../MeetingControlBar';
 import { MeetingsModule } from '../MeetingsModule';
+import { useMeetingsCalendarBridge } from '../state/calendarBridge';
 import { detailPollConfig } from '../state/detailPoll';
 import type { MeetingSessionState } from '../state/useMeetingSession';
 import { setActiveMeetingId } from '../state/meetingsNav';
@@ -24,6 +27,13 @@ const ALEX_ID = usersFixture[0].id;
 const ALEX_NAME = usersFixture[0].name;
 const JORDAN_ID = usersFixture[1].id;
 const JORDAN_NAME = usersFixture[1].name;
+const TAYLOR_ID = usersFixture[7].id;
+
+// Fixture meeting with snapshot notes and action items (SEED_MEETINGS in seedData).
+const FIXTURE_NOTES_MEETING_ID = 'a7ea9f50-e6c1-59e6-8e0c-838577f3c4bb';
+const FIRST_ACTION_ITEM_TITLE = 'Finalize Q4 Product Launch Plan rollout dates';
+// Fixture meeting Taylor Scott is invited to.
+const TAYLOR_MEETING_ID = '7c68226e-377c-543e-b59c-03c34db09d9b';
 
 function makeDataSourceForUser(userId: string) {
   return {
@@ -94,6 +104,64 @@ async function createDemoMeetingViaApi(
 ): Promise<{ id: string }> {
   const res = await postDemo(demo, hostId, '/v1/meetings', body);
   return (await res.json()) as { id: string };
+}
+
+async function patchDemo(
+  demo: ReturnType<typeof createDemoRuntime>,
+  userId: string,
+  path: string,
+  body: unknown
+): Promise<Response> {
+  demo.fetch.setActingUser(userId);
+  return demo.fetch(path, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+interface DemoDetail {
+  status: string;
+  isLocked: boolean;
+  isLobbyEnabled: boolean;
+  endReason: string | null;
+  participants: { userId: string; admissionState: string; isConnected: boolean }[];
+}
+
+async function getDemoDetail(
+  demo: ReturnType<typeof createDemoRuntime>,
+  userId: string,
+  meetingId: string
+): Promise<DemoDetail> {
+  demo.fetch.setActingUser(userId);
+  const res = await demo.fetch(`/v1/meetings/${meetingId}`);
+  return (await res.json()) as DemoDetail;
+}
+
+function countFetchCalls(
+  demo: ReturnType<typeof createDemoRuntime>,
+  match: (path: string, init?: RequestInit) => boolean
+): { calls: number } {
+  const original = demo.fetch;
+  const counter = { calls: 0 };
+  demo.fetch = Object.assign(
+    (path: string, init?: RequestInit) => {
+      if (match(path, init)) counter.calls += 1;
+      return original(path, init);
+    },
+    original
+  ) as typeof original;
+  return counter;
+}
+
+async function withFastPoll<T>(fn: () => Promise<T>): Promise<T> {
+  const saved = detailPollConfig.fastMs;
+  detailPollConfig.fastMs = 100;
+  try {
+    return await fn();
+  } finally {
+    detailPollConfig.fastMs = saved;
+  }
 }
 
 afterEach(async () => {
@@ -459,5 +527,403 @@ describe('MeetingControlBar media failures', () => {
     await user.click(await screen.findByRole('menuitem', { name: '👍' }));
 
     expect(await screen.findByText('Could not send your reaction')).toBeTruthy();
+  }, 15000);
+});
+
+describe('Meetings plan scenarios', () => {
+  it('the waiting poll pauses while the tab is hidden and resumes when visible', async () => {
+    await withFastPoll(async () => {
+      const user = userEvent.setup();
+      const demo = createDemoRuntime();
+      const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+        title: 'Hidden Tab Poll',
+        kind: 'instant',
+        participantIds: [JORDAN_ID],
+        isLobbyEnabled: true,
+      });
+      await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/join`);
+
+      const gets = countFetchCalls(
+        demo,
+        (path, init) => path === `/v1/meetings/${created.id}` && (init?.method ?? 'GET') === 'GET'
+      );
+
+      setActiveMeetingId(created.id);
+      mountMeetings(demo, JORDAN_ID);
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+      expect(
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
+      ).toBeTruthy();
+      await waitFor(() => expect(gets.calls).toBeGreaterThan(1));
+
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      const beforeHidden = gets.calls;
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      expect(gets.calls).toBe(beforeHidden);
+
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(gets.calls).toBeGreaterThan(beforeHidden));
+    });
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+  }, 15000);
+
+  it('auto-join after admit is single-flight and mints a fresh token on the next join', async () => {
+    await withFastPoll(async () => {
+      const user = userEvent.setup();
+      const demo = createDemoRuntime();
+      const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+        title: 'Token Freshness',
+        kind: 'instant',
+        participantIds: [JORDAN_ID],
+        isLobbyEnabled: true,
+      });
+      await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/join`);
+
+      const joins = countFetchCalls(
+        demo,
+        (path, init) => path === `/v1/meetings/${created.id}/join` && init?.method === 'POST'
+      );
+
+      setActiveMeetingId(created.id);
+      mountMeetings(demo, JORDAN_ID);
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+      expect(
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
+      ).toBeTruthy();
+      // The manual join above is the baseline; each later join must mint a fresh token.
+      const manualJoins = joins.calls;
+
+      await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/admit`);
+      demo.fetch.setActingUser(JORDAN_ID);
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+      });
+
+      // Several polls pass while connected; the auto-join must not fire again.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(joins.calls).toBe(manualJoins + 1);
+
+      await user.click(screen.getByRole('button', { name: 'Leave meeting' }));
+      expect(await screen.findByRole('button', { name: 'Join meeting' })).toBeTruthy();
+      await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+      expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+      expect(joins.calls).toBe(manualJoins + 2);
+    });
+  }, 15000);
+
+  it('the waiting view leaves on idle plus pending when a scheduled meeting was ended by the host', async () => {
+    await withFastPoll(async () => {
+      const user = userEvent.setup();
+      const demo = createDemoRuntime();
+      const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+        title: 'Scheduled Close',
+        kind: 'scheduled',
+        participantIds: [JORDAN_ID],
+        isLobbyEnabled: true,
+      });
+      await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/join`);
+
+      setActiveMeetingId(created.id);
+      mountMeetings(demo, JORDAN_ID);
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+      expect(
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' })
+      ).toBeTruthy();
+
+      // The host ends the live scheduled meeting; the demo returns it to idle with Jordan pending.
+      await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/end`);
+
+      expect(await screen.findByRole('button', { name: 'Join meeting' })).toBeTruthy();
+    });
+  }, 15000);
+
+  it('a locked meeting shows the locked view from a join', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Locked Room',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    await patchDemo(demo, ALEX_ID, `/v1/meetings/${created.id}`, { isLocked: true });
+
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, JORDAN_ID);
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+    expect(
+      await screen.findByRole('heading', { name: 'This meeting is locked' })
+    ).toBeTruthy();
+  }, 15000);
+
+  const mountJordanJoined = async (
+    demo: ReturnType<typeof createDemoRuntime>,
+    user: ReturnType<typeof userEvent.setup>,
+    title: string,
+    extra?: React.ReactNode,
+    created?: { id: string }
+  ): Promise<{ id: string }> => {
+    created ??= await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title,
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, JORDAN_ID, extra);
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+    return created;
+  };
+
+  const isJordanConnected = async (
+    demo: ReturnType<typeof createDemoRuntime>,
+    meetingId: string
+  ): Promise<boolean> => {
+    const detail = await getDemoDetail(demo, JORDAN_ID, meetingId);
+    return detail.participants.find((p) => p.userId === JORDAN_ID)?.isConnected ?? false;
+  };
+
+  it('the session leaves on unmount', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const created = await mountJordanJoined(demo, user, 'Leave On Unmount');
+    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(true));
+    cleanup();
+    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(false));
+  }, 15000);
+
+  it('the session leaves on switching meetings', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const first = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Leave Switch First',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    const second = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Leave Switch Second',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    await mountJordanJoined(demo, user, 'Leave Switch First', undefined, first);
+    await waitFor(async () => expect(await isJordanConnected(demo, first.id)).toBe(true));
+
+    await act(async () => {
+      setActiveMeetingId(second.id);
+    });
+    expect(await screen.findByRole('heading', { name: 'Leave Switch Second' })).toBeTruthy();
+    await waitFor(async () => expect(await isJordanConnected(demo, first.id)).toBe(false));
+  }, 15000);
+
+  it('the session leaves on a persona switch', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    let runtimeActions: { setActingUser: (id: string) => void } | null = null;
+    const PersonaProbe: React.FC = () => {
+      runtimeActions = useRuntimeActions();
+      return null;
+    };
+    const created = await mountJordanJoined(demo, user, 'Leave Persona', <PersonaProbe />);
+    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(true));
+    await waitFor(() => expect(runtimeActions).not.toBeNull());
+    runtimeActions!.setActingUser(ALEX_ID);
+    await waitFor(async () => expect(await isJordanConnected(demo, created.id)).toBe(false));
+  }, 15000);
+
+  it('a guest sees no New Meeting button and no Push to Tasks', async () => {
+    setActiveMeetingId(TAYLOR_MEETING_ID);
+    mountMeetings(createDemoRuntime(), TAYLOR_ID);
+
+    expect(await screen.findByRole('heading', { name: 'Northstar enterprise pilot kickoff' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'New Meeting' })).toBeNull();
+    // The meeting has snapshot notes, so the panel renders; guests get no push button.
+    expect(await screen.findByText('Minutes')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Push to Tasks' })).toBeNull();
+  }, 15000);
+
+  it('a second Push to Tasks click creates no second task, and the pushed set resets on reset', async () => {
+    const user = userEvent.setup();
+    const TasksProbe: React.FC = () => {
+      const { tasks } = useAchilles();
+      const matching = tasks.filter((t) => t.title === FIRST_ACTION_ITEM_TITLE).length;
+      return <span data-testid="pushed-task-count">{matching}</span>;
+    };
+
+    setActiveMeetingId(FIXTURE_NOTES_MEETING_ID);
+    mountMeetings(createDemoRuntime(), ALEX_ID, <TasksProbe />);
+
+    const pushBtn = (await screen.findAllByRole('button', { name: 'Push to Tasks' }))[0];
+    await user.click(pushBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId('pushed-task-count').textContent).toBe('1');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Pushed to Tasks' }));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(screen.getByTestId('pushed-task-count').textContent).toBe('1');
+
+    resetAllStores();
+    // The reset also clears the selected meeting, so select the notes meeting again.
+    await act(async () => {
+      setActiveMeetingId(FIXTURE_NOTES_MEETING_ID);
+    });
+    expect(await screen.findByRole('heading', { name: 'Weekly product sync' })).toBeTruthy();
+    await user.click((await screen.findAllByRole('button', { name: 'Push to Tasks' }))[0]);
+    await waitFor(() => {
+      expect(screen.getByTestId('pushed-task-count').textContent).toBe('2');
+    });
+  }, 15000);
+
+  it('the Minutes and Transcript tabs show only for a meeting that has notes', async () => {
+    const demo = createDemoRuntime();
+    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'No Notes Yet',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, ALEX_ID);
+    expect(await screen.findByRole('heading', { name: 'No Notes Yet' })).toBeTruthy();
+    expect(screen.queryByText('Minutes')).toBeNull();
+    expect(screen.queryByText('Transcript')).toBeNull();
+
+    cleanup();
+    resetAllStores();
+    setActiveMeetingId(FIXTURE_NOTES_MEETING_ID);
+    mountMeetings(demo, ALEX_ID);
+    expect(await screen.findByText('Minutes')).toBeTruthy();
+    expect(await screen.findByText('Transcript')).toBeTruthy();
+  }, 15000);
+
+  it('host clicks lock, lobby, mute-all, mute and remove apply to the demo store', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Host Clicks',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, ALEX_ID);
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Lock meeting' }));
+    await waitFor(async () => {
+      const detail = await getDemoDetail(demo, ALEX_ID, created.id);
+      expect(detail.isLocked).toBe(true);
+    });
+    await user.click(await screen.findByRole('button', { name: 'Unlock meeting' }));
+    await waitFor(async () => {
+      const detail = await getDemoDetail(demo, ALEX_ID, created.id);
+      expect(detail.isLocked).toBe(false);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Turn on lobby' }));
+    await waitFor(async () => {
+      const detail = await getDemoDetail(demo, ALEX_ID, created.id);
+      expect(detail.isLobbyEnabled).toBe(true);
+    });
+    await user.click(await screen.findByRole('button', { name: 'Turn off lobby' }));
+    await waitFor(async () => {
+      const detail = await getDemoDetail(demo, ALEX_ID, created.id);
+      expect(detail.isLobbyEnabled).toBe(false);
+    });
+
+    // Mute-all mutes the only remote invitee on the host's stage.
+    await user.click(screen.getByRole('button', { name: 'Mute everyone' }));
+    expect(await screen.findByLabelText(`${JORDAN_NAME} muted`)).toBeTruthy();
+
+    // Mute Jordan, then remove him.
+    await user.click(screen.getByRole('button', { name: `Mute ${JORDAN_NAME}` }));
+    expect(await screen.findByLabelText(`${JORDAN_NAME} muted`)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: `Remove ${JORDAN_NAME}` }));
+    await waitFor(async () => {
+      const detail = await getDemoDetail(demo, ALEX_ID, created.id);
+      expect(detail.participants.find((p) => p.userId === JORDAN_ID)?.admissionState).toBe(
+        'rejected'
+      );
+    });
+  }, 15000);
+
+  it('camera, microphone, screen share and Lower hand clicks change tile and button state', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Tile State',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+    });
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, ALEX_ID);
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Turn off microphone' }));
+    expect(await screen.findByLabelText(`${ALEX_NAME} muted`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Turn on microphone' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Turn on microphone' }));
+    await waitFor(() => {
+      expect(screen.queryByLabelText(`${ALEX_NAME} muted`)).toBeNull();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Turn off camera' }));
+    expect(screen.getByRole('button', { name: 'Turn on camera' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Turn on camera' }));
+    expect(screen.getByRole('button', { name: 'Turn off camera' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Share screen' }));
+    expect(await screen.findByText('Sharing screen')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop sharing' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Stop sharing' }));
+    expect(screen.getByRole('button', { name: 'Share screen' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Raise hand' }));
+    expect(await screen.findByLabelText(`${ALEX_NAME} raised hand`)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Lower hand' }));
+    await waitFor(() => {
+      expect(screen.queryByLabelText(`${ALEX_NAME} raised hand`)).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'Raise hand' })).toBeTruthy();
+  }, 15000);
+
+  it('the calendar bridge is empty without meetings access and filled with it', async () => {
+    const BridgeCountProbe: React.FC = () => {
+      const { meetings } = useMeetingsCalendarBridge(ALEX_ID);
+      return <span data-testid="bridge-length">{meetings.length}</span>;
+    };
+
+    const renderBridge = (capabilities: string[]) => {
+      const demo = createDemoRuntime();
+      demo.fetch.setActingUser(ALEX_ID);
+      const runtime = createAppRuntime(
+        { mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' },
+        demo
+      );
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <RuntimeProvider runtime={runtime}>
+            <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={capabilities} migrated={['meetings']}>
+              <BridgeCountProbe />
+            </AccessProvider>
+          </RuntimeProvider>
+        </QueryClientProvider>
+      );
+      return { demo };
+    };
+
+    renderBridge([]);
+    await waitFor(() => {
+      expect(screen.getByTestId('bridge-length').textContent).toBe('0');
+    });
+
+    cleanup();
+    renderBridge(['meetings']);
+    await waitFor(() => {
+      expect(Number(screen.getByTestId('bridge-length').textContent)).toBeGreaterThan(0);
+    });
   }, 15000);
 });

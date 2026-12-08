@@ -11,6 +11,7 @@ import {
   seedMeetingNotes,
   usePushedMeetingActions,
 } from '../state/meetingNotes';
+import { mapJoinErrorToPhase } from '../state/useMeetingSession';
 import {
   getMeetingsNavSnapshot,
   setActiveMeetingId,
@@ -140,6 +141,18 @@ describe('detailPollMs', () => {
   it('stops once the meeting has ended or nobody needs fresh data', () => {
     expect(detailPollMs(detail('ended', true), 'connected', true)).toBe(false);
     expect(detailPollMs(detail('live'), 'idle', false)).toBe(false);
+  });
+});
+
+describe('mapJoinErrorToPhase', () => {
+  it('maps each join error to its view', () => {
+    expect(mapJoinErrorToPhase('meeting_locked')).toBe('locked');
+    expect(mapJoinErrorToPhase('meeting_ended')).toBe('ended');
+    expect(mapJoinErrorToPhase('meeting_rejected')).toBe('declined');
+    // A join for a meeting that is gone returns to the pre-join view.
+    expect(mapJoinErrorToPhase('not_found')).toBe('idle');
+    expect(mapJoinErrorToPhase('meeting_not_admitted')).toBe('waiting');
+    expect(mapJoinErrorToPhase('something_else')).toBeNull();
   });
 });
 
