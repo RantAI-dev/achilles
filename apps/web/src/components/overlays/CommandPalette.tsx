@@ -18,6 +18,8 @@ import { buildPeerUserProfile, conversationDisplayName } from '../../modules/cha
 import { useConversations } from '../../modules/chat/state/useChat';
 import { useGuestCollaboratorIds } from '../../modules/chat/useGuestCollaboratorIds';
 import { useOpenChatDm } from '../../modules/chat/useOpenChatDm';
+import { useMeetingsList } from '../../api/queries/useMeetings';
+import { setActiveMeetingId } from '../../modules/meetings/state/meetingsNav';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import {
@@ -25,7 +27,6 @@ import {
   canViewApproval,
   canViewAsset,
   canViewEmail,
-  canViewMeeting,
   canViewProject,
   getAllowedAgentVisibilities,
 } from '../../lib/permissions';
@@ -55,7 +56,6 @@ export const CommandPalette: React.FC = () => {
     setActiveProjectScope,
     tasks,
     approvals,
-    meetings,
     users,
     emails,
     navigateToEntity,
@@ -67,7 +67,6 @@ export const CommandPalette: React.FC = () => {
     setCopilotOpen,
     sendCopilotPrompt,
     setCreateIssueModalOpen,
-    setCreateMeetingModalOpen,
     setCreateApprovalModalOpen,
     setAgentDialogOpen,
   } = useAchilles();
@@ -88,6 +87,7 @@ export const CommandPalette: React.FC = () => {
   const isGuest = currentUser.orgRole === 'guest';
   const canChat = canAccess('chat');
   const { data: conversations = [] } = useConversations({ enabled: canChat });
+  const { data: meetings = [] } = useMeetingsList({ enabled: canAccess('meetings') });
   const openChatDm = useOpenChatDm();
 
   const usersById = useMemo(() => {
@@ -156,10 +156,7 @@ export const CommandPalette: React.FC = () => {
     [calEvents, primaryIanaTz]
   );
 
-  const visibleMeetings = useMemo(
-    () => meetings.filter((m) => canViewMeeting(currentUser, m)),
-    [meetings, currentUser]
-  );
+  const visibleMeetings = meetings;
 
   const canCreateAgent = useMemo(
     () => getAllowedAgentVisibilities(currentUser, teams).length > 0,
@@ -173,7 +170,6 @@ export const CommandPalette: React.FC = () => {
     setActiveModule,
     setCreateIssueModalOpen,
     setCreateEventModalOpen,
-    setCreateMeetingModalOpen,
     setCreateApprovalModalOpen,
     setAgentDialogOpen,
     openComposeMail,
@@ -668,8 +664,13 @@ export const CommandPalette: React.FC = () => {
                 {visibleMeetings.slice(0, 6).map((m) => (
                   <Command.Item
                     key={m.id}
-                    value={`meeting ${m.title} ${m.status} ${m.executiveSummary}`}
-                    onSelect={() => closeAnd(() => navigateToEntity('meetings', m.id))}
+                    value={`meeting ${m.title} ${m.status}`}
+                    onSelect={() =>
+                      closeAnd(() => {
+                        setActiveModule('meetings');
+                        setActiveMeetingId(m.id);
+                      })
+                    }
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -677,7 +678,11 @@ export const CommandPalette: React.FC = () => {
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-foreground truncate">{m.title}</p>
                         <p className="text-xs text-muted-foreground truncate">
-                          {m.status} · {m.timeLabel}
+                          {m.status === 'live'
+                            ? 'Live'
+                            : m.status === 'idle'
+                              ? 'Not started'
+                              : 'Ended'}
                         </p>
                       </div>
                     </div>

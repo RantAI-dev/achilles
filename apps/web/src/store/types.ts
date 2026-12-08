@@ -153,12 +153,9 @@ export interface AchillesContextValue {
   markEmailRead: (emailId: string, unread?: boolean) => void;
   convertEmailToTask: (emailId: string) => void;
 
-  // Meetings
+  // Meetings (calendar bridge only)
   meetings: MeetingRecord[];
-  activeMeetingId: string;
   setActiveMeetingId: (id: string) => void;
-  createMeetingModalOpen: boolean;
-  setCreateMeetingModalOpen: (open: boolean) => void;
   createMeeting: (input: {
     title: string;
     status: 'live' | 'upcoming';
@@ -170,9 +167,6 @@ export interface AchillesContextValue {
     dayIndex?: number;
     startHour?: number;
   }) => MeetingRecord | null;
-  startMeeting: (meetingId: string) => void;
-  endMeeting: (meetingId: string) => void;
-  pushMeetingActionToTasks: (meetingId: string, actionItemId: string) => void;
 
   // Workspace & Spaces
   assets: WorkspaceAsset[];

@@ -159,6 +159,8 @@ import type {
 import { resetAllStores } from './resetRegistry';
 import { initCalendarUiStore, useCalendarUiStore } from './calendarUiStore';
 import { initUiStore, useUiStore } from './uiStore';
+import { useMeetingsCalendarBridge } from '../modules/meetings/state/calendarBridge';
+import { seedMeetingNotes } from '../modules/meetings/state/meetingNotes';
 
 export * from './types';
 
@@ -188,6 +190,9 @@ export const AchillesProvider: React.FC<{
     };
   }
   const initialSnapshot = snapshotRef.current.snapshot;
+  if (didInitSnapshot) {
+    seedMeetingNotes(initialSnapshot.meetings);
+  }
   const initialPrefs = snapshotRef.current.persisted?.preferences;
   const fallbackUserId = initialSnapshot.defaultUserId || initialSnapshot.users[0]?.id || '';
   const initialUserId =
@@ -255,16 +260,6 @@ export const AchillesProvider: React.FC<{
   const [composeMailTo, setComposeMailTo] = useState('');
   const [composeMailSubject, setComposeMailSubject] = useState('');
 
-  const [meetings, setMeetings] = useState<MeetingRecord[]>(initialSnapshot.meetings);
-  const [activeMeetingId, setActiveMeetingId] = useState<string>(() => {
-    if (!initialUser) return initialSnapshot.meetings[0]?.id ?? '';
-    return (
-      initialSnapshot.meetings.find((m) => canViewMeeting(initialUser, m))?.id ??
-      initialSnapshot.meetings[0]?.id ??
-      ''
-    );
-  });
-  const [createMeetingModalOpen, setCreateMeetingModalOpen] = useState<boolean>(false);
 
   const [teams, setTeams] = useState<Team[]>(initialSnapshot.teams);
   const [spaces, setSpaces] = useState<WorkspaceSpace[]>(initialSnapshot.spaces);
@@ -1003,13 +998,6 @@ export const AchillesProvider: React.FC<{
         setActiveEmailIdState(folderMatch?.id ?? userEmails[0]?.id ?? null);
       }
 
-      // Sync active Meeting
-      const activeMtgObj = meetings.find((m) => m.id === activeMeetingId);
-      if (!activeMtgObj || !canViewMeeting(nextUser, activeMtgObj)) {
-        const nextMtg = meetings.find((m) => canViewMeeting(nextUser, m));
-        if (nextMtg) setActiveMeetingId(nextMtg.id);
-      }
-
       // Sync active Approval
       const userApprovals = approvals.filter((a) => canViewApproval(nextUser, a));
       const activeAprObj = userApprovals.find((a) => a.id === selectedApprovalId);
@@ -1053,7 +1041,6 @@ export const AchillesProvider: React.FC<{
 
       setSelectedTaskId(null);
       setShareModalAssetIdState(null);
-      setCreateMeetingModalOpen(false);
       useCalendarUiStore.getState().setCreateEventModalOpen(false);
       setCreateApprovalModalOpen(false);
       setCreateIssueModalOpen(false);
@@ -1092,8 +1079,6 @@ export const AchillesProvider: React.FC<{
       emails,
       activeEmailId,
       mailFolder,
-      meetings,
-      activeMeetingId,
       approvals,
       selectedApprovalId,
       activeModule,
@@ -1986,268 +1971,8 @@ export const AchillesProvider: React.FC<{
     [emails, currentUser, appendAudit, showToast, addTask, setActiveModule]
   );
 
-  const createMeeting = useCallback(
-    (input: {
-      title: string;
-      status: 'live' | 'upcoming';
-      timeLabel: string;
-      participantIds: string[];
-      agendaNotes?: string;
-      addToCalendar?: boolean;
-      date?: string;
-      dayIndex?: number;
-      startHour?: number;
-    }): MeetingRecord | null => {
-      const trimmedTitle = input.title.trim() || 'Untitled Meeting';
-      if (currentUser.orgRole === 'guest') {
-        appendAudit(
-          'PERMISSION',
-          'MEETING_CREATE_DENIED',
-          trimmedTitle,
-          `${currentUser.name} attempted to host a video room as an external guest.`,
-          'BLOCKED'
-        );
-        showToast(
-          'Action restricted',
-          'External guests cannot host internal video rooms.',
-          'info'
-        );
-        return null;
-      }
-
-      const validUserIds = new Set(users.map((u) => u.id));
-      const participantIds = Array.from(
-        new Set([
-          currentUser.id,
-          ...input.participantIds.filter((id) => validUserIds.has(id)),
-        ])
-      );
-      const isLive = input.status === 'live';
-      const trimmedNotes = input.agendaNotes?.trim();
-
-      const created: MeetingRecord = {
-        id: createUniqueId('mtg'),
-        title: trimmedTitle,
-        status: input.status,
-        timeLabel:
-          input.timeLabel.trim() ||
-          (isLive ? `Live Now · Started ${nowTimeStr()}` : 'Scheduled · Upcoming'),
-        hostId: currentUser.id,
-        participantIds,
-        duration: isLive ? '00:01' : '45m',
-        transcript: isLive
-          ? [
-              {
-                id: createUniqueId('tr'),
-                speakerId: currentUser.id,
-                timestamp: `${nowTimeStr()}:05`,
-                text: trimmedNotes
-                  ? `Room opened. Kickoff agenda: ${trimmedNotes}`
-                  : `Video room opened for "${trimmedTitle}". AI live notes and transcript capture are active.`,
-              },
-            ]
-          : [],
-        executiveSummary:
-          trimmedNotes ||
-          (isLive
-            ? `Live workspace room started by ${currentUser.name}. Copilot is capturing speaker-tagged notes and action items.`
-            : `Upcoming meeting scheduled by ${currentUser.name}. Copilot AI notes will activate automatically when the room goes live.`),
-        keyDecisions: [],
-        actionItems: [],
-      };
-
-      setMeetings((prev) => [created, ...prev]);
-      setActiveMeetingId(created.id);
-
-      appendAudit(
-        'WORKSPACE',
-        'MEETING_CREATED',
-        created.title,
-        `${currentUser.name} ${isLive ? 'started live video room' : 'scheduled upcoming meeting'} "${created.title}" (${participantIds.length} participants).`,
-        'ALLOWED'
-      );
-      showToast(
-        isLive ? 'Live meeting started' : 'Meeting scheduled',
-        `"${created.title}" is ready in Meetings.`,
-        'success'
-      );
-      return created;
-    },
-    [currentUser, users, appendAudit, showToast]
-  );
-
-  const startMeeting = useCallback(
-    (meetingId: string) => {
-      const mtg = meetings.find((m) => m.id === meetingId);
-      if (!mtg) return;
-      if (!canViewMeeting(currentUser, mtg) || currentUser.orgRole === 'guest') {
-        appendAudit(
-          'PERMISSION',
-          'MEETING_START_DENIED',
-          mtg.title,
-          `${currentUser.name} attempted to start a video room without authorization.`,
-          'BLOCKED'
-        );
-        showToast(
-          'Action restricted',
-          'You do not have permission to start this meeting room.',
-          'info'
-        );
-        return;
-      }
-      if (mtg.status === 'live') return;
-
-      const kickoffTime = nowTimeStr();
-      setMeetings((prev) =>
-        prev.map((m) => {
-          if (m.id !== meetingId) return m;
-          const nextTranscript =
-            m.transcript.length > 0
-              ? m.transcript
-              : [
-                  {
-                    id: createUniqueId('tr'),
-                    speakerId: currentUser.id,
-                    timestamp: `${kickoffTime}:05`,
-                    text: `Video room started for "${m.title}". AI live notes and transcript capture are active.`,
-                  },
-                ];
-          return {
-            ...m,
-            status: 'live',
-            timeLabel: `Live Now · Started ${kickoffTime}`,
-            duration: '00:01',
-            transcript: nextTranscript,
-          };
-        })
-      );
-      setActiveMeetingId(meetingId);
-      appendAudit(
-        'WORKSPACE',
-        'MEETING_STARTED',
-        mtg.title,
-        `${currentUser.name} transitioned "${mtg.title}" from ${mtg.status} to live.`,
-        'ALLOWED'
-      );
-      showToast('Meeting started', `"${mtg.title}" is now live.`, 'success');
-    },
-    [meetings, currentUser, appendAudit, showToast]
-  );
-
-  const endMeeting = useCallback(
-    (meetingId: string) => {
-      const mtg = meetings.find((m) => m.id === meetingId);
-      if (!mtg) return;
-      if (!canViewMeeting(currentUser, mtg) || currentUser.orgRole === 'guest') {
-        appendAudit(
-          'PERMISSION',
-          'MEETING_END_DENIED',
-          mtg.title,
-          `${currentUser.name} attempted to end a live meeting without authorization.`,
-          'BLOCKED'
-        );
-        showToast(
-          'Action restricted',
-          'You do not have permission to end this meeting room.',
-          'info'
-        );
-        return;
-      }
-      if (mtg.status !== 'live') return;
-
-      const endTime = nowTimeStr();
-      setMeetings((prev) =>
-        prev.map((m) => {
-          if (m.id !== meetingId) return m;
-          const nextDuration = !m.duration || m.duration === '00:01' ? '12m' : m.duration;
-          const nextSummary =
-            m.executiveSummary.trim() ||
-            `Recorded summary for "${m.title}" with ${m.participantIds.length} participants.`;
-          const nextDecisions =
-            m.keyDecisions.length > 0
-              ? m.keyDecisions
-              : ['Reviewed agenda items and captured follow-up owners.'];
-          return {
-            ...m,
-            status: 'recorded',
-            timeLabel: `Recorded · Ended ${endTime}`,
-            duration: nextDuration,
-            executiveSummary: nextSummary,
-            keyDecisions: nextDecisions,
-          };
-        })
-      );
-      appendAudit(
-        'WORKSPACE',
-        'MEETING_ENDED',
-        mtg.title,
-        `${currentUser.name} ended live meeting "${mtg.title}" and saved AI minutes.`,
-        'ALLOWED'
-      );
-      showToast('Meeting ended', `"${mtg.title}" saved to Recorded meetings.`, 'success');
-    },
-    [meetings, currentUser, appendAudit, showToast]
-  );
-
-  const pushMeetingActionToTasks = useCallback(
-    (meetingId: string, actionItemId: string) => {
-      const mtg = meetings.find((m) => m.id === meetingId);
-      const item = mtg?.actionItems.find((a) => a.id === actionItemId);
-      if (!mtg || !item) return;
-      if (!canViewMeeting(currentUser, mtg) || currentUser.orgRole === 'guest') {
-        appendAudit(
-          'PERMISSION',
-          'MEETING_ACTION_PUSH_DENIED',
-          mtg.title,
-          `${currentUser.name} attempted to push a meeting action item into workspace tasks without authorization.`,
-          'BLOCKED'
-        );
-        showToast(
-          'Action restricted',
-          'External guest accounts cannot push meeting action items into internal task queues.',
-          'info'
-        );
-        return;
-      }
-      if (item.pushedTaskId) {
-        showToast('Already in My Tasks', 'This meeting action item is already synced.', 'info');
-        return;
-      }
-      const preferredProjId = mtg.projectId;
-      const preferredProj = preferredProjId
-        ? projects.find((p) => p.id === preferredProjId && canViewProject(currentUser, p, teams))
-        : undefined;
-      const fallbackProj = projects.find(
-        (p) => p.status !== 'archived' && canViewProject(currentUser, p, teams)
-      );
-      const resolvedProjectId = preferredProj?.id ?? fallbackProj?.id;
-
-      const taskId = addTask({
-        title: item.title,
-        dueDate: normalizeTaskDate(item.dueDate) || addDaysIso(WORKSPACE_TODAY_ISO, 1),
-        priority: 'high',
-        projectId: resolvedProjectId,
-        sourceType: 'meetings',
-        sourceLabel: mtg.title.slice(0, 26),
-        sourceModule: 'meetings',
-        sourceEntityId: mtg.id,
-      });
-      setMeetings((prev) =>
-        prev.map((m) =>
-          m.id === meetingId
-            ? {
-                ...m,
-                actionItems: m.actionItems.map((a) =>
-                  a.id === actionItemId ? { ...a, pushedTaskId: taskId } : a
-                ),
-              }
-            : m
-        )
-      );
-      showToast('Pushed to My Tasks', `"${item.title.slice(0, 42)}..." added from AI Minutes.`, 'ai');
-    },
-    [meetings, currentUser, projects, teams, appendAudit, addTask, showToast]
-  );
+  const { meetings, setActiveMeetingId, createMeeting } =
+    useMeetingsCalendarBridge(currentUserId);
 
   const createSpace = useCallback(
     (input: CreateSpaceInput): WorkspaceSpace => {
@@ -6653,7 +6378,7 @@ export const AchillesProvider: React.FC<{
           baseAutomations,
           baseTemplates,
           emails,
-          meetings,
+          meetings: initialSnapshot.meetings,
           tasks,
           approvals,
           agents,
@@ -6690,7 +6415,6 @@ export const AchillesProvider: React.FC<{
     baseAutomations,
     baseTemplates,
     emails,
-    meetings,
     tasks,
     approvals,
     agents,
@@ -6728,7 +6452,7 @@ export const AchillesProvider: React.FC<{
     setTeams(fresh.teams);
     setSpaces(fresh.spaces);
     setEmails(fresh.emails);
-    setMeetings(fresh.meetings);
+    seedMeetingNotes(fresh.meetings);
     setAssets(fresh.assets);
     setBaseRecords(fresh.baseRecords);
     setBaseAccounts(fresh.baseAccounts);
@@ -6766,14 +6490,6 @@ export const AchillesProvider: React.FC<{
     setComposeMailTo('');
     setComposeMailSubject('');
 
-    setActiveMeetingId(
-      !nextUser
-        ? (fresh.meetings[0]?.id ?? '')
-        : (fresh.meetings.find((m) => canViewMeeting(nextUser, m))?.id ??
-            fresh.meetings[0]?.id ??
-            '')
-    );
-    setCreateMeetingModalOpen(false);
 
     setActiveAssetId(null);
     setWorkspaceTypeFilter('all');
@@ -6886,14 +6602,8 @@ export const AchillesProvider: React.FC<{
     markEmailRead,
     convertEmailToTask,
     meetings,
-    activeMeetingId,
     setActiveMeetingId,
-    createMeetingModalOpen,
-    setCreateMeetingModalOpen,
     createMeeting,
-    startMeeting,
-    endMeeting,
-    pushMeetingActionToTasks,
     assets,
     spaces,
     selectedSpaceId,

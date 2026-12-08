@@ -54,12 +54,12 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import { CopilotMessageList } from '../../components/overlays/CopilotMessageList';
 import { cn } from '../../lib/cn';
 import { getDynamicGreeting } from '../../lib/schedule';
+import { useMeetingsList } from '../../api/queries/useMeetings';
 import {
   canManageProject,
   canViewAgent,
   canViewAsset,
   canViewCopilotSession,
-  canViewMeeting,
   canViewNotification,
   canViewProject,
   isApprovalPendingForUser,
@@ -115,7 +115,6 @@ export const HomeModule: React.FC = () => {
     decideApproval,
     tasks,
     toggleTask,
-    meetings,
     getUserById,
     setActiveModule,
     homeInConversation: inConversation,
@@ -284,12 +283,10 @@ export const HomeModule: React.FC = () => {
     [openTasks]
   );
 
+  const { data: meetingsList = [] } = useMeetingsList({ enabled: canAccess('meetings') });
   const liveMeeting = useMemo(
-    () =>
-      meetings.find(
-        (m) => m.status === 'live' && canViewMeeting(currentUser, m)
-      ),
-    [meetings, currentUser]
+    () => meetingsList.find((m) => m.status === 'live'),
+    [meetingsList]
   );
 
   const primaryTimezone = useCalendarUiStore((s) => s.primaryTimezone);
@@ -1079,7 +1076,7 @@ export const HomeModule: React.FC = () => {
                   ·
                 </span>
                 <span className="text-xs text-muted-foreground font-mono tabular-nums shrink-0">
-                  {liveMeeting.timeLabel}
+                  Live
                 </span>
               </div>
               <Button

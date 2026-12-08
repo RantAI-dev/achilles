@@ -19,6 +19,7 @@ import {
 import { useAccess } from '../../api/AccessProvider';
 import { getAllowedAgentVisibilities } from '../../lib/permissions';
 import { chatNav } from '../../modules/chat/state/chatNav';
+import { setCreateDialogOpen as setMeetingCreateDialogOpen } from '../../modules/meetings/state/meetingsNav';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { Tooltip } from '../ui/tooltip';
@@ -44,7 +45,6 @@ export const QuickCreateMenu: React.FC<{ navExpanded: boolean }> = ({ navExpande
     openComposeMail,
     setAgentDialogOpen,
     setCreateIssueModalOpen,
-    setCreateMeetingModalOpen,
     setCreateApprovalModalOpen,
   } = useAchilles();
   const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
@@ -88,7 +88,7 @@ export const QuickCreateMenu: React.FC<{ navExpanded: boolean }> = ({ navExpande
             icon: <Video className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />,
             onSelect: () => {
               setActiveModule('meetings');
-              setCreateMeetingModalOpen(true);
+              setMeetingCreateDialogOpen(true);
             },
           },
         ]
