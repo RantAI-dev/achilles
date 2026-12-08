@@ -27,6 +27,7 @@ import {
   type CalendarBusyBlock,
   type CalendarViewEvent,
 } from './calendarMappers';
+import { useActingCaller } from '../../store/useActingCaller';
 
 interface BusyPopoverBodyProps {
   busy: CalendarBusyBlock;
@@ -97,9 +98,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   const rsvpOn = useRsvpEnabled();
   const { canAccess } = useAccess();
   const [scopeOpen, setScopeOpen] = useState(false);
-  // The acting person: in Door 1 the persona switch changes `currentUser` while the session's
-  // `me` stays the first sign-in, so the viewer must follow `currentUser` in both doors.
-  const callerId = currentUser.id;
+  const callerId = useActingCaller().id;
   const isOrganizer = ev.organizerId === callerId;
   const myAttendee = ev.attendees.find((a) => a.userId === callerId);
   // The organizer answers nothing; an invited attendee answers the event.

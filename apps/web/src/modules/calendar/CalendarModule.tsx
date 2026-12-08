@@ -51,6 +51,7 @@ import {
   type CalendarViewEvent,
 } from './calendarMappers';
 import { pickSmartSlot, type SmartBusyInterval, type SmartRoomTimelineEntry } from './smartSchedule';
+import { useActingCaller } from '../../store/useActingCaller';
 
 export const CalendarModule: React.FC = () => {
   const {
@@ -84,9 +85,9 @@ export const CalendarModule: React.FC = () => {
   const [editingEvent, setEditingEvent] = useState<CalendarViewEvent | null>(null);
   const [smartSlotByUser, setSmartSlotByUser] = useState<Record<string, string>>({});
 
-  // The acting person, as in the popover: the persona switch changes `currentUser`, not `me`.
-  const callerId = currentUser.id;
-  const isGuest = currentUser.orgRole === 'guest';
+  const { id: callerId, isGuest } = useActingCaller();
+  // A persona switch keeps this component mounted; an event selected as the last person stays shut.
+  useEffect(() => setSelectedEventKey(null), [callerId]);
   const effectiveViewMode: CalendarViewMode = isGuest && viewMode === 'rooms' ? 'week' : viewMode;
   const ianaTimeZone = getTimezoneIana(primaryTimezone);
 
