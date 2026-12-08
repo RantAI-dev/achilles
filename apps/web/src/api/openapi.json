@@ -3699,7 +3699,7 @@
             }
           },
           "409": {
-            "description": "Conversation archived, cross-org, or peer inactive",
+            "description": "Conversation archived, or the DM or ext_dm peer inactive",
             "content": {
               "application/json": {
                 "schema": {

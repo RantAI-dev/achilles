@@ -78,7 +78,7 @@ fn parse_empty_or_unit(headers: &HeaderMap, bytes: &Bytes) -> Result<(), ApiErro
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Caller is a guest or origin disallowed", body = ErrorEnvelope),
         (status = 404, description = "Conversation not found", body = ErrorEnvelope),
-        (status = 409, description = "Conversation archived, cross-org, or peer inactive", body = ErrorEnvelope),
+        (status = 409, description = "Conversation archived, or the DM or ext_dm peer inactive", body = ErrorEnvelope),
         (status = 503, description = "Media plane not configured", body = ErrorEnvelope),
     )
 )]
