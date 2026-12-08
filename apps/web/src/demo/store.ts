@@ -8,6 +8,7 @@ import orgFixture from './fixtures/org.json';
 import teamsFixture from './fixtures/teams.json';
 import usersFixture from './fixtures/users.json';
 import { isValidEmail, normalizeEmail } from './http';
+import { MeetingsStore } from './meetingsStore';
 import { NotificationsStore } from './notificationsStore';
 
 export type OrgRole = components['schemas']['OrgRole'];
@@ -167,6 +168,7 @@ export class DemoStore {
   readonly notifications = new NotificationsStore();
   readonly directory = new DirectoryStore();
   readonly calendar = new CalendarStore();
+  readonly meetings = new MeetingsStore();
   readonly eventBus = new DemoEventBus();
 
   private seq = 0;
@@ -176,6 +178,7 @@ export class DemoStore {
     this.chat.reset(this);
     this.directory.reset(this);
     this.calendar.reset(this);
+    this.meetings.reset(this);
   }
 
   nowIso(): string {
@@ -206,6 +209,7 @@ export class DemoStore {
     this.chat.reset(this);
     this.directory.reset(this);
     this.calendar.reset(this);
+    this.meetings.reset(this);
   }
 
   private seedFixtures(): void {
@@ -569,7 +573,12 @@ export class DemoStore {
         if (!conv) throw new Error(`no conversation ${conversationId}`);
         return { dissolvedAt: conv.dissolvedAt, dissolvedBy: conv.dissolvedBy };
       },
-      advanceScheduledJobs: async () => ({ processed: 0, succeeded: 0, failed: 0, retried: 0 }),
+      advanceScheduledJobs: async (body) => {
+        if (body.kind === 'meetings.reap') {
+          return this.meetings.advanceReap(body.orgId, body.advanceSeconds ?? 0);
+        }
+        return { processed: 0, succeeded: 0, failed: 0, retried: 0 };
+      },
     };
   }
 }

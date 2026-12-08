@@ -24,4 +24,7 @@ export const MIGRATED_MODULES: readonly string[] = [
   'admin.chats',
   'calendar',
   'calendar.settings',
+  // W3-6w: Meetings and its host controls.
+  'meetings',
+  'meetings.host',
 ];

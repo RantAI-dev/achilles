@@ -1,0 +1,449 @@
+import type { components } from '../../api/schema.gen';
+import {
+  charLength,
+  collectUnknownFields,
+  errorResponse,
+  type FieldError,
+  fieldError,
+  jsonResponse,
+  parseRawQuery,
+  parseUuid,
+  readJsonObject,
+  rejectBody,
+  trimWhitespace,
+} from '../http';
+import { DEMO_LIVEKIT_URL, signJoinToken } from '../meetingsJwt';
+import type {
+  MeetingDetailResponse,
+  MeetingKind,
+  MeetingParticipantRecord,
+  MeetingRecord,
+  MeetingResponse,
+} from '../meetingsStore';
+import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+
+type JoinMeetingResponse = components['schemas']['JoinMeetingResponseSchema'];
+type MeetingPageResponse = components['schemas']['MeetingPageResponse'];
+
+const MAX_TITLE_CHARS = 200;
+const MAX_INVITED_PARTICIPANTS = 99;
+const DEFAULT_LIST_LIMIT = 50;
+const MAX_LIST_LIMIT = 100;
+const CREATE_KEYS = new Set(['kind', 'title', 'participantIds', 'isLobbyEnabled']);
+const EMPTY_KEYS = new Set<string>();
+const WHOLE_INT_RE = /^[+-]?\d+$/;
+
+export function toMeetingResponse(m: MeetingRecord): MeetingResponse {
+  return {
+    id: m.id,
+    kind: m.kind,
+    status: m.status,
+    title: m.title,
+    hostId: m.hostId,
+    calendarEventId: m.calendarEventId,
+    conversationId: m.conversationId,
+    isLobbyEnabled: m.isLobbyEnabled,
+    isLocked: m.isLocked,
+    startedAt: m.startedAtMs !== null ? new Date(m.startedAtMs).toISOString() : null,
+    endedAt: m.endedAt,
+    endReason: m.endReason,
+    createdAt: m.createdAt,
+    updatedAt: m.updatedAt,
+  };
+}
+
+export function toMeetingDetailResponse(m: MeetingRecord): MeetingDetailResponse {
+  const sorted = [...m.participants].sort((a, b) => {
+    if (a.role === 'host' && b.role !== 'host') return -1;
+    if (a.role !== 'host' && b.role === 'host') return 1;
+    return a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0;
+  });
+  return {
+    ...toMeetingResponse(m),
+    participants: sorted.map((p) => ({
+      userId: p.userId,
+      role: p.role,
+      admissionState: p.admissionState,
+      isConnected: p.connectedAtMs !== null,
+    })),
+  };
+}
+
+/**
+ * Mirrors Axum's `parse_empty_or_unit`: an absent or empty body is accepted without checking
+ * `Content-Type`; any non-empty body must be JSON representing `{}` with no unknown fields.
+ */
+export async function parseEmptyOrUnitBody(
+  init: RequestInit,
+  requestId: string
+): Promise<{ ok: true } | { ok: false; response: Response }> {
+  const rawBody = init.body;
+  if (rawBody === undefined || rawBody === null) return { ok: true };
+  if (typeof rawBody === 'string' && rawBody.length === 0) return { ok: true };
+
+  const rejected = rejectBody(init, requestId);
+  if (rejected) return { ok: false, response: rejected };
+
+  const body = await readJsonObject(init.body);
+  if (!body) {
+    return { ok: false, response: errorResponse('invalid_request', requestId) };
+  }
+  const unknown = collectUnknownFields(body, EMPTY_KEYS);
+  if (unknown.length > 0) {
+    return { ok: false, response: errorResponse('invalid_request', requestId, { errors: unknown }) };
+  }
+  return { ok: true };
+}
+
+export function requireMeetingForParticipant(
+  ctx: RequestContext,
+  caller: CallerContext,
+  rawId: string
+): { ok: true; meeting: MeetingRecord; participant: MeetingParticipantRecord } | { ok: false; response: Response } {
+  const id = parseUuid(rawId);
+  if (!id) {
+    return {
+      ok: false,
+      response: errorResponse('invalid_request', ctx.requestId, {
+        errors: [fieldError('/id', 'invalid_uuid', 'Must be a valid UUID.')],
+      }),
+    };
+  }
+  const meeting = ctx.store.meetings.meetings.get(id);
+  if (!meeting || meeting.orgId !== caller.orgId) {
+    return { ok: false, response: errorResponse('not_found', ctx.requestId) };
+  }
+  const participant = ctx.store.meetings.findParticipant(meeting, caller.userId);
+  if (!participant) {
+    return { ok: false, response: errorResponse('not_found', ctx.requestId) };
+  }
+  return { ok: true, meeting, participant };
+}
+
+export function requireHostParticipant(
+  ctx: RequestContext,
+  caller: CallerContext,
+  rawId: string
+): { ok: true; meeting: MeetingRecord } | { ok: false; response: Response } {
+  const found = requireMeetingForParticipant(ctx, caller, rawId);
+  if (!found.ok) return found;
+  if (found.participant.role !== 'host') {
+    return { ok: false, response: errorResponse('permission_denied', ctx.requestId) };
+  }
+  return { ok: true, meeting: found.meeting };
+}
+
+export async function handleCreateMeeting(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const { caller } = auth;
+  if (caller.role === 'guest') {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const body = await readJsonObject(ctx.init.body);
+  if (!body) {
+    return errorResponse('invalid_request', ctx.requestId);
+  }
+  const unknown = collectUnknownFields(body, CREATE_KEYS);
+  if (unknown.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: unknown });
+  }
+
+  const errors: FieldError[] = [];
+  let kind: MeetingKind | null = null;
+  if (body.kind === 'instant' || body.kind === 'scheduled') {
+    kind = body.kind;
+  } else {
+    errors.push(fieldError('/kind', 'invalid', 'Kind must be "instant" or "scheduled".'));
+  }
+
+  let title = '';
+  if (typeof body.title === 'string') {
+    title = trimWhitespace(body.title);
+    if (title.length === 0 || charLength(title) > MAX_TITLE_CHARS) {
+      errors.push(fieldError('/title', 'invalid', 'Title must be between 1 and 200 characters.'));
+    }
+  } else {
+    errors.push(fieldError('/title', 'invalid_type', 'Title must be a string.'));
+  }
+
+  let isLobbyEnabled = false;
+  if ('isLobbyEnabled' in body) {
+    if (body.isLobbyEnabled === null) {
+      errors.push(fieldError('/isLobbyEnabled', 'null_not_allowed', 'isLobbyEnabled must be a boolean.'));
+    } else if (typeof body.isLobbyEnabled === 'boolean') {
+      isLobbyEnabled = body.isLobbyEnabled;
+    } else {
+      errors.push(fieldError('/isLobbyEnabled', 'invalid_type', 'isLobbyEnabled must be a boolean.'));
+    }
+  }
+
+  const invitedUserIds: string[] = [];
+  if (!Array.isArray(body.participantIds)) {
+    errors.push(fieldError('/participantIds', 'invalid_type', 'participantIds must be an array.'));
+  } else {
+    if (body.participantIds.length > MAX_INVITED_PARTICIPANTS) {
+      errors.push(fieldError('/participantIds', 'too_many_items', 'At most 99 participants may be invited.'));
+    }
+    const seen = new Set<string>();
+    for (let i = 0; i < body.participantIds.length; i += 1) {
+      const raw = body.participantIds[i];
+      const ptr = `/participantIds/${i}`;
+      const uid = typeof raw === 'string' ? parseUuid(raw) : null;
+      if (!uid) {
+        errors.push(fieldError(ptr, 'invalid_uuid', 'Must be a valid UUID.'));
+        continue;
+      }
+      if (uid === caller.userId) {
+        errors.push(fieldError(ptr, 'invalid', 'Cannot invite yourself to a meeting.'));
+        continue;
+      }
+      if (seen.has(uid)) {
+        errors.push(fieldError(ptr, 'duplicate', 'Duplicate participant id.'));
+        continue;
+      }
+      seen.add(uid);
+      const user = ctx.store.users.get(uid);
+      const membership = ctx.store.findMembership(caller.orgId, uid);
+      if (!user || !membership || user.status !== 'active' || membership.deactivatedAt !== null) {
+        errors.push(fieldError(ptr, 'not_found', 'User is not an active member of this organization.'));
+        continue;
+      }
+      invitedUserIds.push(uid);
+    }
+  }
+
+  if (errors.length > 0 || !kind) {
+    return errorResponse('invalid_request', ctx.requestId, { errors });
+  }
+
+  const id = crypto.randomUUID();
+  const now = ctx.store.meetings.nowIso();
+  const participants: MeetingParticipantRecord[] = [
+    {
+      id: crypto.randomUUID(),
+      orgId: caller.orgId,
+      userId: caller.userId,
+      role: 'host',
+      admissionState: 'admitted',
+      livekitSid: null,
+      connectedAtMs: null,
+    },
+    ...invitedUserIds.map((uid) => ({
+      id: crypto.randomUUID(),
+      orgId: caller.orgId,
+      userId: uid,
+      role: 'participant' as const,
+      admissionState: isLobbyEnabled ? ('pending' as const) : ('admitted' as const),
+      livekitSid: null,
+      connectedAtMs: null,
+    })),
+  ];
+
+  const meeting: MeetingRecord = {
+    id,
+    orgId: caller.orgId,
+    hostOrgId: caller.orgId,
+    kind,
+    status: 'idle',
+    title,
+    hostId: caller.userId,
+    calendarEventId: null,
+    conversationId: null,
+    isLobbyEnabled,
+    isLocked: false,
+    livekitRoomName: `m_${id}`,
+    reapEpoch: 0,
+    startedAtMs: null,
+    emptySinceMs: null,
+    endedAt: null,
+    endReason: null,
+    createdAt: now,
+    createdOrder: ctx.store.meetings.nextOrder(),
+    updatedAt: now,
+    participants,
+  };
+  ctx.store.meetings.meetings.set(id, meeting);
+
+  return jsonResponse(toMeetingDetailResponse(meeting), 201, ctx.requestId);
+}
+
+interface MeetingCursor {
+  v: 1;
+  order: number;
+  id: string;
+}
+
+function encodeMeetingCursor(cursor: MeetingCursor): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(cursor));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeMeetingCursor(raw: string): MeetingCursor | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(raw)) return null;
+  const padLen = (4 - (raw.length % 4)) % 4;
+  if (padLen === 3) return null;
+  try {
+    const binary = atob(raw.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<MeetingCursor>;
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.order !== 'number' ||
+      !Number.isInteger(parsed.order) ||
+      typeof parsed.id !== 'string' ||
+      !parseUuid(parsed.id)
+    ) {
+      return null;
+    }
+    return { v: 1, order: parsed.order, id: parsed.id };
+  } catch {
+    return null;
+  }
+}
+
+export async function handleListMeetings(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const { caller } = auth;
+
+  const query = parseRawQuery(ctx.rawQuery);
+  const errors: FieldError[] = [];
+  let limit = DEFAULT_LIST_LIMIT;
+  const rawLimit = query.values.get('limit');
+  if (query.invalidKeys.has('limit')) {
+    errors.push(fieldError('limit', 'out_of_range', 'Limit must be a positive integer.'));
+  } else if (rawLimit !== undefined) {
+    const trimmed = trimWhitespace(rawLimit);
+    if (!WHOLE_INT_RE.test(trimmed)) {
+      errors.push(fieldError('limit', 'out_of_range', 'Limit must be a positive integer.'));
+    } else {
+      const parsed = Number(trimmed);
+      if (!Number.isSafeInteger(parsed) || parsed < 1) {
+        errors.push(fieldError('limit', 'out_of_range', 'Limit must be a positive integer.'));
+      } else {
+        limit = Math.min(parsed, MAX_LIST_LIMIT);
+      }
+    }
+  }
+
+  let cursor: MeetingCursor | null = null;
+  const rawCursor = query.values.get('cursor');
+  if (query.invalidKeys.has('cursor')) {
+    errors.push(fieldError('cursor', 'invalid', 'Cursor is malformed or expired.'));
+  } else if (rawCursor !== undefined) {
+    cursor = decodeMeetingCursor(rawCursor);
+    if (!cursor) {
+      errors.push(fieldError('cursor', 'invalid', 'Cursor is malformed or expired.'));
+    }
+  }
+
+  if (errors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors });
+  }
+
+  const matching = [...ctx.store.meetings.meetings.values()]
+    .filter((m) => m.orgId === caller.orgId && ctx.store.meetings.findParticipant(m, caller.userId) !== undefined)
+    .sort((a, b) => b.createdOrder - a.createdOrder);
+
+  const afterCursor = cursor
+    ? matching.filter((m) => m.createdOrder < cursor.order)
+    : matching;
+
+  const hasMore = afterCursor.length > limit;
+  const slice = afterCursor.slice(0, limit);
+  const last = slice[slice.length - 1];
+  const nextCursor = hasMore && last ? encodeMeetingCursor({ v: 1, order: last.createdOrder, id: last.id }) : null;
+
+  const body: MeetingPageResponse = {
+    data: slice.map(toMeetingResponse),
+    nextCursor,
+  };
+  return jsonResponse(body, 200, ctx.requestId);
+}
+
+export async function handleGetMeeting(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  return jsonResponse(toMeetingDetailResponse(found.meeting), 200, ctx.requestId);
+}
+
+export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
+  if (!bodyCheck.ok) return bodyCheck.response;
+
+  const found = requireMeetingForParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  const { meeting, participant } = found;
+  const isHost = participant.role === 'host';
+
+  if (meeting.status === 'ended') {
+    return errorResponse('meeting_ended', ctx.requestId);
+  }
+  if (meeting.isLocked && !isHost) {
+    return errorResponse('meeting_locked', ctx.requestId);
+  }
+
+  const nowMs = ctx.store.meetings.nowMs();
+  const nowIso = new Date(nowMs).toISOString();
+
+  if (meeting.isLobbyEnabled && !isHost && participant.admissionState === 'pending') {
+    participant.admissionState = 'waiting';
+    meeting.updatedAt = nowIso;
+    return errorResponse('meeting_not_admitted', ctx.requestId);
+  }
+
+  if (!isHost || meeting.kind === 'call') {
+    if (participant.admissionState === 'rejected') {
+      return errorResponse('meeting_rejected', ctx.requestId);
+    }
+    if (participant.admissionState !== 'admitted') {
+      return errorResponse('meeting_not_admitted', ctx.requestId);
+    }
+  }
+
+  if (meeting.status === 'idle') {
+    meeting.status = 'live';
+    meeting.startedAtMs = nowMs;
+    meeting.emptySinceMs = nowMs;
+    meeting.reapEpoch += 1;
+    meeting.updatedAt = nowIso;
+  } else if (meeting.status === 'live' && !ctx.store.meetings.anyConnected(meeting)) {
+    meeting.emptySinceMs = nowMs;
+    meeting.reapEpoch += 1;
+    meeting.updatedAt = nowIso;
+  }
+
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const metadata = JSON.stringify({
+    meetingId: meeting.id,
+    userId: auth.caller.userId,
+    orgId: auth.caller.orgId,
+  });
+  const signed = await signJoinToken(
+    meeting.livekitRoomName,
+    {
+      identity: participant.id,
+      name: auth.caller.user.displayName,
+      metadata,
+    },
+    nowSecs
+  );
+
+  const response: JoinMeetingResponse = {
+    token: signed.token,
+    serverUrl: DEMO_LIVEKIT_URL,
+    roomName: meeting.livekitRoomName,
+    identity: participant.id,
+    expiresAt: new Date(signed.expiresAtSecs * 1000).toISOString(),
+  };
+  return jsonResponse(response, 200, ctx.requestId);
+}
