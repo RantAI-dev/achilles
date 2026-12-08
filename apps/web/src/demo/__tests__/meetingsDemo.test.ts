@@ -261,4 +261,18 @@ describe('MeetingsStore markConnected and onHostAction', () => {
     await demoFetch(`/v1/meetings/${meeting.id}/mute-all`, { method: 'POST' });
     expect(actions).toHaveLength(4);
   });
+
+  it('rejects a malformed participant id with 400 before any permission check, as the server does', async () => {
+    const store = new DemoStore();
+    const demoFetch = createDemoFetchWithStore(store, { browserSession: true });
+    const [meeting] = [...store.meetings.meetings.values()];
+    const invitee = meeting.participants.find((p) => p.role !== 'host')!;
+    demoFetch.setActingUser(invitee.userId);
+
+    for (const action of ['admit', 'deny', 'kick', 'mute']) {
+      const res = await demoFetch(`/v1/meetings/${meeting.id}/participants/not-a-uuid/${action}`, { method: 'POST' });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('invalid_request');
+    }
+  });
 });
