@@ -140,6 +140,8 @@ export function useEventFormChecks({
       setRoomConflicts(avail.conflicts);
       setRoomCheckFailed(false);
     } else {
+      // Old conflicts may be stale and would hide the warning.
+      setRoomConflicts([]);
       setRoomCheckFailed(true);
     }
   };
