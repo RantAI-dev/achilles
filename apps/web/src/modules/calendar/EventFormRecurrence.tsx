@@ -1,10 +1,12 @@
 import React from 'react';
 import { AlertTriangle, Repeat } from 'lucide-react';
+import type { RoomConflictResponse } from '../../api/clients/calendar';
 import type { CalendarHolidayMarker } from '../../components/ui/calendar';
 import { DatePicker } from '../../components/ui/date-picker';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { formatShortDate } from '../../lib/schedule';
 import { occurrenceWallClock, type RulePreview } from './recurrencePreview';
+import { isConflictedOccurrence } from './roomConflictLines';
 import { MAX_REPEAT_COUNT, type RepeatEnd, type RepeatFreq, type RepeatState } from './recurrenceRule';
 
 const FREQ_OPTIONS: SelectOption<RepeatFreq>[] = [
@@ -48,6 +50,8 @@ interface EventFormRecurrenceProps {
   workingDays: readonly number[];
   holidayByDate: ReadonlyMap<string, CalendarHolidayMarker>;
   startDate: string;
+  /** Room bookings clashing with the series, so the colliding preview row can be marked. */
+  roomConflicts: readonly RoomConflictResponse[];
 }
 
 export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
@@ -61,6 +65,7 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
   workingDays,
   holidayByDate,
   startDate,
+  roomConflicts,
 }) => {
   const freqOptions = locked ? FREQ_OPTIONS.filter((o) => o.value !== 'none') : FREQ_OPTIONS;
   const repeats = state.freq !== 'none';
@@ -204,10 +209,12 @@ export const EventFormRecurrence: React.FC<EventFormRecurrenceProps> = ({
           <ul className="space-y-0.5 text-xs text-muted-foreground tabular-nums" aria-label="Upcoming occurrences">
             {preview.next.map((occurrence, idx) => {
               const { date, time } = occurrenceWallClock(occurrence, timeZone);
+              const booked = isConflictedOccurrence(occurrence, roomConflicts);
               return (
                 <li key={idx}>
                   {formatShortDate(date)}
                   {time ? ` · ${time}` : ''}
+                  {booked ? ' · room booked' : ''}
                 </li>
               );
             })}
