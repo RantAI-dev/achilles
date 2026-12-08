@@ -213,6 +213,8 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         if (closed) return;
         const invitees = roster.invitees(options.meetingId);
         const admitted = new Set(invitees.map((inv) => inv.userId));
+        // A kick that the roster records (no longer admitted) is over; admitting them again shows them.
+        for (const id of [...kicked]) if (!admitted.has(id)) kicked.delete(id);
         const left = participants.some((p) => !p.isLocal && !admitted.has(p.userId));
         const known = new Set(participants.map((p) => p.userId));
         const joined = invitees.filter((inv) => !known.has(inv.userId) && !kicked.has(inv.userId));
