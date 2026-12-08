@@ -1,0 +1,83 @@
+// The media side of a meeting, behind one interface (docs/calendar-meetings.md "Two doors and the
+// gate"). Door 2 connects to LiveKit (./livekitSession.ts, which loads `livekit-client` on first use);
+// Door 1 and hybrid run the simulated stage from src/demo/media/. UI components never check which.
+
+/** A reaction everyone in the room sees for a few seconds. */
+export const MEETING_REACTIONS = ['👍', '👏', '🎉', '❤️', '😂', '😮'] as const;
+export type MeetingReaction = (typeof MEETING_REACTIONS)[number];
+
+/** Data-message topics on the room; tokens carry `canPublishData` but no metadata grant. */
+export const MEDIA_TOPICS = { hand: 'achilles.hand', reaction: 'achilles.reaction' } as const;
+
+export type MediaConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+
+/** Why the session ended, when it was not the local user's own `leave()`. */
+export type MediaDisconnectReason = 'left' | 'removed' | 'room_closed' | 'network' | 'unknown';
+
+export type MediaTrackSource = 'camera' | 'microphone' | 'screen_share';
+
+/** One person on the stage, local or remote. `userId` comes from the token identity's metadata. */
+export interface MediaParticipantState {
+  /** LiveKit identity (Door 2) or the simulated identity (Door 1). Stable for the session. */
+  identity: string;
+  userId: string;
+  isLocal: boolean;
+  micOn: boolean;
+  cameraOn: boolean;
+  screenSharing: boolean;
+  isSpeaking: boolean;
+  handRaised: boolean;
+}
+
+export interface MediaReactionEvent {
+  /** Unique per event, so the UI can key and expire it. */
+  id: string;
+  identity: string;
+  userId: string;
+  reaction: MeetingReaction;
+  at: number;
+}
+
+/** Everything the stage renders. A new object on every change, so it works with useSyncExternalStore. */
+export interface MediaSessionSnapshot {
+  connection: MediaConnectionState;
+  participants: MediaParticipantState[];
+  /** The newest reactions, oldest first, at most 20. */
+  reactions: MediaReactionEvent[];
+  /** Set once when a host mute (server side) turned the local microphone off; cleared by setMicrophone(true). */
+  mutedByHost: boolean;
+  disconnectReason: MediaDisconnectReason | null;
+}
+
+export interface MediaSession {
+  getSnapshot(): MediaSessionSnapshot;
+  /** Calls `listener` after every snapshot change. Returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void;
+  setMicrophone(on: boolean): Promise<void>;
+  setCamera(on: boolean): Promise<void>;
+  setScreenShare(on: boolean): Promise<void>;
+  setHandRaised(raised: boolean): Promise<void>;
+  sendReaction(reaction: MeetingReaction): Promise<void>;
+  /**
+   * Renders one participant's track into `element` (a <video> for camera and screen_share, an
+   * <audio> for microphone). Returns the detach function. The simulated stage draws a placeholder.
+   */
+  attach(identity: string, source: MediaTrackSource, element: HTMLMediaElement): () => void;
+  /** Disconnects and stops local tracks. Safe to call twice. */
+  leave(): Promise<void>;
+}
+
+export interface MediaConnectOptions {
+  /** From `POST /v1/meetings/{id}/join`; used once, right away (the token lives 60 s). */
+  serverUrl: string;
+  token: string;
+  identity: string;
+  userId: string;
+  meetingId: string;
+  micOn: boolean;
+  cameraOn: boolean;
+}
+
+export interface MediaSessionAdapter {
+  connect(options: MediaConnectOptions): Promise<MediaSession>;
+}
