@@ -15,20 +15,27 @@ import {
   toMeetingDetailResponse,
 } from './meetings';
 
+/** The server parses both path ids before any permission check, so a malformed id is a 400 for everyone. */
+function parseTargetPath(
+  ctx: RequestContext
+): { ok: true; userId: string } | { ok: false; response: Response } {
+  const invalid = (pointer: string) => ({
+    ok: false as const,
+    response: errorResponse('invalid_request', ctx.requestId, {
+      errors: [fieldError(pointer, 'invalid_uuid', 'Must be a valid UUID.')],
+    }),
+  });
+  if (!parseUuid(ctx.params.id)) return invalid('/id');
+  const userId = parseUuid(ctx.params.userId);
+  if (!userId) return invalid('/userId');
+  return { ok: true, userId };
+}
+
 function requireTargetParticipant(
   ctx: RequestContext,
   meeting: MeetingRecord,
-  rawUserId: string
+  userId: string
 ): { ok: true; target: MeetingParticipantRecord } | { ok: false; response: Response } {
-  const userId = parseUuid(rawUserId);
-  if (!userId) {
-    return {
-      ok: false,
-      response: errorResponse('invalid_request', ctx.requestId, {
-        errors: [fieldError('/userId', 'invalid_uuid', 'Must be a valid UUID.')],
-      }),
-    };
-  }
   const target = ctx.store.meetings.findParticipant(meeting, userId);
   if (!target) {
     return { ok: false, response: errorResponse('not_found', ctx.requestId) };
@@ -135,6 +142,8 @@ export async function handleAdmitParticipant(ctx: RequestContext): Promise<Respo
   if (!auth.ok) return auth.response;
   const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
   if (!bodyCheck.ok) return bodyCheck.response;
+  const targetPath = parseTargetPath(ctx);
+  if (!targetPath.ok) return targetPath.response;
 
   const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
@@ -143,7 +152,7 @@ export async function handleAdmitParticipant(ctx: RequestContext): Promise<Respo
   if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
 
-  const targetRes = requireTargetParticipant(ctx, meeting, ctx.params.userId);
+  const targetRes = requireTargetParticipant(ctx, meeting, targetPath.userId);
   if (!targetRes.ok) return targetRes.response;
   const { target } = targetRes;
 
@@ -163,6 +172,8 @@ export async function handleDenyParticipant(ctx: RequestContext): Promise<Respon
   if (!auth.ok) return auth.response;
   const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
   if (!bodyCheck.ok) return bodyCheck.response;
+  const targetPath = parseTargetPath(ctx);
+  if (!targetPath.ok) return targetPath.response;
 
   const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
@@ -171,7 +182,7 @@ export async function handleDenyParticipant(ctx: RequestContext): Promise<Respon
   if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
 
-  const targetRes = requireTargetParticipant(ctx, meeting, ctx.params.userId);
+  const targetRes = requireTargetParticipant(ctx, meeting, targetPath.userId);
   if (!targetRes.ok) return targetRes.response;
   const { target } = targetRes;
 
@@ -196,6 +207,8 @@ export async function handleKickParticipant(ctx: RequestContext): Promise<Respon
   if (!auth.ok) return auth.response;
   const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
   if (!bodyCheck.ok) return bodyCheck.response;
+  const targetPath = parseTargetPath(ctx);
+  if (!targetPath.ok) return targetPath.response;
 
   const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
@@ -204,7 +217,7 @@ export async function handleKickParticipant(ctx: RequestContext): Promise<Respon
   if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
 
-  const targetRes = requireTargetParticipant(ctx, meeting, ctx.params.userId);
+  const targetRes = requireTargetParticipant(ctx, meeting, targetPath.userId);
   if (!targetRes.ok) return targetRes.response;
   const { target } = targetRes;
 
@@ -233,6 +246,8 @@ export async function handleMuteParticipant(ctx: RequestContext): Promise<Respon
   if (!auth.ok) return auth.response;
   const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
   if (!bodyCheck.ok) return bodyCheck.response;
+  const targetPath = parseTargetPath(ctx);
+  if (!targetPath.ok) return targetPath.response;
 
   const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
   if (!found.ok) return found.response;
@@ -241,7 +256,7 @@ export async function handleMuteParticipant(ctx: RequestContext): Promise<Respon
   if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
   if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
 
-  const targetRes = requireTargetParticipant(ctx, meeting, ctx.params.userId);
+  const targetRes = requireTargetParticipant(ctx, meeting, targetPath.userId);
   if (!targetRes.ok) return targetRes.response;
 
   if (meeting.status !== 'live') {
