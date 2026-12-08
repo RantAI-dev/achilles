@@ -76,25 +76,22 @@ export async function createUser(opts: { orgId?: string; role?: string; status?:
   const email = uniqueEmail();
   const status = opts.status ?? "active";
   const hash = status === "invited" ? null : await passwordHash();
+  // One statement, not three: a user, a primary email and a membership must become visible
+  // together. Split across statements, a sign-in issued right away can observe the user before
+  // its membership lands under parallel load and fails as if the account had no organization.
   await exec(
-    "INSERT INTO users (id, display_name, password_hash, status) VALUES ($1, $2, $3, $4)",
+    "WITH u AS (INSERT INTO users (id, display_name, password_hash, status) VALUES ($1, $2, $3, $4) RETURNING id), " +
+      "e AS (INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) SELECT $5, id, $6, $7, true FROM u RETURNING id), " +
+      "m AS (INSERT INTO org_members (id, org_id, user_id, role) SELECT $8, $9, id, $10 FROM u RETURNING id) SELECT COUNT(*) FROM u",
     userId,
     "Contract User",
     hash,
     status,
-  );
-  await exec(
-    "INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) VALUES ($1, $2, $3, $4, true)",
     Bun.randomUUIDv7(),
-    userId,
     email,
     email.toLowerCase(),
-  );
-  await exec(
-    "INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, $4)",
     Bun.randomUUIDv7(),
     orgId,
-    userId,
     opts.role ?? "member",
   );
   return { userId, orgId, email, password: PASSWORD };
