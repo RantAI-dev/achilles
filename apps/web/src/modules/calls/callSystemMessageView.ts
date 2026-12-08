@@ -10,16 +10,31 @@ export interface CallSystemMessageView {
   media: 'audio' | 'video';
 }
 
+type Media = CallSystemMessageView['media'];
+
+// The caller (`actorId`) and everyone else read different sentences for the same missed or declined call.
+const MISSED_LABELS: Record<'caller' | 'other', Record<Media, string>> = {
+  caller: { audio: 'No answer to your audio call', video: 'No answer to your video call' },
+  other: { audio: 'You missed an audio call', video: 'You missed a video call' },
+};
+
+const DECLINED_LABELS: Record<'caller' | 'other', Record<Media, string>> = {
+  caller: { audio: 'Audio call declined', video: 'Video call declined' },
+  other: { audio: 'You declined an audio call', video: 'You declined a video call' },
+};
+
 /**
- * How a `call_ended` or `call_missed` system message reads in the conversation. The label comes from the
- * payload, not the server's body ("Missed audio call from Sam Rivera."), so the row stays a short line
- * with an icon. Returns null for every other system type.
+ * How a call system message reads for one viewer, in the thread row and in the sidebar preview. The label
+ * comes from the payload, not the server's body ("Missed audio call from Sam Rivera."), so the viewer never
+ * sees their own name in it. Returns null for every other system type. A missing media kind means audio.
  */
 export function callSystemMessageView(
-  system: Pick<SystemInfo, 'type' | 'mediaKind' | 'durationSeconds'> | null | undefined
+  system: Pick<SystemInfo, 'type' | 'actorId' | 'mediaKind' | 'durationSeconds'> | null | undefined,
+  viewerId: string
 ): CallSystemMessageView | null {
   if (!system) return null;
-  const media = system.mediaKind === 'video' ? 'video' : 'audio';
+  const media: Media = system.mediaKind === 'video' ? 'video' : 'audio';
+  const role = system.actorId === viewerId ? 'caller' : 'other';
 
   if (system.type === 'call_ended') {
     const label =
@@ -29,7 +44,10 @@ export function callSystemMessageView(
     return { label, media };
   }
   if (system.type === 'call_missed') {
-    return { label: media === 'video' ? 'Missed video call' : 'Missed call', media };
+    return { label: MISSED_LABELS[role][media], media };
+  }
+  if (system.type === 'call_declined') {
+    return { label: DECLINED_LABELS[role][media], media };
   }
   return null;
 }

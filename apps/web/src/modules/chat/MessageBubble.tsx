@@ -128,7 +128,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   }, [reactions, selfUserId]);
 
   if (messageKind === 'system') {
-    return <SystemMessageRow message={message} isHighlighted={isHighlighted} />;
+    return <SystemMessageRow message={message} isHighlighted={isHighlighted} selfUserId={selfUserId} />;
   }
 
   const receiptsOpen =
