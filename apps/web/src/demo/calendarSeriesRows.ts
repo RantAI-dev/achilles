@@ -152,10 +152,12 @@ export function recordRow(ev: CalendarEventRecord, tz: string, window: TimeWindo
 /** Every visible row of one record: a master's occurrences, or a single event or exception. */
 export function rowsOf(
   ev: CalendarEventRecord,
-  events: Iterable<CalendarEventRecord>,
+  events: readonly CalendarEventRecord[],
   tz: string,
   window: TimeWindow | null,
 ): SeriesRow[] {
   if (hasRule(ev)) return occurrenceRows(ev, replacedKeys(events, ev.id), tz, window);
+  // Cancelling a series cancels its exceptions with it; they stay on record but show nowhere.
+  if (isExceptionRecord(ev) && events.some((m) => m.id === ev.seriesId && m.cancelledAt !== null)) return [];
   return recordRow(ev, tz, window);
 }
