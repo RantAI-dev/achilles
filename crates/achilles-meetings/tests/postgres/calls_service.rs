@@ -612,3 +612,85 @@ async fn active_call_reader_and_list_active() {
     assert_eq!(summary.joined_count, 1);
     assert_eq!(summary.my_state.as_deref(), Some("ringing"));
 }
+
+#[tokio::test]
+async fn declined_direct_call_writes_call_declined_and_a_cancel_still_writes_call_missed() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org, "Bob", OrgRole::Member).await;
+    let dm = insert_dm(&db.pool, org, alice, bob).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org, alice, OrgRole::Member);
+    let bob_c = caller(org, bob, OrgRole::Member);
+
+    let declined = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    svc.decline(&bob_c, declined.call.snapshot.id)
+        .await
+        .unwrap();
+
+    let system_rows = |pool: PgPool| async move {
+        sqlx::query(
+            "SELECT body, payload->>'type' AS sys_type FROM messages \
+             WHERE conversation_id = $1 AND kind = 'system' ORDER BY seq",
+        )
+        .bind(dm)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            (
+                row.try_get::<String, _>("body").unwrap(),
+                row.try_get::<String, _>("sys_type").unwrap(),
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        system_rows(db.pool.clone()).await,
+        vec![(
+            "Declined audio call from Alice.".to_owned(),
+            "call_declined".to_owned()
+        )],
+        "a declined call writes one call_declined message and no call_missed"
+    );
+
+    let cancelled = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    svc.cancel(&alice_c, cancelled.call.snapshot.id)
+        .await
+        .unwrap();
+
+    let after_cancel = system_rows(db.pool.clone()).await;
+    assert_eq!(
+        after_cancel.last(),
+        Some(&(
+            "Missed audio call from Alice.".to_owned(),
+            "call_missed".to_owned()
+        )),
+        "a cancelled, unanswered call still writes call_missed"
+    );
+    assert_eq!(after_cancel.len(), 2);
+}
