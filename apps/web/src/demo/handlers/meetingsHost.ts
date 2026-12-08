@@ -1,0 +1,294 @@
+import {
+  errorResponse,
+  type FieldError,
+  fieldError,
+  jsonResponse,
+  noContentResponse,
+  parseUuid,
+  readJsonObject,
+} from '../http';
+import type { MeetingParticipantRecord, MeetingRecord } from '../meetingsStore';
+import { type RequestContext, resolveCaller } from './auth';
+import {
+  parseEmptyOrUnitBody,
+  requireHostParticipant,
+  toMeetingDetailResponse,
+} from './meetings';
+
+function requireTargetParticipant(
+  ctx: RequestContext,
+  meeting: MeetingRecord,
+  rawUserId: string
+): { ok: true; target: MeetingParticipantRecord } | { ok: false; response: Response } {
+  const userId = parseUuid(rawUserId);
+  if (!userId) {
+    return {
+      ok: false,
+      response: errorResponse('invalid_request', ctx.requestId, {
+        errors: [fieldError('/userId', 'invalid_uuid', 'Must be a valid UUID.')],
+      }),
+    };
+  }
+  const target = ctx.store.meetings.findParticipant(meeting, userId);
+  if (!target) {
+    return { ok: false, response: errorResponse('not_found', ctx.requestId) };
+  }
+  return { ok: true, target };
+}
+
+export async function handleUpdateMeetingSettings(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+
+  const body = await readJsonObject(ctx.init.body);
+  if (!body) {
+    return errorResponse('invalid_request', ctx.requestId);
+  }
+  const keys = Object.keys(body);
+  if (keys.length === 0) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      message: 'At least one setting must be provided.',
+    });
+  }
+
+  const errors: FieldError[] = [];
+  let nextLockedInput: boolean | undefined;
+  let nextLobbyInput: boolean | undefined;
+
+  for (const key of keys) {
+    const val = body[key];
+    if (key === 'isLocked') {
+      if (typeof val === 'boolean') {
+        nextLockedInput = val;
+      } else {
+        errors.push(
+          fieldError(
+            '/isLocked',
+            val === null ? 'null_not_allowed' : 'invalid_type',
+            'isLocked must be a boolean.'
+          )
+        );
+      }
+    } else if (key === 'isLobbyEnabled') {
+      if (typeof val === 'boolean') {
+        nextLobbyInput = val;
+      } else {
+        errors.push(
+          fieldError(
+            '/isLobbyEnabled',
+            val === null ? 'null_not_allowed' : 'invalid_type',
+            'isLobbyEnabled must be a boolean.'
+          )
+        );
+      }
+    } else {
+      errors.push(fieldError(`/${key}`, 'unknown_field', 'Unknown field.'));
+    }
+  }
+
+  if (errors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors });
+  }
+
+  const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  const { meeting } = found;
+
+  if (meeting.kind === 'call') {
+    return errorResponse('conflict', ctx.requestId);
+  }
+  if (meeting.status === 'ended') {
+    return errorResponse('meeting_ended', ctx.requestId);
+  }
+
+  const curLocked = meeting.isLocked;
+  const curLobby = meeting.isLobbyEnabled;
+  const nextLocked = nextLockedInput ?? curLocked;
+  const nextLobby = nextLobbyInput ?? curLobby;
+  const nowIso = ctx.store.meetings.nowIso();
+
+  if (!curLobby && nextLobby) {
+    for (const p of meeting.participants) {
+      if (p.role !== 'host' && p.admissionState === 'admitted' && p.connectedAtMs === null) {
+        p.admissionState = 'pending';
+      }
+    }
+  } else if (curLobby && !nextLobby) {
+    for (const p of meeting.participants) {
+      if (p.role !== 'host' && (p.admissionState === 'pending' || p.admissionState === 'waiting')) {
+        p.admissionState = 'admitted';
+      }
+    }
+  }
+
+  if (nextLocked !== curLocked || nextLobby !== curLobby) {
+    meeting.isLocked = nextLocked;
+    meeting.isLobbyEnabled = nextLobby;
+    meeting.updatedAt = nowIso;
+  }
+
+  return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
+}
+
+export async function handleAdmitParticipant(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
+  if (!bodyCheck.ok) return bodyCheck.response;
+
+  const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  const { meeting } = found;
+
+  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
+  if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
+
+  const targetRes = requireTargetParticipant(ctx, meeting, ctx.params.userId);
+  if (!targetRes.ok) return targetRes.response;
+  const { target } = targetRes;
+
+  if (target.role === 'host') {
+    return errorResponse('conflict', ctx.requestId, { message: 'Cannot admit the meeting host.' });
+  }
+  if (target.admissionState !== 'admitted') {
+    target.admissionState = 'admitted';
+    meeting.updatedAt = ctx.store.meetings.nowIso();
+  }
+
+  return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
+}
+
+export async function handleDenyParticipant(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
+  if (!bodyCheck.ok) return bodyCheck.response;
+
+  const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  const { meeting } = found;
+
+  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
+  if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
+
+  const targetRes = requireTargetParticipant(ctx, meeting, ctx.params.userId);
+  if (!targetRes.ok) return targetRes.response;
+  const { target } = targetRes;
+
+  if (target.role === 'host') {
+    return errorResponse('conflict', ctx.requestId, { message: 'Cannot deny the meeting host.' });
+  }
+  if (target.admissionState === 'admitted') {
+    return errorResponse('conflict', ctx.requestId, {
+      message: 'Cannot deny an admitted participant; use kick instead.',
+    });
+  }
+  if (target.admissionState !== 'rejected') {
+    target.admissionState = 'rejected';
+    meeting.updatedAt = ctx.store.meetings.nowIso();
+  }
+
+  return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
+}
+
+export async function handleKickParticipant(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
+  if (!bodyCheck.ok) return bodyCheck.response;
+
+  const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  const { meeting } = found;
+
+  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
+  if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
+
+  const targetRes = requireTargetParticipant(ctx, meeting, ctx.params.userId);
+  if (!targetRes.ok) return targetRes.response;
+  const { target } = targetRes;
+
+  if (target.role === 'host') {
+    return errorResponse('conflict', ctx.requestId, { message: 'Cannot kick the meeting host.' });
+  }
+
+  const wasConnected = target.connectedAtMs !== null;
+  const nowMs = ctx.store.meetings.nowMs();
+  target.admissionState = 'rejected';
+  target.livekitSid = null;
+  target.connectedAtMs = null;
+  meeting.updatedAt = new Date(nowMs).toISOString();
+
+  if (meeting.status === 'live' && wasConnected && !ctx.store.meetings.anyConnected(meeting)) {
+    meeting.emptySinceMs = nowMs;
+    meeting.reapEpoch += 1;
+  }
+
+  return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
+}
+
+export async function handleMuteParticipant(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
+  if (!bodyCheck.ok) return bodyCheck.response;
+
+  const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  const { meeting } = found;
+
+  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
+  if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
+
+  const targetRes = requireTargetParticipant(ctx, meeting, ctx.params.userId);
+  if (!targetRes.ok) return targetRes.response;
+
+  if (meeting.status !== 'live') {
+    return errorResponse('conflict', ctx.requestId, { message: 'Meeting is not live.' });
+  }
+  return noContentResponse(ctx.requestId);
+}
+
+export async function handleMuteAll(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
+  if (!bodyCheck.ok) return bodyCheck.response;
+
+  const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  const { meeting } = found;
+
+  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
+  if (meeting.status === 'ended') return errorResponse('meeting_ended', ctx.requestId);
+  if (meeting.status !== 'live') {
+    return errorResponse('conflict', ctx.requestId, { message: 'Meeting is not live.' });
+  }
+  return noContentResponse(ctx.requestId);
+}
+
+export async function handleEndMeeting(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const bodyCheck = await parseEmptyOrUnitBody(ctx.init, ctx.requestId);
+  if (!bodyCheck.ok) return bodyCheck.response;
+
+  const found = requireHostParticipant(ctx, auth.caller, ctx.params.id);
+  if (!found.ok) return found.response;
+  const { meeting } = found;
+
+  if (meeting.kind === 'call') return errorResponse('conflict', ctx.requestId);
+
+  const nowMs = ctx.store.meetings.nowMs();
+  if (meeting.status === 'live') {
+    ctx.store.meetings.closeMeeting(meeting, 'host_ended', nowMs);
+  } else if (meeting.status === 'idle' && meeting.kind !== 'scheduled') {
+    const nowIso = new Date(nowMs).toISOString();
+    meeting.status = 'ended';
+    meeting.endedAt = nowIso;
+    meeting.endReason = 'host_ended';
+    meeting.updatedAt = nowIso;
+  }
+
+  return jsonResponse(toMeetingDetailResponse(meeting), 200, ctx.requestId);
+}

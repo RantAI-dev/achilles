@@ -8,5 +8,57 @@
       "cfee272a-fb45-51e4-ae97-94771712ebae",
       "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e"
     ]
+  },
+  {
+    "id": "a7ea9f50-e6c1-59e6-8e0c-838577f3c4bb",
+    "kind": "scheduled",
+    "title": "Weekly product sync",
+    "hostId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+    "participantIds": [
+      "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "784de967-6af3-5f40-9bb5-287dd2f528e8",
+      "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "d4cc8050-8209-5c02-b950-b6469d957f36"
+    ]
+  },
+  {
+    "id": "505d96ff-73e2-5810-8192-e564af1f881d",
+    "kind": "scheduled",
+    "title": "Frontend sprint 12 & mobile checkout QA",
+    "hostId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+    "participantIds": [
+      "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+      "784de967-6af3-5f40-9bb5-287dd2f528e8"
+    ]
+  },
+  {
+    "id": "da760e44-1990-5faa-9cd7-f07bd333563e",
+    "kind": "scheduled",
+    "title": "Q4 budget close & vendor renewal review",
+    "hostId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+    "participantIds": [
+      "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "94bcde57-5863-5a56-8dac-48bc39c90cef"
+    ]
+  },
+  {
+    "id": "ed825b01-373f-5de0-b283-359513a84cef",
+    "kind": "scheduled",
+    "title": "Team onboarding & ops planning",
+    "hostId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+    "participantIds": [
+      "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "1e061d35-5269-5635-b4d2-b8f0f04352ba"
+    ]
+  },
+  {
+    "id": "7c68226e-377c-543e-b59c-03c34db09d9b",
+    "kind": "scheduled",
+    "title": "Northstar enterprise pilot kickoff",
+    "hostId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+    "participantIds": [
+      "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "fa369b35-6fe9-5689-bddb-96773dfb0a6c"
+    ]
   }
 ]
