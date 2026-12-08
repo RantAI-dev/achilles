@@ -95,7 +95,8 @@ where
     Ok(allowed)
 }
 
-/// Locks `chat_channel_counters` for `conversation_id` (`FOR UPDATE`), first in the call lock order.
+/// Locks `chat_channel_counters` for `conversation_id` (`FOR UPDATE`). A call transaction takes this
+/// row first, before any other row.
 pub(crate) async fn lock_counter(
     conn: &mut PgConnection,
     conversation_id: Uuid,

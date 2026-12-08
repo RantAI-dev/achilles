@@ -46,7 +46,9 @@ pub fn register_call_card(registry: &mut CardRegistry) -> Result<(), CardRegistr
     registry.register(Arc::new(CallCardHandler))
 }
 
-/// The calls service. Every transition is one transaction in the calls lock order.
+/// The calls service. Every transition is one transaction. Its lock order: the conversation's
+/// `chat_channel_counters` row first, before any other row; then `calls`, `call_participants` by user,
+/// conversations and messages, `meetings`, `meeting_participants` by user.
 pub struct CallService {
     pub(crate) pool: PgPool,
     pub(crate) perm: Arc<dyn PermissionService>,
