@@ -6,6 +6,8 @@ import type { MeetingSessionPhase } from './state/useMeetingSession';
 interface MeetingWaitingViewProps {
   phase: Extract<MeetingSessionPhase, 'waiting' | 'declined' | 'locked' | 'removed' | 'ended'>;
   onBack: () => void;
+  /** Full ended label such as "Ended · Ended by host", shown under the ended copy. */
+  endReasonLabel?: string;
 }
 
 const VIEW_COPY: Record<
@@ -39,7 +41,11 @@ const VIEW_COPY: Record<
   },
 };
 
-export const MeetingWaitingView: React.FC<MeetingWaitingViewProps> = ({ phase, onBack }) => {
+export const MeetingWaitingView: React.FC<MeetingWaitingViewProps> = ({
+  phase,
+  onBack,
+  endReasonLabel,
+}) => {
   const copy = VIEW_COPY[phase];
 
   return (
@@ -50,6 +56,9 @@ export const MeetingWaitingView: React.FC<MeetingWaitingViewProps> = ({ phase, o
       <div className="space-y-1 max-w-sm">
         <h2 className="text-base font-semibold text-zinc-100">{copy.title}</h2>
         <p className="text-xs text-zinc-400">{copy.subtitle}</p>
+        {phase === 'ended' && endReasonLabel && (
+          <p className="text-xs font-medium text-zinc-300">{endReasonLabel}</p>
+        )}
       </div>
       {phase !== 'waiting' && (
         <Button variant="secondary" size="sm" onClick={onBack}>

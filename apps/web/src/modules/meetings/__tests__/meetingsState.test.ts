@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { MeetingDetail, MeetingResponse } from '../../../api/clients/meetings';
-import { detailPollMs } from '../state/detailPoll';
+import { detailPollConfig, detailPollMs } from '../state/detailPoll';
+import { formatMeetingStatusLabel } from '../state/statusLabel';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { mapMeetingToRecord } from '../state/calendarBridge';
 import {
@@ -127,17 +128,37 @@ describe('detailPollMs', () => {
     ({ status, isLobbyEnabled }) as unknown as MeetingDetail;
 
   it('polls fast while waiting and for a host with the lobby on', () => {
-    expect(detailPollMs(detail('live'), 'waiting', false)).toBe(3000);
-    expect(detailPollMs(detail('idle', true), 'idle', true)).toBe(3000);
+    expect(detailPollMs(detail('live'), 'waiting', false)).toBe(detailPollConfig.fastMs);
+    expect(detailPollMs(detail('idle', true), 'idle', true)).toBe(detailPollConfig.fastMs);
   });
 
   it('refreshes presence for everyone on the stage, not only the host', () => {
-    expect(detailPollMs(detail('live'), 'connected', false)).toBe(5000);
-    expect(detailPollMs(detail('live'), 'idle', true)).toBe(5000);
+    expect(detailPollMs(detail('live'), 'connected', false)).toBe(detailPollConfig.slowMs);
+    expect(detailPollMs(detail('live'), 'idle', true)).toBe(detailPollConfig.slowMs);
   });
 
   it('stops once the meeting has ended or nobody needs fresh data', () => {
     expect(detailPollMs(detail('ended', true), 'connected', true)).toBe(false);
     expect(detailPollMs(detail('live'), 'idle', false)).toBe(false);
+  });
+});
+
+describe('formatMeetingStatusLabel', () => {
+  it('labels the lifecycle states', () => {
+    expect(formatMeetingStatusLabel({ status: 'idle', endReason: null })).toBe('Not started');
+    expect(formatMeetingStatusLabel({ status: 'live', endReason: null })).toBe('Live');
+  });
+
+  it('names the end reason after Ended', () => {
+    expect(formatMeetingStatusLabel({ status: 'ended', endReason: 'empty' })).toBe(
+      'Ended · Everyone left'
+    );
+    expect(formatMeetingStatusLabel({ status: 'ended', endReason: 'max_duration' })).toBe(
+      'Ended · Reached 12 hours'
+    );
+    expect(formatMeetingStatusLabel({ status: 'ended', endReason: 'host_ended' })).toBe(
+      'Ended · Ended by host'
+    );
+    expect(formatMeetingStatusLabel({ status: 'ended', endReason: null })).toBe('Ended');
   });
 });

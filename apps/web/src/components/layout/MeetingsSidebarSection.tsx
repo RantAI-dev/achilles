@@ -8,6 +8,7 @@ import {
   setCreateDialogOpen,
   useMeetingsNav,
 } from '../../modules/meetings/state/meetingsNav';
+import { formatMeetingStatusLabel } from '../../modules/meetings/state/statusLabel';
 import { useAchilles } from '../../store/AchillesContext';
 
 export const MeetingsSidebarSection: React.FC = () => {
@@ -46,8 +47,7 @@ export const MeetingsSidebarSection: React.FC = () => {
         <div className="space-y-2">
           {meetings.map((m) => {
             const active = resolvedActiveId === m.id;
-            const badgeLabel =
-              m.status === 'live' ? 'Live' : m.status === 'idle' ? 'Not started' : 'Ended';
+            const badgeLabel = formatMeetingStatusLabel(m);
             return (
               <button
                 key={m.id}

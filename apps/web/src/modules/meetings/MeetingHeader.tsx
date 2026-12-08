@@ -2,6 +2,7 @@ import React from 'react';
 import { DoorOpen, Lock, Plus, ShieldCheck, Unlock } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { Button } from '../../components/ui/button';
+import { formatMeetingStatusLabel } from './state/statusLabel';
 
 interface MeetingHeaderProps {
   meeting: MeetingDetail;
@@ -11,21 +12,6 @@ interface MeetingHeaderProps {
   onNewMeeting: () => void;
   onToggleLock: () => void;
   onToggleLobby: () => void;
-}
-
-export function formatMeetingStatusLabel(meeting: Pick<MeetingDetail, 'status' | 'endReason'>): string {
-  if (meeting.status === 'idle') return 'Not started';
-  if (meeting.status === 'live') return 'Live';
-  switch (meeting.endReason) {
-    case 'empty':
-      return 'Ended · Everyone left';
-    case 'max_duration':
-      return 'Ended · Reached 12 hours';
-    case 'host_ended':
-      return 'Ended · Ended by host';
-    default:
-      return 'Ended';
-  }
 }
 
 export const MeetingHeader: React.FC<MeetingHeaderProps> = ({
