@@ -83,6 +83,29 @@ describe('simulated stage roster', () => {
     session.leave();
   });
 
+  it('shows a kicked participant again once the host admits them again', async () => {
+    const { demo, store, call, session } = await openStageFor(JORDAN);
+    demo.setActingUser(JORDAN);
+    await demo(`/v1/calls/${call.id}/accept`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ clientId: crypto.randomUUID() }),
+    });
+    const meeting = store.meetings.meetings.get(call.meetingId)!;
+    const jordanRow = store.meetings.findParticipant(meeting, JORDAN)!;
+
+    // The demo kick route rejects the participant, then tells the stage.
+    jordanRow.admissionState = 'rejected';
+    store.meetings.emitHostAction(call.meetingId, { kind: 'kick', userId: JORDAN });
+    store.meetings.emitRosterChange(call.meetingId);
+    expect(onStage(session)).toEqual([ALEX]);
+
+    jordanRow.admissionState = 'admitted';
+    store.meetings.emitRosterChange(call.meetingId);
+    expect(onStage(session).sort()).toEqual([ALEX, JORDAN].sort());
+    session.leave();
+  });
+
   it('removes a participant who leaves the call on a roster change', async () => {
     const { demo, store, call, session } = await openStageFor(JORDAN);
     demo.setActingUser(JORDAN);
