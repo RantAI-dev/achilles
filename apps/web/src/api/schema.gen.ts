@@ -6083,7 +6083,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Conversation archived, cross-org, or peer inactive */
+            /** @description Conversation archived, or the DM or ext_dm peer inactive */
             409: {
                 headers: {
                     [name: string]: unknown;
