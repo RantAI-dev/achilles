@@ -1,18 +1,20 @@
 import { useEffect } from 'react';
 import { useAchilles } from '../../store/AchillesContext';
+import { CallDock } from './CallDock';
 import { CallOverlay } from './CallOverlay';
-import { overlayViewOf } from './callOverlayView';
+import { overlayViewOf, titleOfCall } from './callOverlayView';
 import { useCallPeople } from './useCallPeople';
 import { useCalls } from './callsContext';
 import { startRingTone } from './ringTone';
 
-/** Mounted once in the shell, outside <main>, so a ring survives module navigation. */
+/** Mounted once in the shell, outside <main>, so a ring or a call survives module navigation. */
 export function CallLayer() {
   const calls = useCalls();
   const { currentUser } = useAchilles();
   const people = useCallPeople();
+  const { state } = calls;
   const view = overlayViewOf({
-    state: calls.state,
+    state,
     userId: currentUser.id,
     nameOf: people.nameOf,
     groupNameOf: people.groupNameOf,
@@ -24,16 +26,38 @@ export function CallLayer() {
     return startRingTone();
   }, [loudRing]);
 
+  const call = state.call;
+  const dockPhase =
+    state.phase === 'connecting' || state.phase === 'live' || state.phase === 'rejoinable' ? state.phase : null;
+
   return (
-    <CallOverlay
-      view={view}
-      userOf={people.userOf}
-      actions={{
-        accept: (callId, opts) => void calls.accept(callId, opts),
-        decline: (callId) => void calls.decline(callId),
-        cancel: (callId) => void calls.cancel(callId),
-        dismiss: calls.dismiss,
-      }}
-    />
+    <>
+      <CallOverlay
+        view={view}
+        userOf={people.userOf}
+        actions={{
+          accept: (callId, opts) => void calls.accept(callId, opts),
+          decline: (callId) => void calls.decline(callId),
+          cancel: (callId) => void calls.cancel(callId),
+          dismiss: calls.dismiss,
+        }}
+      />
+      {call && dockPhase && (
+        <CallDock
+          key={call.id}
+          call={call}
+          phase={dockPhase}
+          userId={currentUser.id}
+          title={titleOfCall(call, currentUser.id, people.nameOf, people.groupNameOf)}
+          owned={state.ownedCallIds.includes(call.id)}
+          audioOnly={state.audioOnlyCallIds.includes(call.id)}
+          rejoinNonce={state.rejoinRequest?.callId === call.id ? state.rejoinRequest.nonce : null}
+          onMediaConnected={calls.mediaConnected}
+          onRejoin={calls.rejoin}
+          onHangUp={calls.leave}
+          onRefresh={calls.refresh}
+        />
+      )}
+    </>
   );
 }
