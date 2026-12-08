@@ -625,9 +625,35 @@ pub(crate) async fn delete_all_meeting_tuples(
     Ok(())
 }
 
-/// Checks the `ext_dm` pair: both `contact_connections` rows must be `accepted` (else 403
-/// `permission_denied`), then both memberships and users must be active and non-guest (else 409
-/// `conflict`).
+/// Takes the contact pair lock between `user_id` and each of `others`, shared. A block or remove
+/// holds it exclusively until it commits, so a reader that holds it sees the pair's last committed
+/// state, and a close that starts later waits for this transaction and its call rows. The calls
+/// lock order puts it right after the conversation counter.
+pub(crate) async fn lock_contact_pairs_shared(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    others: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    if others.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_advisory_xact_lock_shared(k) \
+         FROM (SELECT DISTINCT {} AS k FROM unnest($2::uuid[]) AS o(id)) keys \
+         ORDER BY k",
+        achilles_auth::contact_pair_lock_key_sql("$1", "o.id")
+    )))
+    .bind(user_id)
+    .bind(others)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Checks the `ext_dm` pair under its shared contact pair lock: both `contact_connections` rows
+/// must be `accepted` (else 403 `permission_denied`), then both memberships and users must be
+/// active and non-guest (else 409 `conflict`). The two `org_members` rows stay share-locked, so a
+/// deactivation waits for this transaction.
 pub(crate) async fn check_ext_dm_pair(
     conn: &mut PgConnection,
     conversation_id: Uuid,
@@ -649,6 +675,7 @@ pub(crate) async fn check_ext_dm_pair(
     let Some((peer_org_id, peer_user_id)) = peer else {
         return Err(MeetingError::PermissionDenied);
     };
+    lock_contact_pairs_shared(conn, caller_user_id, &[peer_user_id]).await?;
 
     let contact_ok: bool = sqlx::query_scalar(
         "SELECT EXISTS ( \
@@ -678,24 +705,22 @@ pub(crate) async fn check_ext_dm_pair(
         return Err(MeetingError::PermissionDenied);
     }
 
-    let active_ok: bool = sqlx::query_scalar(
-        "SELECT ( \
-             SELECT count(*) = 2 \
-             FROM org_members om \
-             JOIN users u ON u.id = om.user_id \
-             WHERE ((om.org_id = $1 AND om.user_id = $2) \
-                 OR (om.org_id = $3 AND om.user_id = $4)) \
-               AND om.deactivated_at IS NULL \
-               AND om.role <> 'guest' \
-               AND u.status = 'active' \
-         )",
+    let active: Vec<bool> = sqlx::query_scalar(
+        "SELECT om.deactivated_at IS NULL AND om.role <> 'guest' AND u.status = 'active' \
+         FROM org_members om \
+         JOIN users u ON u.id = om.user_id \
+         WHERE (om.org_id = $1 AND om.user_id = $2) \
+            OR (om.org_id = $3 AND om.user_id = $4) \
+         ORDER BY om.user_id \
+         FOR SHARE OF om",
     )
     .bind(caller_org_id)
     .bind(caller_user_id)
     .bind(peer_org_id)
     .bind(peer_user_id)
-    .fetch_one(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
+    let active_ok = active.len() == 2 && active.iter().all(|ok| *ok);
 
     if !active_ok {
         return Err(MeetingError::Conflict("The other participant is inactive."));

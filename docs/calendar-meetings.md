@@ -120,7 +120,8 @@ Rules:
   calls implementation revokes the user's participant row and tuples, ends the live call on dissolve or
   archive, and queues a LiveKit eviction only when a call is live. Join tokens for call meetings re-check
   conversation membership.
-- Lock order: the conversation's `chat_channel_counters` row first, before any other row; then `calls`,
+- Lock order: the conversation's `chat_channel_counters` row first, before any other row; then, for a cross-org
+  pair check, the contact pair advisory locks (shared) and the two `org_members` rows; then `calls`,
   `call_participants` by user, conversations and messages, `meetings`, `meeting_participants` by user.
 
 ### Cross-org calls (W3-8)
@@ -134,7 +135,9 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   `call.ring_stopped`, `call.missed`). Ring timeouts and other call jobs run under the initiator's org.
 - Starting or answering a call in an `ext_dm`, and minting its join token, needs the contact pair accepted on both
   sides (else 403 `permission_denied`), then both memberships active and non-guest (else 409 `conflict`, as for an
-  in-org DM whose peer is inactive). The contact check answers first.
+  in-org DM whose peer is inactive). The contact check answers first. It reads the pair under the contact pair
+  lock that block and remove hold exclusively, so a start racing a block either waits and is refused, or commits
+  first and is ended by the block's job.
 - An external group rings every active member of every org, at most 12 in all, except a member who has blocked
   the caller or whom the caller blocked. That member may still join the call. DND is read in each callee's org.
 - Blocking or removing a contact ends a ringing or live call on that pair's `ext_dm` with `conversation_closed`:

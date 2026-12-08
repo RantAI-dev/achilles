@@ -46,8 +46,9 @@ pub struct PairEnd {
 pub struct ContactClosedPayload {
     pub a: PairEnd,
     pub b: PairEnd,
-    /// `now()` of the closing transaction, in microseconds since the epoch. The job touches only
-    /// calls created at or before it, so a call started after the close keeps its rings.
+    /// `now()` of the closing transaction, in microseconds since the epoch. While the pair is not
+    /// blocked, the job leaves a group call created after it alone: after a remove the two may
+    /// ring each other in a group again.
     pub closed_at_us: i64,
 }
 
@@ -211,7 +212,10 @@ async fn run_contact_closed(conn: &mut PgConnection, job: &DueJob) -> Result<(),
         return Ok(());
     }
 
-    let candidates = contact_closed_candidates(conn, a, b, payload.closed_at_us)
+    // A blocked pair is never rung after the block commits (start reads the pair under the shared
+    // pair lock), so every ring left between them is stale whenever its call started.
+    let blocked = pair_blocked(conn, a, b).await.map_err(retry_sqlx)?;
+    let candidates = contact_closed_candidates(conn, a, b, payload.closed_at_us, blocked)
         .await
         .map_err(retry_sqlx)?;
     let Some(&(call_id, conversation_id)) = candidates.first() else {
@@ -353,6 +357,28 @@ async fn close_group_contact(
     Ok(())
 }
 
+/// True when either side has a `blocked` `contact_connections` row for the other.
+async fn pair_blocked(
+    conn: &mut PgConnection,
+    a: PairEnd,
+    b: PairEnd,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM contact_connections \
+             WHERE status = 'blocked' \
+               AND ((org_id, user_id, contact_org_id, contact_user_id) = ($1, $2, $3, $4) \
+                 OR (org_id, user_id, contact_org_id, contact_user_id) = ($3, $4, $1, $2)) \
+         )",
+    )
+    .bind(a.org_id)
+    .bind(a.user_id)
+    .bind(b.org_id)
+    .bind(b.user_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
 /// True when both `contact_connections` rows between the pairs are `accepted`.
 async fn pair_contact_accepted(
     conn: &mut PgConnection,
@@ -382,15 +408,18 @@ async fn pair_contact_accepted(
     .await
 }
 
-/// Up to two live calls created by `closed_at_us` that `calls.contact_closed` clears: the pair's
-/// ext_dm call, or a live external group call that one of the pair started while the other still
-/// rings. A call whose transaction began after the closing one is left alone: after a remove the
-/// pair may still ring each other in a group, and its ring then times out as usual.
+/// Up to two live calls that `calls.contact_closed` clears: the pair's ext_dm call (none can start
+/// once the pair is closed), or a live external group call that one of the pair started while the
+/// other still rings. Unless the pair is `blocked`, a group call created after `closed_at_us` is
+/// left alone, because a removed contact may be rung in a group. A group call that began just
+/// before the close but waited on the pair lock is then revoked as well; both outcomes are states
+/// the spec allows after a remove.
 async fn contact_closed_candidates(
     conn: &mut PgConnection,
     a: PairEnd,
     b: PairEnd,
     closed_at_us: i64,
+    blocked: bool,
 ) -> Result<Vec<(Uuid, Uuid)>, sqlx::Error> {
     let dm_key = ext_dm_key(a.org_id, a.user_id, b.org_id, b.user_id);
     sqlx::query_as(
@@ -398,11 +427,11 @@ async fn contact_closed_candidates(
          FROM calls cl \
          JOIN conversations c ON c.id = cl.conversation_id \
          WHERE cl.state <> 'ended' \
-           AND (extract(epoch FROM cl.created_at) * 1000000)::bigint <= $6 \
            AND ( \
              (c.kind = 'ext_dm' AND c.dm_key = $5) \
              OR ( \
                c.kind = 'channel' AND c.is_external \
+               AND ($7 OR (extract(epoch FROM cl.created_at) * 1000000)::bigint <= $6) \
                AND EXISTS (SELECT 1 FROM conversation_members m \
                            WHERE m.conversation_id = c.id AND m.org_id = $1 AND m.user_id = $2) \
                AND EXISTS (SELECT 1 FROM conversation_members m \
@@ -428,6 +457,7 @@ async fn contact_closed_candidates(
     .bind(b.user_id)
     .bind(dm_key)
     .bind(closed_at_us)
+    .bind(blocked)
     .fetch_all(&mut *conn)
     .await
 }

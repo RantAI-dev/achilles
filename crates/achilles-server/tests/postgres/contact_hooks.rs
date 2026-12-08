@@ -318,11 +318,14 @@ async fn blocking_with_calls_hook_writes_job_in_blocker_org() {
         row.try_get::<Option<String>, _>("dedupe_key").unwrap(),
         None
     );
+    let mut payload = row.try_get::<serde_json::Value, _>("payload").unwrap();
+    assert!(payload["closedAtUs"].take().as_i64().unwrap() > 0);
     assert_eq!(
-        row.try_get::<serde_json::Value, _>("payload").unwrap(),
+        payload,
         serde_json::json!({
             "a": { "orgId": org_a, "userId": alice_id },
             "b": { "orgId": org_b, "userId": bob_id },
+            "closedAtUs": null,
         })
     );
 

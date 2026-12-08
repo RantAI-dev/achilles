@@ -15,8 +15,8 @@ use super::answer::accept_in_tx;
 use super::events::{emit_call_ringing, emit_call_updated_aggregate};
 use super::queries::{
     bump_idle_epoch_and_schedule, check_ext_dm_pair, conversation_membership_from,
-    fetch_call_for_viewer, is_conversation_member, lock_counter, lock_live_call_by_conversation,
-    schedule_ring_timeout, subject_for_role,
+    fetch_call_for_viewer, is_conversation_member, lock_contact_pairs_shared, lock_counter,
+    lock_live_call_by_conversation, schedule_ring_timeout, subject_for_role,
 };
 use super::types::{CallMediaKind, CallScope, StartCallInput, StartedCall};
 use super::{CALL_CARD_TYPE, CallService, MAX_RINGING_GROUP_MEMBERS};
@@ -160,6 +160,12 @@ impl CallService {
         }
 
         let blocked_peers: HashSet<(Uuid, Uuid)> = if scope == CallScope::Group && is_cross_org {
+            let others: Vec<Uuid> = members
+                .iter()
+                .filter(|m| m.user_id != caller.user_id)
+                .map(|m| m.user_id)
+                .collect();
+            lock_contact_pairs_shared(&mut tx, caller.user_id, &others).await?;
             let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
                 "SELECT CASE WHEN org_id = $1 AND user_id = $2 THEN contact_org_id ELSE org_id END, \
                         CASE WHEN org_id = $1 AND user_id = $2 THEN contact_user_id ELSE user_id END \

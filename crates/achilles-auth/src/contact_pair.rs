@@ -6,6 +6,17 @@ use uuid::Uuid;
 
 use crate::membership::BoxFuture;
 
+/// SQL expression for the advisory lock key of the external contact pair between the user ids
+/// `a` and `b`, in either order. The contacts service takes it exclusively around every change to
+/// the pair; calls take it shared before reading the pair, so a call start never interleaves with
+/// a block or remove.
+#[must_use]
+pub fn contact_pair_lock_key_sql(a: &str, b: &str) -> String {
+    format!(
+        "hashtextextended('contact:' || least({a}::uuid, {b}::uuid)::text || ':' || greatest({a}::uuid, {b}::uuid)::text, 0)"
+    )
+}
+
 /// Error returned by a [`ContactPairHook`] when downstream transactional work fails.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("contact pair hook failed: {0}")]
