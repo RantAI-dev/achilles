@@ -178,6 +178,28 @@ describe('demo recurrence parity fixes', () => {
     expect(master18.conflicts.map((c) => c.startAt)).toEqual([K[2]]);
   });
 
+  test('the room timeline pages a series one occurrence at a time without the event id in its cursor', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const cookie = await login(fetch, ALEX.email);
+    const master = await createSeries(fetch, cookie, { roomId: ROOM_ID, ...timed('2027-01-04T10:00:00'), rrule: 'FREQ=WEEKLY;COUNT=3' });
+    const base = `/v1/calendar/rooms/timeline?fromAt=2027-01-01T00:00:00.000Z&toAt=2027-02-01T00:00:00.000Z&roomId=${ROOM_ID}&limit=1`;
+    const starts: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const res = await call(fetch, cookie, 'GET', cursor === null ? base : `${base}&cursor=${cursor}`);
+      expect(res.status).toBe(200);
+      const page = (await res.json()) as { data: { startAt: string }[]; nextCursor: string | null };
+      starts.push(...page.data.map((e) => e.startAt));
+      cursor = page.nextCursor;
+      if (cursor !== null) {
+        const decoded = atob(cursor.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (cursor.length % 4)) % 4));
+        expect(decoded).not.toContain(master.id);
+      }
+    } while (cursor !== null);
+    expect(starts).toEqual([K[0], K[1], K[2]]);
+  });
+
   test('cancelling this past the end of a bounded series is a no-op, off the rule is 400', async () => {
     const store = new DemoStore();
     const fetch = createDemoFetchWithStore(store, { browserSession: false });
