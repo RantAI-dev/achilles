@@ -51,6 +51,51 @@ function setup() {
   return { store, fixtures, person, call, listen };
 }
 
+describe('the demo call card, as the Rust server posts it', () => {
+  it('carries { callId } as the join action value and { callId, mediaKind, status } as its state', async () => {
+    const { store, fixtures, person, call } = setup();
+    const orgId = await fixtures.createOrg('Platform Org');
+    const jordan = await person(orgId, 'Jordan Lee');
+    const chris = await person(orgId, 'Chris Tan');
+
+    const room = await call(jordan, 'POST', '/v1/conversations', {
+      kind: 'channel',
+      name: 'Platform launch',
+      memberIds: [chris.userId],
+    });
+    const conversationId = ((await room.json()) as { id: string }).id;
+    const conv = store.chat.conversations.get(conversationId)!;
+    const callId = crypto.randomUUID();
+    const { postCallCard } = await import('../callsCard');
+    const messageId = postCallCard(store, conv, {
+      id: callId,
+      orgId,
+      conversationId,
+      meetingId: crypto.randomUUID(),
+      initiatorId: jordan.userId,
+      mediaKind: 'video',
+      scope: 'group',
+      state: 'active',
+      isRingingGroup: false,
+      ringExpiresAt: null,
+      answeredAt: null,
+      endedAt: null,
+      endReason: null,
+      createdAt: store.nowIso(),
+      updatedAt: store.nowIso(),
+      createdOrder: 1,
+      cardMessageId: null,
+      participants: [],
+    });
+
+    const record = store.chat.messagesByConversation.get(conversationId)!.find((m) => m.id === messageId)!;
+    expect(record.card?.actions).toEqual([
+      { id: 'join', label: 'Join call', style: 'primary', value: { callId }, isDisabled: false, allowedUserIds: null, selectedUserIds: [] },
+    ]);
+    expect(store.chat.cards.getState(messageId)?.state).toEqual({ callId, mediaKind: 'video', status: 'live' });
+  });
+});
+
 describe('calls ring job on the demo scheduled jobs', () => {
   it('ends a ringing call missed only once its 30 s ring has run out', async () => {
     const { store, fixtures, person, call } = setup();
