@@ -58,6 +58,13 @@ describe('scopedPatchRequest', () => {
     expect(req.body.durationMinutes).toBe(60);
   });
 
+  it('"all" with an untouched start and no master cannot be built', () => {
+    expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null })).toBeNull();
+    // An edited start is the caller's to own: the form's start is sent.
+    expect(scopedPatchRequest({ ...base, row: occurrence, scope: 'all', master: null, startTouched: true })?.body.startLocal)
+      .toBe('2027-01-11T10:00:00');
+  });
+
   it('an exception row: "this" on its own id, "all" and "following" on the series id', () => {
     expect(scopedPatchRequest({ ...base, row: exception, scope: 'this' })).toEqual({
       id: MOVED,

@@ -12,6 +12,8 @@ interface RecurrenceScopeDialogProps {
   allowThis: boolean;
   onChoose: (scope: SeriesScope) => void;
   busy?: boolean;
+  /** While set, "All events" is off: the series start has not loaded, or failed to. */
+  allDisabledReason?: string | null;
 }
 
 const OPTIONS: { scope: SeriesScope; label: string; hint: string }[] = [
@@ -27,6 +29,7 @@ export const RecurrenceScopeDialog: React.FC<RecurrenceScopeDialogProps> = ({
   allowThis,
   onChoose,
   busy = false,
+  allDisabledReason = null,
 }) => {
   const verb = action === 'edit' ? 'Edit' : 'Cancel';
   const options = OPTIONS.filter((o) => allowThis || o.scope !== 'this');
@@ -38,18 +41,21 @@ export const RecurrenceScopeDialog: React.FC<RecurrenceScopeDialogProps> = ({
         className="max-w-sm p-0 overflow-hidden"
       >
         <div className="p-5 space-y-2" role="group" aria-label="Scope">
-          {options.map((o) => (
+          {options.map((o) => {
+            const reason = o.scope === 'all' ? allDisabledReason : null;
+            return (
             <button
               key={o.scope}
               type="button"
-              disabled={busy}
+              disabled={busy || reason !== null}
               onClick={() => onChoose(o.scope)}
               className="w-full rounded-md border border-border px-3 py-2 text-left hover:bg-accent focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
             >
               <span className="block text-sm font-medium text-foreground">{o.label}</span>
-              <span className="block text-xs text-muted-foreground">{o.hint}</span>
+              <span className="block text-xs text-muted-foreground">{reason ?? o.hint}</span>
             </button>
-          ))}
+            );
+          })}
         </div>
         <div className="px-5 py-3 bg-muted/35 border-t border-border flex justify-end">
           <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>

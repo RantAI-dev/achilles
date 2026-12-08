@@ -35,8 +35,10 @@ export function masterSeriesStart(master: EventResponse): SeriesStart | null {
 /**
  * The PATCH a scoped save sends. "this" never carries a rule (edit.rs refuses one), and the rule is
  * sent only when it changed, so the server keeps the series' stored count or end otherwise.
+ * Null when "all" has no series start to send: the occurrence's start must never stand in for it.
  */
-export function scopedPatchRequest(args: ScopedPatchArgs): ScopedPatch {
+export function scopedPatchRequest(args: ScopedPatchArgs): ScopedPatch | null {
+  if (args.scope === 'all' && !args.startTouched && args.master === null) return null;
   const target = scopeTargetFor(args.row, args.scope);
   const body: PatchEventRequest = { ...args.body, editScope: target.editScope };
   delete body.instanceStart;
