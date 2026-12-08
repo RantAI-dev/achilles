@@ -20,7 +20,8 @@ export function buildEventRequestPayload(args: {
   attendeeIds: string[];
   teamId: string | null;
   roomId: string | null;
-  conference: unknown;
+  /** Omitted from the body when undefined, so an unchanged field is not sent. */
+  reminderMinutes?: number | null;
   isAllDay: boolean;
   eventDate: string;
   endDate: string;
@@ -28,6 +29,7 @@ export function buildEventRequestPayload(args: {
   ianaTimeZone: string;
   durationMinutes: number;
 }): CreateEventRequest & PatchEventRequest {
+  // The Achilles meeting is not part of the body: the server refuses a conference that names a meeting.
   const base = {
     title: args.title,
     layer: args.layer,
@@ -36,7 +38,7 @@ export function buildEventRequestPayload(args: {
     attendeeIds: args.attendeeIds,
     teamId: args.teamId,
     roomId: args.roomId,
-    conference: args.conference,
+    ...(args.reminderMinutes !== undefined ? { reminderMinutes: args.reminderMinutes } : {}),
   };
   if (args.isAllDay) {
     return {
