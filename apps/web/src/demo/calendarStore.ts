@@ -414,8 +414,12 @@ export class CalendarStore {
         userId: a.userId,
         displayName: store.users.get(a.userId)?.displayName ?? '',
         rsvp: a.rsvp,
+        // Propose-time is not in the demo yet (RSVP web row).
+        proposedStartAt: null,
+        proposedEndAt: null,
       })),
-      // Single events only: recurring series reach the demo with the recurrence web row.
+      // Single events only: recurring series and reminders reach the demo with their web rows.
+      reminderMinutes: null,
       rrule: null,
       seriesId: null,
       recurrenceInstanceStart: null,
