@@ -97,7 +97,7 @@ function syncRoster(store: DemoStore, rec: CalendarEventRecord, meetingId: strin
     if (a.userId === rec.organizerId || meeting.participants.some((p) => p.userId === a.userId)) continue;
     meeting.participants.push({
       id: newCalendarId(),
-      orgId: meeting.orgId,
+      orgId: rec.orgId,
       userId: a.userId,
       role: 'participant',
       admissionState: 'admitted',
