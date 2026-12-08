@@ -65,7 +65,7 @@ impl ConversationLifecycleHook for CallsLifecycleHook {
     }
 }
 
-async fn handle_member_left(
+pub(super) async fn handle_member_left(
     conn: &mut PgConnection,
     audit: &AuditContext,
     conversation_id: Uuid,
@@ -269,7 +269,7 @@ async fn handle_conversation_closed(
     Ok(())
 }
 
-async fn revoke_call_participant(
+pub(super) async fn revoke_call_participant(
     conn: &mut PgConnection,
     call: &CallRow,
     org_id: Uuid,
@@ -315,7 +315,7 @@ async fn revoke_call_participant(
     Ok(())
 }
 
-async fn revoke_meeting_access(
+pub(super) async fn revoke_meeting_access(
     conn: &mut PgConnection,
     audit: &AuditContext,
     call: &CallRow,
