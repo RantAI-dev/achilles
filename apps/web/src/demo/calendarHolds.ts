@@ -5,7 +5,7 @@ import { intervalsOverlap } from './calendarTime';
 import { hasRule, isExceptionRecord, rowsOf, type SeriesRow } from './calendarSeriesRows';
 
 export interface RoomHold {
-  /** Unique per occurrence: the record's id and the occurrence key. */
+  /** The booking's id, unique per occurrence. It never contains the event id (timeline cursors carry it). */
   holdId: string;
   /** The record the hold reads from. A series occurrence holds under the master's id. */
   recordId: string;
@@ -22,11 +22,33 @@ export interface RoomHold {
   endAtMs: number;
 }
 
+/** 32 bits of a string's hash, as 8 hex digits (FNV-1a with a seed). */
+function hash32(text: string, seed: number): string {
+  let h = (0x811c9dc5 ^ seed) >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * A UUID per occurrence, ordered like the server's bookings: the slot's time-ordered id first, then a
+ * hash of the record and key, so the id never shows which event holds the room.
+ */
+function bookingIdOf(slotSeq: string, recordId: string, key: string | null): string {
+  if (key === null) return slotSeq;
+  const prefix = slotSeq.replace(/-/g, '').slice(0, 16);
+  const tail = hash32(`${recordId}|${key}`, 1) + hash32(`${recordId}|${key}`, 2);
+  const hex = prefix + tail;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function holdOf(row: SeriesRow): RoomHold | null {
   const ev = row.event;
   if (ev.roomId === null || ev.isAllDay) return null;
   return {
-    holdId: `${ev.slotSeq}|${ev.id}|${row.key ?? ''}`,
+    holdId: bookingIdOf(ev.slotSeq, ev.id, row.key),
     recordId: ev.id,
     familyId: isExceptionRecord(ev) && !hasRule(ev) ? ev.seriesId! : ev.id,
     key: row.key,
