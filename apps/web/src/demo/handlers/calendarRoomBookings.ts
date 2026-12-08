@@ -24,7 +24,7 @@ import {
 } from '../http';
 import type { RequestContext } from './auth';
 import { occurrenceSpans, parseRuleField } from './calendarEventsShared';
-import { hasRule, isExceptionRecord } from '../calendarSeriesRows';
+import { isExceptionRecord } from '../calendarSeriesRows';
 import { isValidTimeZone } from './directoryValidate';
 
 const ROOM_AVAILABILITY_KEYS = new Set([
@@ -47,15 +47,15 @@ function ignoredHolds(
   instanceMs: number | null,
 ): (h: Pick<RoomHold, 'familyId' | 'key' | 'recordId'>) => boolean {
   if (!excluded) return () => false;
-  const series = hasRule(excluded) || isExceptionRecord(excluded);
-  const family = hasRule(excluded) || !isExceptionRecord(excluded) ? excluded.id : excluded.seriesId!;
-  // Without a scope the caller's own series holds are still ignored: the request is a self-check,
-  // and a stranger's exclude id never reaches here because the caller is not the organizer.
-  if (!series || scope === null) return (h) => h.familyId === family;
+  // As the server's query: holds of the excluded row and of rows whose series it is. An exception row
+  // is no row's series, so excluding one ignores only its own hold.
+  const owned = isExceptionRecord(excluded)
+    ? (h: Pick<RoomHold, 'recordId'>) => h.recordId === excluded.id
+    : (h: Pick<RoomHold, 'familyId'>) => h.familyId === excluded.id;
+  if (scope === null || scope === 'all') return owned;
   const key = instanceMs === null ? null : formatIsoInstant(instanceMs);
-  if (scope === 'all') return (h) => h.familyId === family;
-  if (scope === 'this') return (h) => h.familyId === family && h.key === key;
-  return (h) => h.familyId === family && h.key !== null && Date.parse(h.key) >= instanceMs!;
+  if (scope === 'this') return (h) => owned(h) && h.key === key;
+  return (h) => owned(h) && h.key !== null && Date.parse(h.key) >= instanceMs!;
 }
 
 function encodeTimelineCursor(startAt: string, bookingId: string): string {
