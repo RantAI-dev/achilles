@@ -246,7 +246,7 @@ describe('MeetingsModule on the demo door', () => {
     }
   }, 15000);
 
-  it('host sees Admit and Deny buttons and Deny shows the declined view to the invitee', async () => {
+  it('host sees Admit and Deny buttons and Deny shows the not-admitted view to the invitee', async () => {
     const user = userEvent.setup();
     const demo = createDemoRuntime();
     const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
@@ -274,7 +274,9 @@ describe('MeetingsModule on the demo door', () => {
       expect(screen.queryByRole('button', { name: `Admit ${JORDAN_NAME}` })).toBeNull();
     }, POLL_WAIT);
 
-    // Now Jordan tries to join and sees the declined view.
+    // Now Jordan tries to join and sees the not-admitted view: a fresh join
+    // after a deny never went through the live lobby, so the declined copy
+    // (reserved for a live lobby rejection) must not show.
     cleanup();
     resetAllStores();
     setActiveMeetingId(created.id);
@@ -286,10 +288,80 @@ describe('MeetingsModule on the demo door', () => {
     expect(
       await screen.findByRole(
         'heading',
-        { name: 'The host declined your request' },
+        { name: 'The host has not let you into this meeting' },
         ASYNC_FIND_TIMEOUT
       )
     ).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'The host declined your request' })).toBeNull();
+  }, 15000);
+
+  it('a removed participant who clicks Join sees the not-admitted view, not declined', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Rejoin Room',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+      isLobbyEnabled: false,
+    });
+
+    // Jordan joins, then the host removes him.
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, JORDAN_ID);
+    expect(await screen.findByRole('heading', { name: 'Rejoin Room' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+    await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/kick`);
+
+    // Jordan sees the removed view; going back and re-joining shows
+    // not-admitted, because the kick parked him as rejected.
+    expect(
+      await screen.findByRole('heading', { name: 'You were removed from the meeting' })
+    ).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Back to room details' }));
+    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    expect(
+      await screen.findByRole(
+        'heading',
+        { name: 'The host has not let you into this meeting' },
+        ASYNC_FIND_TIMEOUT
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'The host declined your request' })).toBeNull();
+  }, 15000);
+
+  it('host participant list shows mic status and offers Mute only while the mic is on', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Mic List Room',
+      kind: 'instant',
+      participantIds: [JORDAN_ID],
+      isLobbyEnabled: false,
+    });
+
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, ALEX_ID);
+    expect(await screen.findByRole('heading', { name: 'Mic List Room' })).toBeTruthy();
+
+    // Before joining there is no media session, so no mic status shows.
+    expect(screen.queryByLabelText('Microphone on')).toBeNull();
+    expect(screen.queryByLabelText('Microphone off')).toBeNull();
+
+    // The host joins; Jordan is on the simulated stage with his mic on.
+    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+    expect(await screen.findByLabelText('Microphone on')).toBeTruthy();
+
+    const muteBtn = await screen.findByRole('button', { name: `Mute ${JORDAN_NAME}` });
+    expect(muteBtn.textContent).toContain('Mute');
+
+    // Muting Jordan flips his status to off and removes the Mute action.
+    await user.click(muteBtn);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: `Mute ${JORDAN_NAME}` })).toBeNull();
+    }, POLL_WAIT);
+    expect(await screen.findByLabelText('Microphone off')).toBeTruthy();
   }, 15000);
 
   it('host Mute shows muted notice, Remove shows removed view, and End meeting for all shows ended view', async () => {
