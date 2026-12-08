@@ -540,8 +540,8 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('button', { name: /This event/ }));
 
     expect(await screen.findByText('This room is already booked for the selected time.')).toBeTruthy();
-    expect(await screen.findByText(/Mon, Dec 14 · 10:00–11:00 · Booked by Grace Hopper/)).toBeTruthy();
-    expect(await screen.findByText(/Thu, Dec 17 · 10:00–11:00 · Booked by Grace Hopper/)).toBeTruthy();
+    expect((await screen.findAllByText(/Mon, Dec 14 · 10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
+    expect((await screen.findAllByText(/Thu, Dec 17 · 10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
     const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
     const last = availability[availability.length - 1].body as Record<string, unknown>;
     expect(last).toMatchObject({ excludeEventId: EXCEPTION });
@@ -576,9 +576,39 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('button', { name: /This and following events/ }));
 
     expect(await screen.findByText('This room is already booked for the selected time.')).toBeTruthy();
-    expect(await screen.findByText(/Mon, Dec 14 · 10:00–11:00 · Booked by Grace Hopper/)).toBeTruthy();
-    expect(await screen.findByText(/Thu, Dec 17 · 10:00–11:00 · Booked by Grace Hopper/)).toBeTruthy();
+    expect((await screen.findAllByText(/Mon, Dec 14 · 10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
+    expect((await screen.findAllByText(/Thu, Dec 17 · 10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
     const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
     expect(availability[availability.length - 1].body).toMatchObject({ excludeEventId: MASTER, editScope: 'following', instanceStart: K0 });
+  });
+
+  it('a room series clashing on one Wednesday names that Wednesday in the footer and marks its preview row', async () => {
+    await setupRecurrence({
+      handlers: {
+        'POST /v1/calendar/rooms/availability': () =>
+          Response.json({
+            roomId: ROOM_ID,
+            isAvailable: false,
+            conflicts: [
+              { startAt: '2026-12-16T10:00:00.000Z', endAt: '2026-12-16T11:00:00.000Z', bookedById: GRACE_ID, bookedByDisplayName: 'Grace Hopper' },
+            ],
+          }),
+      },
+    });
+    act(() => useCalendarUiStore.setState({ selectedDate: '2026-12-09' }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /New Event/i }));
+    await user.type(await screen.findByLabelText('Title'), 'Design review');
+    await user.click(screen.getByRole('combobox', { name: 'Repeat' }));
+    await user.click(await screen.findByRole('option', { name: 'Weekly' }));
+    await user.click(screen.getByRole('button', { name: 'Thu' }));
+    await user.click(screen.getByRole('button', { name: /Boardroom/i }));
+
+    expect((await screen.findByRole('button', { name: 'Schedule Event' }) as HTMLButtonElement).disabled).toBe(true);
+    const footer = await screen.findByText(/Room conflicts: Wed, Dec 16/);
+    expect(footer.textContent).toContain('Wed, Dec 16 · 10:00–11:00 · Booked by Grace Hopper');
+    const rows = screen.getAllByRole('listitem').map((li) => li.textContent);
+    expect(rows).toContain('Wed, Dec 16 · 10:00 · room booked');
+    expect(rows.filter((row) => row?.includes('room booked'))).toHaveLength(1);
   });
 });

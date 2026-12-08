@@ -407,7 +407,7 @@ describe('CalendarModule views and transport wiring', () => {
     await user.type(await screen.findByLabelText('Title'), 'Design Sync');
 
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
-    expect(await screen.findByText(/10:00–11:00 · Booked by Grace Hopper/)).toBeTruthy();
+    expect((await screen.findAllByText(/10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
 
     const saveBtn = screen.getByRole('button', { name: 'Schedule Event' }) as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(true);
@@ -459,7 +459,7 @@ describe('CalendarModule views and transport wiring', () => {
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
     await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
-    expect(await screen.findByText(/10:00–11:00 · Booked by Grace Hopper/)).toBeTruthy();
+    expect((await screen.findAllByText(/10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
 
     // Switch to None room and test 409 conflict & 400 invalid_request
     await user.click(screen.getByRole('button', { name: /None \(No physical room\)/i }));
