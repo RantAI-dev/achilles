@@ -9,7 +9,7 @@ use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
 use achilles_db::{Db, DbError};
 use achilles_meetings::calls::{
-    CallService, CallsLifecycleHook, PgActiveCallReader, register_call_card,
+    CallService, CallsContactPairHook, CallsLifecycleHook, PgActiveCallReader, register_call_card,
     register_call_job_handlers,
 };
 use achilles_meetings::livekit::{LiveKitMediaPlane, NoopMediaPlane, WebhookVerifier};
@@ -163,17 +163,23 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         public_url,
     )
     .with_web_origin(config.web.web_origin.clone());
+    let job_wake = Arc::new(Notify::new());
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_gateway(Arc::clone(&gateway))
         .with_live_meetings(meetings.live_meeting_availability())
         .with_conference(meetings.conference_provisioner(), meetings.has_media())
         .with_outbox_wake(Arc::clone(&notify))
+        .with_pair_hook(Arc::new(CallsContactPairHook::with_wake(Arc::clone(
+            &job_wake,
+        ))))
         .with_membership_hook(Arc::new(
             CompositeMembershipHook::new()
                 .with(Arc::new(achilles_message::ChatMembershipHook::with_wake(
                     Arc::clone(&notify),
                 )))
-                .with(Arc::new(MeetingsMembershipHook)),
+                .with(Arc::new(MeetingsMembershipHook::with_wake(Arc::clone(
+                    &job_wake,
+                )))),
         ));
     // Routes `aggregate` outbox rows; a row of an aggregate type with no handler fails closed.
     let outbox_router = Arc::new(achilles_message::register_outbox_handlers(
@@ -285,6 +291,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let sweeper_handle = tokio::spawn(achilles_db::jobs::run_sweeper(
         db.pool().clone(),
         job_registry,
+        job_wake,
         notify,
         shutdown_tx.subscribe(),
     ));

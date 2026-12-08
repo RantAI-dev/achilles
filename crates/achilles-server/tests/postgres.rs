@@ -6,6 +6,9 @@
 
 use std::process::{Command, Output, Stdio};
 
+#[path = "postgres/contact_hooks.rs"]
+mod contact_hooks;
+
 const BIN: &str = env!("CARGO_BIN_EXE_achilles-server");
 
 fn migrate(url: &str) -> Output {

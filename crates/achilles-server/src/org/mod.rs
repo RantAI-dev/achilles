@@ -15,9 +15,12 @@ mod user_groups;
 
 use std::sync::Arc;
 
-use achilles_auth::{AuthService, MembershipHook, NoopMembershipHook};
+use achilles_auth::{
+    AuthService, ContactPairHook, MembershipHook, NoopContactPairHook, NoopMembershipHook,
+};
 use achilles_calendar::EventService;
 use achilles_contacts::Caller;
+use achilles_contacts::external::ExternalContactService;
 use achilles_core::error::ApiError;
 use achilles_core::meetings::{
     ConferenceProvisioner, LiveMeetingAvailability, NoopConferenceProvisioner,
@@ -43,6 +46,7 @@ pub struct OrgState {
     perm: Arc<dyn PermissionService>,
     gateway: Option<Arc<Gateway>>,
     membership_hook: Arc<dyn MembershipHook>,
+    pair_hook: Arc<dyn ContactPairHook>,
     live_meetings: Arc<dyn LiveMeetingAvailability>,
     conference: Arc<dyn ConferenceProvisioner>,
     /// Whether a media plane exists, so the conference routes can answer 503 before reading a path id.
@@ -59,6 +63,7 @@ impl OrgState {
             perm,
             gateway: None,
             membership_hook: Arc::new(NoopMembershipHook),
+            pair_hook: Arc::new(NoopContactPairHook),
             live_meetings: Arc::new(NoopLiveMeetingAvailability),
             conference: Arc::new(NoopConferenceProvisioner),
             conference_available: false,
@@ -77,6 +82,13 @@ impl OrgState {
     #[must_use]
     pub fn with_membership_hook(mut self, hook: Arc<dyn MembershipHook>) -> Self {
         self.membership_hook = hook;
+        self
+    }
+
+    /// Attaches a hook notified inside external contact block/remove transactions before commit.
+    #[must_use]
+    pub fn with_pair_hook(mut self, hook: Arc<dyn ContactPairHook>) -> Self {
+        self.pair_hook = hook;
         self
     }
 
@@ -114,6 +126,11 @@ impl OrgState {
             Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
             None => service,
         }
+    }
+
+    /// The external contact service with this state's contact pair hook.
+    pub(crate) fn external_contact_service(&self) -> ExternalContactService {
+        ExternalContactService::new(self.pool.clone()).with_pair_hook(Arc::clone(&self.pair_hook))
     }
 
     #[must_use]

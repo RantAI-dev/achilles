@@ -3,8 +3,8 @@
 use achilles_contacts::ContactsError;
 use achilles_contacts::external::{
     ContactDirection, ContactId, ContactStatus, ExternalContact as DomainContact,
-    ExternalContactPerson as DomainPerson, ExternalContactService, ListExternalContactsQuery,
-    RequestOutcome, parse_list_query,
+    ExternalContactPerson as DomainPerson, ListExternalContactsQuery, RequestOutcome,
+    parse_list_query,
 };
 use achilles_core::error::{ApiError, FieldError};
 use axum::extract::{Path, State};
@@ -194,7 +194,7 @@ pub(crate) async fn list_external_contacts(
         Ok(query) => query,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = ExternalContactService::new(state.pool().clone());
+    let service = state.external_contact_service();
     match service.list(&caller, query).await {
         Ok(page) => (
             StatusCode::OK,
@@ -227,7 +227,7 @@ pub(crate) async fn request_external_contact(
     OrgCaller(caller): OrgCaller,
     Json(body): Json<CreateExternalContactRequest>,
 ) -> Response {
-    let service = ExternalContactService::new(state.pool().clone());
+    let service = state.external_contact_service();
     match service.request(&caller, &body.email).await {
         Ok(RequestOutcome::Created(row)) => {
             (StatusCode::ACCEPTED, Json(ExternalContact::from(row))).into_response()
@@ -264,7 +264,7 @@ pub(crate) async fn accept_external_contact(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = ExternalContactService::new(state.pool().clone());
+    let service = state.external_contact_service();
     match service.accept(&caller, id).await {
         Ok(row) => (StatusCode::OK, Json(ExternalContact::from(row))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -296,7 +296,7 @@ pub(crate) async fn block_external_contact(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = ExternalContactService::new(state.pool().clone());
+    let service = state.external_contact_service();
     match service.block(&caller, id).await {
         Ok(row) => (StatusCode::OK, Json(ExternalContact::from(row))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -327,7 +327,7 @@ pub(crate) async fn delete_external_contact(
         Ok(id) => id,
         Err(err) => return ApiError::from(err).into_response(),
     };
-    let service = ExternalContactService::new(state.pool().clone());
+    let service = state.external_contact_service();
     match service.remove(&caller, id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
