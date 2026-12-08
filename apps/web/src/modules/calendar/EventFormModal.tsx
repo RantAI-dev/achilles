@@ -480,9 +480,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
                 locked={series.seriesEdit !== null}
                 weekStartsOn={calSettings.weekStartsOn}
                 workingDays={calSettings.workingDays}
-                holidayByDate={holidayByDate}
-                startDate={eventDate}
-                roomConflicts={roomConflicts}
+                holidayByDate={holidayByDate} startDate={eventDate} roomConflicts={roomConflicts}
               />
             )}
 
@@ -566,11 +564,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
           </div>
 
           <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
-            {roomConflicts.length > 0 && (
-              <p role="alert" className="mr-auto min-w-0 truncate text-xs font-medium text-rose-700 dark:text-rose-300">
-                {roomConflictSummary(roomConflicts, ianaTimeZone)}
-              </p>
-            )}
+            {roomConflicts.length > 0 && <p role="alert" className="mr-auto min-w-0 truncate text-xs font-medium text-rose-700 dark:text-rose-300">{roomConflictSummary(roomConflicts, ianaTimeZone)}</p>}
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
