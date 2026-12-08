@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -123,6 +123,12 @@ function setupCalendar(opts: {
   );
 
   return { calls, unmount: view.unmount };
+}
+
+// AchillesProvider loads the saved calendar preferences when it mounts, after beforeEach ran.
+async function pinUtcAfterProviderInit() {
+  await screen.findByRole('button', { name: /New Event/i });
+  act(() => useCalendarUiStore.setState({ primaryTimezone: 'UTC (GMT+0)' }));
 }
 
 beforeEach(() => {
@@ -396,6 +402,7 @@ describe('CalendarModule views and transport wiring', () => {
     });
 
     const user = userEvent.setup();
+    await pinUtcAfterProviderInit();
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Design Sync');
 
@@ -446,6 +453,7 @@ describe('CalendarModule views and transport wiring', () => {
     });
 
     const user = userEvent.setup();
+    await pinUtcAfterProviderInit();
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Q4 Review');
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
