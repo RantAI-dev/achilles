@@ -543,7 +543,7 @@ async fn this_edit_to_out_of_office_in_series_with_reminder_skips_that_occurrenc
     async fn due_instances(pool: &PgPool, master_id: Uuid) -> Vec<String> {
         sqlx::query_scalar::<_, String>(
             "SELECT payload ->> 'instanceStart' FROM outbox_events \
-             WHERE event_type = 'calendar.reminder_due' AND aggregate_id = $1 \
+             WHERE event_type = 'calendar.reminder_due' AND payload ->> 'eventId' = $1::text \
              ORDER BY payload ->> 'instanceStart' ASC",
         )
         .bind(master_id)

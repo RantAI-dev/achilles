@@ -250,7 +250,8 @@ async fn next_occurrence_for_event(
         {
             replaced_keys.insert(key_ts);
         }
-        if child.cancelled_at.is_some() {
+        // An out-of-office occurrence gets no reminder, like a tombstone.
+        if child.cancelled_at.is_some() || child.kind == "ooo" {
             continue;
         }
         let Some((ex_start, _)) = row_start_end(child, &org_tz) else {
