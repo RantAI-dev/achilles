@@ -8,8 +8,14 @@ interface RecurrenceScopeDialogProps {
   onOpenChange: (open: boolean) => void;
   /** "edit" saves a change, "cancel" removes occurrences. */
   action: 'edit' | 'cancel';
+  /** Replaces the heading built from `action`, for an answer or a proposal. */
+  title?: string;
   /** False hides "This event", for an edit that changes the repeat rule. */
   allowThis: boolean;
+  /** False hides "This and following", for an answer that only covers one event or the whole series. */
+  allowFollowing?: boolean;
+  /** Shown above the choices, for a save whose scope is fixed by the field that changed. */
+  note?: string | null;
   onChoose: (scope: SeriesScope) => void;
   busy?: boolean;
   /** While set, "All events" is off: the series start has not loaded, or failed to. */
@@ -26,21 +32,27 @@ export const RecurrenceScopeDialog: React.FC<RecurrenceScopeDialogProps> = ({
   open,
   onOpenChange,
   action,
+  title,
   allowThis,
+  allowFollowing = true,
+  note = null,
   onChoose,
   busy = false,
   allDisabledReason = null,
 }) => {
   const verb = action === 'edit' ? 'Edit' : 'Cancel';
-  const options = OPTIONS.filter((o) => allowThis || o.scope !== 'this');
+  const options = OPTIONS.filter(
+    (o) => (allowThis || o.scope !== 'this') && (allowFollowing || o.scope !== 'following')
+  );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title={`${verb} recurring event`}
+        title={title ?? `${verb} recurring event`}
         description="Which occurrences should this change apply to?"
         className="max-w-sm p-0 overflow-hidden"
       >
         <div className="p-5 space-y-2" role="group" aria-label="Scope">
+          {note && <p className="text-xs text-muted-foreground">{note}</p>}
           {options.map((o) => {
             const reason = o.scope === 'all' ? allDisabledReason : null;
             return (
