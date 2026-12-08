@@ -1,15 +1,8 @@
+import calendarFixture from '../demo/fixtures/calendar.json';
 import orgFixture from '../demo/fixtures/org.json';
 import teamsFixture from '../demo/fixtures/teams.json';
 import usersFixture from '../demo/fixtures/users.json';
 import { formatWorkingHours } from '../lib/workingHours';
-import {
-  addDays,
-  getCompatDayIndex,
-  getMonthGridDates,
-  getTodayIso,
-  getWeekDates,
-  parseIsoDate,
-} from '../lib/schedule';
 import type {
   AgentAuditEntry,
   AgentDefinition,
@@ -22,12 +15,10 @@ import type {
   BaseMilestone,
   BaseRecord,
   BaseTemplateDefinition,
-  CalendarEvent,
   CopilotMessage,
   CopilotSession,
   EmailMessage,
   MeetingRecord,
-  MeetingRoom,
   TaskItem,
   TaskProject,
   TaskSprint,
@@ -38,69 +29,23 @@ import type {
   WorkspaceSpace,
 } from '../types/achilles';
 
-const TODAY_ISO = getTodayIso();
-const CURRENT_WEEK_DATES = getWeekDates(TODAY_ISO, 1);
-
-const TODAY_DATE_OBJ = parseIsoDate(TODAY_ISO);
-const CURRENT_MONTH_WEEKDAYS = getMonthGridDates(
-  TODAY_DATE_OBJ.getFullYear(),
-  TODAY_DATE_OBJ.getMonth(),
-  1
-).filter(
-  (cell) =>
-    cell.inCurrentMonth &&
-    cell.weekday >= 1 &&
-    cell.weekday <= 5 &&
-    cell.iso !== TODAY_ISO
-);
-
-const COMPANY_HOLIDAY_CELL =
-  CURRENT_MONTH_WEEKDAYS.find(
-    (c) => c.dayNumber >= 15 && c.dayNumber <= 22 && !CURRENT_WEEK_DATES.includes(c.iso)
-  ) ??
-  CURRENT_MONTH_WEEKDAYS.find((c) => !CURRENT_WEEK_DATES.includes(c.iso)) ??
-  CURRENT_MONTH_WEEKDAYS[0];
-
-const PUBLIC_HOLIDAY_CELL =
-  CURRENT_MONTH_WEEKDAYS.find(
-    (c) =>
-      c.iso !== COMPANY_HOLIDAY_CELL?.iso &&
-      c.dayNumber >= 23 &&
-      !CURRENT_WEEK_DATES.includes(c.iso)
-  ) ??
-  CURRENT_MONTH_WEEKDAYS.find(
-    (c) => c.iso !== COMPANY_HOLIDAY_CELL?.iso && !CURRENT_WEEK_DATES.includes(c.iso)
-  ) ??
-  CURRENT_MONTH_WEEKDAYS.find((c) => c.iso !== COMPANY_HOLIDAY_CELL?.iso) ??
-  CURRENT_MONTH_WEEKDAYS[1];
-
-const SEED_HOLIDAY_DATES = new Set([
-  COMPANY_HOLIDAY_CELL?.iso ?? addDays(TODAY_ISO, 12),
-  PUBLIC_HOLIDAY_CELL?.iso ?? addDays(TODAY_ISO, 20),
-]);
-
-function safeNonHolidayIso(preferredIso: string): string {
-  let candidate = preferredIso;
-  for (let i = 0; i < 5; i++) {
-    if (!SEED_HOLIDAY_DATES.has(candidate)) return candidate;
-    candidate = addDays(candidate, 1);
-  }
-  return preferredIso;
+function hoursOf(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h + (m || 0) / 60;
 }
 
-const ORG_FIXTURE = orgFixture as WorkspaceOrganization;
-const HOLIDAY_DATES = [
-  COMPANY_HOLIDAY_CELL?.iso ?? addDays(TODAY_ISO, 12),
-  PUBLIC_HOLIDAY_CELL?.iso ?? addDays(TODAY_ISO, 20),
-];
-
 export const SEED_ORGANIZATION: WorkspaceOrganization = {
-  ...ORG_FIXTURE,
+  ...(orgFixture as Omit<WorkspaceOrganization, 'calendarSettings'>),
   calendarSettings: {
-    ...ORG_FIXTURE.calendarSettings,
-    holidays: ORG_FIXTURE.calendarSettings.holidays.map((holiday, idx) => ({
-      ...holiday,
-      date: HOLIDAY_DATES[idx] ?? holiday.date,
+    workingDays: calendarFixture.settings.workingHours.days.map((d) => d % 7).sort((a, b) => a - b),
+    workStartHour: hoursOf(calendarFixture.settings.workingHours.start),
+    workEndHour: hoursOf(calendarFixture.settings.workingHours.end),
+    weekStartsOn: calendarFixture.settings.weekStartsOn === 'sunday' ? 0 : 1,
+    holidays: calendarFixture.holidays.map((h) => ({
+      id: h.id,
+      date: h.occursOn,
+      name: h.name,
+      kind: h.kind === 'public' ? 'public' : 'company',
     })),
   },
 };
@@ -557,352 +502,6 @@ export const SEED_APPROVALS: ApprovalRequest[] = [
       { approverId: 'd4cc8050-8209-5c02-b950-b6469d957f36', roleLabel: 'Finance Manager', state: 'approved', timestamp: 'Yesterday 17:05' },
     ],
   },
-];
-
-export const SEED_MEETING_ROOMS: MeetingRoom[] = [
-  {
-    id: 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4',
-    name: 'Room A · Boardroom',
-    floor: 'Floor 3',
-    capacity: 12,
-    equipment: ['4K Display', 'Video Bar', 'Whiteboard', 'Conference Mic'],
-    color: 'amber',
-  },
-  {
-    id: '6d763044-f20f-57bb-b062-1223a31350fd',
-    name: 'Room B · Product Studio',
-    floor: 'Floor 2',
-    capacity: 6,
-    equipment: ['Video Bar', 'Whiteboard', 'Smart TV'],
-    color: 'blue',
-  },
-  {
-    id: '42b13216-29cd-57cc-a8d5-02631f3f37c7',
-    name: 'Room C · Focus Pod',
-    floor: 'Floor 2',
-    capacity: 4,
-    equipment: ['Acoustic Booth', 'Display'],
-    color: 'emerald',
-  },
-  {
-    id: '4b9ec443-6bfd-5a33-b2bf-d737af8bf0b3',
-    name: 'Room D · Hybrid Lounge',
-    floor: 'Floor 4',
-    capacity: 8,
-    equipment: ['4K Display', 'Video Bar', 'Dual Camera'],
-    color: 'sky',
-  },
-];
-
-export const SEED_CALENDAR_EVENTS: CalendarEvent[] = [
-  {
-    id: 'e47f57ff-41ae-53e0-aadb-81656bb731c4',
-    title: 'Weekly Product Sync',
-    layer: 'team',
-    date: CURRENT_WEEK_DATES[0],
-    dayIndex: 0,
-    startHour: 10,
-    durationHours: 1,
-    location: 'Room A · Boardroom (Floor 3)',
-    roomId: 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4',
-    meetingId: 'a7ea9f50-e6c1-59e6-8e0c-838577f3c4bb',
-    agendaDocId: '5006adc9-ab6f-58c6-9997-b44aacfa4ef0',
-    attendeeIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', '784de967-6af3-5f40-9bb5-287dd2f528e8', 'cfee272a-fb45-51e4-ae97-94771712ebae'],
-    color: 'blue',
-  },
-  {
-    id: '23c86748-20b5-54fe-a502-448065116565',
-    title: 'Focus Block: Launch Checklist',
-    layer: 'personal',
-    date: CURRENT_WEEK_DATES[1],
-    dayIndex: 1,
-    startHour: 9,
-    durationHours: 1.5,
-    location: 'Focus Time',
-    attendeeIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef'],
-    color: 'emerald',
-  },
-  {
-    id: '4f0d211c-e243-5abe-987c-b4503ae4ac9c',
-    title: 'Q4 Team Kickoff Walkthrough',
-    layer: 'rooms',
-    date: CURRENT_WEEK_DATES[1],
-    dayIndex: 1,
-    startHour: 14,
-    durationHours: 1.5,
-    location: 'Room A · Boardroom (Floor 3)',
-    roomId: 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4',
-    meetingId: 'a7ea9f50-e6c1-59e6-8e0c-838577f3c4bb',
-    agendaDocId: '9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af',
-    attendeeIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', '784de967-6af3-5f40-9bb5-287dd2f528e8', 'd4cc8050-8209-5c02-b950-b6469d957f36', '1e061d35-5269-5635-b4d2-b8f0f04352ba'],
-    color: 'amber',
-  },
-  {
-    id: 'c8e549c6-f22b-5faa-98ed-b663e1def947',
-    title: 'Design Review: Checkout Flow',
-    layer: 'team',
-    date: CURRENT_WEEK_DATES[2],
-    dayIndex: 2,
-    startHour: 11,
-    durationHours: 1,
-    location: 'Video Call',
-    meetingId: '505d96ff-73e2-5810-8192-e564af1f881d',
-    attendeeIds: ['784de967-6af3-5f40-9bb5-287dd2f528e8', 'ac096b88-e5d9-5f54-b911-206c27aecfd2', '94bcde57-5863-5a56-8dac-48bc39c90cef'],
-    color: 'blue',
-  },
-  {
-    id: 'd3f9f209-6c0d-5f13-9787-1e7f143d8a0e',
-    title: 'Q4 Marketing Budget Check-in',
-    layer: 'personal',
-    date: CURRENT_WEEK_DATES[3],
-    dayIndex: 3,
-    startHour: 15,
-    durationHours: 1,
-    location: 'Video Call',
-    meetingId: 'da760e44-1990-5faa-9cd7-f07bd333563e',
-    agendaDocId: '461c34b1-cc61-5594-941f-bcff5bc1d770',
-    attendeeIds: ['d4cc8050-8209-5c02-b950-b6469d957f36', '1e061d35-5269-5635-b4d2-b8f0f04352ba', '94bcde57-5863-5a56-8dac-48bc39c90cef'],
-    color: 'emerald',
-  },
-  {
-    id: '1dc78c16-d500-5341-86b8-b9563b8b5d21',
-    title: 'Customer Feedback Triage',
-    layer: 'rooms',
-    date: CURRENT_WEEK_DATES[4],
-    dayIndex: 4,
-    startHour: 10,
-    durationHours: 1,
-    location: 'Room B · Product Studio (Floor 2)',
-    roomId: '6d763044-f20f-57bb-b062-1223a31350fd',
-    attendeeIds: ['cfee272a-fb45-51e4-ae97-94771712ebae', '94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e'],
-    color: 'amber',
-  },
-  {
-    id: '088a21e6-99ac-5f40-8aa4-4f339c3517e8',
-    title: 'Frontend Sprint 12 & Mobile Checkout QA',
-    layer: 'team',
-    date: CURRENT_WEEK_DATES[0],
-    dayIndex: 0,
-    startHour: 14,
-    durationHours: 1,
-    location: 'Video Call',
-    meetingId: '505d96ff-73e2-5810-8192-e564af1f881d',
-    agendaDocId: '5006adc9-ab6f-58c6-9997-b44aacfa4ef0',
-    attendeeIds: ['bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', 'ac096b88-e5d9-5f54-b911-206c27aecfd2', '784de967-6af3-5f40-9bb5-287dd2f528e8'],
-    color: 'blue',
-  },
-  {
-    id: '8f1a6463-9d14-5f22-9fc7-783256a96c37',
-    title: '1:1 Jordan / David',
-    layer: 'personal',
-    date: CURRENT_WEEK_DATES[3],
-    dayIndex: 3,
-    startHour: 11,
-    durationHours: 1,
-    location: 'Video Call',
-    attendeeIds: ['bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', 'ac096b88-e5d9-5f54-b911-206c27aecfd2'],
-    color: 'emerald',
-  },
-  {
-    id: 'fa77f7a9-b04f-5ff8-bef0-e0e84334bad1',
-    title: 'Enterprise Pilot Security Review',
-    layer: 'team',
-    date: CURRENT_WEEK_DATES[2],
-    dayIndex: 2,
-    startHour: 15,
-    durationHours: 1,
-    location: 'Room B · Product Studio (Floor 2)',
-    roomId: '6d763044-f20f-57bb-b062-1223a31350fd',
-    attendeeIds: ['bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', '94bcde57-5863-5a56-8dac-48bc39c90cef'],
-    color: 'sky',
-  },
-  {
-    id: '2d0603ee-6a09-57b0-9910-eab37a9e37c6',
-    title: 'Monthly Close & Budget Variance',
-    layer: 'personal',
-    date: CURRENT_WEEK_DATES[0],
-    dayIndex: 0,
-    startHour: 13.5,
-    durationHours: 1.5,
-    location: 'Focus Time',
-    agendaDocId: '461c34b1-cc61-5594-941f-bcff5bc1d770',
-    attendeeIds: ['d4cc8050-8209-5c02-b950-b6469d957f36'],
-    color: 'emerald',
-  },
-  {
-    id: '33027583-9095-561c-b113-00d3bb252c64',
-    title: 'Vendor Audit Call w/ Brightline Legal',
-    layer: 'team',
-    date: CURRENT_WEEK_DATES[1],
-    dayIndex: 1,
-    startHour: 11,
-    durationHours: 1,
-    location: 'Video Call',
-    meetingId: 'da760e44-1990-5faa-9cd7-f07bd333563e',
-    attendeeIds: ['d4cc8050-8209-5c02-b950-b6469d957f36', 'cfee272a-fb45-51e4-ae97-94771712ebae'],
-    color: 'blue',
-  },
-  {
-    id: 'a2bb2bf0-abc8-549f-91de-8f10f22f307f',
-    title: 'Focus Block: Checkout Responsive QA',
-    layer: 'personal',
-    date: CURRENT_WEEK_DATES[1],
-    dayIndex: 1,
-    startHour: 10,
-    durationHours: 2,
-    location: 'Focus Time',
-    attendeeIds: ['ac096b88-e5d9-5f54-b911-206c27aecfd2'],
-    color: 'emerald',
-  },
-  {
-    id: '0d609680-d529-5c75-a687-22a8d956fb5a',
-    title: 'Frontend Guild Demo',
-    layer: 'team',
-    date: CURRENT_WEEK_DATES[4],
-    dayIndex: 4,
-    startHour: 14,
-    durationHours: 1,
-    location: 'Video Call',
-    attendeeIds: ['ac096b88-e5d9-5f54-b911-206c27aecfd2', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', '784de967-6af3-5f40-9bb5-287dd2f528e8'],
-    color: 'sky',
-  },
-  {
-    id: 'b7f5b1e5-dec5-5c37-8ef5-f672e2f20845',
-    title: 'Northstar Enterprise Pilot Kickoff',
-    layer: 'team',
-    date: CURRENT_WEEK_DATES[1],
-    dayIndex: 1,
-    startHour: 15,
-    durationHours: 1,
-    location: 'External Video Room',
-    meetingId: '7c68226e-377c-543e-b59c-03c34db09d9b',
-    agendaDocId: '0db64d98-e0dd-50f0-9ef7-1ca6b4477998',
-    attendeeIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', 'fa369b35-6fe9-5689-bddb-96773dfb0a6c'],
-    color: 'blue',
-  },
-  {
-    id: 'fc26dac8-b3d7-5fc0-9951-7ae24eb4ec48',
-    title: 'Mobile Beta Architecture Review',
-    layer: 'rooms',
-    date: CURRENT_WEEK_DATES[2],
-    dayIndex: 2,
-    startHour: 9.5,
-    durationHours: 1,
-    location: 'Room C · Focus Pod (Floor 2)',
-    roomId: '42b13216-29cd-57cc-a8d5-02631f3f37c7',
-    attendeeIds: ['ac096b88-e5d9-5f54-b911-206c27aecfd2', '784de967-6af3-5f40-9bb5-287dd2f528e8'],
-    color: 'emerald',
-  },
-  {
-    id: '2e6a7e3c-3dc9-52fc-80b1-b1d5c58b1b49',
-    title: 'Ops & Finance Procurement Sync',
-    layer: 'rooms',
-    date: CURRENT_WEEK_DATES[2],
-    dayIndex: 2,
-    startHour: 13.5,
-    durationHours: 1,
-    location: 'Room D · Hybrid Lounge (Floor 4)',
-    roomId: '4b9ec443-6bfd-5a33-b2bf-d737af8bf0b3',
-    attendeeIds: ['cfee272a-fb45-51e4-ae97-94771712ebae', 'd4cc8050-8209-5c02-b950-b6469d957f36'],
-    color: 'sky',
-  },
-  {
-    id: '047ce6ca-0fcf-504b-93df-dbd9db2151a9',
-    title: 'Q4 Launch Readiness War Room',
-    layer: 'rooms',
-    date: CURRENT_WEEK_DATES[2],
-    dayIndex: 2,
-    startHour: 16,
-    durationHours: 1,
-    location: 'Room A · Boardroom (Floor 3)',
-    roomId: 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4',
-    agendaDocId: '5006adc9-ab6f-58c6-9997-b44aacfa4ef0',
-    attendeeIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'cfee272a-fb45-51e4-ae97-94771712ebae', 'd4cc8050-8209-5c02-b950-b6469d957f36'],
-    color: 'amber',
-  },
-  // Next week & month-view richness events
-  (() => {
-    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[0], 7));
-    return {
-      id: 'a065a69e-5c12-5a36-b944-d6a4da3bb19b',
-      title: 'Product Roadmap & Sprint 13 Planning',
-      layer: 'rooms' as const,
-      date: d,
-      dayIndex: getCompatDayIndex(d),
-      startHour: 10,
-      durationHours: 1.5,
-      location: 'Room D · Hybrid Lounge (Floor 4)',
-      roomId: '4b9ec443-6bfd-5a33-b2bf-d737af8bf0b3',
-      agendaDocId: '5006adc9-ab6f-58c6-9997-b44aacfa4ef0',
-      attendeeIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', '784de967-6af3-5f40-9bb5-287dd2f528e8', 'ac096b88-e5d9-5f54-b911-206c27aecfd2'],
-      color: 'sky' as const,
-    };
-  })(),
-  (() => {
-    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[2], 7));
-    return {
-      id: '3d07fda6-3579-58f9-b36c-b1079414f122',
-      title: 'Northstar SAML Cutover Dry Run',
-      layer: 'rooms' as const,
-      date: d,
-      dayIndex: getCompatDayIndex(d),
-      startHour: 13,
-      durationHours: 1,
-      location: 'Room C · Focus Pod (Floor 2)',
-      roomId: '42b13216-29cd-57cc-a8d5-02631f3f37c7',
-      agendaDocId: '0db64d98-e0dd-50f0-9ef7-1ca6b4477998',
-      attendeeIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e'],
-      color: 'emerald' as const,
-    };
-  })(),
-  (() => {
-    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[3], 7));
-    return {
-      id: 'c696aa50-3688-5737-b2ec-f7d7053881f7',
-      title: 'Monthly Leadership & Finance Review',
-      layer: 'team' as const,
-      date: d,
-      dayIndex: getCompatDayIndex(d),
-      startHour: 15,
-      durationHours: 1.5,
-      location: 'Room A · Boardroom (Floor 3)',
-      roomId: 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4',
-      agendaDocId: '461c34b1-cc61-5594-941f-bcff5bc1d770',
-      attendeeIds: ['cfee272a-fb45-51e4-ae97-94771712ebae', '94bcde57-5863-5a56-8dac-48bc39c90cef', 'd4cc8050-8209-5c02-b950-b6469d957f36', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e'],
-      color: 'amber' as const,
-    };
-  })(),
-  (() => {
-    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[0], -3));
-    return {
-      id: 'b05d4e7e-7325-5345-b07b-5e8d1d16a3ad',
-      title: 'Design System Token Critique',
-      layer: 'team' as const,
-      date: d,
-      dayIndex: getCompatDayIndex(d),
-      startHour: 11,
-      durationHours: 1,
-      location: 'Video Call',
-      attendeeIds: ['784de967-6af3-5f40-9bb5-287dd2f528e8', 'ac096b88-e5d9-5f54-b911-206c27aecfd2', '94bcde57-5863-5a56-8dac-48bc39c90cef'],
-      color: 'blue' as const,
-    };
-  })(),
-  (() => {
-    const d = safeNonHolidayIso(addDays(CURRENT_WEEK_DATES[4], 14));
-    return {
-      id: '1be6b2de-a899-5bdf-be29-202aeec895f6',
-      title: 'Q4 Post-Launch Retrospective',
-      layer: 'rooms' as const,
-      date: d,
-      dayIndex: getCompatDayIndex(d),
-      startHour: 14,
-      durationHours: 1,
-      location: 'Room B · Product Studio (Floor 2)',
-      roomId: '6d763044-f20f-57bb-b062-1223a31350fd',
-      attendeeIds: ['94bcde57-5863-5a56-8dac-48bc39c90cef', 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e', '784de967-6af3-5f40-9bb5-287dd2f528e8', 'cfee272a-fb45-51e4-ae97-94771712ebae'],
-      color: 'blue' as const,
-    };
-  })(),
 ];
 
 export const SEED_MEETINGS: MeetingRecord[] = [

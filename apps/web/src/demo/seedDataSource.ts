@@ -17,11 +17,9 @@ import {
   SEED_BASE_MILESTONES,
   SEED_BASE_RECORDS,
   SEED_BASE_TEMPLATES,
-  SEED_CALENDAR_EVENTS,
   SEED_COPILOT_SESSIONS,
   SEED_EMAILS,
   SEED_MEETINGS,
-  SEED_MEETING_ROOMS,
   SEED_ORGANIZATION,
   SEED_PROJECTS,
   SEED_SPRINTS,
@@ -75,14 +73,6 @@ export const seedWorkspaceDataSource: WorkspaceDataSource = {
       ...e,
       labels: e.labels ? [...e.labels] : undefined,
       threadReplies: e.threadReplies ? e.threadReplies.map((r) => ({ ...r })) : undefined,
-    })),
-    calendarEvents: SEED_CALENDAR_EVENTS.map((ev) => ({
-      ...ev,
-      attendeeIds: [...ev.attendeeIds],
-    })),
-    meetingRooms: SEED_MEETING_ROOMS.map((r) => ({
-      ...r,
-      equipment: [...r.equipment],
     })),
     meetings: SEED_MEETINGS.map((m) => ({
       ...m,

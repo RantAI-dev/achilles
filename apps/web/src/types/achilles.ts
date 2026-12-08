@@ -190,17 +190,6 @@ export type CalendarLayer = 'personal' | 'team' | 'rooms';
 
 export type CalendarViewMode = 'day' | 'week' | 'month' | 'rooms';
 
-export interface MeetingRoom {
-  id: string;
-  name: string;
-  floor: string;
-  capacity: number;
-  equipment: string[];
-  color: 'blue' | 'emerald' | 'amber' | 'sky';
-  approvalRequired?: boolean;
-  notes?: string;
-}
-
 export interface CalendarEvent {
   id: string;
   title: string;

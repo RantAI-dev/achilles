@@ -13,11 +13,13 @@ import {
   X,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { useCalendarEvents } from '../../api/queries/useCalendar';
 import { buildPeerUserProfile, conversationDisplayName } from '../../modules/chat/chatHelpers';
 import { useConversations } from '../../modules/chat/state/useChat';
 import { useGuestCollaboratorIds } from '../../modules/chat/useGuestCollaboratorIds';
 import { useOpenChatDm } from '../../modules/chat/useOpenChatDm';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import {
   canViewAgent,
   canViewApproval,
@@ -26,10 +28,9 @@ import {
   canViewMeeting,
   canViewProject,
   getAllowedAgentVisibilities,
-  getCalendarEventVisibility,
-  isOrgAdmin,
 } from '../../lib/permissions';
-import { formatHour, formatShortDate } from '../../lib/schedule';
+import { addDays, formatHour, formatShortDate, getTimezoneIana, getTodayIso } from '../../lib/schedule';
+import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 import type { TaskProject } from '../../types/achilles';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { AssetIcon } from '../ui/AssetBadge';
@@ -54,8 +55,6 @@ export const CommandPalette: React.FC = () => {
     setActiveProjectScope,
     tasks,
     approvals,
-    calendarEvents,
-    setCalendarSelectedDate,
     meetings,
     users,
     emails,
@@ -68,12 +67,22 @@ export const CommandPalette: React.FC = () => {
     setCopilotOpen,
     sendCopilotPrompt,
     setCreateIssueModalOpen,
-    setCreateEventModalOpen,
     setCreateMeetingModalOpen,
     setCreateApprovalModalOpen,
     setAgentDialogOpen,
   } = useAchilles();
+  const setCalendarSelectedDate = useCalendarUiStore((s) => s.setSelectedDate);
+  const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
+  const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const { canAccess } = useAccess();
+
+  const paletteCalendarWindow = useMemo(() => {
+    const today = getTodayIso();
+    const fromAt = toWireInstant(startOfDayInstant(addDays(today, -7), primaryIanaTz) ?? new Date());
+    const toAt = toWireInstant(startOfDayInstant(addDays(today, 30), primaryIanaTz) ?? new Date());
+    return { fromAt, toAt };
+  }, [primaryIanaTz]);
+  const { data: calEvents = [] } = useCalendarEvents(paletteCalendarWindow, { enabled: searchOpen });
 
   const [query, setQuery] = useState('');
   const isGuest = currentUser.orgRole === 'guest';
@@ -131,11 +140,20 @@ export const CommandPalette: React.FC = () => {
 
   const visibleCalendarEvents = useMemo(
     () =>
-      calendarEvents.filter((e) => {
-        if (getCalendarEventVisibility(currentUser, e, teams) !== 'full') return false;
-        return e.attendeeIds.includes(currentUser.id) || isOrgAdmin(currentUser);
+      calEvents.map((e) => {
+        const wall = e.isAllDay ? null : instantToWallClock(e.startAt, primaryIanaTz);
+        const date = e.isAllDay ? (e.startOn ?? getTodayIso()) : (wall ? wall.slice(0, 10) : getTodayIso());
+        const hh = wall ? Number(wall.slice(11, 13)) || 0 : 0;
+        const mm = wall ? Number(wall.slice(14, 16)) || 0 : 0;
+        return {
+          id: e.id,
+          title: e.title,
+          location: e.location,
+          date,
+          startHour: hh + mm / 60,
+        };
       }),
-    [calendarEvents, currentUser, teams]
+    [calEvents, primaryIanaTz]
   );
 
   const visibleMeetings = useMemo(

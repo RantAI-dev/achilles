@@ -24,7 +24,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
+import { useCalendarEvents, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, DriveSection, MailFolder } from '../../types/achilles';
 import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
 import { ChatSidebarSection } from '../../modules/chat/ChatSidebarSection';
@@ -51,21 +53,23 @@ import {
   canViewProject,
   canViewSpace,
   getAllowedAgentVisibilities,
-  getCalendarEventVisibility,
   isApprovalPendingForUser,
   isOrgAdmin,
   isTeamMember,
 } from '../../lib/permissions';
 import { getTaskDateBucket } from '../../lib/taskDates';
 import {
+  addDays,
   formatHour,
   formatMonthYear,
   formatShortDate,
   formatWorkingDaysLabel,
+  getTimezoneIana,
   getWeekDates,
   parseIsoDate,
   toIsoDate,
 } from '../../lib/schedule';
+import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 
 const SidebarSectionAddButton: React.FC<{
   tooltip: string;
@@ -93,15 +97,6 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     mailFolder,
     setMailFolder,
     openDocsSection,
-    // Calendar
-    calendarLayers,
-    toggleCalendarLayer,
-    calendarEvents,
-    calendarSelectedDate,
-    setCalendarSelectedDate,
-    calendarViewMode,
-    calendarShowNonWorkingDays,
-    setCalendarShowNonWorkingDays,
     setActiveModule,
     // Meetings
     meetings,
@@ -162,6 +157,17 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
   } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
+  const {
+    layers: calendarLayers,
+    toggleLayer: toggleCalendarLayer,
+    selectedDate: calendarSelectedDate,
+    setSelectedDate: setCalendarSelectedDate,
+    viewMode: calendarViewMode,
+    showNonWorkingDays: calendarShowNonWorkingDays,
+    setShowNonWorkingDays: setCalendarShowNonWorkingDays,
+    primaryTimezone,
+  } = useCalendarUiStore();
+  const primaryIanaTz = getTimezoneIana(primaryTimezone);
 
   const [projectTeamFilter, setProjectTeamFilter] = useState<string>('all');
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
@@ -178,10 +184,21 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     );
   }, [selectedYearMonth, calendarSelectedDate]);
 
-  const calSettings = organization.calendarSettings;
+  const calSettings = useOrgCalendarSettings();
   const weekStartsOn = calSettings.weekStartsOn;
   const workingDays = calSettings.workingDays;
   const miniMonthIso = toIsoDate(miniMonthDate).slice(0, 7);
+
+  const miniMonthWindow = useMemo(() => {
+    const firstDay = `${miniMonthIso}-01`;
+    const lastDay = toIsoDate(new Date(miniMonthDate.getFullYear(), miniMonthDate.getMonth() + 1, 0));
+    const fromAt = toWireInstant(startOfDayInstant(addDays(firstDay, -1), primaryIanaTz) ?? new Date());
+    const toAt = toWireInstant(startOfDayInstant(addDays(lastDay, 2), primaryIanaTz) ?? new Date());
+    return { fromAt, toAt };
+  }, [miniMonthIso, miniMonthDate, primaryIanaTz]);
+  const { data: calEvents = [] } = useCalendarEvents(miniMonthWindow, {
+    enabled: activeModule === 'calendar',
+  });
 
   const activeWeekDates = useMemo(
     () => getWeekDates(calendarSelectedDate, weekStartsOn),
@@ -204,14 +221,16 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
 
   const eventDates = useMemo(() => {
     const dates = new Set<string>();
-    calendarEvents.forEach((ev) => {
-      const visibility = getCalendarEventVisibility(currentUser, ev, teams);
-      if (visibility === 'hidden') return;
-      const visible = visibility === 'busy' ? calendarLayers.team : calendarLayers[ev.layer];
-      if (visible) dates.add(ev.date);
+    calEvents.forEach((ev) => {
+      const layer = ev.layer as CalendarLayer;
+      if (!calendarLayers[layer]) return;
+      const dateStr = ev.isAllDay
+        ? ev.startOn
+        : instantToWallClock(ev.startAt, primaryIanaTz).slice(0, 10);
+      if (dateStr) dates.add(dateStr);
     });
     return dates;
-  }, [calendarEvents, currentUser, teams, calendarLayers]);
+  }, [calEvents, calendarLayers, primaryIanaTz]);
 
   const visibleSpaces = useMemo(
     () => spaces.filter((s) => canViewSpace(currentUser, s, teams)),
@@ -417,7 +436,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                 <p className="text-xs font-medium text-muted-foreground truncate">
                   Company Schedule
                 </p>
-                {isOrgAdmin(currentUser) && shellModules.includes('admin') && canAccess('admin.teams') && (
+                {isOrgAdmin(currentUser) && shellModules.includes('admin') && canAccess('admin.teams') && canAccess('calendar.settings') && (
                   <button
                     type="button"
                     title="Configure working hours & holidays in Admin"

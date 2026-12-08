@@ -30,6 +30,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { useOrgCalendarSettings } from '../../../api/queries/useCalendar';
 import { useAchilles } from '../../../store/AchillesContext';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { DatePicker } from '../../../components/ui/date-picker';
@@ -375,7 +376,6 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
   onOpenRecordDrawer,
 }) => {
   const {
-    organization,
     users,
     getUserById,
     updateBaseRecord,
@@ -390,10 +390,11 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
     addBaseCustomField,
     updateBaseRecordCustomField,
   } = useAchilles();
+  const calSettings = useOrgCalendarSettings();
 
   const holidayByDate = useMemo(
-    () => new Map(organization.calendarSettings.holidays.map((h) => [h.date, h] as const)),
-    [organization.calendarSettings.holidays]
+    () => new Map(calSettings.holidays.map((h) => [h.date, h] as const)),
+    [calSettings.holidays]
   );
 
   // View controls
@@ -1323,8 +1324,8 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               onValueChange={(next) => updateBaseRecord(rec.id, { targetDate: next })}
               disabled={!canEdit}
               placeholder="—"
-              weekStartsOn={organization.calendarSettings.weekStartsOn}
-              workingDays={organization.calendarSettings.workingDays}
+              weekStartsOn={calSettings.weekStartsOn}
+              workingDays={calSettings.workingDays}
               holidayByDate={holidayByDate}
               aria-label={`Target date for ${rec.title}`}
             />
@@ -1703,8 +1704,8 @@ export const BaseGridView: React.FC<BaseGridViewProps> = ({
               onValueChange={(next) => updateBaseMilestone(ms.id, { dueDate: next })}
               disabled={!canEdit}
               placeholder="—"
-              weekStartsOn={organization.calendarSettings.weekStartsOn}
-              workingDays={organization.calendarSettings.workingDays}
+              weekStartsOn={calSettings.weekStartsOn}
+              workingDays={calSettings.workingDays}
               holidayByDate={holidayByDate}
               aria-label={`Due date for ${ms.title}`}
             />

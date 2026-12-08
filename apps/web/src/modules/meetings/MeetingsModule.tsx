@@ -1,30 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Calendar as CalendarIcon,
-  Check,
-  CheckCircle2,
-  Mic,
-  MicOff,
-  MonitorUp,
-  Play,
-  Plus,
-  PlusCircle,
-  ShieldCheck,
-  Sparkles,
-  Square,
-  Users,
-  Video,
-  VideoOff,
+  Calendar as CalendarIcon, Check, CheckCircle2, Mic, MicOff, MonitorUp, Play, Plus, PlusCircle,
+  ShieldCheck, Sparkles, Square, Users, Video, VideoOff,
 } from 'lucide-react';
+import { achillesConferenceOf, useCalendarEvents, useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { canViewAsset, canViewMeeting } from '../../lib/permissions';
-import {
-  formatHour,
-  formatShortDate,
-  getCompatDayIndex,
-  getStartTimeOptions,
-  getTodayIso,
-} from '../../lib/schedule';
+import { addDays, formatHour, formatShortDate, getStartTimeOptions, getTimezoneIana, getTodayIso } from '../../lib/schedule';
+import { startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 import { Button } from '../../components/ui/button';
 import { DatePicker } from '../../components/ui/date-picker';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
@@ -37,25 +21,21 @@ import type { CompanyHoliday } from '../../types/achilles';
 
 export const MeetingsModule: React.FC = () => {
   const {
-    organization,
-    currentUser,
-    users,
-    meetings,
-    calendarEvents,
-    calendarSelectedDate,
-    assets,
-    spaces,
-    teams,
-    activeMeetingId,
-    createMeetingModalOpen,
-    setCreateMeetingModalOpen,
-    createMeeting,
-    startMeeting,
-    endMeeting,
-    getUserById,
-    pushMeetingActionToTasks,
-    openWorkspaceAsset,
+    currentUser, users, meetings, assets, spaces, teams, activeMeetingId,
+    createMeetingModalOpen, setCreateMeetingModalOpen, createMeeting, startMeeting,
+    endMeeting, getUserById, pushMeetingActionToTasks, openWorkspaceAsset,
   } = useAchilles();
+  const calendarSelectedDate = useCalendarUiStore((s) => s.selectedDate);
+  const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
+  const calSettings = useOrgCalendarSettings();
+  const createEventMutation = useCreateEvent();
+  const agendaWindow = useMemo(() => {
+    const today = getTodayIso();
+    const fromAt = toWireInstant(startOfDayInstant(addDays(today, -7), primaryIanaTz) ?? new Date());
+    const toAt = toWireInstant(startOfDayInstant(addDays(today, 30), primaryIanaTz) ?? new Date());
+    return { fromAt, toAt };
+  }, [primaryIanaTz]);
+  const { data: calEvents = [] } = useCalendarEvents(agendaWindow);
 
   const [rightTab, setRightTab] = useState<'transcript' | 'minutes'>('minutes');
   const [muted, setMuted] = useState(false);
@@ -72,7 +52,7 @@ export const MeetingsModule: React.FC = () => {
 
   const isGuest = currentUser.orgRole === 'guest';
 
-  const { workStartHour, workEndHour } = organization.calendarSettings;
+  const { workStartHour, workEndHour } = calSettings;
   const startTimeOptions = useMemo(
     () => getStartTimeOptions(workStartHour, workEndHour),
     [workStartHour, workEndHour]
@@ -84,9 +64,9 @@ export const MeetingsModule: React.FC = () => {
 
   const holidayByDate = useMemo(() => {
     const map = new Map<string, CompanyHoliday>();
-    organization.calendarSettings.holidays.forEach((h) => map.set(h.date, h));
+    calSettings.holidays.forEach((h) => map.set(h.date, h));
     return map;
-  }, [organization.calendarSettings.holidays]);
+  }, [calSettings.holidays]);
 
   useEffect(() => {
     if (createMeetingModalOpen) {
@@ -137,12 +117,25 @@ export const MeetingsModule: React.FC = () => {
       timeLabel,
       participantIds: [currentUser.id, ...participantIds],
       agendaNotes: agendaNotes.trim() || undefined,
-      addToCalendar,
-      date: displayDate,
-      dayIndex: getCompatDayIndex(displayDate),
-      startHour: startHourNum,
     });
     if (created) {
+      if (addToCalendar) {
+        const hh = String(Math.floor(startHourNum)).padStart(2, '0');
+        const mm = String(Math.round((startHourNum % 1) * 60)).padStart(2, '0');
+        createEventMutation.mutate({
+          title: created.title,
+          layer: 'personal',
+          color: 'blue',
+          location: roomStatus === 'live' ? 'Achilles Video Room · Live' : 'Achilles Video Room',
+          attendeeIds: created.participantIds,
+          roomId: null,
+          conference: { provider: 'achilles', meetingId: created.id },
+          isAllDay: false,
+          startLocal: `${displayDate}T${hh}:${mm}:00`,
+          timeZone: primaryIanaTz,
+          durationMinutes: 60,
+        });
+      }
       setCreateMeetingModalOpen(false);
       setRightTab('minutes');
     }
@@ -211,8 +204,8 @@ export const MeetingsModule: React.FC = () => {
                     onValueChange={setMeetingDate}
                     minDate={getTodayIso()}
                     disabled={roomStatus === 'live'}
-                    weekStartsOn={organization.calendarSettings.weekStartsOn}
-                    workingDays={organization.calendarSettings.workingDays}
+                    weekStartsOn={calSettings.weekStartsOn}
+                    workingDays={calSettings.workingDays}
                     holidayByDate={holidayByDate}
                     aria-label="Meeting date"
                     className="w-full"
@@ -350,8 +343,8 @@ export const MeetingsModule: React.FC = () => {
     );
   }
 
-  const eventAgendaId = calendarEvents.find(
-    (ev) => ev.meetingId === meeting.id && ev.agendaDocId
+  const eventAgendaId = calEvents.find(
+    (ev) => achillesConferenceOf(ev.conference)?.meetingId === meeting.id && ev.agendaDocId
   )?.agendaDocId;
   const linkedAssetId = eventAgendaId ?? meeting.linkedAssetId;
   const linkedAsset = linkedAssetId ? assets.find((a) => a.id === linkedAssetId) : undefined;
