@@ -33,7 +33,7 @@ impl MeetingService {
                     trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
                     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
              FROM meetings \
-             WHERE id = $1 AND org_id = $2 \
+             WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call')) \
              FOR UPDATE",
         )
         .bind(meeting_id)
@@ -114,7 +114,7 @@ impl MeetingService {
             }
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id)
+        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
@@ -135,7 +135,7 @@ impl MeetingService {
         let m_row = sqlx::query(
             "SELECT host_org_id, kind, status, livekit_room_name, reap_epoch \
              FROM meetings \
-             WHERE id = $1 AND org_id = $2 \
+             WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call')) \
              FOR UPDATE",
         )
         .bind(meeting_id)
@@ -187,7 +187,7 @@ impl MeetingService {
             MeetingStatus::Idle | MeetingStatus::Ended => {}
         }
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id)
+        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
@@ -208,7 +208,7 @@ impl MeetingService {
         let m_row = sqlx::query(
             "SELECT kind, status, livekit_room_name \
              FROM meetings \
-             WHERE id = $1 AND org_id = $2",
+             WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call'))",
         )
         .bind(meeting_id)
         .bind(caller.org_id)
@@ -261,7 +261,7 @@ impl MeetingService {
         let m_row = sqlx::query(
             "SELECT kind, status, livekit_room_name \
              FROM meetings \
-             WHERE id = $1 AND org_id = $2",
+             WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call'))",
         )
         .bind(meeting_id)
         .bind(caller.org_id)

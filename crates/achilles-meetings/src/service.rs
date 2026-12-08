@@ -31,7 +31,8 @@ use crate::validation::{
 struct JoinTokenMetadata {
     meeting_id: String,
     user_id: String,
-    org_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    org_id: Option<String>,
 }
 
 /// Service for managing meetings, participant rosters, and LiveKit join tokens.
@@ -143,7 +144,7 @@ impl MeetingService {
         )
         .await?;
 
-        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id)
+        let detail = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or_else(|| MeetingError::Internal("created meeting missing".to_owned()))?;
         tx.commit().await?;
@@ -222,7 +223,7 @@ impl MeetingService {
         self.require_participant(caller, meeting_id).await?;
 
         let mut conn = self.pool.acquire().await?;
-        let detail = fetch_meeting_detail(&mut conn, meeting_id, caller.org_id)
+        let detail = fetch_meeting_detail(&mut conn, meeting_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MeetingError::NotFound)?;
         if detail.meeting.kind == MeetingKind::Call {
@@ -252,12 +253,28 @@ impl MeetingService {
         let media = self.media.as_deref().ok_or(MeetingError::Unavailable)?;
         self.require_participant(caller, meeting_id).await?;
 
-        let meta_row =
-            sqlx::query("SELECT kind, conversation_id FROM meetings WHERE id = $1 AND org_id = $2")
-                .bind(meeting_id)
-                .bind(caller.org_id)
-                .fetch_optional(&self.pool)
-                .await?;
+        let meta_row = sqlx::query(
+            "SELECT kind, conversation_id FROM meetings \
+             WHERE id = $1 \
+               AND ( \
+                   org_id = $2 \
+                   OR ( \
+                       org_id IS NULL \
+                       AND kind = 'call' \
+                       AND EXISTS ( \
+                           SELECT 1 FROM meeting_participants mp \
+                           WHERE mp.meeting_id = meetings.id \
+                             AND mp.participant_org_id = $2 \
+                             AND mp.user_id = $3 \
+                       ) \
+                   ) \
+               )",
+        )
+        .bind(meeting_id)
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .fetch_optional(&self.pool)
+        .await?;
         let Some(meta_row) = meta_row else {
             return Err(MeetingError::NotFound);
         };
@@ -323,6 +340,20 @@ impl MeetingService {
             {
                 return Err(MeetingError::NotFound);
             }
+            let conv_kind: Option<String> =
+                sqlx::query_scalar("SELECT kind FROM conversations WHERE id = $1")
+                    .bind(conv_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if conv_kind.as_deref() == Some("ext_dm") {
+                crate::calls::queries::check_ext_dm_pair(
+                    &mut tx,
+                    conv_id,
+                    caller.org_id,
+                    caller.user_id,
+                )
+                .await?;
+            }
             match call_state.as_deref() {
                 None => return Err(MeetingError::NotFound),
                 Some("ended") => return Err(MeetingError::MeetingEnded),
@@ -331,12 +362,13 @@ impl MeetingService {
         }
 
         let meeting_row = sqlx::query(
-            "SELECT kind, host_org_id, status, is_locked, is_lobby_enabled, livekit_room_name, reap_epoch, \
+            "SELECT org_id AS meeting_org_id, kind, host_org_id, status, is_locked, is_lobby_enabled, \
+                    livekit_room_name, reap_epoch, \
                     trunc(extract(epoch FROM now()))::bigint AS now_secs, \
                     trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
                     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms \
              FROM meetings \
-             WHERE id = $1 AND org_id = $2 \
+             WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call')) \
              FOR UPDATE",
         )
         .bind(meeting_id)
@@ -347,6 +379,7 @@ impl MeetingService {
         let Some(m_row) = meeting_row else {
             return Err(MeetingError::NotFound);
         };
+        let meeting_org_id: Option<Uuid> = m_row.try_get("meeting_org_id")?;
         let kind_str: String = m_row.try_get("kind")?;
         let kind = MeetingKind::parse(&kind_str)
             .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {kind_str}")))?;
@@ -495,7 +528,11 @@ impl MeetingService {
         let metadata = serde_json::to_string(&JoinTokenMetadata {
             meeting_id: meeting_id.hyphenated().to_string(),
             user_id: caller.user_id.hyphenated().to_string(),
-            org_id: caller.org_id.hyphenated().to_string(),
+            org_id: if meeting_org_id.is_none() && kind == MeetingKind::Call {
+                None
+            } else {
+                Some(caller.org_id.hyphenated().to_string())
+            },
         })
         .map_err(|err| MeetingError::Internal(format!("serialize join metadata: {err}")))?;
 
@@ -541,7 +578,7 @@ impl MeetingService {
         )
         .await?;
 
-        fetch_meeting_detail(tx, input.id, caller.org_id)
+        fetch_meeting_detail(tx, input.id, caller.org_id, caller.user_id)
             .await?
             .ok_or_else(|| MeetingError::Internal("seeded meeting missing".to_owned()))
     }

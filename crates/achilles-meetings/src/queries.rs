@@ -250,6 +250,7 @@ pub(crate) async fn fetch_meeting_detail(
     conn: &mut PgConnection,
     meeting_id: Uuid,
     caller_org_id: Uuid,
+    caller_user_id: Uuid,
 ) -> Result<Option<MeetingDetail>, MeetingError> {
     let maybe_row = sqlx::query(
         "SELECT id, kind, status, title, host_user_id, calendar_event_id, conversation_id, \
@@ -260,10 +261,24 @@ pub(crate) async fn fetch_meeting_detail(
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
          FROM meetings \
-         WHERE id = $1 AND org_id = $2",
+         WHERE id = $1 \
+           AND ( \
+               org_id = $2 \
+               OR ( \
+                   org_id IS NULL \
+                   AND kind = 'call' \
+                   AND EXISTS ( \
+                       SELECT 1 FROM meeting_participants mp \
+                       WHERE mp.meeting_id = meetings.id \
+                         AND mp.participant_org_id = $2 \
+                         AND mp.user_id = $3 \
+                   ) \
+               ) \
+           )",
     )
     .bind(meeting_id)
     .bind(caller_org_id)
+    .bind(caller_user_id)
     .fetch_optional(&mut *conn)
     .await?;
 
@@ -327,7 +342,7 @@ pub(crate) async fn list_meetings_page(
                 to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_ca \
          FROM meetings m \
          WHERE m.id = ANY($1) \
-           AND m.org_id = $2 \
+           AND (m.org_id = $2 OR (m.org_id IS NULL AND m.kind = 'call')) \
            AND EXISTS ( \
                SELECT 1 FROM meeting_participants mp \
                WHERE mp.meeting_id = m.id AND mp.participant_org_id = $2 AND mp.user_id = $3 \
@@ -342,7 +357,7 @@ pub(crate) async fn list_meetings_page(
            AND ($4::text IS NULL OR (m.created_at, m.id) < ($4::timestamptz, $5::uuid)) \
          ORDER BY m.created_at DESC, m.id DESC \
          LIMIT $6",
-        conversation_membership_from("m.conversation_id", "$2", Some("$3"))
+        conversation_membership_from("m.conversation_id", Some("$2"), Some("$3"))
     )))
     .bind(perm_ids)
     .bind(org_id)
