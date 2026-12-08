@@ -14,7 +14,10 @@ use achilles_message::{ConversationCloseReason, ConversationLifecycleHook};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::calls_service::{insert_channel, insert_dm, make_call_service, remove_conv_member};
+use crate::calls_service::{
+    insert_accepted_contact, insert_channel, insert_dm, insert_ext_dm, make_call_service,
+    remove_conv_member,
+};
 use crate::pg::TestDb;
 use crate::support::{FakeMediaPlane, caller, insert_member, insert_org, make_service};
 
@@ -396,4 +399,85 @@ async fn member_left_locks_meetings_before_participants_no_deadlock() {
             .await
             .unwrap();
     assert_eq!(bob_state, "revoked");
+}
+
+#[tokio::test]
+async fn member_left_ends_direct_call_and_dissolve_deletes_cross_org_tuples() {
+    let db = TestDb::new().await;
+    let org1 = insert_org(&db.pool, "Org1").await;
+    let org2 = insert_org(&db.pool, "Org2").await;
+    let alice = insert_member(&db.pool, org1, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org2, "Bob", OrgRole::Member).await;
+    insert_accepted_contact(&db.pool, org1, alice, org2, bob).await;
+    let ext_dm = insert_ext_dm(&db.pool, org1, alice, org2, bob).await;
+
+    let media = FakeMediaPlane::new();
+    let svc = make_call_service(db.pool.clone(), Some(media as Arc<dyn MediaPlane>));
+    let alice_c = caller(org1, alice, OrgRole::Member);
+    let bob_c = caller(org2, bob, OrgRole::Member);
+
+    // 1. Active direct call ends as Completed when either side leaves via member_left.
+    let started = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: ext_dm,
+                media_kind: CallMediaKind::Audio,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let call_id = started.call.snapshot.id;
+    svc.accept(&bob_c, call_id, Uuid::now_v7()).await.unwrap();
+
+    let hook = CallsLifecycleHook;
+    let audit = AuditContext {
+        actor: Actor::system(),
+        request_id: None,
+    };
+    let mut tx = db.pool.begin().await.unwrap();
+    hook.member_left(&mut tx, &audit, ext_dm, org2, bob)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let after = svc.get_call(&alice_c, call_id).await.unwrap();
+    assert_eq!(after.snapshot.state, CallState::Ended);
+    assert_eq!(after.snapshot.end_reason, Some(CallEndReason::Completed));
+
+    // 2. Dissolve deletes meeting tuples in every participant's org.
+    let started2 = svc
+        .start_call(
+            &alice_c,
+            StartCallInput {
+                conversation_id: ext_dm,
+                media_kind: CallMediaKind::Video,
+                client_id: Uuid::now_v7(),
+            },
+        )
+        .await
+        .unwrap();
+    let meeting2 = started2.call.snapshot.meeting_id;
+
+    let mut tx2 = db.pool.begin().await.unwrap();
+    hook.conversation_closed(
+        &mut tx2,
+        &audit,
+        ext_dm,
+        ConversationCloseReason::Dissolved,
+        None,
+    )
+    .await
+    .unwrap();
+    tx2.commit().await.unwrap();
+
+    let remaining_tuples: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM permission_tuples WHERE object_type = 'meeting' AND object_id = $1",
+    )
+    .bind(meeting2)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining_tuples, 0);
 }
