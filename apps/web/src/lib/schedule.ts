@@ -367,6 +367,19 @@ export const PRIMARY_TIMEZONE_OPTIONS: readonly { value: TimezoneId; label: stri
   { value: 'PST (GMT-8)', label: 'PST (GMT-8)' },
 ];
 
+export const TIMEZONE_IANA_NAMES: Record<TimezoneId, string> = {
+  'WIB (GMT+7)': 'Asia/Jakarta',
+  'WITA (GMT+8)': 'Asia/Makassar',
+  'WIT (GMT+9)': 'Asia/Jayapura',
+  'SGT (GMT+8)': 'Asia/Singapore',
+  'UTC (GMT+0)': 'UTC',
+  'PST (GMT-8)': 'America/Los_Angeles',
+};
+
+export function getTimezoneIana(tz: TimezoneId): string {
+  return TIMEZONE_IANA_NAMES[tz];
+}
+
 export function getSecondaryTimezoneChoices(
   primaryTimezone: TimezoneId
 ): { value: TimezoneId; label: string }[] {

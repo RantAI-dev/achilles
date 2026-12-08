@@ -8,11 +8,13 @@ import {
   getRoomConflicts,
   getSecondaryTimezoneChoices,
   getTimezoneGmtLabel,
+  getTimezoneIana,
   getTimezoneShortLabel,
   getTodayIso,
   getWeekDates,
   parseIsoDate,
   PRIMARY_TIMEZONE_OPTIONS,
+  TIMEZONE_IANA_NAMES,
   TIMEZONE_UTC_OFFSETS,
   toIsoDate,
 } from '../schedule';
@@ -141,6 +143,19 @@ describe('timezone defaults and constants', () => {
     for (const opt of PRIMARY_TIMEZONE_OPTIONS) {
       expect(opt.label).toBe(opt.value);
     }
+  });
+
+  it('maps each TimezoneId to its IANA zone name', () => {
+    expect(TIMEZONE_IANA_NAMES).toEqual({
+      'WIB (GMT+7)': 'Asia/Jakarta',
+      'WITA (GMT+8)': 'Asia/Makassar',
+      'WIT (GMT+9)': 'Asia/Jayapura',
+      'SGT (GMT+8)': 'Asia/Singapore',
+      'UTC (GMT+0)': 'UTC',
+      'PST (GMT-8)': 'America/Los_Angeles',
+    });
+    expect(getTimezoneIana('WIB (GMT+7)')).toBe('Asia/Jakarta');
+    expect(getTimezoneIana('PST (GMT-8)')).toBe('America/Los_Angeles');
   });
 });
 
