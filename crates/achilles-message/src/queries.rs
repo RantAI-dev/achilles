@@ -205,6 +205,8 @@ fn parse_preview(row: &sqlx::postgres::PgRow) -> Result<Option<MessagePreview>, 
         created_at: row.try_get("lm_created_at")?,
         thread_root_id: row.try_get("lm_thread_root_id")?,
         kind,
+        // Filled from the payload by the next commit; `None` keeps the list shape valid meanwhile.
+        system: None,
     }))
 }
 

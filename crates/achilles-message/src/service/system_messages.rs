@@ -217,7 +217,9 @@ pub(super) fn system_body(kind: SystemMessageType, actor: &str, targets: &[Strin
         SystemMessageType::MembersAdded => format!("{actor} added {}.", name_list(targets)),
         SystemMessageType::MemberRemoved => format!("{actor} removed {}.", name_list(targets)),
         // Call messages are written by `insert_call_system_message`, which builds its own body.
-        SystemMessageType::CallEnded | SystemMessageType::CallMissed => String::new(),
+        SystemMessageType::CallEnded
+        | SystemMessageType::CallMissed
+        | SystemMessageType::CallDeclined => String::new(),
     }
 }
 

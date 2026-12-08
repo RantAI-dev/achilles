@@ -33,5 +33,6 @@ export function lastMessagePreview(
     createdAt: last.createdAt,
     threadRootId: store.chat.extras.threadRootId(last.id),
     kind: last.kind,
+    system: last.system ?? null,
   };
 }

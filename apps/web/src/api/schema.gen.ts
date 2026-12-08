@@ -2590,6 +2590,7 @@ export interface components {
             senderId: string;
             /** Format: int64 */
             seq: number;
+            system: null | components["schemas"]["SystemInfo"];
             threadRootId: string | null;
         };
         /** @description Chat message returned by send, single fetch, history, reply, and pin endpoints. */
@@ -2964,7 +2965,7 @@ export interface components {
          * @description Type of a `system` message on the wire.
          * @enum {string}
          */
-        SystemMessageType: "members_added" | "member_removed" | "member_left" | "call_ended" | "call_missed";
+        SystemMessageType: "members_added" | "member_removed" | "member_left" | "call_ended" | "call_missed" | "call_declined";
         /** @description A page of team members. */
         TeamMemberPageResponse: {
             data: components["schemas"]["TeamMemberResponse"][];

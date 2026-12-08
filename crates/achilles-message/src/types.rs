@@ -130,6 +130,8 @@ pub struct MessagePreview {
     #[serde(serialize_with = "opt_uuid_string")]
     pub thread_root_id: Option<Uuid>,
     pub kind: MessageKind,
+    /// The payload of a `system` message, so a list row can word it for the viewer; `None` otherwise.
+    pub system: Option<SystemInfo>,
 }
 
 /// A file on a message, as a conversation list row names it.
@@ -334,6 +336,9 @@ pub enum SystemMessageType {
     CallEnded,
     /// A call ended unanswered (W3-7); `SystemInfo` carries `media_kind`.
     CallMissed,
+    /// The callee declined a direct call (W3-22); `SystemInfo` carries `media_kind`, `actor_id` is the
+    /// caller, as on `CallMissed`.
+    CallDeclined,
 }
 
 /// Payload of a `system` message: who acted and whom it changed.

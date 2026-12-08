@@ -46,9 +46,10 @@ export function buildSystemMessageBody(
   options: { mediaKind?: string; durationSeconds?: number } = {}
 ): string {
   const actorName = store.users.get(actorId)?.displayName ?? 'Someone';
-  if (type === 'call_missed') {
+  if (type === 'call_missed' || type === 'call_declined') {
     const kindLabel = options.mediaKind === 'video' ? 'video' : 'audio';
-    return `Missed ${kindLabel} call from ${actorName}.`;
+    const verb = type === 'call_missed' ? 'Missed' : 'Declined';
+    return `${verb} ${kindLabel} call from ${actorName}.`;
   }
   if (type === 'call_ended') {
     const kindLabel = options.mediaKind === 'video' ? 'Video' : 'Audio';
