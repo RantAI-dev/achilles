@@ -4,8 +4,14 @@ import type { OrganizationCalendarSettings } from '../../types/achilles';
 import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
+  addEventConference,
   archiveRoom,
   cancelEvent,
+  proposeEventTime,
+  removeEventConference,
+  rsvpEvent,
+  type ProposeTimeRequest,
+  type RsvpAnswer,
   createEvent,
   createHoliday,
   createRoom,
@@ -241,6 +247,52 @@ export function usePatchEvent() {
       mutationFn: ({ id, body }: { id: string; body: PatchEventRequest }) => patchEvent(transport, id, body),
       onSuccess: () => invalidate(),
     },
+    useCalendarQueryClient()
+  );
+}
+
+// RSVP, propose time and the Achilles meeting (`calendar.rsvp`). Each one refreshes the same reads as a
+// write to an event, because an answer changes the attendee list and a meeting changes `conference`.
+
+export function useRsvpEvent() {
+  const transport = useFeatureTransport('calendar.rsvp');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation(
+    {
+      mutationFn: ({ id, body }: { id: string; body: { rsvp: RsvpAnswer; instanceStart?: string } }) =>
+        rsvpEvent(transport, id, body),
+      onSuccess: () => invalidate(),
+    },
+    useCalendarQueryClient()
+  );
+}
+
+export function useProposeEventTime() {
+  const transport = useFeatureTransport('calendar.rsvp');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation(
+    {
+      mutationFn: ({ id, body }: { id: string; body: ProposeTimeRequest }) => proposeEventTime(transport, id, body),
+      onSuccess: () => invalidate(),
+    },
+    useCalendarQueryClient()
+  );
+}
+
+export function useAddEventConference() {
+  const transport = useFeatureTransport('calendar.rsvp');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation(
+    { mutationFn: (id: string) => addEventConference(transport, id), onSuccess: () => invalidate() },
+    useCalendarQueryClient()
+  );
+}
+
+export function useRemoveEventConference() {
+  const transport = useFeatureTransport('calendar.rsvp');
+  const invalidate = useInvalidate(EVENT_READS);
+  return useMutation(
+    { mutationFn: (id: string) => removeEventConference(transport, id), onSuccess: () => invalidate() },
     useCalendarQueryClient()
   );
 }

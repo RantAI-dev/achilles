@@ -11,14 +11,18 @@ import {
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { canViewAsset, canViewMeeting } from '../../lib/permissions';
+import { canViewAsset } from '../../lib/permissions';
 import { formatHour, formatShortDate } from '../../lib/schedule';
+import { useAccess } from '../../api/AccessProvider';
 import { useSession } from '../../auth/SessionContext';
 import { useAchilles } from '../../store/AchillesContext';
+import { EventAttendeeList } from './EventAttendeeList';
+import { EventRsvpBar } from './EventRsvpBar';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { summarizeRule } from './recurrenceSummary';
 import { cancelScopeQuery, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
+import { useRsvpEnabled } from './useRsvpEnabled';
 import {
   mapEventResponseToView,
   type CalendarBusyBlock,
@@ -79,7 +83,6 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
 }) => {
   const {
     currentUser,
-    meetings,
     assets,
     spaces,
     teams,
@@ -93,15 +96,20 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   const { me } = useSession();
   const cancelMutation = useCancelEvent();
   const recurrenceOn = useRecurrenceEnabled();
+  const rsvpOn = useRsvpEnabled();
+  const { canAccess } = useAccess();
   const [scopeOpen, setScopeOpen] = useState(false);
   const callerId = me?.user.id ?? currentUser.id;
   const isOrganizer = ev.organizerId === callerId;
+  const myAttendee = ev.attendees.find((a) => a.userId === callerId);
+  // The organizer answers nothing; an invited attendee answers the event.
+  const showAnswer = rsvpOn && !isOrganizer && myAttendee !== undefined;
   const room = ev.roomId ? roomById.get(ev.roomId) : undefined;
   const endHour = ev.startHour + ev.durationHours;
 
+  // The event names its meeting; a viewer with the meetings door opens it in the Meetings module.
   const conf = achillesConferenceOf(ev.conference);
-  const linkedMeeting = conf ? meetings.find((m) => m.id === conf.meetingId) : undefined;
-  const canJoinMeeting = linkedMeeting ? canViewMeeting(currentUser, linkedMeeting) : false;
+  const canJoinMeeting = conf !== null && canAccess('meetings');
 
   const linkedAgenda = ev.agendaDocId ? assets.find((a) => a.id === ev.agendaDocId) : undefined;
   const canOpenAgenda = linkedAgenda
@@ -183,32 +191,38 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
         </p>
       )}
 
-      <div className="mt-3 flex items-center gap-1.5 flex-wrap">
-        {ev.attendees.map((att) => {
-          const u = getUserById(att.userId);
-          return (
-            <Tooltip key={att.userId} content={att.displayName || u.name}>
-              <span className="inline-flex">
-                <UserAvatar user={u} size="xs" />
-              </span>
-            </Tooltip>
-          );
-        })}
-        <span className="text-[11px] text-muted-foreground ml-0.5 tabular-nums">
-          {ev.attendees.length} {ev.attendees.length === 1 ? 'attendee' : 'attendees'}
-        </span>
-      </div>
+      {rsvpOn ? (
+        <EventAttendeeList event={ev} isOrganizer={isOrganizer} />
+      ) : (
+        <div className="mt-3 flex items-center gap-1.5 flex-wrap">
+          {ev.attendees.map((att) => {
+            const u = getUserById(att.userId);
+            return (
+              <Tooltip key={att.userId} content={att.displayName || u.name}>
+                <span className="inline-flex">
+                  <UserAvatar user={u} size="xs" />
+                </span>
+              </Tooltip>
+            );
+          })}
+          <span className="text-[11px] text-muted-foreground ml-0.5 tabular-nums">
+            {ev.attendees.length} {ev.attendees.length === 1 ? 'attendee' : 'attendees'}
+          </span>
+        </div>
+      )}
+
+      {showAnswer && myAttendee && <EventRsvpBar event={ev} answer={myAttendee.rsvp} />}
 
       {(canJoinMeeting || canOpenAgenda || isOrganizer) && (
         <div className="mt-3.5 pt-3 border-t border-border flex items-center gap-2 flex-wrap">
-          {canJoinMeeting && linkedMeeting && (
+          {canJoinMeeting && conf && (
             <Button
               variant="default"
               size="sm"
               className="flex-1"
               onClick={() => {
                 onClose();
-                setActiveMeetingId(linkedMeeting.id);
+                setActiveMeetingId(conf.meetingId);
                 setActiveModule('meetings');
               }}
             >
