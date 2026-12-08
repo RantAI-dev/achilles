@@ -32,7 +32,6 @@ import {
   parseIsoDate,
 } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
-import { useSession } from '../../auth/SessionContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CalendarViewMode, CompanyHoliday } from '../../types/achilles';
 import { CalendarDayView } from './CalendarDayView';
@@ -85,9 +84,9 @@ export const CalendarModule: React.FC = () => {
   const [editingEvent, setEditingEvent] = useState<CalendarViewEvent | null>(null);
   const [smartSlotByUser, setSmartSlotByUser] = useState<Record<string, string>>({});
 
-  const { me } = useSession();
-  const callerId = me?.user.id ?? currentUser.id;
-  const isGuest = (me?.organization.role ?? currentUser.orgRole) === 'guest';
+  // The acting person, as in the popover: the persona switch changes `currentUser`, not `me`.
+  const callerId = currentUser.id;
+  const isGuest = currentUser.orgRole === 'guest';
   const effectiveViewMode: CalendarViewMode = isGuest && viewMode === 'rooms' ? 'week' : viewMode;
   const ianaTimeZone = getTimezoneIana(primaryTimezone);
 

@@ -14,7 +14,6 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import { canViewAsset } from '../../lib/permissions';
 import { formatHour, formatShortDate } from '../../lib/schedule';
 import { useAccess } from '../../api/AccessProvider';
-import { useSession } from '../../auth/SessionContext';
 import { useAchilles } from '../../store/AchillesContext';
 import { EventAttendeeList } from './EventAttendeeList';
 import { EventRsvpBar } from './EventRsvpBar';
@@ -93,13 +92,14 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
     showToast,
   } = useAchilles();
 
-  const { me } = useSession();
   const cancelMutation = useCancelEvent();
   const recurrenceOn = useRecurrenceEnabled();
   const rsvpOn = useRsvpEnabled();
   const { canAccess } = useAccess();
   const [scopeOpen, setScopeOpen] = useState(false);
-  const callerId = me?.user.id ?? currentUser.id;
+  // The acting person: in Door 1 the persona switch changes `currentUser` while the session's
+  // `me` stays the first sign-in, so the viewer must follow `currentUser` in both doors.
+  const callerId = currentUser.id;
   const isOrganizer = ev.organizerId === callerId;
   const myAttendee = ev.attendees.find((a) => a.userId === callerId);
   // The organizer answers nothing; an invited attendee answers the event.

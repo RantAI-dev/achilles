@@ -18,7 +18,6 @@ import {
   getTodayIso,
   getWeekday,
 } from '../../lib/schedule';
-import { useSession } from '../../auth/SessionContext';
 import { useAchilles } from '../../store/AchillesContext';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
@@ -74,8 +73,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 }) => {
   const { currentUser, users } = useAchilles();
   const { canAccess } = useAccess();
-  const { me } = useSession();
-  const callerId = me?.user.id ?? currentUser.id;
+  const callerId = currentUser.id;
   const createEventMutation = useCreateEvent();
   const patchEventMutation = usePatchEvent();
   const syncConference = useConferenceLink();
