@@ -15,6 +15,11 @@ export const EMPTY_REAP_MS = 60_000;
 export const MAX_DURATION_MS = 12 * 3_600 * 1_000;
 const WEBHOOK_EVENT_TTL_MS = 24 * 3_600 * 1_000;
 
+export interface MeetingHostAction {
+  kind: 'mute' | 'mute_all' | 'kick' | 'end';
+  userId?: string;
+}
+
 export interface MeetingParticipantRecord {
   id: string;
   orgId: string;
@@ -52,15 +57,15 @@ export interface MeetingRecord {
 export class MeetingsStore {
   meetings = new Map<string, MeetingRecord>();
   webhookEventIds = new Map<string, number>();
-  clockOffsetMs = 0;
+  private hostListeners = new Map<string, Set<(action: MeetingHostAction) => void>>();
   private orderSeq = 0;
 
   nowMs(): number {
-    return Date.now() + this.clockOffsetMs;
+    return Date.now();
   }
 
   nowIso(): string {
-    return new Date(this.nowMs()).toISOString();
+    return new Date().toISOString();
   }
 
   nextOrder(): number {
@@ -71,7 +76,7 @@ export class MeetingsStore {
   reset(store: DemoStore): void {
     this.meetings.clear();
     this.webhookEventIds.clear();
-    this.clockOffsetMs = 0;
+    this.hostListeners.clear();
     this.orderSeq = 0;
     this.seedFixtures(store);
   }
@@ -182,32 +187,81 @@ export class MeetingsStore {
   }
 
   /**
-   * Advances the virtual clock by `advanceSeconds` and reaps live meetings in `orgId` that have
-   * exceeded 12 hours (`max_duration`) or been empty for 60 seconds (`empty`).
+   * Evaluates `Date.now() + advanceSeconds * 1000` for this single org-scoped reaper pass,
+   * without mutating a persistent clock offset.
    */
   advanceReap(
     orgId: string,
     advanceSeconds: number
   ): { processed: number; succeeded: number; failed: number; retried: number } {
     const seconds = Number.isFinite(advanceSeconds) ? Math.max(0, advanceSeconds) : 0;
-    this.clockOffsetMs += Math.round(seconds * 1000);
-    const nowMs = this.nowMs();
+    const virtualNowMs = Date.now() + Math.round(seconds * 1000);
     let reaped = 0;
 
     for (const m of this.meetings.values()) {
       if (m.hostOrgId !== orgId || m.status !== 'live') continue;
-      if (m.startedAtMs !== null && nowMs >= m.startedAtMs + MAX_DURATION_MS) {
-        this.closeMeeting(m, 'max_duration', nowMs);
+      if (m.startedAtMs !== null && virtualNowMs >= m.startedAtMs + MAX_DURATION_MS) {
+        this.closeMeeting(m, 'max_duration', virtualNowMs);
         reaped += 1;
         continue;
       }
-      if (!this.anyConnected(m) && m.emptySinceMs !== null && nowMs >= m.emptySinceMs + EMPTY_REAP_MS) {
-        this.closeMeeting(m, 'empty', nowMs);
+      if (!this.anyConnected(m) && m.emptySinceMs !== null && virtualNowMs >= m.emptySinceMs + EMPTY_REAP_MS) {
+        this.closeMeeting(m, 'empty', virtualNowMs);
         reaped += 1;
       }
     }
 
     return { processed: reaped, succeeded: reaped, failed: 0, retried: 0 };
+  }
+
+  /** Marks a meeting participant connected or disconnected, as a LiveKit webhook would. */
+  markConnected(meetingId: string, userId: string, connected: boolean): void {
+    const meeting = this.meetings.get(meetingId);
+    if (!meeting) return;
+    const participant = this.findParticipant(meeting, userId);
+    if (!participant) return;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    if (connected) {
+      participant.connectedAtMs = nowMs;
+      participant.livekitSid ??= `PA_sim_${participant.id}`;
+      meeting.emptySinceMs = null;
+      meeting.updatedAt = nowIso;
+    } else {
+      participant.connectedAtMs = null;
+      participant.livekitSid = null;
+      meeting.updatedAt = nowIso;
+      if (!this.anyConnected(meeting) && meeting.status === 'live') {
+        meeting.emptySinceMs = nowMs;
+      }
+    }
+  }
+
+  /** Subscribes to host actions (`mute`, `mute_all`, `kick`, `end`) for `meetingId`. */
+  onHostAction(meetingId: string, listener: (action: MeetingHostAction) => void): () => void {
+    let listeners = this.hostListeners.get(meetingId);
+    if (!listeners) {
+      listeners = new Set();
+      this.hostListeners.set(meetingId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.hostListeners.get(meetingId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) {
+        this.hostListeners.delete(meetingId);
+      }
+    };
+  }
+
+  emitHostAction(meetingId: string, action: MeetingHostAction): void {
+    const listeners = this.hostListeners.get(meetingId);
+    if (!listeners) return;
+    for (const listener of [...listeners]) {
+      listener(action);
+    }
   }
 
   /** Records `eventId` for deduplication; returns `false` if already seen. */
