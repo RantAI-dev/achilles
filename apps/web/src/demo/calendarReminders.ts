@@ -1,10 +1,12 @@
 // Calendar reminders (docs/calendar-meetings.md "Calendar"). A reminder fires `reminderMinutes` before an
 // occurrence starts, once, to the organizer and each attendee still going. The demo keeps no job table: a pass
-// over the records finds what is due. A reminder is due when its time has come, is not before the record was
-// last written (so an edit never fires a time already past), and has not been delivered yet.
+// over the records finds what is due. Like the server's max(start - reminder, now) job, a reminder whose time
+// is already past when the record was written still fires at once for the next occurrence that had not started
+// yet; an occurrence that had already started when the record was written gets none.
 import { rowAnswers } from './calendarAnswers';
 import { notifyReminder } from './calendarNotifications';
 import { hasRule, isExceptionRecord, occurrenceRows, replacedKeys } from './calendarSeriesRows';
+import { projectAllDayRange } from './calendarTime';
 import type { CalendarEventRecord } from './calendarStore';
 import type { DemoStore } from './store';
 
@@ -42,8 +44,16 @@ function dueRows(store: DemoStore, all: CalendarEventRecord[], rec: CalendarEven
   const remMs = rec.reminderMinutes! * MS_PER_MINUTE;
   if (hasRule(rec)) {
     const tz = store.calendar.getSettings(rec.orgId).defaultTimeZone;
-    const rows = occurrenceRows(rec, replacedKeys(all, rec.id), tz, { fromMs: armedMs + remMs, toMs: nowMs + remMs });
+    const rows = occurrenceRows(rec, replacedKeys(all, rec.id), tz, { fromMs: armedMs, toMs: nowMs + remMs });
     return rows.map((r) => ({ rec, occurrence: true, key: r.key, startAtMs: r.startAtMs }));
+  }
+  if (rec.isAllDay) {
+    // The server projects an all-day occurrence to midnight at its start date in the org default zone.
+    if (!rec.startOn || !rec.endOn) return [];
+    const tz = store.calendar.getSettings(rec.orgId).defaultTimeZone;
+    const projected = projectAllDayRange(rec.startOn, rec.endOn, tz);
+    if (!projected) return [];
+    return [{ rec, occurrence: false, key: rec.recurrenceInstanceStart, startAtMs: projected.startAtMs }];
   }
   if (rec.startAtMs === null) return [];
   return [{ rec, occurrence: false, key: rec.recurrenceInstanceStart, startAtMs: rec.startAtMs }];
@@ -56,18 +66,20 @@ export function fireDueReminders(store: DemoStore, orgId: string, nowMs: number)
   let fired = 0;
 
   for (const rec of all) {
-    // All-day events have no start instant to count back from, so they do not remind yet.
-    if (rec.orgId !== orgId || rec.cancelledAt !== null || rec.reminderMinutes === null || rec.kind === 'ooo' || rec.isAllDay) continue;
+    if (rec.orgId !== orgId || rec.cancelledAt !== null || rec.reminderMinutes === null || rec.kind === 'ooo') continue;
     if (isExceptionRecord(rec)) {
       const master = all.find((m) => m.id === rec.seriesId);
       if (!master || master.cancelledAt !== null) continue;
     }
     const armedMs = Date.parse(rec.updatedAt);
+    if (nowMs < armedMs) continue;
     const remMs = rec.reminderMinutes * MS_PER_MINUTE;
 
     for (const row of dueRows(store, all, rec, armedMs, nowMs)) {
       const reminderAtMs = row.startAtMs - remMs;
-      if (reminderAtMs < armedMs || reminderAtMs > nowMs) continue;
+      // The server clamps the job to now for the next occurrence that has not started, so a reminder
+      // time already past when the record was written still fires at once; one that had started does not.
+      if (row.startAtMs <= armedMs || reminderAtMs > nowMs) continue;
       const dedupeKey = `${row.rec.id}|${row.key ?? 'single'}`;
       if (delivered.has(dedupeKey)) continue;
       delivered.add(dedupeKey);
@@ -88,14 +100,24 @@ const reminderTimers = new WeakMap<DemoStore, ReturnType<typeof setInterval>>();
 
 /**
  * Browser sessions check the wall clock on a timer, so reminders fire without a request. The contract store
- * has no timer: its tests move the clock with `advanceScheduledJobs`.
+ * has no timer: its tests move the clock with `advanceScheduledJobs`. `checkMs` overrides `REMINDER_CHECK_MS`
+ * (tests pass a short interval).
  */
-export function startReminderClock(store: DemoStore): void {
+export function startReminderClock(store: DemoStore, checkMs: number = REMINDER_CHECK_MS): void {
   if (reminderTimers.has(store)) return;
+  const ms = Number.isFinite(checkMs) && checkMs > 0 ? checkMs : REMINDER_CHECK_MS;
   const timer = setInterval(() => {
     const orgIds = new Set([...store.calendar.events.values()].map((e) => e.orgId));
     for (const orgId of orgIds) fireDueReminders(store, orgId, reminderNowMs(store, orgId));
-  }, REMINDER_CHECK_MS);
+  }, ms);
   (timer as { unref?: () => void }).unref?.();
   reminderTimers.set(store, timer);
+}
+
+/** Stops the timer started by `startReminderClock`; tests call this for cleanup. */
+export function stopReminderClock(store: DemoStore): void {
+  const timer = reminderTimers.get(store);
+  if (!timer) return;
+  clearInterval(timer);
+  reminderTimers.delete(store);
 }
