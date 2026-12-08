@@ -52,12 +52,30 @@ export function findCallParticipant(call: CallRecord, orgId: string, userId: str
   return call.participants.find((p) => p.orgId === orgId && p.userId === userId);
 }
 
+/** A person as the server keys them: their org and their user. */
+export interface PersonKey {
+  orgId: string;
+  userId: string;
+}
+
+/**
+ * A queued cross-org close job, the demo's `scheduled_jobs` row (closers.rs). `orgId` is the org the server
+ * queues it under. `closedAtMs` is when the pair was closed; a group call created after it is left alone
+ * unless the pair is still blocked.
+ */
+export type CloserJob =
+  | { id: string; orgId: string; runAtMs: number; kind: 'calls.contact_closed'; a: PersonKey; b: PersonKey; closedAtMs: number }
+  | { id: string; orgId: string; runAtMs: number; kind: 'calls.member_deactivated'; person: PersonKey };
+
 export class CallsStore {
   calls = new Map<string, CallRecord>();
+  /** The queued close jobs that have not run yet, in the order they were queued. */
+  closerJobs: CloserJob[] = [];
   private orderSeq = 0;
 
   reset(): void {
     this.calls.clear();
+    this.closerJobs = [];
     this.orderSeq = 0;
   }
 

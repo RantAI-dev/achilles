@@ -26,6 +26,7 @@ import {
 import { type CallerContext, type RequestContext, resolveCaller, validateDisplayName } from './auth';
 import { publishMemberUpdatedForUser } from './chatEvents';
 import { handOverOwnedChannels } from './chatRoles';
+import { queueMemberDeactivated } from '../callsClosers';
 
 type AdminUserResponse = components['schemas']['AdminUserResponse'];
 
@@ -263,6 +264,7 @@ export function handleDeactivateUser(ctx: RequestContext): Response {
   ctx.store.revokeOrgSessions(targetUser.id, caller.orgId);
   ctx.store.audit(caller.orgId, 'member.deactivated', 'user', targetUser.id);
   handOverOwnedChannels(ctx.store, caller.orgId, targetUser.id);
+  queueMemberDeactivated(ctx.store, caller.orgId, targetUser.id);
   publishMemberUpdatedForUser(ctx.store, caller.orgId, targetUser.id, false);
 
   return jsonResponse(toAdminUserResponse(targetUser, targetMembership), 200, ctx.requestId);

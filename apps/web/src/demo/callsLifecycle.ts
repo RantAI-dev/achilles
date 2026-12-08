@@ -1,14 +1,14 @@
 // The calls side of a conversation's roster and lifecycle (docs/calendar-meetings.md "Calls", the
 // server's CallsLifecycleHook). Chat calls these from removal, leave, dissolve and archive.
 import type { ConversationRecord } from './chatStore';
-import { type CallEndReason, type CallRecord, findCallParticipant } from './callsStore';
+import { type CallEndReason, type CallParticipantRecord, type CallRecord, findCallParticipant } from './callsStore';
 import { endCall } from './callsEnd';
 import { publishRingStopped, publishUpdatedTo, publishUpdatedToMembers } from './callsEvents';
 import { removeCallAccess } from './callsMeeting';
 import type { DemoStore } from './store';
 
 /** Why a live call ends when one person leaves it, or null when the call goes on without them. */
-function endReasonAfterDeparture(call: CallRecord): CallEndReason | null {
+export function endReasonAfterDeparture(call: CallRecord): CallEndReason | null {
   const anyJoined = call.participants.some((p) => p.state === 'joined');
   if (call.state === 'ringing') {
     if (call.scope === 'direct') return 'cancelled';
@@ -22,11 +22,11 @@ function endReasonAfterDeparture(call: CallRecord): CallEndReason | null {
   return null;
 }
 
-/** A member was removed or left: revoke their call row and meeting access, then end the call if it cannot go on. */
-export function callMemberRemoved(store: DemoStore, conv: ConversationRecord, orgId: string, userId: string): void {
-  const call = store.calls.liveCallIn(conv.id);
-  if (!call) return;
-
+/**
+ * Revokes one person's row on a live call and their meeting access. Returns the row when the call had one.
+ * A ringing row tells its device the ring stopped.
+ */
+export function revokeCallPerson(store: DemoStore, call: CallRecord, orgId: string, userId: string): CallParticipantRecord | undefined {
   const row = findCallParticipant(call, orgId, userId);
   if (row && row.state !== 'revoked') {
     const wasRinging = row.state === 'ringing';
@@ -36,13 +36,26 @@ export function callMemberRemoved(store: DemoStore, conv: ConversationRecord, or
     if (wasRinging) publishRingStopped(store, call, row, 'revoked', null);
   }
   removeCallAccess(store, call.meetingId, { orgId, userId });
+  return row;
+}
 
+/** After someone left a live call: ends it when it cannot go on, else tells the members. */
+export function settleCallAfterDeparture(store: DemoStore, call: CallRecord): void {
   const endReason = endReasonAfterDeparture(call);
   if (endReason !== null) {
     endCall(store, call, endReason, { aggregate: true });
   } else {
-    publishUpdatedToMembers(store, conv, call);
+    publishUpdatedToMembers(store, store.chat.conversations.get(call.conversationId), call);
   }
+}
+
+/** A member was removed or left: revoke their call row and meeting access, then end the call if it cannot go on. */
+export function callMemberRemoved(store: DemoStore, conv: ConversationRecord, orgId: string, userId: string): void {
+  const call = store.calls.liveCallIn(conv.id);
+  if (!call) return;
+
+  const row = revokeCallPerson(store, call, orgId, userId);
+  settleCallAfterDeparture(store, call);
   if (row) publishUpdatedTo(store, call, row);
 }
 
