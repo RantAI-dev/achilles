@@ -5,6 +5,7 @@ import { useMeetingDetail } from '../../api/queries/useMeetings';
 import { Button } from '../../components/ui/button';
 import { useAchilles } from '../../store/AchillesContext';
 import { ParticipantTile } from '../meetings/ParticipantTile';
+import { useCallPeople } from './useCallPeople';
 import { useMeetingSession } from '../meetings/state/useMeetingSession';
 import { formatCallDuration } from './callLabels';
 import { useNow } from './useNow';
@@ -36,7 +37,8 @@ export interface CallDockProps {
 export function CallDock(props: CallDockProps) {
   const { call, phase, userId, title, owned, audioOnly, rejoinNonce, onMediaConnected, onRejoin, onHangUp, onRefresh } =
     props;
-  const { users, showToast } = useAchilles();
+  const { showToast } = useAchilles();
+  const people = useCallPeople();
   const detail = useMeetingDetail(call.meetingId);
   const session = useMeetingSession(detail.data, userId);
   const cameraOn = !audioOnly && call.mediaKind === 'video';
@@ -118,7 +120,7 @@ export function CallDock(props: CallDockProps) {
       </header>
       <div className="grid grid-cols-2 gap-2 px-3 pb-3">
         {snapshot.participants.map((p) => {
-          const user = users.find((u) => u.id === p.userId);
+          const user = people.userOf(p.userId);
           if (!user) return null;
           return (
             <ParticipantTile

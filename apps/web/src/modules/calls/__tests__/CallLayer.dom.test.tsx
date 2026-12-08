@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { chatKeys, chatQueryClient } from '../../../api/queries/chatKeys';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import usersFixture from '../../../demo/fixtures/users.json';
@@ -13,6 +14,7 @@ const ALEX_ID = usersFixture[0].id;
 
 afterEach(() => {
   cleanup();
+  chatQueryClient.removeQueries({ queryKey: chatKeys.conversations(0) });
 });
 
 function fakeCalls(over: Partial<CallsValue['state']>, extra: Partial<CallsValue> = {}): CallsValue {
@@ -56,6 +58,26 @@ describe('CallLayer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Accept call' }));
     expect(calls.accept).toHaveBeenCalledWith(CALL_ID, undefined);
+  });
+
+  it('names an external callee on the outgoing ring from the chat cache', () => {
+    const SAM_ID = 'sam-rivera-external';
+    chatQueryClient.setQueryData(chatKeys.conversations(0), [
+      { id: 'ext-dm-sam', kind: 'ext_dm', peer: { userId: SAM_ID, displayName: 'Sam Rivera' } },
+    ]);
+    const outgoing = callOf({
+      initiatorId: ALEX_ID,
+      participants: [
+        { userId: ALEX_ID, state: 'joined', joinedAt: null, leftAt: null },
+        { userId: SAM_ID, state: 'ringing', joinedAt: null, leftAt: null },
+      ],
+    });
+    const calls = fakeCalls({ phase: 'outgoing', call: snapshotOf(outgoing) as never });
+    mountWith(calls);
+
+    expect(screen.getByRole('dialog', { name: 'Outgoing call' })).toBeTruthy();
+    expect(screen.getByText('Sam Rivera')).toBeTruthy();
+    expect(screen.queryByText('Someone')).toBeNull();
   });
 
   it('renders nothing when calls are not available on this door', () => {

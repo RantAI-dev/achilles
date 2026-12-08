@@ -5,6 +5,7 @@ import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { RuntimeHandle } from '../../../api/RuntimeProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import type { MediaConnectOptions, MediaSession, MediaSessionAdapter, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import { chatKeys } from '../../../api/queries/chatKeys';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import usersFixture from '../../../demo/fixtures/users.json';
@@ -13,18 +14,19 @@ import { CallDock, type CallDockProps } from '../CallDock';
 import { CALL_ID, JORDAN_ID, MEETING_ID, callOf, fakeTransport, snapshotOf } from './callFixtures';
 
 const ALEX_ID = usersFixture[0].id;
+const SAM_ID = 'sam-rivera-external';
 const JOIN = `POST /v1/meetings/${MEETING_ID}/join`;
 
 afterEach(() => {
   cleanup();
 });
 
-function fakeMedia() {
+function fakeMedia(participants?: MediaSessionSnapshot['participants']) {
   const connects: MediaConnectOptions[] = [];
   let leaves = 0;
   const snapshot: MediaSessionSnapshot = {
     connection: 'connected',
-    participants: [
+    participants: participants ?? [
       { identity: 'jordan-lee', userId: JORDAN_ID, isLocal: true, micOn: true, cameraOn: false, screenSharing: false, isSpeaking: false, handRaised: false },
     ],
     reactions: [],
@@ -59,13 +61,24 @@ const DETAIL = {
   participants: [],
 } as unknown as MeetingDetail;
 
-function mountDock(over: Partial<CallDockProps> & { call?: ReturnType<typeof callOf> } = {}) {
+function mountDock(
+  over: Partial<CallDockProps> & {
+    call?: ReturnType<typeof callOf>;
+    participants?: MediaSessionSnapshot['participants'];
+    externalName?: string;
+  } = {}
+) {
   const meetings = fakeTransport({
     [JOIN]: () => ({ serverUrl: 'wss://rtc.example.test', token: 'token-1', identity: 'jordan-lee' }),
   });
-  const media = fakeMedia();
+  const media = fakeMedia(over.participants);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(meetingKeys.detail(0, MEETING_ID), DETAIL);
+  if (over.externalName) {
+    qc.setQueryData(chatKeys.conversations(0), [
+      { id: 'ext-dm-sam', kind: 'ext_dm', peer: { userId: SAM_ID, displayName: over.externalName } },
+    ]);
+  }
   const runtime = {
     router: {
       auth: meetings.transport,
@@ -145,6 +158,21 @@ describe('CallDock joining the media', () => {
     await waitFor(() => expect(media.connects).toHaveLength(1));
     expect(meetings.requests).toEqual([JOIN]);
     expect(meetings.requests.some((r) => r.includes('/accept'))).toBe(false);
+  });
+});
+
+describe('CallDock participant tiles', () => {
+  it('shows a tile for an external participant by their cached name', async () => {
+    mountDock({
+      participants: [
+        { identity: 'alex-morgan', userId: ALEX_ID, isLocal: true, micOn: true, cameraOn: false, screenSharing: false, isSpeaking: false, handRaised: false },
+        { identity: 'sam-rivera', userId: SAM_ID, isLocal: false, micOn: true, cameraOn: false, screenSharing: false, isSpeaking: false, handRaised: false },
+      ],
+      externalName: 'Sam Rivera',
+    });
+
+    await waitFor(() => expect(screen.getByText('Sam Rivera')).toBeTruthy());
+    expect(screen.queryByText('Someone')).toBeNull();
   });
 });
 
