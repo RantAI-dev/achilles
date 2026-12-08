@@ -1,4 +1,5 @@
 import type { WorkspaceDataSource } from '../data/dataSource';
+import type { MediaSessionAdapter } from './media/mediaSession';
 import type { components } from './schema.gen';
 import type { WsTransport } from './ws';
 
@@ -43,4 +44,5 @@ export interface DemoRuntime {
   initialMe: MeResponse;
   ws: WsTransport;
   notify?: (draft: DemoNotifyDraft) => void;
+  mediaAdapter?: MediaSessionAdapter;
 }

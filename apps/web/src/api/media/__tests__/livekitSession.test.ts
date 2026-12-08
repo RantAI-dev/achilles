@@ -1,0 +1,362 @@
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { MEDIA_TOPICS } from '../mediaSession';
+
+const RoomEvent = {
+  Connected: 'connected',
+  Reconnecting: 'reconnecting',
+  SignalReconnecting: 'signalReconnecting',
+  Reconnected: 'reconnected',
+  Disconnected: 'disconnected',
+  ConnectionStateChanged: 'connectionStateChanged',
+  ParticipantConnected: 'participantConnected',
+  ParticipantDisconnected: 'participantDisconnected',
+  TrackPublished: 'trackPublished',
+  TrackSubscribed: 'trackSubscribed',
+  TrackUnpublished: 'trackUnpublished',
+  TrackUnsubscribed: 'trackUnsubscribed',
+  TrackMuted: 'trackMuted',
+  TrackUnmuted: 'trackUnmuted',
+  LocalTrackPublished: 'localTrackPublished',
+  LocalTrackUnpublished: 'localTrackUnpublished',
+  ActiveSpeakersChanged: 'activeSpeakersChanged',
+  DataReceived: 'dataReceived',
+} as const;
+
+const ConnectionState = {
+  Disconnected: 'disconnected',
+  Connecting: 'connecting',
+  Connected: 'connected',
+  Reconnecting: 'reconnecting',
+  SignalReconnecting: 'signalReconnecting',
+} as const;
+
+const DisconnectReason = {
+  CLIENT_INITIATED: 1,
+  PARTICIPANT_REMOVED: 4,
+  ROOM_DELETED: 5,
+  SIGNAL_CLOSE: 9,
+} as const;
+
+const Track = {
+  Source: {
+    Camera: 'camera',
+    Microphone: 'microphone',
+    ScreenShare: 'screen_share',
+  },
+} as const;
+
+interface FakeTrack {
+  attachCalls: unknown[];
+  detachCalls: unknown[];
+  attach(el: unknown): void;
+  detach(el: unknown): void;
+}
+
+interface FakePublication {
+  source: string;
+  isMuted: boolean;
+  track?: FakeTrack;
+}
+
+class FakeParticipant {
+  identity: string;
+  metadata?: string;
+  isMicrophoneEnabled = false;
+  isCameraEnabled = false;
+  isScreenShareEnabled = false;
+  isSpeaking = false;
+  publications = new Map<string, FakePublication>();
+
+  constructor(identity: string, metadata?: string) {
+    this.identity = identity;
+    this.metadata = metadata;
+  }
+
+  getTrackPublication(source: string): FakePublication | undefined {
+    return this.publications.get(source);
+  }
+}
+
+class FakeLocalParticipant extends FakeParticipant {
+  micCalls: boolean[] = [];
+  camCalls: boolean[] = [];
+  screenCalls: boolean[] = [];
+  publishedData: Array<{ payload: Uint8Array; options: Record<string, unknown> }> = [];
+
+  async setMicrophoneEnabled(enabled: boolean): Promise<undefined> {
+    this.micCalls.push(enabled);
+    this.isMicrophoneEnabled = enabled;
+    return undefined;
+  }
+
+  async setCameraEnabled(enabled: boolean): Promise<undefined> {
+    this.camCalls.push(enabled);
+    this.isCameraEnabled = enabled;
+    return undefined;
+  }
+
+  async setScreenShareEnabled(enabled: boolean): Promise<undefined> {
+    this.screenCalls.push(enabled);
+    this.isScreenShareEnabled = enabled;
+    return undefined;
+  }
+
+  async publishData(payload: Uint8Array, options: Record<string, unknown> = {}): Promise<void> {
+    this.publishedData.push({ payload, options });
+  }
+}
+
+class FakeRoom {
+  static lastInstance: FakeRoom | null = null;
+
+  state: string = ConnectionState.Disconnected;
+  activeSpeakers: FakeParticipant[] = [];
+  remoteParticipants = new Map<string, FakeParticipant>();
+  localParticipant = new FakeLocalParticipant('alex-morgan');
+  connectCalls: Array<{ serverUrl: string; token: string }> = [];
+  disconnectCalls = 0;
+  private handlers = new Map<string, Set<(...args: unknown[]) => void>>();
+
+  constructor(public options: Record<string, unknown>) {
+    FakeRoom.lastInstance = this;
+  }
+
+  on(event: string, fn: (...args: unknown[]) => void): this {
+    let set = this.handlers.get(event);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(event, set);
+    }
+    set.add(fn);
+    return this;
+  }
+
+  emit(event: string, ...args: unknown[]): void {
+    const set = this.handlers.get(event);
+    if (!set) return;
+    for (const fn of [...set]) {
+      fn(...args);
+    }
+  }
+
+  async connect(serverUrl: string, token: string): Promise<void> {
+    this.connectCalls.push({ serverUrl, token });
+    this.state = ConnectionState.Connected;
+  }
+
+  async disconnect(): Promise<void> {
+    this.disconnectCalls += 1;
+    this.state = ConnectionState.Disconnected;
+    this.emit(RoomEvent.Disconnected, DisconnectReason.CLIENT_INITIATED);
+  }
+}
+
+mock.module('livekit-client', () => ({
+  Room: FakeRoom,
+  RoomEvent,
+  Track,
+  DisconnectReason,
+  ConnectionState,
+}));
+
+const { createLiveKitAdapter } = await import('../livekitSession');
+
+const baseOptions = {
+  serverUrl: 'wss://livekit.achilles.local',
+  token: 'jwt-token-1',
+  identity: 'alex-morgan',
+  userId: '94bcde57-5863-5a56-8dac-48bc39c90cef',
+  meetingId: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01',
+  micOn: true,
+  cameraOn: false,
+};
+
+describe('createLiveKitAdapter', () => {
+  beforeEach(() => {
+    FakeRoom.lastInstance = null;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('connects with adaptiveStream and dynacast and enables tracks per options', async () => {
+    const adapter = createLiveKitAdapter();
+    const session = await adapter.connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+
+    expect(room.options).toEqual({ adaptiveStream: true, dynacast: true });
+    expect(room.connectCalls).toEqual([
+      { serverUrl: baseOptions.serverUrl, token: baseOptions.token },
+    ]);
+    expect(room.localParticipant.micCalls).toEqual([true]);
+    expect(room.localParticipant.camCalls).toEqual([false]);
+
+    const snap = session.getSnapshot();
+    expect(snap.connection).toBe('connected');
+    expect(snap.participants).toHaveLength(1);
+    expect(snap.participants[0]).toMatchObject({
+      identity: 'alex-morgan',
+      userId: baseOptions.userId,
+      isLocal: true,
+      micOn: true,
+      cameraOn: false,
+    });
+
+    await session.leave();
+  });
+
+  it('sets mutedByHost on server-side TrackMuted and clears it on setMicrophone(true)', async () => {
+    const adapter = createLiveKitAdapter();
+    const session = await adapter.connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+
+    // Local toggle should not mark mutedByHost
+    await session.setMicrophone(false);
+    room.emit(
+      RoomEvent.TrackMuted,
+      { source: Track.Source.Microphone, isMuted: true },
+      room.localParticipant
+    );
+    expect(session.getSnapshot().mutedByHost).toBe(false);
+
+    // Re-enable mic, then simulate server-side TrackMuted without local toggle
+    await session.setMicrophone(true);
+    room.localParticipant.isMicrophoneEnabled = false;
+    room.emit(
+      RoomEvent.TrackMuted,
+      { source: Track.Source.Microphone, isMuted: true },
+      room.localParticipant
+    );
+    expect(session.getSnapshot().mutedByHost).toBe(true);
+
+    // Turning mic back on clears mutedByHost
+    await session.setMicrophone(true);
+    expect(session.getSnapshot().mutedByHost).toBe(false);
+
+    await session.leave();
+  });
+
+  it('maps PARTICIPANT_REMOVED to removed and ROOM_DELETED to room_closed', async () => {
+    const adapter = createLiveKitAdapter();
+    const s1 = await adapter.connect(baseOptions);
+    const r1 = FakeRoom.lastInstance!;
+    r1.emit(RoomEvent.Disconnected, DisconnectReason.PARTICIPANT_REMOVED);
+    expect(s1.getSnapshot().connection).toBe('disconnected');
+    expect(s1.getSnapshot().disconnectReason).toBe('removed');
+
+    const s2 = await adapter.connect(baseOptions);
+    const r2 = FakeRoom.lastInstance!;
+    r2.emit(RoomEvent.Disconnected, DisconnectReason.ROOM_DELETED);
+    expect(s2.getSnapshot().connection).toBe('disconnected');
+    expect(s2.getSnapshot().disconnectReason).toBe('room_closed');
+  });
+
+  it('handles raise hand messages and re-sends local raised hand to newly connected participants', async () => {
+    const adapter = createLiveKitAdapter();
+    const session = await adapter.connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+
+    const jordan = new FakeParticipant('jordan-lee', JSON.stringify({ userId: 'bbe2cf7c-1' }));
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+
+    // Remote hand raise via DataReceived
+    const encoder = new TextEncoder();
+    room.emit(
+      RoomEvent.DataReceived,
+      encoder.encode(JSON.stringify({ raised: true })),
+      jordan,
+      undefined,
+      MEDIA_TOPICS.hand
+    );
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.handRaised).toBe(
+      true
+    );
+
+    // Local hand raise is published and re-sent when another participant joins
+    await session.setHandRaised(true);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.handRaised).toBe(true);
+
+    const samira = new FakeParticipant('samira-patel');
+    room.remoteParticipants.set(samira.identity, samira);
+    room.emit(RoomEvent.ParticipantConnected, samira);
+
+    const resent = room.localParticipant.publishedData.filter(
+      (d) =>
+        d.options.topic === MEDIA_TOPICS.hand &&
+        Array.isArray(d.options.destinationIdentities) &&
+        d.options.destinationIdentities.includes('samira-patel')
+    );
+    expect(resent).toHaveLength(1);
+    expect(JSON.parse(new TextDecoder().decode(resent[0].payload))).toEqual({ raised: true });
+
+    await session.leave();
+  });
+
+  it('drops reactions outside MEETING_REACTIONS and expires valid reactions after 4 s', async () => {
+    jest.useFakeTimers();
+    const adapter = createLiveKitAdapter();
+    const session = await adapter.connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+
+    const encoder = new TextEncoder();
+    room.emit(
+      RoomEvent.DataReceived,
+      encoder.encode(JSON.stringify({ reaction: '🚀' })),
+      jordan,
+      undefined,
+      MEDIA_TOPICS.reaction
+    );
+    expect(session.getSnapshot().reactions).toHaveLength(0);
+
+    room.emit(
+      RoomEvent.DataReceived,
+      encoder.encode(JSON.stringify({ reaction: '👍' })),
+      jordan,
+      undefined,
+      MEDIA_TOPICS.reaction
+    );
+    expect(session.getSnapshot().reactions).toHaveLength(1);
+    expect(session.getSnapshot().reactions[0].reaction).toBe('👍');
+
+    jest.advanceTimersByTime(4000);
+    expect(session.getSnapshot().reactions).toHaveLength(0);
+
+    await session.leave();
+  });
+
+  it('attaches and detaches a participant track onto a media element', async () => {
+    const adapter = createLiveKitAdapter();
+    const session = await adapter.connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+
+    const fakeTrack: FakeTrack = {
+      attachCalls: [],
+      detachCalls: [],
+      attach(el) {
+        this.attachCalls.push(el);
+      },
+      detach(el) {
+        this.detachCalls.push(el);
+      },
+    };
+    const jordan = new FakeParticipant('jordan-lee');
+    jordan.publications.set(Track.Source.Camera, {
+      source: Track.Source.Camera,
+      isMuted: false,
+      track: fakeTrack,
+    });
+    room.remoteParticipants.set(jordan.identity, jordan);
+
+    const fakeElement = {} as HTMLMediaElement;
+    const detach = session.attach('jordan-lee', 'camera', fakeElement);
+    expect(fakeTrack.attachCalls).toEqual([fakeElement]);
+    detach();
+    expect(fakeTrack.detachCalls).toEqual([fakeElement]);
+
+    await session.leave();
+  });
+});

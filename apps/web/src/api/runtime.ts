@@ -5,6 +5,8 @@ import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
 import type { DemoNotifyDraft, DemoRuntime } from './demoRuntimeTypes';
 import { createFetchTransport, type FetchLike } from './http';
+import { createLiveKitAdapter } from './media/livekitSession';
+import type { MediaSessionAdapter } from './media/mediaSession';
 import { MIGRATED_MODULES } from './migratedModules';
 import { createTransportRouter, type TransportRouter } from './router';
 import type { components } from './schema.gen';
@@ -32,6 +34,7 @@ export interface AppRuntime {
   resetDemo(): void;
   /** Sends a demo-only notification when the notifications route is `demo`. */
   notifyDemo(draft: DemoNotifyDraft): void;
+  mediaAdapter(): MediaSessionAdapter;
   createDataSource(me: MeResponse): WorkspaceDataSource;
 }
 
@@ -246,6 +249,19 @@ export function createAppRuntime(
       demo?.fetch.reset();
     },
     notifyDemo: createNotifyDemo(route, demo?.notify),
+    mediaAdapter(): MediaSessionAdapter {
+      const target = route('meetings');
+      if (target === 'api') {
+        return createLiveKitAdapter();
+      }
+      if (target === 'demo') {
+        if (!demo?.mediaAdapter) {
+          throw new Error('Demo mediaAdapter is not configured.');
+        }
+        return demo.mediaAdapter;
+      }
+      throw new Error('Meetings media is not available.');
+    },
     createDataSource(me: MeResponse): WorkspaceDataSource {
       if (config.mode === 'demo') {
         return demo!.seedDataSource;

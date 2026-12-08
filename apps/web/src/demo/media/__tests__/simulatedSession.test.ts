@@ -1,0 +1,113 @@
+import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { createFixtureRosterSource } from '../rosterSource';
+import { createSimulatedAdapter } from '../simulatedSession';
+
+const MEETING_ID = '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01';
+const ALEX_ID = '94bcde57-5863-5a56-8dac-48bc39c90cef';
+const JORDAN_ID = 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e';
+
+describe('createSimulatedAdapter', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('populates local and remote invitees from the roster source and handles local toggles', async () => {
+    const roster = createFixtureRosterSource();
+    const adapter = createSimulatedAdapter(roster);
+
+    const session = await adapter.connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: ALEX_ID,
+      userId: ALEX_ID,
+      meetingId: MEETING_ID,
+      micOn: true,
+      cameraOn: false,
+    });
+
+    const snap = session.getSnapshot();
+    expect(snap.connection).toBe('connected');
+    expect(snap.participants.some((p) => p.isLocal && p.userId === ALEX_ID && p.micOn)).toBe(true);
+    expect(snap.participants.some((p) => !p.isLocal && p.userId === JORDAN_ID)).toBe(true);
+
+    await session.setHandRaised(true);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.handRaised).toBe(true);
+
+    await session.sendReaction('🎉');
+    expect(session.getSnapshot().reactions).toHaveLength(1);
+    expect(session.getSnapshot().reactions[0].reaction).toBe('🎉');
+
+    await session.leave();
+    expect(session.getSnapshot().connection).toBe('disconnected');
+    expect(session.getSnapshot().disconnectReason).toBe('left');
+  });
+
+  it('handles host mute, mute_all, kick and end through onHostAction', async () => {
+    const roster = createFixtureRosterSource();
+    const adapter = createSimulatedAdapter(roster);
+
+    const s1 = await adapter.connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: ALEX_ID,
+      userId: ALEX_ID,
+      meetingId: MEETING_ID,
+      micOn: true,
+      cameraOn: false,
+    });
+
+    roster.emitHostAction(MEETING_ID, { kind: 'mute', userId: ALEX_ID });
+    expect(s1.getSnapshot().mutedByHost).toBe(true);
+    expect(s1.getSnapshot().participants.find((p) => p.isLocal)?.micOn).toBe(false);
+
+    await s1.setMicrophone(true);
+    expect(s1.getSnapshot().mutedByHost).toBe(false);
+    expect(s1.getSnapshot().participants.find((p) => p.isLocal)?.micOn).toBe(true);
+
+    roster.emitHostAction(MEETING_ID, { kind: 'mute_all' });
+    expect(s1.getSnapshot().mutedByHost).toBe(true);
+    expect(s1.getSnapshot().participants.find((p) => p.isLocal)?.micOn).toBe(false);
+
+    roster.emitHostAction(MEETING_ID, { kind: 'kick', userId: ALEX_ID });
+    expect(s1.getSnapshot().connection).toBe('disconnected');
+    expect(s1.getSnapshot().disconnectReason).toBe('removed');
+
+    const s2 = await adapter.connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: ALEX_ID,
+      userId: ALEX_ID,
+      meetingId: MEETING_ID,
+      micOn: false,
+      cameraOn: false,
+    });
+
+    roster.emitHostAction(MEETING_ID, { kind: 'end' });
+    expect(s2.getSnapshot().connection).toBe('disconnected');
+    expect(s2.getSnapshot().disconnectReason).toBe('room_closed');
+  });
+
+  it('toggles remote speaking on a timer and raises a remote hand once', async () => {
+    jest.useFakeTimers();
+    const roster = createFixtureRosterSource();
+    const adapter = createSimulatedAdapter(roster);
+
+    const session = await adapter.connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: ALEX_ID,
+      userId: ALEX_ID,
+      meetingId: MEETING_ID,
+      micOn: false,
+      cameraOn: false,
+    });
+
+    jest.advanceTimersByTime(1500);
+    expect(session.getSnapshot().participants.some((p) => !p.isLocal && p.handRaised)).toBe(true);
+
+    jest.advanceTimersByTime(1000);
+    expect(session.getSnapshot().participants.some((p) => !p.isLocal && p.isSpeaking)).toBe(true);
+
+    await session.leave();
+  });
+});
