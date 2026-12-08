@@ -16,7 +16,6 @@ apps/web/src/modules/contacts/ContactsModule.tsx	799
 apps/web/src/components/overlays/CommandPalette.tsx	796
 apps/web/src/types/achilles.ts	788
 apps/web/src/components/layout/TopBar.tsx	740
-apps/web/src/modules/meetings/MeetingsModule.tsx	676
 apps/web/src/modules/approvals/ApprovalsModule.tsx	623
 apps/web/src/modules/mail/MailModule.tsx	622
 apps/web/src/components/overlays/AgentDialog.tsx	619

@@ -227,6 +227,7 @@ export function createAppRuntime(
     route,
   });
 
+  let liveKitAdapter: MediaSessionAdapter | undefined;
   return {
     config,
     router,
@@ -252,7 +253,9 @@ export function createAppRuntime(
     mediaAdapter(): MediaSessionAdapter {
       const target = route('meetings');
       if (target === 'api') {
-        return createLiveKitAdapter();
+        // One adapter per runtime, so hooks that depend on it keep a stable identity across renders.
+        liveKitAdapter ??= createLiveKitAdapter();
+        return liveKitAdapter;
       }
       if (target === 'demo') {
         if (!demo?.mediaAdapter) {
