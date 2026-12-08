@@ -154,6 +154,15 @@ export class MeetingsStore {
     return m.participants.find((p) => p.id === participantId);
   }
 
+  /** The server's `users_in_meeting`: connected to a live meeting of this org. */
+  isInLiveMeeting(orgId: string, userId: string): boolean {
+    for (const m of this.meetings.values()) {
+      if (m.status !== 'live' || m.orgId !== orgId) continue;
+      if (m.participants.some((p) => p.userId === userId && p.connectedAtMs !== null)) return true;
+    }
+    return false;
+  }
+
   anyConnected(m: MeetingRecord): boolean {
     return m.participants.some((p) => p.connectedAtMs !== null);
   }
