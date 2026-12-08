@@ -20,9 +20,9 @@ import {
   Star,
   Table2,
   Users,
-  Video,
   XCircle,
 } from 'lucide-react';
+import { MeetingsSidebarSection } from './MeetingsSidebarSection';
 import { useAccess } from '../../api/AccessProvider';
 import { useCalendarEvents, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useAchilles } from '../../store/AchillesContext';
@@ -49,7 +49,6 @@ import {
   canViewApproval,
   canViewAsset,
   canViewEmail,
-  canViewMeeting,
   canViewProject,
   canViewSpace,
   getAllowedAgentVisibilities,
@@ -98,11 +97,6 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     setMailFolder,
     openDocsSection,
     setActiveModule,
-    // Meetings
-    meetings,
-    activeMeetingId,
-    setActiveMeetingId,
-    setCreateMeetingModalOpen,
     // Workspace & Spaces
     assets,
     spaces,
@@ -497,72 +491,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
       )}
 
       {/* MEETINGS SIDEBAR */}
-      {activeModule === 'meetings' && (
-        <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Meetings</h2>
-            <span className="text-xs text-muted-foreground">Video Rooms</span>
-          </div>
-
-          <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <div className="px-3 mb-1.5 flex items-center justify-between">
-              <p className="text-xs font-medium text-muted-foreground">
-                Rooms &amp; Schedule
-              </p>
-              {currentUser.orgRole !== 'guest' && (
-                <SidebarSectionAddButton
-                  tooltip="New Meeting"
-                  ariaLabel="New Meeting"
-                  onClick={() => setCreateMeetingModalOpen(true)}
-                />
-              )}
-            </div>
-            <div className="space-y-2">
-              {meetings
-                .filter((m) => canViewMeeting(currentUser, m))
-                .map((m) => {
-                  const active = activeMeetingId === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setActiveMeetingId(m.id)}
-                      className={`w-full text-left rounded-lg border p-3 transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                        active
-                          ? 'border-primary/40 bg-primary/10'
-                          : 'border-border bg-background/60 hover:bg-sidebar-accent'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1 mb-1.5">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                            m.status === 'live'
-                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                              : m.status === 'upcoming'
-                                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                                : 'bg-muted text-muted-foreground'
-                          }`}
-                        >
-                          <Video className="h-3 w-3" />
-                          {m.status === 'live'
-                            ? 'LIVE'
-                            : m.status === 'upcoming'
-                              ? 'UPCOMING'
-                              : 'RECORDED'}
-                        </span>
-                        <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                          {m.duration}
-                        </span>
-                      </div>
-                      <p className="text-sm font-semibold text-foreground line-clamp-2">{m.title}</p>
-                      <p className="mt-1 text-xs text-muted-foreground">{m.timeLabel}</p>
-                    </button>
-                  );
-                })}
-            </div>
-          </div>
-        </div>
-      )}
+      {activeModule === 'meetings' && <MeetingsSidebarSection />}
 
       {/* WORKSPACE SIDEBAR */}
       {activeModule === 'workspace' && activeBaseAsset && (() => {

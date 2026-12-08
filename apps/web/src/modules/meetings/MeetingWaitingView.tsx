@@ -1,0 +1,61 @@
+import React from 'react';
+import { Clock, Lock, PhoneOff, ShieldAlert, XCircle } from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import type { MeetingSessionPhase } from './state/useMeetingSession';
+
+interface MeetingWaitingViewProps {
+  phase: Extract<MeetingSessionPhase, 'waiting' | 'declined' | 'locked' | 'removed' | 'ended'>;
+  onBack: () => void;
+}
+
+const VIEW_COPY: Record<
+  MeetingWaitingViewProps['phase'],
+  { title: string; subtitle: string; icon: React.ReactNode }
+> = {
+  waiting: {
+    title: 'Waiting for the host to let you in',
+    subtitle: 'You will join automatically as soon as the host admits you.',
+    icon: <Clock className="h-6 w-6 text-sky-400" />,
+  },
+  declined: {
+    title: 'The host declined your request',
+    subtitle: 'You were not admitted to this meeting.',
+    icon: <XCircle className="h-6 w-6 text-rose-400" />,
+  },
+  locked: {
+    title: 'This meeting is locked',
+    subtitle: 'The host has locked the room to new participants.',
+    icon: <Lock className="h-6 w-6 text-amber-400" />,
+  },
+  removed: {
+    title: 'You were removed from the meeting',
+    subtitle: 'The host removed you from this room.',
+    icon: <ShieldAlert className="h-6 w-6 text-rose-400" />,
+  },
+  ended: {
+    title: 'This meeting has ended',
+    subtitle: 'The room is closed.',
+    icon: <PhoneOff className="h-6 w-6 text-zinc-400" />,
+  },
+};
+
+export const MeetingWaitingView: React.FC<MeetingWaitingViewProps> = ({ phase, onBack }) => {
+  const copy = VIEW_COPY[phase];
+
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center text-center p-6 gap-3">
+      <div className="h-12 w-12 rounded-xl border border-white/10 bg-zinc-900 flex items-center justify-center">
+        {copy.icon}
+      </div>
+      <div className="space-y-1 max-w-sm">
+        <h2 className="text-base font-semibold text-zinc-100">{copy.title}</h2>
+        <p className="text-xs text-zinc-400">{copy.subtitle}</p>
+      </div>
+      {phase !== 'waiting' && (
+        <Button variant="secondary" size="sm" onClick={onBack}>
+          Back to room details
+        </Button>
+      )}
+    </div>
+  );
+};

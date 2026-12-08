@@ -8,6 +8,7 @@ import {
   Video,
 } from 'lucide-react';
 import type { FeatureKey } from '../../api/access';
+import { setCreateDialogOpen as setMeetingCreateDialogOpen } from '../../modules/meetings/state/meetingsNav';
 import type { ModuleId } from '../../types/achilles';
 
 export interface QuickAction {
@@ -27,7 +28,6 @@ interface BuildQuickActionsArgs {
   setActiveModule: (module: ModuleId) => void;
   setCreateIssueModalOpen: (open: boolean) => void;
   setCreateEventModalOpen: (open: boolean) => void;
-  setCreateMeetingModalOpen: (open: boolean) => void;
   setCreateApprovalModalOpen: (open: boolean) => void;
   setAgentDialogOpen: (open: boolean) => void;
   openComposeMail: () => void;
@@ -40,7 +40,6 @@ export function buildQuickActions({
   setActiveModule,
   setCreateIssueModalOpen,
   setCreateEventModalOpen,
-  setCreateMeetingModalOpen,
   setCreateApprovalModalOpen,
   setAgentDialogOpen,
   openComposeMail,
@@ -89,7 +88,7 @@ export function buildQuickActions({
             iconClass: 'text-emerald-600 dark:text-emerald-400',
             run: () => {
               setActiveModule('meetings');
-              setCreateMeetingModalOpen(true);
+              setMeetingCreateDialogOpen(true);
             },
           },
         ]
