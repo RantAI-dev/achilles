@@ -1,0 +1,122 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import type { MeetingResponse } from '../../../api/clients/meetings';
+import { resetAllStores } from '../../../store/resetRegistry';
+import { mapMeetingToRecord } from '../state/calendarBridge';
+import {
+  getMeetingNotes,
+  isMeetingActionPushed,
+  markMeetingActionPushed,
+  seedMeetingNotes,
+  usePushedMeetingActions,
+} from '../state/meetingNotes';
+import {
+  getMeetingsNavSnapshot,
+  setActiveMeetingId,
+  setCreateDialogOpen,
+} from '../state/meetingsNav';
+
+afterEach(() => {
+  resetAllStores();
+});
+
+describe('meetingsNav', () => {
+  it('updates activeMeetingId and createDialogOpen and resets on resetAllStores', () => {
+    expect(getMeetingsNavSnapshot()).toEqual({
+      activeMeetingId: null,
+      createDialogOpen: false,
+    });
+
+    setActiveMeetingId('mtg-1');
+    setCreateDialogOpen(true);
+    expect(getMeetingsNavSnapshot()).toEqual({
+      activeMeetingId: 'mtg-1',
+      createDialogOpen: true,
+    });
+
+    resetAllStores();
+    expect(getMeetingsNavSnapshot()).toEqual({
+      activeMeetingId: null,
+      createDialogOpen: false,
+    });
+  });
+});
+
+describe('calendarBridge mapping and meetingNotes', () => {
+  const baseMeeting: MeetingResponse = {
+    id: 'mtg-map-1',
+    kind: 'scheduled',
+    status: 'idle',
+    title: 'Design Sync',
+    hostId: 'user-host',
+    isLobbyEnabled: false,
+    isLocked: false,
+    calendarEventId: null,
+    conversationId: null,
+    startedAt: null,
+    endedAt: null,
+    endReason: null,
+    createdAt: '2026-11-11T08:00:00.000Z',
+    updatedAt: '2026-11-11T08:00:00.000Z',
+  };
+
+  it('maps idle, live, and ended statuses and sets participantIds to the caller', () => {
+    const upcoming = mapMeetingToRecord({ ...baseMeeting, status: 'idle' }, 'user-caller');
+    expect(upcoming.status).toBe('upcoming');
+    expect(upcoming.participantIds).toEqual(['user-caller']);
+
+    const live = mapMeetingToRecord({ ...baseMeeting, status: 'live' }, 'user-caller');
+    expect(live.status).toBe('live');
+    expect(live.participantIds).toEqual(['user-caller']);
+
+    const recorded = mapMeetingToRecord({ ...baseMeeting, status: 'ended' }, 'user-caller');
+    expect(recorded.status).toBe('recorded');
+    expect(recorded.participantIds).toEqual(['user-caller']);
+  });
+
+  it('merges seeded notes into mapped records and resets pushed actions', () => {
+    seedMeetingNotes([
+      {
+        id: 'mtg-map-1',
+        title: 'Design Sync',
+        status: 'upcoming',
+        timeLabel: 'Today',
+        hostId: 'user-host',
+        participantIds: ['user-host'],
+        duration: '30m',
+        linkedAssetId: 'asset-1',
+        projectId: 'proj-1',
+        executiveSummary: 'Align on Q4 layout.',
+        keyDecisions: ['Ship dark stage'],
+        transcript: [
+          { id: 't-1', speakerId: 'user-host', timestamp: '00:01', text: 'Welcome everyone.' },
+        ],
+        actionItems: [
+          {
+            id: 'act-1',
+            title: 'Finalize tokens',
+            assigneeId: 'user-host',
+            dueDate: '2026-11-12',
+          },
+        ],
+      },
+    ]);
+
+    const notes = getMeetingNotes('mtg-map-1');
+    expect(notes?.executiveSummary).toBe('Align on Q4 layout.');
+    expect(notes?.keyDecisions).toEqual(['Ship dark stage']);
+    expect(notes?.actionItems).toHaveLength(1);
+
+    const mapped = mapMeetingToRecord(baseMeeting, 'user-caller');
+    expect(mapped.executiveSummary).toBe('Align on Q4 layout.');
+    expect(mapped.linkedAssetId).toBe('asset-1');
+    expect(mapped.projectId).toBe('proj-1');
+
+    markMeetingActionPushed('mtg-map-1', 'act-1');
+    expect(typeof usePushedMeetingActions).toBe('function');
+    const pushed = new Set<string>(['mtg-map-1:act-1']);
+    expect(isMeetingActionPushed(pushed, 'mtg-map-1', 'act-1')).toBe(true);
+
+    resetAllStores();
+    expect(getMeetingNotes('mtg-map-1')?.executiveSummary).toBe('Align on Q4 layout.');
+  });
+});

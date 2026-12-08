@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { joinMeeting, type MeetingDetail } from '../../../api/clients/meetings';
+import { isApiError } from '../../../api/errors';
+import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import {
+  useFeatureTransport,
+  useMediaAdapter,
+  useSessionEpoch,
+} from '../../../api/RuntimeProvider';
+
+export type MeetingSessionPhase =
+  | 'idle'
+  | 'joining'
+  | 'waiting'
+  | 'connected'
+  | 'declined'
+  | 'locked'
+  | 'removed'
+  | 'ended';
+
+export interface MeetingSessionState {
+  phase: MeetingSessionPhase;
+  session: MediaSession | null;
+  snapshot: MediaSessionSnapshot | null;
+  errorMessage: string | null;
+  join: (opts?: { micOn?: boolean; cameraOn?: boolean }) => Promise<void>;
+  leave: () => Promise<void>;
+  resetPhase: () => void;
+}
+
+function mapJoinErrorToPhase(code: string): MeetingSessionPhase | null {
+  switch (code) {
+    case 'meeting_not_admitted':
+      return 'waiting';
+    case 'meeting_rejected':
+      return 'declined';
+    case 'meeting_locked':
+      return 'locked';
+    case 'meeting_ended':
+      return 'ended';
+    case 'not_found':
+      return 'idle';
+    default:
+      return null;
+  }
+}
+
+export function useMeetingSession(
+  meeting: MeetingDetail | undefined,
+  currentUserId: string
+): MeetingSessionState {
+  const transport = useFeatureTransport('meetings');
+  const mediaAdapter = useMediaAdapter();
+  const sessionEpoch = useSessionEpoch();
+
+  const [phase, setPhase] = useState<MeetingSessionPhase>('idle');
+  const [session, setSession] = useState<MediaSession | null>(null);
+  const [snapshot, setSnapshot] = useState<MediaSessionSnapshot | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const sessionRef = useRef<MediaSession | null>(null);
+  const unsubRef = useRef<(() => void) | null>(null);
+  const autoJoiningRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeIdRef = useRef<string | undefined>(meeting?.id);
+  const epochRef = useRef(sessionEpoch);
+  const joinPrefsRef = useRef({ micOn: true, cameraOn: true });
+
+  activeIdRef.current = meeting?.id;
+  epochRef.current = sessionEpoch;
+
+  const cleanupSession = useCallback(async () => {
+    unsubRef.current?.();
+    unsubRef.current = null;
+    const current = sessionRef.current;
+    sessionRef.current = null;
+    if (mountedRef.current) {
+      setSession(null);
+      setSnapshot(null);
+    }
+    if (current) {
+      try {
+        await current.leave();
+      } catch {
+        // Ignore errors when tearing down a closing session.
+      }
+    }
+  }, []);
+
+  // Leave on unmount, meeting switch, persona switch, or demo reset.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      void cleanupSession();
+    };
+  }, [cleanupSession]);
+
+  useEffect(() => {
+    autoJoiningRef.current = false;
+    setErrorMessage(null);
+    setPhase('idle');
+    void cleanupSession();
+  }, [meeting?.id, sessionEpoch, cleanupSession]);
+
+  const connectWithJoin = useCallback(
+    async (targetMeetingId: string, opts: { micOn: boolean; cameraOn: boolean }) => {
+      const requestEpoch = epochRef.current;
+      const joined = await joinMeeting(transport, targetMeetingId);
+      if (
+        !mountedRef.current ||
+        activeIdRef.current !== targetMeetingId ||
+        epochRef.current !== requestEpoch
+      ) {
+        return;
+      }
+      const nextSession = await mediaAdapter.connect({
+        serverUrl: joined.serverUrl,
+        token: joined.token,
+        identity: joined.identity,
+        userId: currentUserId,
+        meetingId: targetMeetingId,
+        micOn: opts.micOn,
+        cameraOn: opts.cameraOn,
+      });
+      if (
+        !mountedRef.current ||
+        activeIdRef.current !== targetMeetingId ||
+        epochRef.current !== requestEpoch
+      ) {
+        await nextSession.leave().catch(() => {});
+        return;
+      }
+      await cleanupSession();
+      sessionRef.current = nextSession;
+      setSession(nextSession);
+      setSnapshot(nextSession.getSnapshot());
+      unsubRef.current = nextSession.subscribe(() => {
+        if (!mountedRef.current || sessionRef.current !== nextSession) return;
+        const nextSnap = nextSession.getSnapshot();
+        setSnapshot(nextSnap);
+        if (nextSnap.disconnectReason === 'removed') {
+          setPhase('removed');
+          void cleanupSession();
+        } else if (nextSnap.disconnectReason === 'room_closed') {
+          setPhase('ended');
+          void cleanupSession();
+        } else if (nextSnap.disconnectReason === 'left') {
+          setPhase('idle');
+          void cleanupSession();
+        }
+      });
+      setPhase('connected');
+    },
+    [transport, mediaAdapter, currentUserId, cleanupSession]
+  );
+
+  const join = useCallback(
+    async (opts?: { micOn?: boolean; cameraOn?: boolean }) => {
+      if (!meeting) return;
+      const prefs = {
+        micOn: opts?.micOn ?? joinPrefsRef.current.micOn,
+        cameraOn: opts?.cameraOn ?? joinPrefsRef.current.cameraOn,
+      };
+      joinPrefsRef.current = prefs;
+      setErrorMessage(null);
+      setPhase('joining');
+      try {
+        await connectWithJoin(meeting.id, prefs);
+      } catch (err) {
+        if (!mountedRef.current) return;
+        if (isApiError(err)) {
+          const mapped = mapJoinErrorToPhase(err.code);
+          if (mapped) {
+            setPhase(mapped);
+            return;
+          }
+        }
+        setPhase('idle');
+        setErrorMessage('Could not join the meeting. Please try again.');
+      }
+    },
+    [meeting, connectWithJoin]
+  );
+
+  const leave = useCallback(async () => {
+    autoJoiningRef.current = false;
+    setErrorMessage(null);
+    setPhase('idle');
+    await cleanupSession();
+  }, [cleanupSession]);
+
+  const resetPhase = useCallback(() => {
+    setErrorMessage(null);
+    setPhase('idle');
+  }, []);
+
+  // React to lobby admission, rejection, or meeting end while in the waiting view.
+  useEffect(() => {
+    if (phase !== 'waiting' || !meeting) return;
+    const me = meeting.participants.find((p) => p.userId === currentUserId);
+    if (meeting.status === 'ended') {
+      setPhase('ended');
+      return;
+    }
+    if (meeting.status === 'idle' && me?.admissionState === 'pending') {
+      setPhase('idle');
+      return;
+    }
+    if (me?.admissionState === 'rejected') {
+      setPhase('declined');
+      return;
+    }
+    if (me?.admissionState === 'admitted' && !autoJoiningRef.current) {
+      autoJoiningRef.current = true;
+      const targetId = meeting.id;
+      void connectWithJoin(targetId, joinPrefsRef.current)
+        .catch((err) => {
+          if (!mountedRef.current || activeIdRef.current !== targetId) return;
+          if (isApiError(err)) {
+            const mapped = mapJoinErrorToPhase(err.code);
+            if (mapped) {
+              setPhase(mapped);
+              return;
+            }
+          }
+          setPhase('idle');
+          setErrorMessage('Could not join the meeting. Please try again.');
+        })
+        .finally(() => {
+          autoJoiningRef.current = false;
+        });
+    }
+  }, [phase, meeting, currentUserId, connectWithJoin]);
+
+  return {
+    phase,
+    session,
+    snapshot,
+    errorMessage,
+    join,
+    leave,
+    resetPhase,
+  };
+}
