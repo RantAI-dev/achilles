@@ -196,7 +196,9 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const hadMeeting = editingEvent !== null && achillesConferenceOf(editingEvent.conference) !== null;
   // The reminder is for the organizer's own events; an out-of-office row has none.
   const showReminder = rsvpOn && editingEvent?.kind !== 'ooo';
-  const showMeetingSwitch = rsvpOn && !isGuest && canAccess('meetings') && (editingEvent === null || editingEvent.organizerId === callerId);
+  // An out-of-office row has no meeting, like it has no reminder.
+  const isOoo = editingEvent?.kind === 'ooo';
+  const showMeetingSwitch = rsvpOn && !isGuest && !isOoo && canAccess('meetings') && (editingEvent === null || editingEvent.organizerId === callerId);
   const reminderSend = showReminder ? reminderPatch(reminder, editingEvent) : undefined;
   const reminderChanged = reminderSend !== undefined && editingEvent !== null;
   const hasRoom = !isGuest && !isAllDay && roomId !== '';
@@ -381,7 +383,10 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
   /** Runs after the event is saved: the meeting follows the switch, and the form closes either way. */
   const finishSave = async (savedId: string) => {
-    await syncConference(savedId, showMeetingSwitch ? addVideoRoom : hadMeeting, hadMeeting);
+    // An out-of-office save never touches the conference endpoint, whatever the switch holds.
+    if (!isOoo) {
+      await syncConference(savedId, showMeetingSwitch ? addVideoRoom : hadMeeting, hadMeeting);
+    }
     onSaved(eventDate);
     onOpenChange(false);
   };

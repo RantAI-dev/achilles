@@ -556,6 +556,21 @@ function occurrence(): Record<string, unknown> {
 }
 
 describe('Achilles Meeting on the event form', () => {
+  it('out-of-office hides the switch and never calls the conference endpoint', async () => {
+    const { calls } = await setupRsvp({
+      events: [eventRow({ kind: 'ooo', showAs: 'ooo', reminderMinutes: null })],
+      handlers: { [`PATCH ${EVENT_PATH}`]: () => Response.json(eventRow({ kind: 'ooo' })) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Weekly product sync'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(screen.queryByRole('switch', { name: 'Add Achilles Meeting' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(callsTo(calls, 'PATCH', EVENT_PATH).length).toBe(1));
+    expect(calls.filter((c) => c.path.includes('/conference'))).toEqual([]);
+  });
+
   it('the switch is hidden without meetings access', async () => {
     await setupRsvp({ meetings: false });
     const user = userEvent.setup();
