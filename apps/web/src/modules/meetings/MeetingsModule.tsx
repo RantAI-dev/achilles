@@ -23,7 +23,7 @@ export const MeetingsModule: React.FC = () => {
   const {
     currentUser, users, meetings, assets, spaces, teams, activeMeetingId,
     createMeetingModalOpen, setCreateMeetingModalOpen, createMeeting, startMeeting,
-    endMeeting, getUserById, pushMeetingActionToTasks, openWorkspaceAsset,
+    endMeeting, getUserById, pushMeetingActionToTasks, openWorkspaceAsset, showToast,
   } = useAchilles();
   const calendarSelectedDate = useCalendarUiStore((s) => s.selectedDate);
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
@@ -134,6 +134,9 @@ export const MeetingsModule: React.FC = () => {
           startLocal: `${displayDate}T${hh}:${mm}:00`,
           timeZone: primaryIanaTz,
           durationMinutes: 60,
+        }, {
+          onError: () =>
+            showToast('Meeting created, calendar event not added', 'Add it from the Calendar instead.', 'info'),
         });
       }
       setCreateMeetingModalOpen(false);
