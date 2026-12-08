@@ -265,14 +265,14 @@ describe('MeetingsModule on the demo door', () => {
     mountMeetings(demo, ALEX_ID);
 
     expect(
-      await screen.findByRole('button', { name: `Admit ${JORDAN_NAME}` }, { timeout: 4000 })
+      await screen.findByRole('button', { name: `Admit ${JORDAN_NAME}` }, ASYNC_FIND_TIMEOUT)
     ).toBeTruthy();
     const denyBtn = screen.getByRole('button', { name: `Deny ${JORDAN_NAME}` });
     await user.click(denyBtn);
 
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: `Admit ${JORDAN_NAME}` })).toBeNull();
-    });
+    }, POLL_WAIT);
 
     // Now Jordan tries to join and sees the declined view.
     cleanup();
@@ -280,14 +280,14 @@ describe('MeetingsModule on the demo door', () => {
     setActiveMeetingId(created.id);
     mountMeetings(demo, JORDAN_ID);
     expect(
-      await screen.findByRole('heading', { name: 'Private Review' }, { timeout: 4000 })
+      await screen.findByRole('heading', { name: 'Private Review' }, ASYNC_FIND_TIMEOUT)
     ).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(
       await screen.findByRole(
         'heading',
         { name: 'The host declined your request' },
-        { timeout: 4000 }
+        ASYNC_FIND_TIMEOUT
       )
     ).toBeTruthy();
   }, 15000);
