@@ -83,26 +83,32 @@ describe('simulated stage roster', () => {
     session.leave();
   });
 
-  it('shows a kicked participant again once the host admits them again', async () => {
-    const { demo, store, call, session } = await openStageFor(JORDAN);
-    demo.setActingUser(JORDAN);
-    await demo(`/v1/calls/${call.id}/accept`, {
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ clientId: crypto.randomUUID() }),
+  it('shows a kicked participant again once the host admits them again through the routes', async () => {
+    const store = new DemoStore();
+    const demo = createDemoFetchWithStore(store, { browserSession: true });
+    const [meeting] = [...store.meetings.meetings.values()];
+    demo.setActingUser(meeting.hostId);
+    expect((await demo(`/v1/meetings/${meeting.id}/join`, { method: 'POST' })).status).toBe(200);
+    const guestId = meeting.participants.find((p) => p.userId !== meeting.hostId)!.userId;
+    store.meetings.findParticipant(meeting, guestId)!.admissionState = 'admitted';
+
+    const session = await createSimulatedAdapter(createStoreRosterSource(store)).connect({
+      serverUrl: 'demo://stage',
+      token: 'demo-token',
+      identity: meeting.hostId,
+      userId: meeting.hostId,
+      meetingId: meeting.id,
+      micOn: false,
+      cameraOn: false,
     });
-    const meeting = store.meetings.meetings.get(call.meetingId)!;
-    const jordanRow = store.meetings.findParticipant(meeting, JORDAN)!;
+    expect(onStage(session)).toContain(guestId);
 
-    // The demo kick route rejects the participant, then tells the stage.
-    jordanRow.admissionState = 'rejected';
-    store.meetings.emitHostAction(call.meetingId, { kind: 'kick', userId: JORDAN });
-    store.meetings.emitRosterChange(call.meetingId);
-    expect(onStage(session)).toEqual([ALEX]);
+    const path = `/v1/meetings/${meeting.id}/participants/${guestId}`;
+    expect((await demo(`${path}/kick`, { method: 'POST' })).status).toBe(200);
+    expect(onStage(session)).not.toContain(guestId);
 
-    jordanRow.admissionState = 'admitted';
-    store.meetings.emitRosterChange(call.meetingId);
-    expect(onStage(session).sort()).toEqual([ALEX, JORDAN].sort());
+    expect((await demo(`${path}/admit`, { method: 'POST' })).status).toBe(200);
+    expect(onStage(session)).toContain(guestId);
     session.leave();
   });
 
@@ -124,6 +130,8 @@ describe('simulated stage roster', () => {
 
     expect(onStage(session)).not.toContain(JORDAN);
     expect(onStage(session)).toContain(ALEX);
+    // Leaving the stage also clears the connected flag the stage set when Jordan joined it.
+    expect(jordanRow.connectedAtMs).toBeNull();
     session.leave();
   });
 

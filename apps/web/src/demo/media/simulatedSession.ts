@@ -219,7 +219,12 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
         const known = new Set(participants.map((p) => p.userId));
         const joined = invitees.filter((inv) => !known.has(inv.userId) && !kicked.has(inv.userId));
         if (!left && joined.length === 0) return;
-        if (left) participants = participants.filter((p) => p.isLocal || admitted.has(p.userId));
+        if (left) {
+          for (const p of participants) {
+            if (!p.isLocal && !admitted.has(p.userId)) roster.markConnected(options.meetingId, p.userId, false);
+          }
+          participants = participants.filter((p) => p.isLocal || admitted.has(p.userId));
+        }
         if (joined.length > 0) {
           participants = [...participants, ...joined.map((inv) => remoteParticipant(inv.userId))];
           for (const inv of joined) roster.markConnected(options.meetingId, inv.userId, true);
