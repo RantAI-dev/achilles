@@ -13115,7 +13115,8 @@
           "attachmentPreview",
           "createdAt",
           "threadRootId",
-          "kind"
+          "kind",
+          "system"
         ],
         "properties": {
           "attachmentCount": {
@@ -13150,6 +13151,17 @@
           "seq": {
             "type": "integer",
             "format": "int64"
+          },
+          "system": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SystemInfo",
+                "description": "The payload of a `system` message, so the list can word it for the viewer; `null` otherwise."
+              }
+            ]
           },
           "threadRootId": {
             "type": [
@@ -14578,7 +14590,8 @@
           "member_removed",
           "member_left",
           "call_ended",
-          "call_missed"
+          "call_missed",
+          "call_declined"
         ]
       },
       "TeamMemberPageResponse": {

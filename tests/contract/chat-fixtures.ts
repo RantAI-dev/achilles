@@ -172,7 +172,7 @@ export interface CardView {
   actions: CardAction[];
 }
 
-export type SystemMessageType = "members_added" | "member_removed" | "member_left" | "call_ended" | "call_missed";
+export type SystemMessageType = "members_added" | "member_removed" | "member_left" | "call_ended" | "call_missed" | "call_declined";
 
 /** W2-1 PR3b: the `system` payload of a system message. */
 export interface SystemInfo {

@@ -140,6 +140,7 @@ export function applyMessageSummaryToConversation(
       createdAt: message.createdAt,
       threadRootId: message.threadRootId,
       kind: message.kind ?? 'text',
+      system: message.system ?? null,
     },
     updatedAt: message.createdAt > existing.updatedAt ? message.createdAt : existing.updatedAt,
     lastReadSeq: isSelf ? Math.max(existing.lastReadSeq, message.seq) : existing.lastReadSeq,

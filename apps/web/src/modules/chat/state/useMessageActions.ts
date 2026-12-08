@@ -492,6 +492,7 @@ export function usePostCard(conversationId: string): {
                 createdAt: msg.createdAt,
                 kind: msg.kind,
                 threadRootId: msg.threadRootId,
+                system: msg.system ?? null,
               },
             };
             const rest = [...list];

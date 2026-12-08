@@ -130,6 +130,9 @@ pub(crate) struct MessagePreviewResponse {
     #[schema(required = true)]
     pub thread_root_id: Option<String>,
     pub kind: MessageKind,
+    /// The payload of a `system` message, so the list can word it for the viewer; `null` otherwise.
+    #[schema(required = true)]
+    pub system: Option<SystemInfo>,
 }
 
 /// The attachment text of a list row. Only an attachment-only message has one, and the wording is the
@@ -160,6 +163,7 @@ impl From<MessagePreview> for MessagePreviewResponse {
             created_at: p.created_at,
             thread_root_id: p.thread_root_id.map(|id| id.to_string()),
             kind: MessageKind::from(p.kind),
+            system: p.system.map(SystemInfo::from),
         }
     }
 }
@@ -662,6 +666,7 @@ pub(crate) enum SystemMessageType {
     MemberLeft,
     CallEnded,
     CallMissed,
+    CallDeclined,
 }
 
 impl From<DomainSystemMessageType> for SystemMessageType {
@@ -672,6 +677,7 @@ impl From<DomainSystemMessageType> for SystemMessageType {
             DomainSystemMessageType::MemberLeft => Self::MemberLeft,
             DomainSystemMessageType::CallEnded => Self::CallEnded,
             DomainSystemMessageType::CallMissed => Self::CallMissed,
+            DomainSystemMessageType::CallDeclined => Self::CallDeclined,
         }
     }
 }
