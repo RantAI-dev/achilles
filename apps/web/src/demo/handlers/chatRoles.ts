@@ -14,6 +14,7 @@ import {
   noContentResponse,
   parseUuid,
 } from '../http';
+import { callMemberRemoved } from '../callsLifecycle';
 import { appendSystemMessage } from '../chatSystemMessages';
 import type { DemoStore } from '../store';
 import { type RequestContext, resolveCaller } from './auth';
@@ -113,6 +114,7 @@ export function handleRemoveMember(ctx: RequestContext): Response {
 
   conv.members = conv.members.filter((m) => m !== target);
   conv.updatedAt = ctx.store.nowIso();
+  callMemberRemoved(ctx.store, conv, target.orgId, target.userId);
   if (conv.isExternal) {
     appendSystemMessage(ctx.store, conv, {
       type: 'member_removed',

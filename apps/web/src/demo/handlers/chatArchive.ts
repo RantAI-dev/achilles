@@ -1,6 +1,7 @@
 // Archive state of a group chat (W2-10, docs/chat.md "W2-10 additions"): the archive and unarchive
 // routes, the orphaned rule, the refusal every content writer shares, and the automatic archive when
 // the last member leaves. The server's rules live in crates/achilles-message/src/service/archive.rs.
+import { callConversationClosed } from '../callsLifecycle';
 import { type ConversationRecord, isEligibleGroupMember } from '../chatStore';
 import {
   collectUnknownFields,
@@ -122,6 +123,7 @@ async function handleSetArchived(ctx: RequestContext, archive: boolean): Promise
     conv.archivedBy = caller.userId;
     conv.archivedOrder = ctx.store.chat.nextOrder();
     ctx.store.audit(caller.orgId, 'conversation.archived', 'conversation', conv.id);
+    callConversationClosed(ctx.store, conv, 'archived');
     publishConversationEvent(ctx.store, conv, 'conversation.archived', {
       conversationId: conv.id,
       archivedAt: now,

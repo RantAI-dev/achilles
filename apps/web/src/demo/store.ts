@@ -1,5 +1,7 @@
 import type { components } from '../api/schema.gen';
 import { CalendarStore } from './calendarStore';
+import { advanceRingTimeouts } from './callsJobs';
+import { CallsStore } from './callsStore';
 import { ChatStore } from './chatStore';
 import { DirectoryStore } from './directoryStore';
 import { DemoEventBus } from './eventBus';
@@ -169,6 +171,7 @@ export class DemoStore {
   readonly directory = new DirectoryStore();
   readonly calendar = new CalendarStore();
   readonly meetings = new MeetingsStore();
+  readonly calls = new CallsStore();
   readonly eventBus = new DemoEventBus();
 
   private seq = 0;
@@ -203,6 +206,7 @@ export class DemoStore {
     this.auditLogs = [];
     this.inviteResendWindows.clear();
     this.seq = 0;
+    this.calls.reset();
     this.eventBus.reset();
     this.notifications.reset();
     this.seedFixtures();
@@ -576,6 +580,9 @@ export class DemoStore {
       advanceScheduledJobs: async (body) => {
         if (body.kind === 'meetings.reap') {
           return this.meetings.advanceReap(body.orgId, body.advanceSeconds ?? 0);
+        }
+        if (body.kind === 'calls.ring_timeout') {
+          return advanceRingTimeouts(this, body.orgId, body.advanceSeconds ?? 0);
         }
         return { processed: 0, succeeded: 0, failed: 0, retried: 0 };
       },

@@ -114,6 +114,7 @@ import {
   handleListDepartments,
   handleUpdateDepartment,
 } from './handlers/departments';
+import { CALL_ROUTE_SPECS } from './handlers/callRoutes';
 import { MEETING_ROUTE_SPECS } from './handlers/meetingRoutes';
 import { handleUpdateMemberProfile } from './handlers/profile';
 import {
@@ -173,6 +174,7 @@ interface RouteEntry {
 }
 
 const MEETING_ROUTES: RouteEntry[] = MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
+const CALL_ROUTES: RouteEntry[] = CALL_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 
 const ROUTES: RouteEntry[] = [
   route('/v1/auth/me', false, { GET: handleMe }),
@@ -308,6 +310,7 @@ const ROUTES: RouteEntry[] = [
   route('/v1/calendar/free-busy', true, { POST: handleFreeBusy }),
   route('/v1/calendar/availability/:userId', true, { GET: handleUserAvailability }),
   ...MEETING_ROUTES,
+  ...CALL_ROUTES,
   route('/demo-uploads/:blobId', false, { PUT: handleDemoBlobUpload }),
   route('/demo-downloads/:blobId', false, { GET: handleDemoBlobDownload }),
 ];
