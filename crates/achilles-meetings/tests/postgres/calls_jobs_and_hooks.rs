@@ -481,3 +481,133 @@ async fn member_left_ends_direct_call_and_dissolve_deletes_cross_org_tuples() {
     .unwrap();
     assert_eq!(remaining_tuples, 0);
 }
+
+#[tokio::test]
+async fn deactivating_member_schedules_calls_member_deactivated_job_and_wakes() {
+    use achilles_auth::MembershipHook;
+    use achilles_meetings::MeetingsMembershipHook;
+    use achilles_meetings::calls::KIND_MEMBER_DEACTIVATED;
+    use tokio::sync::Notify;
+
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let alice = insert_member(&db.pool, org, "Alice", OrgRole::Member).await;
+
+    let wake = Arc::new(Notify::new());
+    let hook = MeetingsMembershipHook::with_wake(Arc::clone(&wake));
+
+    // Reactivation does not schedule a job or wake.
+    let mut tx = db.pool.begin().await.unwrap();
+    hook.membership_changed(&mut tx, org, alice, true)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM scheduled_jobs WHERE kind = $1")
+        .bind(KIND_MEMBER_DEACTIVATED)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    // Deactivation writes one job in the deactivated membership's org and committed() wakes.
+    let mut tx = db.pool.begin().await.unwrap();
+    hook.membership_changed(&mut tx, org, alice, false)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let notified = wake.notified();
+    hook.committed();
+    tokio::time::timeout(std::time::Duration::from_millis(100), notified)
+        .await
+        .expect("committed should wake");
+
+    let row = sqlx::query(
+        "SELECT org_id, kind, dedupe_key, payload \
+         FROM scheduled_jobs WHERE kind = $1",
+    )
+    .bind(KIND_MEMBER_DEACTIVATED)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.try_get::<Uuid, _>("org_id").unwrap(), org);
+    assert_eq!(
+        row.try_get::<Option<String>, _>("dedupe_key").unwrap(),
+        None
+    );
+    let payload: serde_json::Value = row.try_get("payload").unwrap();
+    assert_eq!(
+        payload,
+        serde_json::json!({
+            "orgId": org,
+            "userId": alice,
+        })
+    );
+
+    let registry = register_call_job_handlers(JobRegistry::new(), None).unwrap();
+    let report = run_due_jobs_for_org(
+        &db.pool,
+        &registry,
+        org,
+        Some(KIND_MEMBER_DEACTIVATED),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.succeeded, 1);
+}
+
+#[tokio::test]
+async fn calls_contact_pair_hook_schedules_job_in_a_org_and_wakes() {
+    use achilles_auth::ContactPairHook;
+    use achilles_meetings::calls::{CallsContactPairHook, KIND_CONTACT_CLOSED};
+    use tokio::sync::Notify;
+
+    let db = TestDb::new().await;
+    let org_a = insert_org(&db.pool, "Org A").await;
+    let org_b = insert_org(&db.pool, "Org B").await;
+    let alice = insert_member(&db.pool, org_a, "Alice", OrgRole::Member).await;
+    let bob = insert_member(&db.pool, org_b, "Bob", OrgRole::Member).await;
+
+    let wake = Arc::new(Notify::new());
+    let hook = CallsContactPairHook::with_wake(Arc::clone(&wake));
+
+    let mut tx = db.pool.begin().await.unwrap();
+    hook.pair_closed(&mut tx, (org_a, alice), (org_b, bob))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let notified = wake.notified();
+    hook.committed();
+    tokio::time::timeout(std::time::Duration::from_millis(100), notified)
+        .await
+        .expect("committed should wake");
+
+    let row = sqlx::query(
+        "SELECT org_id, kind, dedupe_key, payload \
+         FROM scheduled_jobs WHERE kind = $1",
+    )
+    .bind(KIND_CONTACT_CLOSED)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.try_get::<Uuid, _>("org_id").unwrap(), org_a);
+    assert_eq!(
+        row.try_get::<Option<String>, _>("dedupe_key").unwrap(),
+        None
+    );
+    let payload: serde_json::Value = row.try_get("payload").unwrap();
+    assert_eq!(
+        payload,
+        serde_json::json!({
+            "a": { "orgId": org_a, "userId": alice },
+            "b": { "orgId": org_b, "userId": bob },
+        })
+    );
+
+    let registry = register_call_job_handlers(JobRegistry::new(), None).unwrap();
+    let report = run_due_jobs_for_org(&db.pool, &registry, org_a, Some(KIND_CONTACT_CLOSED), 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(report.succeeded, 1);
+}

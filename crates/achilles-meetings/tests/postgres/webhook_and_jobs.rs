@@ -483,7 +483,7 @@ async fn membership_hook_evicts_connected_participant_and_schedules_remove() {
     apply_livekit_webhook(&db.pool, &join_evt).await.unwrap();
 
     let mut tx = db.pool.begin().await.unwrap();
-    MeetingsMembershipHook
+    MeetingsMembershipHook::default()
         .membership_changed(&mut tx, org, p2, false)
         .await
         .unwrap();
