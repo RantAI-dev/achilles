@@ -1,6 +1,6 @@
 // W3-7 acceptance: in-org calls (docs/calendar-meetings.md "Calls") on the noop media plane: ringing on
 // every device, accept, decline, cancel, the 30 s missed timeout, DND, groups, system messages,
-// missed-call notifications, GET /v1/calls/active, the lifecycle hook and cross-org refusal.
+// missed-call notifications, GET /v1/calls/active and the lifecycle hook. Cross-org calls (W3-8) have their own suite.
 // Written by the lead before the build.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
@@ -266,19 +266,19 @@ describeContract("calls", (target) => {
     expect((await getConversation(target(), org.admin, conv.id) as unknown as { activeCall: unknown }).activeCall).toBeNull();
   });
 
-  test("cross-org conversations are refused with call_cross_org_unsupported", async () => {
+  test("cross-org conversations start a call (W3-8; the cross-org rules are in calls.crossOrg)", async () => {
     const a = await person(target(), "member", await target().fixtures.createOrg());
     const b = await person(target(), "member", await target().fixtures.createOrg());
     await connectContacts(target(), a, b);
     const ext = await openDm(target(), a, "ext_dm", b.userId);
     expect([200, 201]).toContain(ext.status);
     const extConv = (await ext.json()) as Conversation;
-    await expectErrorEnvelope(await startCall(target(), a, extConv.id), "call_cross_org_unsupported");
+    expect((await start(target(), a, extConv.id)).scope).toBe("direct");
 
     const colleague = await person(target(), "member", a.orgId);
     const group = await json<Conversation>(await createExternalGroup(target(), a, [colleague.userId, b.userId]), 201);
-    await expectErrorEnvelope(await startCall(target(), a, group.id), "call_cross_org_unsupported");
-    expect(await rows("SELECT id FROM calls WHERE conversation_id IN ($1, $2)", extConv.id, group.id)).toEqual([]);
+    expect((await start(target(), a, group.id)).scope).toBe("group");
+    expect(await rows("SELECT id FROM calls WHERE conversation_id IN ($1, $2)", extConv.id, group.id)).toHaveLength(2);
   });
 
   test("guests, outsiders and bad bodies are answered before any call is read", async () => {
