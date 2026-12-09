@@ -87,7 +87,7 @@ export const NotificationToastBody: React.FC<NotificationToastBodyProps> = ({
               )}
             </span>
             {relativeTime && (
-              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
                 {relativeTime}
               </span>
             )}

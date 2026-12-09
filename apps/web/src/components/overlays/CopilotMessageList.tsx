@@ -127,7 +127,7 @@ export const CopilotMessageList: React.FC<CopilotMessageListProps> = ({
                         <span className="text-xs font-semibold text-foreground">
                           {msgAgent.name}
                         </span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                           @{msgAgent.handle}
                         </span>
                       </>

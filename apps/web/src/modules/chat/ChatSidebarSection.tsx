@@ -57,8 +57,8 @@ export const ChatSidebarSection: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-        <h2 className="text-base font-semibold text-foreground">Messenger</h2>
+      <div className="h-14 px-4 flex items-center justify-between shrink-0">
+        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Messenger</h2>
         <Menu.Root>
           <Tooltip content="New Conversation">
             <Menu.Trigger
@@ -116,7 +116,7 @@ export const ChatSidebarSection: React.FC = () => {
         />
       </div>
 
-      <div className="flex-1 overflow-y-auto p-2.5 pb-20 space-y-0.5">
+      <div className="flex-1 overflow-y-auto scroll-fade-y px-2 pb-2 space-y-0.5">
         {filteredConversations.length === 0 ? (
           <div className="py-8 px-3 text-center text-sm text-muted-foreground">
             No conversations match this filter.
@@ -140,7 +140,7 @@ export const ChatSidebarSection: React.FC = () => {
                 onClick={() => chatNav.setActiveConversationId(c.id)}
                 className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                   active
-                    ? 'bg-primary/10 text-foreground'
+                    ? 'bg-brand-soft text-foreground'
                     : '[@media(hover:hover)_and_(pointer:fine)]:hover:bg-sidebar-accent text-foreground'
                 }`}
               >
@@ -173,7 +173,7 @@ export const ChatSidebarSection: React.FC = () => {
                       )}
                     </span>
                     {timeLabel && (
-                      <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
+                      <span className="text-xs text-muted-foreground tabular-nums shrink-0">
                         {timeLabel}
                       </span>
                     )}
@@ -182,7 +182,7 @@ export const ChatSidebarSection: React.FC = () => {
                   <div className="flex items-center justify-between gap-1.5 mt-0.5">
                     <p className="text-xs text-muted-foreground truncate">{preview}</p>
                     {c.unreadCount > 0 && (
-                      <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums inline-flex items-center justify-center">
+                      <span className="shrink-0 min-w-4 h-4 px-1 rounded-full bg-brand-soft text-[11px] font-semibold text-brand-text tabular-nums inline-flex items-center justify-center">
                         {formatUnreadBadge(c.unreadCount)}
                       </span>
                     )}

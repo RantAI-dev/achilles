@@ -76,7 +76,7 @@ describe('ContextSidebar contacts section gating', () => {
     });
 
     const orgButton = screen.getByRole('button', { name: 'Org Chart' });
-    expect(orgButton.className).toContain('bg-primary/10');
+    expect(orgButton.className).toContain('bg-brand-soft');
     expect(screen.getByRole('button', { name: 'Teams' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'External Contacts' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'User Groups' })).toBeNull();
@@ -103,11 +103,37 @@ describe('ContextSidebar contacts section gating', () => {
     });
 
     const collabButton = screen.getByRole('button', { name: 'Collaborators' });
-    expect(collabButton.className).toContain('bg-primary/10');
+    expect(collabButton.className).toContain('bg-brand-soft');
     expect(screen.getByRole('button', { name: /AI Agents/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Teams' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'User Groups' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'External Contacts' })).toBeNull();
     expect(screen.queryByText('Departments')).toBeNull();
+  });
+  // These fallbacks were asserted on the TopBar breadcrumb before the shell revamp removed it; the
+  // selected module-menu row is now where the effective tab shows.
+  it('falls back hidden guest tabs (teams, external, groups) to Collaborators', () => {
+    for (const tab of ['teams', 'external', 'groups'] as const) {
+      const view = mountSidebar({ capabilities: ['contacts', 'chat'], role: 'guest', tab });
+      expect(screen.getByRole('button', { name: 'Collaborators' }).className).toContain('bg-brand-soft');
+      view.unmount();
+    }
+  });
+
+  it('falls back groups without contacts.groups and agents without agents to Org Chart', () => {
+    const groupsHidden = mountSidebar({ capabilities: ['contacts'], tab: 'groups' });
+    expect(screen.getByRole('button', { name: 'Org Chart' }).className).toContain('bg-brand-soft');
+    groupsHidden.unmount();
+
+    const groupsVisible = mountSidebar({ capabilities: ['contacts', 'contacts.groups'], tab: 'groups' });
+    expect(screen.getByRole('button', { name: 'User Groups' }).className).toContain('bg-brand-soft');
+    groupsVisible.unmount();
+
+    const agentsHidden = mountSidebar({ capabilities: ['contacts'], tab: 'agents' });
+    expect(screen.getByRole('button', { name: 'Org Chart' }).className).toContain('bg-brand-soft');
+    agentsHidden.unmount();
+
+    mountSidebar({ capabilities: ['contacts', 'agents'], tab: 'agents' });
+    expect(screen.getByRole('button', { name: /AI Agents/ }).className).toContain('bg-brand-soft');
   });
 });

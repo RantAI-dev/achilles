@@ -19,7 +19,8 @@ describe('App in demo mode', () => {
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
     const labels = within(nav)
       .queryAllByRole('button')
-      .map((b) => (b.textContent ?? '').trim().replace(/\d+$/, ''));
+      // The rail is icon-only; an item with unread messages is named "Chat, 12 unread".
+      .map((b) => (b.getAttribute('aria-label') ?? '').replace(/, [\d,]+ unread$/, ''));
     for (const label of MODULE_LABELS) expect(labels).toContain(label);
     expect(window.location.pathname).toBe('/');
   });

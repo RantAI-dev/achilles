@@ -28,66 +28,124 @@
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.148 0.004 228.8);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.148 0.004 228.8);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.148 0.004 228.8);
-  --primary: oklch(0.5 0.134 242.749);
-  --primary-foreground: oklch(0.985 0.002 247.8);
-  --secondary: oklch(0.967 0.003 214.3);
-  --secondary-foreground: oklch(0.21 0.006 228.8);
-  --muted: oklch(0.967 0.003 214.3);
-  --muted-foreground: oklch(0.54 0.012 223.9);
-  --accent: oklch(0.967 0.003 214.3);
-  --accent-foreground: oklch(0.21 0.006 228.8);
+  /* Mono: the chrome carries no hue. Colour comes from content (people, projects, the AI);
+     the one brand colour is RantAI navy for primary buttons, the mark and badges. */
+  --background: #ffffff;
+  --foreground: #111111;
+  --card: #ffffff;
+  --card-foreground: #111111;
+  --popover: #ffffff;
+  --popover-foreground: #111111;
+  --primary: #050a30;
+  --primary-foreground: #ffffff;
+  --primary-hover: #1b2154;
+  --secondary: #f1f1f1;
+  --secondary-foreground: #1c1c1c;
+  --muted: #f1f1f1;
+  --muted-foreground: #6b6b6b;
+  --accent: #f1f1f1;
+  --accent-foreground: #1c1c1c;
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.925 0.005 214.3);
-  --input: oklch(0.925 0.005 214.3);
-  --ring: oklch(0.5 0.134 242.749);
+  --border: #eaeaea;
+  --input: #e2e2e2;
+  --ring: #050a30;
 
-  --sidebar: oklch(0.987 0.002 197.1);
-  --sidebar-foreground: oklch(0.148 0.004 228.8);
-  --sidebar-primary: oklch(0.5 0.134 242.749);
-  --sidebar-primary-foreground: oklch(0.985 0.002 247.8);
-  --sidebar-accent: oklch(0.955 0.006 214.3);
-  --sidebar-accent-foreground: oklch(0.21 0.006 228.8);
-  --sidebar-border: oklch(0.925 0.005 214.3);
-  --sidebar-ring: oklch(0.5 0.134 242.749);
+  /* --brand is the solid fill (mark, badges, switches); selection is a neutral fill with
+     foreground text, so --brand-text stays neutral. */
+  --brand: #050a30;
+  --brand-foreground: #ffffff;
+  --brand-text: #111111;
+  --brand-soft: #eeeeed;
+  --brand-soft-2: #e5e5e4;
+  /* Unread counts and the bell dot are a notice, so they use red, not the brand. */
+  --badge: #d92d20;
+  --badge-foreground: #ffffff;
+  /* The AI (Copilot, agents) is the one coloured voice in the chrome. */
+  --ai: #7a5af8;
+  --ai-soft: color-mix(in oklab, #7a5af8 12%, #ffffff);
+  /* The shell: rail and top bar sit on a neutral canvas; work sits on inset panels. */
+  --canvas: #f3f3f2;
+  --canvas-hover: rgb(17 17 17 / 0.06);
+  --rail-on: #e6e6e5;
+  --hover: rgb(17 17 17 / 0.05);
+  --fg-2: #5c5c5c;
+  --fg-3: #8a8a8a;
+  --panel-ring: rgb(17 17 17 / 0.06);
+  --card-lift: 0 0 #0000;
+  /* Calendar event blocks: pastel fill, thick left bar, deep shade for the title. */
+  --ev-bg: #fdf3e3;
+  --ev-bar: #d98a1c;
+  --ev-text: #7a4a00;
+  --ok: #0c7d4d;
+  --tip: #161616;
+  --tip-foreground: #f4f4f4;
+
+  --sidebar: #fafafa;
+  --sidebar-foreground: #111111;
+  --sidebar-primary: #050a30;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgb(17 17 17 / 0.05);
+  --sidebar-accent-foreground: #1c1c1c;
+  --sidebar-border: #eaeaea;
+  --sidebar-ring: #050a30;
 }
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.148 0.004 228.8);
-  --foreground: oklch(0.985 0.002 247.8);
-  --card: oklch(0.218 0.008 223.9);
-  --card-foreground: oklch(0.985 0.002 247.8);
-  --popover: oklch(0.218 0.008 223.9);
-  --popover-foreground: oklch(0.985 0.002 247.8);
-  --primary: oklch(0.62 0.145 242.749);
-  --primary-foreground: oklch(0.148 0.004 228.8);
-  --secondary: oklch(0.268 0.008 223.9);
-  --secondary-foreground: oklch(0.985 0.002 247.8);
-  --muted: oklch(0.268 0.008 223.9);
-  --muted-foreground: oklch(0.708 0.012 223.9);
-  --accent: oklch(0.268 0.008 223.9);
-  --accent-foreground: oklch(0.985 0.002 247.8);
+  --background: #141414;
+  --foreground: #ededed;
+  --card: #1a1a1a;
+  --card-foreground: #ededed;
+  --popover: #1c1c1c;
+  --popover-foreground: #ededed;
+  /* In dark mode the primary button turns near-white with dark text. */
+  --primary: #ededed;
+  --primary-foreground: #0a0a0a;
+  --primary-hover: #ffffff;
+  --secondary: #262626;
+  --secondary-foreground: #ededed;
+  --muted: #262626;
+  --muted-foreground: #a3a3a3;
+  --accent: #262626;
+  --accent-foreground: #ededed;
   --destructive: oklch(0.637 0.237 25.331);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.62 0.145 242.749);
+  --border: rgb(255 255 255 / 0.1);
+  --input: rgb(255 255 255 / 0.12);
+  --ring: #d4d4d4;
 
-  --sidebar: oklch(0.218 0.008 223.9);
-  --sidebar-foreground: oklch(0.985 0.002 247.8);
-  --sidebar-primary: oklch(0.62 0.145 242.749);
-  --sidebar-primary-foreground: oklch(0.148 0.004 228.8);
-  --sidebar-accent: oklch(0.275 0.01 223.9);
-  --sidebar-accent-foreground: oklch(0.985 0.002 247.8);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.62 0.145 242.749);
+  --brand: #ededed;
+  --brand-foreground: #0a0a0a;
+  --brand-text: #ededed;
+  --brand-soft: rgb(255 255 255 / 0.08);
+  --brand-soft-2: rgb(255 255 255 / 0.13);
+  --badge: #e5484d;
+  --badge-foreground: #ffffff;
+  --ai: #a48cff;
+  --ai-soft: color-mix(in oklab, #a48cff 16%, transparent);
+  --canvas: #0a0a0a;
+  --canvas-hover: rgb(255 255 255 / 0.07);
+  --rail-on: rgb(255 255 255 / 0.1);
+  --hover: rgb(255 255 255 / 0.06);
+  --fg-2: #a3a3a3;
+  --fg-3: #7a7a7a;
+  --panel-ring: #262626;
+  --ev-bg: rgb(217 138 28 / 0.14);
+  --ev-bar: #d98a1c;
+  --ev-text: #f0b867;
+  --ok: #3dbb82;
+  --tip: #f1f1f1;
+  --tip-foreground: #141414;
+
+  --sidebar: #121212;
+  --sidebar-foreground: #ededed;
+  --sidebar-primary: #ededed;
+  --sidebar-primary-foreground: #0a0a0a;
+  --sidebar-accent: rgb(255 255 255 / 0.06);
+  --sidebar-accent-foreground: #ededed;
+  --sidebar-border: #262626;
+  --sidebar-ring: #d4d4d4;
 }
 
 @theme inline {
@@ -99,6 +157,29 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-text: var(--brand-text);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft-2: var(--brand-soft-2);
+  --color-badge: var(--badge);
+  --color-badge-foreground: var(--badge-foreground);
+  --color-canvas: var(--canvas);
+  --color-ai: var(--ai);
+  --color-ai-soft: var(--ai-soft);
+  --color-canvas-hover: var(--canvas-hover);
+  --color-rail-on: var(--rail-on);
+  --color-hover: var(--hover);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-panel-ring: var(--panel-ring);
+  --color-ev-bg: var(--ev-bg);
+  --color-ev-bar: var(--ev-bar);
+  --color-ev-text: var(--ev-text);
+  --color-ok: var(--ok);
+  --color-tip: var(--tip);
+  --color-tip-foreground: var(--tip-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -146,9 +227,14 @@
 
   code,
   pre,
-  kbd,
   .font-mono {
     font-family: var(--font-mono);
+  }
+
+  /* Shortcut hints are labels, not code: sans, with symbol fonts so ⌘ and ⌥ never fall back to a box. */
+  kbd {
+    font-family: var(--font-sans), 'Apple Symbols', 'Segoe UI Symbol', 'DejaVu Sans', 'Noto Sans Symbols 2', sans-serif;
+    font-variant-numeric: tabular-nums;
   }
 
   button:not(:disabled),
@@ -161,6 +247,32 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Scroll areas fade at an edge only while content hides past it (scroll-driven; no JS). A list
+   that does not scroll has no active timeline, so both fades stay at 0. */
+@property --fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes scroll-fade-y {
+  0% { --fade-top: 0px; --fade-bottom: 28px; }
+  8% { --fade-top: 28px; }
+  92% { --fade-bottom: 28px; }
+  100% { --fade-top: 28px; --fade-bottom: 0px; }
+}
+@supports (animation-timeline: scroll()) {
+  .scroll-fade-y {
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+    animation: scroll-fade-y linear both;
+    animation-timeline: scroll(self);
+  }
 }
 
 /* Crisp Enterprise Scrollbars */
@@ -188,6 +300,28 @@
 
 .dark ::-webkit-scrollbar-thumb:hover {
   background: oklch(0.65 0.01 220 / 0.65);
+}
+
+/* Page content enters with a short fade and 4px rise when the module changes. The shell never animates. */
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.page-enter {
+  animation: page-in 180ms var(--ease-out) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter {
+    animation: none;
+  }
 }
 
 /* Tactile button & interactive transitions */
@@ -330,29 +464,74 @@ input[type='number']::-webkit-outer-spin-button {
   margin: 0;
 }
 
-/* Small screens place toasts at the bottom, above the composer (see
-   components/layout/toasterPlacement.ts): a top toast would cover the open conversation's header
-   and the list title. Sonner positions by its data attributes, so the flip lives here: the toaster
-   moves to the bottom edge, and each toast re-anchors its bottom edge to the toaster, sliding up
-   from below (with the matching lift direction and amount, like sonner's own bottom placement). The offset clears the
-   composer's live height (`--composer-height` from useComposerHeight) plus a 16px gap, so a grown
-   reply bar carries the toast with it; pages without a composer get 16px. The extra attributes
-   keep this above sonner's own (runtime-injected) rules at any stylesheet order. */
-@media (max-width: 600px) {
-  [data-sonner-toaster][data-y-position='top'][data-x-position] {
-    top: auto;
-    bottom: calc(var(--composer-height, 0px) + 16px);
-  }
+/* Toasts use the app font; sonner's own stack falls back to a monospace face where its system fonts are missing. */
+[data-sonner-toaster] {
+  font-family: var(--font-sans);
+}
 
-  [data-sonner-toaster] [data-sonner-toast][data-y-position='top'] {
-    top: auto;
-    bottom: 0;
-    --lift: -1;
-    --lift-amount: calc(var(--lift) * var(--gap));
-    --y: translateY(100%);
-  }
+/* Toasts sit bottom right (components/layout/toasterPlacement.ts), lifted above the tallest
+   mounted composer: `--composer-height` comes from useComposerHeight, and the 32px gap clears the
+   composer's own bottom margin. Pages without a composer get 32px. The extra attribute keeps this
+   above sonner's own (runtime-injected) bottom rule at any stylesheet order. */
+[data-sonner-toaster][data-y-position='bottom'][data-x-position] {
+  bottom: calc(var(--composer-height, 0px) + 32px);
+}
 
-  [data-sonner-toaster] [data-sonner-toast][data-y-position='top'][data-mounted='true'] {
-    --y: translateY(0);
-  }
+/* A quiet toast: the app's popover surface, a soft wide shadow, and colour only on the icon, not
+   the blue-tinted card of sonner's rich colours. The close button sits on the right corner and
+   shows on hover or keyboard focus. */
+[data-sonner-toaster][data-sonner-theme] {
+  font-family: var(--font-sans);
+  --normal-bg: var(--popover);
+  --normal-border: var(--border);
+  --normal-text: var(--foreground);
+  --border-radius: 12px;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-x-position] {
+  --toast-close-button-start: auto;
+  --toast-close-button-end: 0;
+  --toast-close-button-transform: translate(35%, -35%);
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
+  padding: 12px 14px;
+  gap: 10px;
+  box-shadow:
+    0 16px 36px -16px rgb(0 0 0 / 0.22),
+    0 2px 6px -2px rgb(0 0 0 / 0.06);
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-title] {
+  font-size: 13.5px;
+  font-weight: 550;
+  line-height: 1.35;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-description] {
+  color: var(--fg-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-icon] {
+  color: var(--fg-3);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type='success'] [data-icon] {
+  color: var(--ok);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type='error'] [data-icon] {
+  color: var(--destructive);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type='warning'] [data-icon] {
+  color: #d97706;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button] {
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled='true']:hover [data-close-button],
+[data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button]:focus-visible {
+  opacity: 1;
 }

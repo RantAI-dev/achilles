@@ -16,7 +16,7 @@
     },
     "status": "available",
     "managerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
-    "avatarColor": "#3A5A8C"
+    "avatarColor": "#4C8DFF"
   },
   {
     "id": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
@@ -34,7 +34,7 @@
       "end": "18:00"
     },
     "status": "available",
-    "avatarColor": "#4A6741"
+    "avatarColor": "#4FC46A"
   },
   {
     "id": "784de967-6af3-5f40-9bb5-287dd2f528e8",
@@ -53,7 +53,7 @@
     },
     "status": "in_meeting",
     "managerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
-    "avatarColor": "#8B5E3C"
+    "avatarColor": "#FF8A4C"
   },
   {
     "id": "cfee272a-fb45-51e4-ae97-94771712ebae",
@@ -71,7 +71,7 @@
       "end": "17:30"
     },
     "status": "available",
-    "avatarColor": "#2C7A7B"
+    "avatarColor": "#2FBF9E"
   },
   {
     "id": "d4cc8050-8209-5c02-b950-b6469d957f36",
@@ -89,7 +89,7 @@
       "end": "18:00"
     },
     "status": "busy",
-    "avatarColor": "#7B2D3A"
+    "avatarColor": "#F2589B"
   },
   {
     "id": "ac096b88-e5d9-5f54-b911-206c27aecfd2",
@@ -108,7 +108,7 @@
     },
     "status": "available",
     "managerId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
-    "avatarColor": "#4A5568"
+    "avatarColor": "#8B6CFF"
   },
   {
     "id": "1e061d35-5269-5635-b4d2-b8f0f04352ba",
@@ -127,7 +127,7 @@
     },
     "status": "ooo",
     "managerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
-    "avatarColor": "#6B6B9A"
+    "avatarColor": "#F4B93A"
   },
   {
     "id": "fa369b35-6fe9-5689-bddb-96773dfb0a6c",
@@ -141,6 +141,6 @@
     "timeZone": null,
     "workHours": null,
     "status": "available",
-    "avatarColor": "#64748B"
+    "avatarColor": "#36B3E6"
   }
 ]

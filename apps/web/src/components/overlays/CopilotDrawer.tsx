@@ -1,30 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import {
-  ArrowUp,
-  ChevronDown,
-  History,
-  PanelBottom,
-  PanelRight,
-  Plus,
-  Sparkles,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { ArrowUp, History, Lock, Sparkles, SquarePen, Trash2 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { canViewAsset, canViewCopilotSession, canViewProject } from '../../lib/permissions';
 import { Tooltip } from '../ui/tooltip';
+import { SidePanelDock } from '../layout/SidePanelDock';
 import { CopilotMessageList } from './CopilotMessageList';
 
 const iconBtnClass =
-  'size-8 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer';
+  'size-8 rounded-lg text-fg-2 hover:bg-hover hover:text-foreground inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-interface CopilotDrawerProps {
-  dockLayer?: 'bottom' | 'right';
-}
-
-export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
+/** Copilot docked as the right inset panel. The top-bar button and ⌘J are its only entry points. */
+export const CopilotDrawer: React.FC = () => {
   const {
     appMode,
     activeModule,
@@ -36,8 +24,6 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
     activeProjectScope,
     copilotOpen,
     setCopilotOpen,
-    copilotDockPosition,
-    setCopilotDockPosition,
     copilotSessions,
     activeCopilotSessionId,
     selectCopilotSession,
@@ -100,7 +86,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
         expandedInputRef.current?.focus();
       });
     }
-  }, [copilotOpen, copilotDockPosition, activeCopilotSessionId, appMode, activeModule, isHomeInline]);
+  }, [copilotOpen, activeCopilotSessionId, appMode, activeModule, isHomeInline]);
 
   useEffect(() => {
     if (copilotOpen && !isHomeInline) {
@@ -119,14 +105,6 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
   }
 
   if (isHomeInline) {
-    return null;
-  }
-
-  if (dockLayer && dockLayer !== copilotDockPosition) {
-    return null;
-  }
-
-  if (appMode !== 'prototype' && !copilotOpen) {
     return null;
   }
 
@@ -168,7 +146,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
         content={scopedProject.description || 'Active project scope'}
         side={side === 'top' ? 'top' : 'bottom'}
       >
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground max-w-[110px] shrink-0">
+        <span className="inline-flex h-5 items-center gap-1.5 rounded-full bg-muted px-2 text-[11px] font-medium text-foreground max-w-[110px] shrink-0">
           <span
             className="h-1.5 w-1.5 rounded-full shrink-0"
             style={{ backgroundColor: scopedProject.color }}
@@ -183,7 +161,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
     <Menu.Root>
       <Tooltip content="Chat history" side={side === 'top' ? 'top' : 'bottom'}>
         <Menu.Trigger
-          aria-label="Copilot chat history"
+          aria-label="Chat history"
           className={iconBtnClass}
         >
           <History className="h-4 w-4" />
@@ -191,17 +169,8 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
       </Tooltip>
       <Menu.Portal>
         <Menu.Positioner side={side} sideOffset={8} align="end" className="z-50">
-          <Menu.Popup className="w-64 rounded-xl border border-border bg-popover text-popover-foreground shadow-xl p-1.5 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-            <Menu.Item
-              onClick={() => startNewCopilotSession()}
-              className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-primary cursor-pointer outline-none data-[highlighted]:bg-accent"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{scopedProject ? `New chat in ${scopedProject.name}` : 'New chat'}</span>
-            </Menu.Item>
-
-            <div className="my-1 border-t border-border" />
-
+          <Menu.Popup className="w-72 rounded-[10px] bg-popover text-popover-foreground shadow-[0_0_0_1px_var(--border),0_16px_40px_-12px_rgb(16_24_40/0.28)] p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+            <p className="px-2 pt-1.5 pb-1 text-xs font-medium text-fg-3">Recent chats</p>
             <div className="max-h-60 overflow-y-auto space-y-0.5">
               {scopedSessions.length === 0 ? (
                 <p className="px-2.5 py-3 text-xs text-muted-foreground text-center">
@@ -216,7 +185,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
                     <div
                       key={session.id}
                       className={`group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition-colors ${
-                        isActive ? 'bg-accent/80' : 'hover:bg-accent/60'
+                        isActive ? 'bg-brand-soft' : 'hover:bg-hover'
                       }`}
                     >
                       <button
@@ -224,20 +193,15 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
                         onClick={() => selectCopilotSession(session.id)}
                         className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
                       >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                            isActive ? 'bg-primary' : 'bg-transparent'
-                          }`}
-                        />
                         <div className="min-w-0 flex-1">
                           <p
-                            className={`text-sm truncate ${
-                              isActive ? 'font-semibold text-foreground' : 'font-medium text-foreground'
+                            className={`text-[13.5px] font-medium truncate ${
+                              isActive ? 'text-brand-text' : 'text-foreground'
                             }`}
                           >
                             {session.title}
                           </p>
-                          <p className="text-xs text-muted-foreground tabular-nums">
+                          <p className="text-xs text-fg-3 tabular-nums">
                             {session.updatedAt}
                           </p>
                         </div>
@@ -266,17 +230,17 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
   );
 
   const renderMessages = () => (
-    <div className="flex-1 overflow-y-auto px-4 py-4">
+    <div className="flex-1 min-h-0 overflow-y-auto scroll-fade-y px-4 pt-1 pb-4">
       {copilotMessages.length === 0 ? (
         <div className="py-6 text-center space-y-3">
-          <div className="mx-auto h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+          <div className="mx-auto h-10 w-10 rounded-xl bg-ai-soft text-ai flex items-center justify-center">
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
             <p className="text-sm font-medium text-foreground">
               {scopedProject ? `Copilot · ${scopedProject.name}` : 'How can Copilot help?'}
             </p>
-            <p className="text-xs text-muted-foreground mt-0.5">
+            <p className="text-[13px] text-fg-3 mt-0.5">
               {scopedProject
                 ? 'Focused on files and tasks linked to this project.'
                 : 'Ask about docs, messages, budgets, or scheduling.'}
@@ -288,7 +252,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
                 key={p}
                 type="button"
                 onClick={() => sendCopilotPrompt(p)}
-                className="rounded-full border border-border bg-background/80 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent hover:border-primary/35 transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
+                className="h-8 rounded-lg bg-muted px-3 text-[13px] font-medium text-foreground hover:bg-brand-soft hover:text-brand-text transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] cursor-pointer"
               >
                 {p}
               </button>
@@ -309,197 +273,70 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ dockLayer }) => {
     </div>
   );
 
-  // RIGHT DOCKED SIDEBAR MODE
-  if (copilotDockPosition === 'right') {
-    if (!copilotOpen) return null;
-
-    return (
-      <aside className="w-[380px] max-w-[92vw] shrink-0 border-l border-border bg-card flex flex-col h-full z-30 shadow-lg">
-        <div className="h-14 px-4 border-b border-border flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="bg-primary/10 text-primary rounded-md p-1.5 shrink-0 inline-flex items-center justify-center">
-              <Sparkles className="h-4 w-4" />
+  return (
+    <SidePanelDock
+      open={copilotOpen}
+      onClose={() => setCopilotOpen(false)}
+      label="Copilot"
+      storageKey="achilles.copilotPanelWidth"
+    >
+      <div className="h-14 pl-4 pr-2 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Sparkles className="h-4 w-4 text-ai shrink-0" />
+          <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground shrink-0">Copilot</h2>
+          {renderProjectScopePill('bottom')}
+          {activeSession && (
+            <span className="text-[13px] text-fg-3 truncate" title={activeSession.title}>
+              {activeSession.title}
             </span>
-            <span className="text-sm font-semibold text-foreground shrink-0">Copilot</span>
-            {renderProjectScopePill('bottom')}
-            <span className="text-xs text-muted-foreground truncate">
-              {activeSession?.title ?? 'New chat'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-0.5 shrink-0">
-            {renderHistoryMenu('bottom')}
-            <Tooltip content="New chat" side="bottom">
-              <button
-                type="button"
-                onClick={startNewCopilotSession}
-                aria-label="New chat"
-                className={iconBtnClass}
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </Tooltip>
-            <Tooltip content="Dock to bottom" side="bottom">
-              <button
-                type="button"
-                onClick={() => setCopilotDockPosition('bottom')}
-                aria-label="Dock to bottom"
-                className={iconBtnClass}
-              >
-                <PanelBottom className="h-4 w-4" />
-              </button>
-            </Tooltip>
-            <Tooltip content="Close Copilot" shortcut="⌘J" side="bottom">
-              <button
-                type="button"
-                onClick={() => setCopilotOpen(false)}
-                aria-label="Close Copilot"
-                className={iconBtnClass}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </Tooltip>
-          </div>
+          )}
         </div>
 
-        {renderMessages()}
-
-        <form onSubmit={handleSubmit} className="p-3.5 border-t border-border">
-          <div className="flex items-center gap-2 rounded-xl border border-border bg-background px-3 py-1.5 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10 transition-[border-color,box-shadow] duration-150">
-            <input
-              ref={expandedInputRef}
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={scopedProject ? `Ask Copilot in ${scopedProject.name}...` : 'Ask Copilot...'}
-              className="flex-1 h-8 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
+        <div className="flex items-center gap-0.5 shrink-0">
+          {renderHistoryMenu('bottom')}
+          <Tooltip content="New chat" side="bottom">
             <button
-              type="submit"
-              disabled={!input.trim()}
-              aria-label="Send prompt"
-              className="size-8 rounded-lg bg-primary text-primary-foreground inline-flex items-center justify-center transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none cursor-pointer shrink-0"
+              type="button"
+              onClick={startNewCopilotSession}
+              aria-label="New chat"
+              className={iconBtnClass}
             >
-              <ArrowUp className="h-4 w-4" />
+              <SquarePen className="h-4 w-4" />
             </button>
-          </div>
-        </form>
-      </aside>
-    );
-  }
+          </Tooltip>
+        </div>
+      </div>
 
-  // TRUE VIEWPORT-CENTERED FLOATING DOCK MODE
-  if (!copilotOpen) {
-    if (homeIsVisible || activeModule === 'chat') {
-      return null;
-    }
+      {renderMessages()}
 
-    return (
       <form
         onSubmit={handleSubmit}
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[min(90vw,400px)]"
+        className="shrink-0 mx-3 mb-3 rounded-[14px] bg-background shadow-[inset_0_0_0_1px_var(--border)] transition-shadow duration-150 focus-within:shadow-[inset_0_0_0_1px_var(--ring),0_0_0_3px_var(--brand-soft)]"
       >
-        <div className="rounded-full border border-border/80 ring-1 ring-black/[0.03] dark:ring-white/[0.04] bg-card/90 backdrop-blur-xl shadow-[0_8px_30px_rgba(0,0,0,0.08),0_1px_3px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.42),0_1px_3px_rgba(0,0,0,0.2)] px-3.5 py-2 flex items-center gap-2.5 transition-[transform,border-color,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [@media(hover:hover)_and_(pointer:fine)]:hover:-translate-y-0.5 [@media(hover:hover)_and_(pointer:fine)]:hover:border-border active:scale-[0.985] focus-within:border-primary/50 focus-within:ring-primary/15">
-          <Sparkles className="h-4 w-4 text-primary shrink-0" />
-          <input
-            type="text"
-            value={input}
-            onFocus={() => setCopilotOpen(true)}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={scopedProject ? `Ask Copilot in ${scopedProject.name}...` : 'Ask Copilot...'}
-            className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none min-w-0"
-          />
-          <kbd className="hidden sm:inline-flex items-center rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground shrink-0">
-            ⌘J
-          </kbd>
-        </div>
-      </form>
-    );
-  }
-
-  return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,560px)]">
-      <div className="copilot-panel-enter">
-        {/* Floating Conversation Panel */}
-        <div className="mb-2 flex max-h-[58vh] flex-col overflow-hidden rounded-2xl border border-border/80 ring-1 ring-black/[0.04] dark:ring-white/[0.05] bg-card/95 backdrop-blur-xl shadow-[0_16px_48px_rgba(0,0,0,0.14),0_2px_6px_rgba(0,0,0,0.06)] dark:shadow-[0_20px_56px_rgba(0,0,0,0.5),0_2px_6px_rgba(0,0,0,0.25)]">
-          <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="bg-primary/10 text-primary rounded-md p-1.5 shrink-0 inline-flex items-center justify-center">
-                <Sparkles className="h-4 w-4" />
-              </span>
-              <span className="text-sm font-semibold text-foreground shrink-0">Copilot</span>
-              {renderProjectScopePill('top')}
-              <span className="text-xs text-muted-foreground truncate">
-                {activeSession?.title ?? 'New chat'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-0.5 shrink-0">
-              {renderHistoryMenu('top')}
-              <Tooltip content="New chat" side="top">
-                <button
-                  type="button"
-                  onClick={startNewCopilotSession}
-                  aria-label="New chat"
-                  className={iconBtnClass}
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
-              </Tooltip>
-              <Tooltip content="Dock to right sidebar" side="top">
-                <button
-                  type="button"
-                  onClick={() => setCopilotDockPosition('right')}
-                  aria-label="Dock to right sidebar"
-                  className={iconBtnClass}
-                >
-                  <PanelRight className="h-4 w-4" />
-                </button>
-              </Tooltip>
-              <Tooltip content="Collapse" shortcut="⌘J" side="top">
-                <button
-                  type="button"
-                  onClick={() => setCopilotOpen(false)}
-                  aria-label="Collapse Copilot"
-                  className={iconBtnClass}
-                >
-                  <ChevronDown className="h-4 w-4" />
-                </button>
-              </Tooltip>
-            </div>
-          </div>
-
-          {renderMessages()}
-        </div>
-
-        {/* Glass Input Bar Beneath */}
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-2xl border border-border/80 ring-1 ring-black/[0.03] dark:ring-white/[0.04] bg-card/95 backdrop-blur-xl shadow-[0_8px_30px_rgba(0,0,0,0.10)] px-4 py-2 flex items-center gap-2.5 focus-within:border-primary/50 focus-within:ring-primary/15 transition-[border-color,box-shadow] duration-150"
-        >
-          <Sparkles className="h-4 w-4 text-primary shrink-0" />
-          <input
-            ref={expandedInputRef}
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={
-              scopedProject
-                ? `Ask Copilot within ${scopedProject.name}...`
-                : 'Ask Copilot across Docs, Chat, Base...'
-            }
-            className="flex-1 h-8 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
+        <input
+          ref={expandedInputRef}
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          aria-label="Ask Copilot"
+          placeholder={scopedProject ? `Ask Copilot in ${scopedProject.name}…` : 'Ask Copilot, or tell it what to do…'}
+          className="block w-full h-11 bg-transparent px-3 text-sm text-foreground placeholder:text-fg-3 focus:outline-none"
+        />
+        <div className="flex items-center justify-between gap-2 px-1.5 pb-1.5">
+          <span className="inline-flex items-center gap-1.5 h-7 px-1.5 text-[12.5px] text-fg-3 truncate">
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{scopedProject ? scopedProject.name : 'All projects'}</span>
+          </span>
           <button
             type="submit"
             disabled={!input.trim()}
             aria-label="Send prompt"
-            className="size-8 rounded-xl bg-primary text-primary-foreground inline-flex items-center justify-center transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none cursor-pointer shrink-0"
+            className="size-8 rounded-lg bg-primary text-primary-foreground inline-flex items-center justify-center transition-[transform,opacity,background-color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:bg-primary-hover active:scale-[0.94] disabled:opacity-35 disabled:pointer-events-none cursor-pointer shrink-0"
           >
             <ArrowUp className="h-4 w-4" />
           </button>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </SidePanelDock>
   );
 };

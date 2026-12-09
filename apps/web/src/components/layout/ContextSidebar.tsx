@@ -89,7 +89,7 @@ const SidebarSectionAddButton: React.FC<{
 
 export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) => {
   const {
-    activeModule,
+    activeModule: liveModule,
     sidebarOpen,
     // Mail
     emails,
@@ -151,6 +151,15 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
   } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
+  const open = sidebarOpen && liveModule !== 'home' && shellModules.includes(liveModule);
+  // While the frame slides shut, keep showing the section it was showing instead of going blank.
+  const shownRef = useRef(liveModule);
+  const everOpen = useRef(false);
+  if (open) {
+    shownRef.current = liveModule;
+    everOpen.current = true;
+  }
+  const activeModule = shownRef.current;
   const {
     layers: calendarLayers,
     toggleLayer: toggleCalendarLayer,
@@ -198,7 +207,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     return { fromAt, toAt };
   }, [miniMonthIso, miniMonthDate, primaryIanaTz]);
   const { data: calEvents = [] } = useCalendarEvents(miniMonthWindow, {
-    enabled: activeModule === 'calendar',
+    enabled: liveModule === 'calendar',
   });
 
   const activeWeekDates = useMemo(
@@ -261,7 +270,8 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     [currentUser, teams]
   );
 
-  if (!sidebarOpen || activeModule === 'home' || !shellModules.includes(activeModule)) return null;
+  // Nothing to slide shut if the menu was never shown (for example when no module is available).
+  if (!everOpen.current) return null;
 
   const userEmails = emails.filter((e) => canViewEmail(currentUser, e));
   const mailCounts: Record<MailFolder, number> = {
@@ -273,22 +283,29 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
   };
 
   return (
-    <aside className={`w-[264px] shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col overflow-hidden ${className ?? ''}`}>
+    <div
+      inert={!open}
+      style={{ '--sbw': open ? (activeModule === 'chat' ? '288px' : '232px') : '0px' } as React.CSSProperties}
+      className={`h-full shrink-0 w-[var(--sbw)] overflow-hidden transition-[width] duration-[240ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${className ?? ''}`}
+    >
+    <aside
+      className={`${activeModule === 'chat' ? 'w-[288px]' : 'w-[232px]'} max-md:w-full h-full bg-sidebar shadow-[inset_-1px_0_0_var(--sidebar-border)] flex flex-col overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none ${open ? 'opacity-100' : 'opacity-0'}`}
+    >
       {/* LARK MESSENGER CHAT SIDEBAR */}
       {activeModule === 'chat' && <ChatSidebarSection />}
 
       {/* MAIL SIDEBAR */}
       {activeModule === 'mail' && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
-            <h2 className="text-base font-semibold text-foreground shrink-0">Mail</h2>
+          <div className="h-14 px-4 flex items-center justify-between gap-2 shrink-0">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground shrink-0">Mail</h2>
             <span className="text-xs text-muted-foreground truncate" title={currentUser.email}>
               {currentUser.email}
             </span>
           </div>
 
-          <div className="flex-1 flex flex-col p-3 pb-20 overflow-y-auto">
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+          <div className="flex-1 flex flex-col px-2 pb-2 overflow-y-auto scroll-fade-y">
+            <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
               Folders
             </p>
             <div className="space-y-0.5 mb-5">
@@ -308,10 +325,10 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     key={id}
                     type="button"
                     onClick={() => setMailFolder(id)}
-                    className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    className={`w-full h-8 flex items-center justify-between rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'bg-primary/10 text-primary font-semibold'
-                        : 'text-foreground hover:bg-sidebar-accent'
+                        ? 'bg-brand-soft text-brand-text font-medium'
+                        : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
@@ -320,9 +337,9 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     </span>
                     {count > 0 && (
                       <span
-                        className={`text-xs font-mono tabular-nums ${
+                        className={`text-xs tabular-nums ${
                           id === 'inbox'
-                            ? 'rounded-full bg-primary text-primary-foreground px-1.5 py-0.5 text-[10px] font-semibold'
+                            ? 'rounded-full bg-brand-soft text-brand-text px-1.5 py-0.5 text-[11px] font-semibold'
                             : 'text-muted-foreground'
                         }`}
                       >
@@ -356,14 +373,14 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
       {/* CALENDAR SIDEBAR */}
       {activeModule === 'calendar' && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Calendar</h2>
+          <div className="h-14 px-4 flex items-center justify-between shrink-0">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Calendar</h2>
             <span className="text-xs text-muted-foreground tabular-nums">
               {formatShortDate(calendarSelectedDate)}
             </span>
           </div>
 
-          <div className="flex-1 min-h-0 px-3 py-3 pb-16 overflow-y-auto space-y-4">
+          <div className="flex-1 min-h-0 px-2 pb-3 overflow-y-auto scroll-fade-y space-y-4">
             <div className="px-0.5">
               <Calendar
                 mode="single"
@@ -422,7 +439,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                   </label>
                 ))}
                 <div className="h-8 flex items-center justify-between gap-2.5 rounded-md px-2 text-sm text-foreground">
-                  <span className="truncate">Show non-working days</span>
+                  <span className="truncate">Non-working days</span>
                   <Switch
                     checked={calendarShowNonWorkingDays}
                     onCheckedChange={setCalendarShowNonWorkingDays}
@@ -538,8 +555,8 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
         return (
           <div className="flex flex-col h-full overflow-hidden">
             {/* Contextual Header: Base Title */}
-            <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
-              <h2 className="text-base font-semibold text-foreground truncate">
+            <div className="h-14 px-4 flex items-center justify-between gap-2 shrink-0">
+              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground truncate">
                 {activeBaseAsset.title}
               </h2>
               <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0">
@@ -559,11 +576,11 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
             </div>
 
             {/* Tables List */}
-            <div className="flex-1 px-2.5 pb-20 overflow-y-auto">
-              <div className="px-3 mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
+            <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+              <div className="px-2 pt-2 mb-1.5 flex items-center justify-between text-xs font-medium text-fg-3">
                 <div className="flex items-center gap-1.5">
                   <span>Tables</span>
-                  <span className="font-mono tabular-nums">{allTables.length}</span>
+                  <span className="tabular-nums">{allTables.length}</span>
                 </div>
                 {canEditBase && (
                   <SidebarSectionAddButton
@@ -634,26 +651,26 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                           setActiveBaseTableId(id);
                           setActiveBaseViewMode('table');
                         }}
-                        className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-2.5 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98] ${
+                        className={`w-full h-8 flex items-center justify-between gap-2 rounded-md px-2.5 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.98] ${
                           isActive
-                            ? 'bg-primary/10 text-primary font-semibold'
+                            ? 'bg-brand-soft text-brand-text font-medium'
                             : isSelectedTable
                               ? 'bg-muted/70 text-foreground font-medium'
-                              : 'text-foreground hover:bg-sidebar-accent'
+                              : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                         }`}
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <Icon
                             className={`h-3.5 w-3.5 shrink-0 ${
-                              isActive ? 'text-primary' : 'text-muted-foreground'
+                              isActive ? 'text-brand-text' : 'text-fg-3'
                             }`}
                           />
                           <span className="truncate text-[13px]">{name}</span>
                         </span>
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums shrink-0 ${
+                          className={`rounded px-1.5 py-0.5 text-[11px] tabular-nums shrink-0 ${
                             isActive
-                              ? 'bg-primary/15 text-primary'
+                              ? 'bg-brand-soft-2 text-brand-text'
                               : 'bg-muted text-muted-foreground'
                           }`}
                         >
@@ -671,12 +688,12 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
 
       {activeModule === 'workspace' && !activeBaseAsset && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Workspace</h2>
+          <div className="h-14 px-4 flex items-center justify-between shrink-0">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Workspace</h2>
           </div>
 
-          <div className="flex-1 p-3 pb-20 overflow-y-auto">
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+          <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+            <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
               Drive
             </p>
             <div className="space-y-0.5 mb-5">
@@ -696,10 +713,10 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     setSelectedSpaceId(null);
                     setActiveAssetId(null);
                   }}
-                  className={`w-full h-9 flex items-center gap-2.5 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                  className={`w-full h-8 flex items-center gap-2.5 rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                     driveSection === id && !selectedSpaceId
-                      ? 'bg-primary/10 text-primary font-semibold'
-                      : 'text-foreground hover:bg-sidebar-accent'
+                      ? 'bg-brand-soft text-brand-text font-medium'
+                      : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                   }`}
                 >
                   <Icon className="h-4 w-4 opacity-75" />
@@ -708,7 +725,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
               ))}
             </div>
 
-            <div className="px-3 mb-1.5 flex items-center justify-between">
+            <div className="px-2 pt-2 mb-1.5 flex items-center justify-between">
               <p className="text-xs font-medium text-muted-foreground">
                 Spaces
               </p>
@@ -738,12 +755,12 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                       setDriveSection('wiki');
                       setActiveAssetId(null);
                     }}
-                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    className={`w-full h-8 flex items-center justify-between gap-2 rounded-lg px-2 text-[13.5px] transition-[background-color,color,opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'bg-primary/10 text-primary font-semibold'
+                        ? 'bg-brand-soft text-brand-text font-medium'
                         : dimmed
-                          ? 'text-foreground opacity-55 hover:opacity-100 hover:bg-sidebar-accent'
-                          : 'text-foreground hover:bg-sidebar-accent'
+                          ? 'text-fg-2 font-medium opacity-55 hover:opacity-100 hover:bg-sidebar-accent hover:text-foreground'
+                          : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
@@ -753,7 +770,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                         <Lock className="h-3 w-3 opacity-60 shrink-0" />
                       )}
                     </span>
-                    <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
+                    <span className="text-xs text-fg-3 tabular-nums shrink-0">
                       {assetCount}
                     </span>
                   </button>
@@ -799,12 +816,12 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
 
         return (
           <div className="flex flex-col h-full overflow-hidden">
-            <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-              <h2 className="text-base font-semibold text-foreground">Tasks</h2>
+            <div className="h-14 px-4 flex items-center justify-between shrink-0">
+              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Tasks</h2>
             </div>
 
-            <div className="flex-1 p-3 pb-20 overflow-y-auto">
-              <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+            <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+              <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
                 My Tasks
               </p>
               <div className="space-y-0.5 mb-5">
@@ -848,20 +865,20 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                         setTasksFilter(v.id);
                         setSelectedTaskId(null);
                       }}
-                      className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                      className={`w-full h-8 flex items-center justify-between rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                         active
-                          ? 'bg-primary/10 text-primary font-semibold'
-                          : 'text-foreground hover:bg-sidebar-accent'
+                          ? 'bg-brand-soft text-brand-text font-medium'
+                          : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                       }`}
                     >
                       <span>{v.label}</span>
-                      <span className="text-xs font-mono opacity-75 tabular-nums">{v.count}</span>
+                      <span className="text-xs text-fg-3 tabular-nums">{v.count}</span>
                     </button>
                   );
                 })}
               </div>
 
-              <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+              <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
                 Issues
               </p>
               <div className="space-y-0.5 mb-5">
@@ -871,10 +888,10 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     setTaskScope('triage');
                     setSelectedTaskId(null);
                   }}
-                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                  className={`w-full h-8 flex items-center justify-between rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                     taskScope === 'triage'
-                      ? 'bg-primary/10 text-primary font-semibold'
-                      : 'text-foreground hover:bg-sidebar-accent'
+                      ? 'bg-brand-soft text-brand-text font-medium'
+                      : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                   }`}
                 >
                   <span className="flex items-center gap-2 min-w-0">
@@ -883,16 +900,16 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                   </span>
                   {triageCount > 0 ? (
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono font-semibold tabular-nums ${
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
                         taskScope === 'triage'
-                          ? 'bg-primary text-primary-foreground'
+                          ? 'bg-brand-soft text-brand-text'
                           : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                       }`}
                     >
                       <NumberFlow value={triageCount} />
                     </span>
                   ) : (
-                    <span className="text-xs font-mono opacity-60 tabular-nums">0</span>
+                    <span className="text-xs text-fg-3 tabular-nums">0</span>
                   )}
                 </button>
 
@@ -902,23 +919,23 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     setTaskScope('reported');
                     setSelectedTaskId(null);
                   }}
-                  className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                  className={`w-full h-8 flex items-center justify-between rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                     taskScope === 'reported'
-                      ? 'bg-primary/10 text-primary font-semibold'
-                      : 'text-foreground hover:bg-sidebar-accent'
+                      ? 'bg-brand-soft text-brand-text font-medium'
+                      : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                   }`}
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Flag className="h-4 w-4 opacity-80 shrink-0" />
                     <span className="truncate">Reported by Me</span>
                   </span>
-                  <span className="text-xs font-mono opacity-75 tabular-nums">
+                  <span className="text-xs text-fg-3 tabular-nums">
                     {reportedByMeCount}
                   </span>
                 </button>
               </div>
 
-              <div className="px-3 mb-1.5 flex items-center justify-between">
+              <div className="px-2 pt-2 mb-1.5 flex items-center justify-between">
                 <p className="text-xs font-medium text-muted-foreground">
                   Projects
                 </p>
@@ -973,19 +990,16 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                   return (
                     <div
                       key={proj.id}
-                      className={`group flex items-center gap-1 rounded-md pr-1 transition-[background-color,color] duration-150 ${
+                      className={`group relative flex items-center rounded-lg transition-[background-color,color] duration-150 ${
                         active
-                          ? 'bg-primary/10 text-primary'
-                          : 'text-foreground hover:bg-sidebar-accent'
+                          ? 'bg-brand-soft text-brand-text'
+                          : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                       }`}
                     >
                       <Tooltip
                         content={
-                          ownerTeam
-                            ? `Owned by ${ownerTeam.name} (@${ownerTeam.handle})`
-                            : proj.visibility === 'private'
-                              ? 'Private project'
-                              : 'Cross-functional project'
+                          `${proj.key} · ${ownerTeam ? `Owned by ${ownerTeam.name} (@${ownerTeam.handle})`
+                            : proj.visibility === 'private' ? 'Private project' : 'Cross-functional project'}`
                         }
                       >
                         <button
@@ -995,24 +1009,23 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                             setActiveProjectId(proj.id);
                             setSelectedTaskId(null);
                           }}
-                          className={`flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-3 pr-1.5 text-sm transition-[transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                            active ? 'font-semibold' : ''
-                          }`}
+                          className="flex-1 min-w-0 h-8 flex items-center justify-between gap-2 px-2 text-[13.5px] font-medium transition-[transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
                         >
                           <span className="flex items-center gap-2 min-w-0">
                             <span
-                              className="h-2.5 w-2.5 rounded-full shrink-0"
+                              className="h-2 w-2 rounded-[3px] shrink-0"
                               style={{ backgroundColor: proj.color }}
                             />
-                            <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.5 text-[10px] font-mono font-semibold tracking-tight text-muted-foreground shrink-0">
-                              {proj.key}
-                            </span>
                             <span className="truncate">{proj.name}</span>
                             {proj.visibility === 'private' && (
                               <Lock className="h-3 w-3 opacity-60 shrink-0" />
                             )}
                           </span>
-                          <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
+                          <span
+                            className={`text-xs text-fg-3 tabular-nums shrink-0 transition-opacity duration-150 ${
+                              canManage ? 'group-hover:opacity-0 group-focus-within:opacity-0' : ''
+                            }`}
+                          >
                             {openCount}
                           </span>
                         </button>
@@ -1024,7 +1037,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                             type="button"
                             onClick={() => openEditProjectDialog(proj.id)}
                             aria-label={`Edit ${proj.name}`}
-                            className="h-7 w-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background/80 opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 transition-[opacity,color,background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer shrink-0"
+                            className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 rounded-md inline-flex items-center justify-center text-fg-3 hover:text-foreground hover:bg-background/80 opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 transition-[opacity,color,background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer shrink-0"
                           >
                             <Settings className="h-3.5 w-3.5" />
                           </button>
@@ -1044,12 +1057,12 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
         const viewableApprovals = approvals.filter((a) => canViewApproval(currentUser, a));
         return (
           <div className="flex flex-col h-full overflow-hidden">
-            <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-              <h2 className="text-base font-semibold text-foreground">Approvals</h2>
+            <div className="h-14 px-4 flex items-center justify-between shrink-0">
+              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Approvals</h2>
             </div>
 
-            <div className="flex-1 p-3 pb-20 overflow-y-auto">
-              <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">
+            <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+              <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
                 Queues
               </p>
               <div className="space-y-0.5 mb-5">
@@ -1085,17 +1098,17 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     key={id}
                     type="button"
                     onClick={() => setApprovalsFilter(id)}
-                    className={`w-full h-9 flex items-center justify-between rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    className={`w-full h-8 flex items-center justify-between rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       approvalsFilter === id
-                        ? 'bg-primary/10 text-primary font-semibold'
-                        : 'text-foreground hover:bg-sidebar-accent'
+                        ? 'bg-brand-soft text-brand-text font-medium'
+                        : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 truncate">
                       <Icon className="h-4 w-4 opacity-75 shrink-0" />
                       <span className="truncate">{label}</span>
                     </span>
-                    <span className="font-mono text-xs tabular-nums shrink-0">{count}</span>
+                    <span className="text-xs tabular-nums shrink-0">{count}</span>
                   </button>
                 ))}
               </div>
@@ -1153,11 +1166,11 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
       {/* AGENTS SIDEBAR */}
       {activeModule === 'agents' && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-            <h2 className="text-base font-semibold text-foreground">Agents</h2>
+          <div className="h-14 px-4 flex items-center justify-between shrink-0">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Agents</h2>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3 pb-20 space-y-4">
+          <div className="flex-1 overflow-y-auto scroll-fade-y px-2 pb-2 space-y-4">
             <div className="space-y-0.5">
               {(
                 [
@@ -1197,10 +1210,10 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     key={id}
                     type="button"
                     onClick={() => openAgentsDirectory(id)}
-                    className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+                    className={`w-full h-8 flex items-center justify-between gap-2 rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'bg-primary/10 text-primary font-semibold'
-                        : 'text-foreground hover:bg-sidebar-accent'
+                        ? 'bg-brand-soft text-brand-text font-medium'
+                        : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
@@ -1208,7 +1221,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                       <span className="truncate">{label}</span>
                     </span>
                     {count !== undefined && (
-                      <span className="text-xs font-mono opacity-75 tabular-nums shrink-0">
+                      <span className="text-xs text-fg-3 tabular-nums shrink-0">
                         {count}
                       </span>
                     )}
@@ -1218,10 +1231,10 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
             </div>
 
             <div className="pt-3 border-t border-sidebar-border/80 space-y-0.5">
-              <div className="px-3 mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
+              <div className="px-2 pt-2 mb-1.5 flex items-center justify-between text-xs font-medium text-fg-3">
                 <div className="flex items-center gap-1.5">
                   <span>Available</span>
-                  <span className="font-mono tabular-nums">{viewableAgents.length}</span>
+                  <span className="tabular-nums">{viewableAgents.length}</span>
                 </div>
                 {canCreateAgentHere && (
                   <SidebarSectionAddButton
@@ -1239,7 +1252,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                     onClick={() => openAgent(ag.id, 'playground')}
                     className={`w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'bg-primary/10 text-foreground'
+                        ? 'bg-brand-soft text-foreground'
                         : 'hover:bg-sidebar-accent text-foreground'
                     }`}
                   >
@@ -1248,7 +1261,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                       <div className="flex items-center justify-between gap-1.5">
                         <span
                           className={`text-xs truncate ${
-                            active ? 'font-semibold text-primary' : 'font-medium text-foreground'
+                            active ? 'font-medium text-brand-text' : 'font-medium text-foreground'
                           }`}
                         >
                           {ag.name}
@@ -1262,7 +1275,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                           </Tooltip>
                         )}
                       </div>
-                      <div className="text-[11px] font-mono text-muted-foreground truncate">
+                      <div className="text-[11px] text-muted-foreground truncate">
                         @{ag.handle}
                       </div>
                     </div>
@@ -1274,5 +1287,6 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
         </div>
       )}
     </aside>
+    </div>
   );
 };

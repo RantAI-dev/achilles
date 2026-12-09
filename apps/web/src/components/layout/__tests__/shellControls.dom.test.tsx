@@ -78,8 +78,17 @@ function mountShell(opts: {
 }
 
 async function expectExpandedCopilotFocused() {
-  expect(await screen.findByLabelText(/^(Close|Collapse) Copilot$/)).toBeTruthy();
+  // The docked panel has no close button: its divider closes it, and the top-bar toggle shows it is open.
+  expect(await screen.findByRole('separator', { name: 'Resize Copilot' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /^Copilot/ }).getAttribute('aria-pressed')).toBe('true');
   await waitFor(() => expect(document.activeElement?.getAttribute('placeholder') ?? '').toMatch(/Ask Copilot/));
+}
+
+// Creation lives in each page header and in the ⌘K palette's Quick Actions (the rail has no "+").
+async function quickActionLabels(): Promise<string[]> {
+  await userEvent.click(screen.getByRole('button', { name: /^Search or jump to/ }));
+  const group = (await screen.findByText('Quick Actions')).closest('[cmdk-group]') as HTMLElement;
+  return within(group).queryAllByRole('option').map((o) => (o.querySelector('p')?.textContent ?? '').trim());
 }
 
 afterEach(async () => {
@@ -109,7 +118,7 @@ describe('ProfileMenu gating', () => {
     expect(within(trigger).queryByTitle('Available')).toBeNull();
 
     await userEvent.click(trigger);
-    expect(screen.queryByText('Set Presence')).toBeNull();
+    expect(screen.queryByText('Presence')).toBeNull();
     view.unmount();
 
     mountShell({ config: API_ONLY, features: ['tasks', 'presence'] });
@@ -117,13 +126,14 @@ describe('ProfileMenu gating', () => {
     expect(within(trigger2).getByTitle('Available')).toBeTruthy();
 
     await userEvent.click(trigger2);
-    expect(screen.getByText('Set Presence')).toBeTruthy();
+    expect(screen.getByText('Presence')).toBeTruthy();
   });
 
   it('labels the guest persona Guest, the same name the Users table uses', async () => {
     // The Preview-as-Role list only exists in demo mode, where persona switching is allowed.
     mountShell({ config: { mode: 'demo', hybrid: false }, features: ['tasks'] });
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
+    await userEvent.click(screen.getByRole('button', { name: /Switch persona/ }));
     expect(screen.queryByText('External Guest')).toBeNull();
     const guestRow = screen.getByText(GUEST.name).closest('button');
     expect(within(guestRow!).getByText(/· Guest/)).toBeTruthy();
@@ -151,44 +161,35 @@ describe('ProfileMenu gating', () => {
   });
 });
 
-describe('QuickCreateMenu gating', () => {
-  it('places separators only between non-empty groups and respects guest limits', async () => {
-    const view = mountShell({ config: API_ONLY, features: ['tasks', 'mail'] });
-    await userEvent.click(screen.getByLabelText('Quick create'));
-    const menu = screen.getByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent?.trim())).toEqual([
-      'New Issue',
-      'Compose Email',
-    ]);
-    expect(within(menu).getAllByRole('separator')).toHaveLength(1);
+describe('Palette quick actions gating', () => {
+  it('lists only reachable creates and respects guest limits', async () => {
+    const view = mountShell({ config: API_ONLY, features: ['search', 'tasks', 'mail'] });
+    expect(await quickActionLabels()).toEqual(['New Issue', 'Compose Email']);
     view.unmount();
 
-    const view2 = mountShell({ config: API_ONLY, features: ['workspace'] });
-    await userEvent.click(screen.getByLabelText('Quick create'));
-    const menu2 = screen.getByRole('menu');
-    expect(within(menu2).getAllByRole('menuitem')).toHaveLength(5);
-    expect(within(menu2).queryAllByRole('separator')).toHaveLength(0);
+    const view2 = mountShell({ config: API_ONLY, features: ['search', 'workspace'] });
+    expect(await quickActionLabels()).toEqual([
+      'New Document',
+      'New Spreadsheet',
+      'New Presentation',
+      'New Form',
+      'New Base',
+    ]);
     view2.unmount();
 
     mountShell({
       config: API_ONLY,
-      features: ['tasks', 'meetings', 'approvals', 'chat', 'agents'],
+      features: ['search', 'tasks', 'meetings', 'approvals', 'chat', 'agents'],
       dataSource: asUser(GUEST.id),
     });
-    await userEvent.click(screen.getByLabelText('Quick create'));
-    expect(screen.getAllByRole('menuitem').map((m) => m.textContent?.trim())).toEqual([
-      'New Issue',
-      'New Direct Message',
-    ]);
+    expect(await quickActionLabels()).toEqual(['New Issue', 'New Direct Message']);
   });
 });
 
 describe('TopBar, AdminModule and docs fallback gating', () => {
-  it('shows organization name in breadcrumb when no module is visible and Home click does nothing', async () => {
-    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+  it('keeps the empty state when no module is visible and Home click does nothing', async () => {
     mountShell({ path: '/chat', config: API_ONLY, features: [] });
-    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(within(breadcrumb).getByText(snap.organization.name)).toBeTruthy();
+    expect(screen.getByText('Nothing is available here yet.')).toBeTruthy();
 
     await userEvent.click(screen.getByLabelText('Achilles Home'));
     expect(screen.getByText('Nothing is available here yet.')).toBeTruthy();
@@ -201,12 +202,14 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeTruthy();
   });
 
-  it('home button navigates to first visible module when home is hidden', async () => {
+  it('turns the mark into the module-menu toggle inside a module', async () => {
     mountShell({ path: '/contacts', config: API_ONLY, features: ['tasks', 'contacts'] });
-    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(within(breadcrumb).getByText('Contacts')).toBeTruthy();
-    await userEvent.click(screen.getByLabelText('Achilles Home'));
-    expect(within(breadcrumb).getByText('Tasks')).toBeTruthy();
+    const rail = screen.getByRole('navigation', { name: 'Primary navigation' });
+    expect(within(rail).getByRole('button', { name: 'Contacts' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByLabelText('Achilles Home')).toBeNull();
+    await userEvent.click(screen.getByLabelText('Hide module menu'));
+    expect(screen.getByLabelText('Show module menu').getAttribute('aria-pressed')).toBe('false');
+    expect(within(rail).getByRole('button', { name: 'Contacts' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('opens Admin on ai_gov before teams and keeps AI Governance link visible on Teams', async () => {
@@ -244,36 +247,12 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     await expectExpandedCopilotFocused();
   });
 
-  it('never truncates the final breadcrumb segment while earlier ones truncate', async () => {
-    mountShell({
-      path: '/admin',
-      config: API_ONLY,
-      features: ['admin', 'admin.teams', 'admin.ai_gov'],
-    });
-    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    const leaf = within(breadcrumb).getByText('AI Governance');
-    expect(leaf.className).toContain('shrink-0');
-    expect(leaf.className).not.toContain('truncate');
-    const earlier = within(breadcrumb).getByRole('button', { name: 'Admin' });
-    expect(earlier.className).toContain('truncate');
-  });
-
-  it('gives the breadcrumb the free width on a phone instead of an equal share with the right cluster', async () => {
-    mountShell({ path: '/admin', config: API_ONLY, features: ['admin'] });
-    const header = screen.getByRole('navigation', { name: 'Breadcrumb' }).closest('header');
-    // Below sm the right column takes only its content, so the left one gets the rest of the row.
-    expect(header?.className).toContain('max-sm:grid-cols-[minmax(0,1fr)_auto_auto]');
-  });
-
-  it('shows Admin without tab crumb when no admin tab is accessible', async () => {
+  it('shows the Admin empty notice when no admin tab is accessible', async () => {
     mountShell({
       path: '/admin',
       config: API_ONLY,
       features: ['admin'],
     });
-    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(within(breadcrumb).getByText('Admin')).toBeTruthy();
-    expect(within(breadcrumb).queryByRole('button', { name: 'Admin' })).toBeNull();
     expect(await screen.findByText('No admin sections are enabled on the server.')).toBeTruthy();
   });
 

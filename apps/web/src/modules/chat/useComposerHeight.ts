@@ -30,8 +30,8 @@ registerStoreReset(resetComposerHeights);
  * `calc(var(--composer-height, 0px) + 16px)`, so pages without a composer get 16px. Removed on
  * unmount.
  */
-export function useComposerHeight() {
-  const ref = useRef<HTMLFormElement>(null);
+export function useComposerHeight<T extends HTMLElement = HTMLFormElement>() {
+  const ref = useRef<T>(null);
   const token = useRef({});
 
   useEffect(() => {

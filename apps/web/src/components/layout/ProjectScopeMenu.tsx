@@ -8,7 +8,7 @@ import { Tooltip } from '../ui/tooltip';
 
 const SCOPED_MODULES: ModuleId[] = ['home', 'workspace', 'tasks'];
 
-const MODULE_TITLES: Record<ModuleId, string> = {
+export const MODULE_TITLES: Record<ModuleId, string> = {
   home: 'Home',
   agents: 'Agents',
   chat: 'Chat',
@@ -56,12 +56,12 @@ export const ProjectScopeMenu: React.FC = () => {
   return (
     <Popover.Root open={scopePopoverOpen} onOpenChange={setScopePopoverOpen}>
       <div
-        className={`inline-flex items-center h-9 rounded-lg border transition-[background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] shrink-0 ${
+        className={`inline-flex items-center h-8 rounded-lg transition-[background-color,color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] shrink-0 ${
           scopedProject
             ? isScopeAppliedModule
-              ? 'border-primary/35 bg-primary/[0.06] text-foreground'
-              : 'border-border bg-muted/45 text-muted-foreground'
-            : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+              ? 'bg-brand-soft text-brand-text'
+              : 'bg-canvas-hover text-fg-2'
+            : 'text-fg-2 hover:bg-canvas-hover hover:text-foreground'
         }`}
       >
         <Tooltip
@@ -76,7 +76,7 @@ export const ProjectScopeMenu: React.FC = () => {
         >
           <Popover.Trigger
             aria-label="Project scope"
-            className={`h-full inline-flex items-center gap-1.5 text-sm font-medium transition-[transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer min-w-0 ${
+            className={`h-full inline-flex items-center gap-1.5 text-[13.5px] font-medium transition-[transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer min-w-0 ${
               scopedProject ? 'pl-2.5 pr-1.5 rounded-l-lg' : 'px-2.5 rounded-lg'
             }`}
           >
@@ -86,7 +86,7 @@ export const ProjectScopeMenu: React.FC = () => {
                   className="h-2 w-2 rounded-full shrink-0"
                   style={{ backgroundColor: scopedProject.color }}
                 />
-                <span className="truncate max-w-[120px] xl:max-w-[160px] text-xs sm:text-sm">
+                <span className="truncate max-w-[120px] xl:max-w-[160px]">
                   {scopedProject.name}
                 </span>
                 {scopedProject.visibility === 'private' && (
@@ -96,8 +96,8 @@ export const ProjectScopeMenu: React.FC = () => {
               </>
             ) : (
               <>
-                <FolderKanban className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                <span className="hidden md:inline text-xs sm:text-sm">All Projects</span>
+                <FolderKanban className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline">All projects</span>
                 <ChevronDown className="h-3.5 w-3.5 opacity-60 shrink-0" />
               </>
             )}
@@ -113,7 +113,7 @@ export const ProjectScopeMenu: React.FC = () => {
                 setScopePopoverOpen(false);
               }}
               aria-label="Clear project scope"
-              className="h-full px-1.5 rounded-r-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent/70 border-l border-border/60 transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer"
+              className="h-full px-1.5 rounded-r-lg inline-flex items-center justify-center opacity-70 hover:opacity-100 transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -122,7 +122,7 @@ export const ProjectScopeMenu: React.FC = () => {
       </div>
 
       <Popover.Portal>
-        <Popover.Positioner sideOffset={6} align="end" className="z-50">
+        <Popover.Positioner sideOffset={6} align="start" className="z-50">
           <Popover.Popup className="w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0">
             <div className="px-2.5 py-1.5">
               <p className="text-xs font-semibold text-foreground">Project Scope</p>
@@ -178,7 +178,7 @@ export const ProjectScopeMenu: React.FC = () => {
                           className="h-2.5 w-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: proj.color }}
                         />
-                        <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.5 text-[10px] font-mono font-semibold text-muted-foreground shrink-0">
+                        <span className="rounded border border-border/80 bg-muted/60 px-1 py-0.5 text-[10px] font-semibold text-muted-foreground shrink-0">
                           {proj.key}
                         </span>
                         <span

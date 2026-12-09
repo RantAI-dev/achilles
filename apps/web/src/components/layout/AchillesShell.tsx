@@ -1,12 +1,12 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
 import { CallStageHostContext } from '../../modules/calls/CallStageHostContext';
 import { CallLayer } from '../../modules/calls/CallLayer';
 import { CallsProvider } from '../../modules/calls/CallsProvider';
 import { useChatNav } from '../../modules/chat/state/chatNav';
-import { ChatSyncProvider } from '../../modules/chat/state/useChat';
 import { useMeetingsNav } from '../../modules/meetings/state/meetingsNav';
+import { ChatSyncProvider } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
 import { AgentDialog } from '../overlays/AgentDialog';
 import { BaseTemplateModal } from '../overlays/BaseTemplateModal';
@@ -18,6 +18,7 @@ import { ProjectDialog } from '../overlays/ProjectDialog';
 import { WatermarkOverlay } from '../overlays/WatermarkOverlay';
 import { AppRail } from './AppRail';
 import { ContextSidebar } from './ContextSidebar';
+import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { mobilePaneClasses } from './mobilePanes';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
@@ -78,6 +79,22 @@ const ModuleLoadingFallback: React.FC = () => (
   </div>
 );
 
+/** Re-mounts its content when `pageKey` changes and fades it in. The first render does not animate. */
+const PageEnter: React.FC<{ pageKey: string; children: React.ReactNode }> = ({ pageKey, children }) => {
+  const prev = useRef(pageKey);
+  const navigated = useRef(false);
+  if (prev.current !== pageKey) {
+    prev.current = pageKey;
+    navigated.current = true;
+  }
+  const animate = navigated.current;
+  return (
+    <div key={pageKey} className={`h-full w-full ${animate ? 'page-enter' : ''}`}>
+      {children}
+    </div>
+  );
+};
+
 export const AchillesShell: React.FC = () => {
   const { appMode, setAppMode, activeModule, setActiveModule, darkMode, currentUser } =
     useAchilles();
@@ -127,50 +144,52 @@ export const AchillesShell: React.FC = () => {
         getActiveConversationId={getActiveConversationId}
       >
         <CallsProvider>
-          <div className="h-screen w-screen overflow-hidden flex flex-col bg-background text-foreground">
-            <TopBar />
-    
-            <div className="flex-1 flex min-h-0 overflow-hidden relative">
-              {effectiveAppMode === 'prototype' ? (
-                <>
-                  <AppRail />
-                  <ContextSidebar className={panes.sidebar} />
-                  <div className={`relative flex-1 min-w-0 h-full overflow-hidden flex flex-col ${panes.main}`}>
-                    <main className="flex-1 min-w-0 h-full overflow-hidden">
-                      {effectiveModule === null ? (
-                        <EmptyWorkspaceState />
-                      ) : (
-                        <Suspense fallback={<ModuleLoadingFallback />}>
-                          {effectiveModule === 'home' && <HomeModule />}
-                          {effectiveModule === 'agents' && <AgentsModule />}
-                          {effectiveModule === 'chat' && <ChatModule />}
-                          {effectiveModule === 'calendar' && <CalendarModule />}
-                          {effectiveModule === 'meetings' && <MeetingsModule />}
-                          {effectiveModule === 'workspace' && <WorkspaceModule />}
-                          {effectiveModule === 'tasks' && <TasksModule />}
-                          {effectiveModule === 'approvals' && <ApprovalsModule />}
-                          {effectiveModule === 'contacts' && <ContactsModule />}
-                          {effectiveModule === 'mail' && <MailModule />}
-                          {effectiveModule === 'admin' && <AdminModule />}
-                        </Suspense>
-                      )}
+          {/* Rail and top bar sit on the tinted canvas; work sits on inset panels (direction C). */}
+          <div className="h-screen w-screen overflow-hidden flex bg-canvas text-foreground">
+            <AppRail />
+            <div className="flex-1 min-w-0 flex flex-col">
+              <TopBar />
+              <div className="flex-1 min-h-0 flex pr-2 pb-2 max-md:p-0">
+                <div className="flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none bg-background shadow-[0_0_0_1px_var(--panel-ring),0_1px_2px_rgb(16_24_40/0.04)]">
+                  {effectiveAppMode === 'prototype' ? (
+                    <>
+                      <ContextSidebar className={panes.sidebar} />
+                      <SidebarEdgeToggle />
+                      <main className={`relative flex-1 min-w-0 h-full overflow-hidden ${panes.main}`}>
+                        {effectiveModule === null ? (
+                          <EmptyWorkspaceState />
+                        ) : (
+                          <PageEnter pageKey={effectiveModule}>
+                          <Suspense fallback={<ModuleLoadingFallback />}>
+                            {effectiveModule === 'home' && <HomeModule />}
+                            {effectiveModule === 'agents' && <AgentsModule />}
+                            {effectiveModule === 'chat' && <ChatModule />}
+                            {effectiveModule === 'calendar' && <CalendarModule />}
+                            {effectiveModule === 'meetings' && <MeetingsModule />}
+                            {effectiveModule === 'workspace' && <WorkspaceModule />}
+                            {effectiveModule === 'tasks' && <TasksModule />}
+                            {effectiveModule === 'approvals' && <ApprovalsModule />}
+                            {effectiveModule === 'contacts' && <ContactsModule />}
+                            {effectiveModule === 'mail' && <MailModule />}
+                            {effectiveModule === 'admin' && <AdminModule />}
+                          </Suspense>
+                          </PageEnter>
+                        )}
+                        <div ref={setCallStageHost} data-call-stage-host className="pointer-events-none absolute inset-0 z-30" />
+                      </main>
+                    </>
+                  ) : (
+                    <main className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
+                      <Suspense fallback={<ModuleLoadingFallback />}>
+                        <DocsViewerModule />
+                      </Suspense>
                     </main>
-                    <div ref={setCallStageHost} data-call-stage-host className="pointer-events-none absolute inset-0 z-30" />
-                    {canCopilot && <CopilotDrawer dockLayer="bottom" />}
-                  </div>
-                </>
-              ) : (
-                <div className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
-                  <Suspense fallback={<ModuleLoadingFallback />}>
-                    <DocsViewerModule />
-                  </Suspense>
-                  {canCopilot && <CopilotDrawer dockLayer="bottom" />}
+                  )}
                 </div>
-              )}
-    
-              {canCopilot && <CopilotDrawer dockLayer="right" />}
+                {canCopilot && <CopilotDrawer />}
+              </div>
             </div>
-    
+
             {canSearch && <CommandPalette />}
             <ProfileCardHost />
             <CallStageHostContext.Provider value={callStageHost}>
@@ -184,7 +203,6 @@ export const AchillesShell: React.FC = () => {
             <Toaster
               {...TOASTER_PLACEMENT}
               theme={darkMode ? 'dark' : 'light'}
-              richColors
               closeButton
               visibleToasts={3}
             />
