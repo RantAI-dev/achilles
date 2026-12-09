@@ -3,6 +3,9 @@ import { Popover } from '@base-ui/react/popover';
 import NumberFlow from '@number-flow/react';
 import { AlertTriangle, Building2, Lock, Plus, Users } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
+import { RoomCoverThumb } from '../../components/rooms/RoomCoverThumb';
+import { RoomMediaGallery } from '../../components/rooms/RoomMediaGallery';
+import { RoomPhotosButton } from '../../components/rooms/RoomPhotosButton';
 import { Button } from '../../components/ui/button';
 import { clampEventSlot, formatHour, formatShortDate } from '../../lib/schedule';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
@@ -61,6 +64,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
 }) => {
   const [capacityFilter, setCapacityFilter] = useState<CapacityFilter>('any');
   const [equipmentFilter, setEquipmentFilter] = useState<string>('all');
+  const [galleryRoom, setGalleryRoom] = useState<RoomResponse | null>(null);
 
   const roomsHoliday = holidayByDate.get(selectedDate);
 
@@ -223,34 +227,40 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                     style={{ gridTemplateColumns: `220px minmax(0, 1fr)` }}
                   >
                     <div className="sticky left-0 z-10 bg-card px-4 py-3 border-r border-border flex flex-col justify-between gap-1.5">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-foreground truncate">
-                            {room.name}
-                          </span>
-                          <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums shrink-0">
-                            <Users className="h-3 w-3" />
-                            {room.capacity}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 mt-0.5">
-                          <p className="text-xs text-muted-foreground truncate">{room.floor}</p>
-                          {isTodayDuringWorkHours && (
-                            <span
-                              className={`inline-flex items-center gap-1 text-[11px] font-medium shrink-0 ${
-                                isRoomInUseNow
-                                  ? 'text-amber-700 dark:text-amber-400'
-                                  : 'text-emerald-700 dark:text-emerald-400'
-                              }`}
-                            >
-                              <span
-                                className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                                  isRoomInUseNow ? 'bg-amber-500' : 'bg-emerald-500'
-                                }`}
-                              />
-                              {isRoomInUseNow ? 'In use' : 'Available now'}
+                      <div className="flex items-start gap-3 min-w-0">
+                        <RoomCoverThumb room={room} size={40} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-foreground truncate">
+                              {room.name}
                             </span>
-                          )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                                <Users className="h-3 w-3" />
+                                {room.capacity}
+                              </span>
+                              <RoomPhotosButton room={room} onOpen={() => setGalleryRoom(room)} />
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-0.5">
+                            <p className="text-xs text-muted-foreground truncate">{room.floor}</p>
+                            {isTodayDuringWorkHours && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11px] font-medium shrink-0 ${
+                                  isRoomInUseNow
+                                    ? 'text-amber-700 dark:text-amber-400'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                    isRoomInUseNow ? 'bg-amber-500' : 'bg-emerald-500'
+                                  }`}
+                                />
+                                {isRoomInUseNow ? 'In use' : 'Available now'}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-1">
@@ -409,6 +419,16 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {galleryRoom && (
+        <RoomMediaGallery
+          room={galleryRoom}
+          open
+          onOpenChange={(open) => {
+            if (!open) setGalleryRoom(null);
+          }}
+        />
       )}
     </div>
   );

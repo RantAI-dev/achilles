@@ -1,6 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Building2, Check, Video } from 'lucide-react';
 import type { RoomConflictResponse, RoomResponse } from '../../api/clients/calendar';
+import { RoomCoverThumb } from '../../components/rooms/RoomCoverThumb';
+import { RoomMediaGallery } from '../../components/rooms/RoomMediaGallery';
+import { RoomPhotosButton } from '../../components/rooms/RoomPhotosButton';
 import { Switch } from '../../components/ui/switch';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { formatHour, formatShortDate } from '../../lib/schedule';
@@ -54,6 +57,8 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
   onToggleAttendee,
   attendeeWarnings,
 }) => {
+  const [galleryRoom, setGalleryRoom] = useState<RoomResponse | null>(null);
+
   if (isGuest) return null;
 
   return (
@@ -90,24 +95,29 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
             {rooms.map((room) => {
               const isSelected = roomId === room.id;
               return (
-                <button
-                  key={room.id}
-                  type="button"
-                  onClick={() => onRoomChange(room.id)}
-                  className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left cursor-pointer ${
-                    isSelected
-                      ? 'border-primary bg-primary/[0.06] text-foreground'
-                      : 'border-border bg-background text-foreground hover:border-primary/40 hover:bg-muted/30'
-                  }`}
-                >
-                  <div className="min-w-0 flex items-center gap-1.5">
-                    <span className="text-xs font-semibold truncate">{room.name}</span>
-                    <span className="text-[11px] text-muted-foreground tabular-nums">
-                      · {room.floor} · {room.capacity} seats
+                <div key={room.id} className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onRoomChange(room.id)}
+                    className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-3 py-2 text-left cursor-pointer ${
+                      isSelected
+                        ? 'border-primary bg-primary/[0.06] text-foreground'
+                        : 'border-border bg-background text-foreground hover:border-primary/40 hover:bg-muted/30'
+                    }`}
+                  >
+                    <span className="min-w-0 flex items-center gap-2.5">
+                      <RoomCoverThumb room={room} size={40} />
+                      <span className="min-w-0 flex items-center gap-1.5">
+                        <span className="text-xs font-semibold truncate">{room.name}</span>
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          · {room.floor} · {room.capacity} seats
+                        </span>
+                      </span>
                     </span>
-                  </div>
-                  {isSelected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                </button>
+                    {isSelected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                  </button>
+                  <RoomPhotosButton room={room} onOpen={() => setGalleryRoom(room)} />
+                </div>
               );
             })}
           </div>
@@ -197,6 +207,16 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
           </div>
         )}
       </div>
+
+      {galleryRoom && (
+        <RoomMediaGallery
+          room={galleryRoom}
+          open
+          onOpenChange={(open) => {
+            if (!open) setGalleryRoom(null);
+          }}
+        />
+      )}
     </>
   );
 };
