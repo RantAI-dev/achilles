@@ -78,7 +78,7 @@ export const TasksSidebarSection: React.FC = () => {
     <div className="flex h-full flex-col overflow-hidden">
       {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
       <h2 className="sr-only">Tasks</h2>
-      <div className="flex-1 overflow-y-auto px-2 pb-2 scroll-fade-y">
+      <div className="flex-1 overflow-y-auto px-2 pt-1 pb-2 scroll-fade-y">
         <Heading>My tasks</Heading>
         <div className="mb-5 space-y-0.5">
           {views.map((v) => {

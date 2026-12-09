@@ -29,7 +29,7 @@ export const MeetingsSidebarSection: React.FC = () => {
       {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
       <h2 className="sr-only">Meetings</h2>
 
-      <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+      <div className="flex-1 px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
         <div className="px-2 pt-2 mb-1.5 flex items-center justify-between">
           <p className="text-xs font-medium text-muted-foreground">Rooms &amp; Schedule</p>
           {!isGuest && (
@@ -38,7 +38,7 @@ export const MeetingsSidebarSection: React.FC = () => {
                 type="button"
                 onClick={() => setCreateDialogOpen(true)}
                 aria-label="New Meeting"
-                className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
+                className="-my-1 h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>

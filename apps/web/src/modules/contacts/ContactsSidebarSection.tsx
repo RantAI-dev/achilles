@@ -86,11 +86,10 @@ export const ContactsSidebarSection: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <div className="h-14 px-4 flex items-center justify-between shrink-0">
-        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Contacts</h2>
-      </div>
+      {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
+      <h2 className="sr-only">Contacts</h2>
 
-      <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+      <div className="flex-1 px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
         <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">Directory</p>
         <div className="space-y-0.5 mb-5">
           {directoryTabs.map(({ id, label, Icon, count }) => (
