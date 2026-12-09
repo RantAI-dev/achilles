@@ -4,7 +4,7 @@
 import { expect } from "bun:test";
 
 import { freshIp, PASSWORD, WEB_ORIGIN } from "./fixtures.ts";
-import type { ContractTarget } from "./harness.ts";
+import type { AuditRow, ContractTarget } from "./harness.ts";
 
 const COOKIE = "achilles_session";
 
@@ -128,6 +128,11 @@ export async function allPages<T>(target: ContractTarget, cookie: string, path: 
     cursor = page.nextCursor;
   }
   throw new Error(`${path} did not finish paging`);
+}
+
+/** Audit rows recorded for one org, oldest first. */
+export function auditRows(target: ContractTarget, orgId: string): Promise<AuditRow[]> {
+  return target.fixtures.auditRows(orgId);
 }
 
 /** Audit actions recorded for one org, oldest first. */

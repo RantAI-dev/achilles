@@ -135,6 +135,7 @@ export interface ContractFixturesApi {
   setAuthToken(userId: string, kind: 'invite' | 'password_reset', token: string): Promise<void>;
   addPendingOutgoingContact(orgId: string, userId: string, email: string): Promise<void>;
   auditActions(orgId: string): Promise<string[]>;
+  auditRows(orgId: string): Promise<{ action: string; objectType: string; objectId: string | null }[]>;
   contactRowCount(userId: string): Promise<number>;
   setContactStatus(orgId: string, userId: string, contactUserId: string, status: 'accepted' | 'blocked'): Promise<void>;
   conversationArchive(conversationId: string): Promise<{ archivedAt: string | null; archivedBy: string | null }>;
@@ -469,6 +470,12 @@ export class DemoStore {
     });
   }
 
+  private orgAuditLogs(orgId: string): AuditRecord[] {
+    return this.auditLogs
+      .filter((row) => row.orgId === orgId)
+      .sort((a, b) => (a.createdAt !== b.createdAt ? (a.createdAt < b.createdAt ? -1 : 1) : a.seq - b.seq));
+  }
+
   contractFixtures(): ContractFixturesApi {
     return {
       createOrg: async (name = 'Contract Org') => {
@@ -559,12 +566,14 @@ export class DemoStore {
           updatedAt: now,
         });
       },
-      auditActions: async (orgId) => {
-        return this.auditLogs
-          .filter((row) => row.orgId === orgId)
-          .sort((a, b) => (a.createdAt !== b.createdAt ? (a.createdAt < b.createdAt ? -1 : 1) : a.seq - b.seq))
-          .map((row) => row.action);
-      },
+      auditActions: async (orgId) => this.orgAuditLogs(orgId).map((row) => row.action),
+      // The server stores no object id where the demo records the nil UUID.
+      auditRows: async (orgId) =>
+        this.orgAuditLogs(orgId).map(({ action, objectType, objectId }) => ({
+          action,
+          objectType,
+          objectId: objectId === '00000000-0000-0000-0000-000000000000' ? null : objectId,
+        })),
       contactRowCount: async (userId) => {
         return this.externalContacts.filter((row) => row.userId === userId).length;
       },
