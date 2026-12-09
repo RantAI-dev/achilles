@@ -15,6 +15,12 @@ export function isTargetVisible(
   orgId: string,
   userId: string
 ): boolean {
+  // A meeting invite stays readable while the viewer's row is seated: a kick keeps the row, so it reads restricted.
+  if (row.source === 'calls' && row.target.type === 'meeting') {
+    const meeting = store.meetings.meetings.get(row.target.id);
+    const participant = meeting ? store.meetings.findParticipantOf(meeting, orgId, userId) : undefined;
+    return participant !== undefined && participant.admissionState !== 'rejected';
+  }
   if (row.source === 'chat' || row.source === 'calls') {
     const convId = row.target.type === 'conversation' ? row.target.id : row.target.parentId;
     if (!convId || convId === NIL_UUID) return false;
