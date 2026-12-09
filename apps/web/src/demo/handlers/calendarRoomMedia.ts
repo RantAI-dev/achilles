@@ -60,18 +60,27 @@ function decodeCursor(raw: string): Cursor | null {
   return { position: Number(match[1]), id: match[2] };
 }
 
-function roomFor(
-  ctx: RequestContext,
-  orgId: string
-): { ok: true; room: RoomRecord } | { ok: false; response: Response } {
+function roomIdFor(ctx: RequestContext): { ok: true; id: string } | { ok: false; response: Response } {
   const idRes = parseCalendarPathUuid('roomId', ctx.params.roomId);
   if (!idRes.ok) {
     return { ok: false, response: errorResponse('invalid_request', ctx.requestId, { errors: [idRes.error] }) };
   }
-  const room = ctx.store.calendar.rooms.get(idRes.id);
-  if (!room || room.orgId !== orgId) {
-    return { ok: false, response: errorResponse('not_found', ctx.requestId) };
-  }
+  return { ok: true, id: idRes.id };
+}
+
+function roomById(ctx: RequestContext, orgId: string, roomId: string): RoomRecord | null {
+  const room = ctx.store.calendar.rooms.get(roomId);
+  return room && room.orgId === orgId ? room : null;
+}
+
+function roomFor(
+  ctx: RequestContext,
+  orgId: string
+): { ok: true; room: RoomRecord } | { ok: false; response: Response } {
+  const idRes = roomIdFor(ctx);
+  if (!idRes.ok) return idRes;
+  const room = roomById(ctx, orgId, idRes.id);
+  if (!room) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   return { ok: true, room };
 }
 
@@ -138,9 +147,9 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
   if (!auth.ok) return auth.response;
   const adminErr = requireCalendarAdmin(auth.caller, ctx.requestId, ADMIN_MESSAGE);
   if (adminErr) return adminErr;
-  const roomRes = roomFor(ctx, auth.caller.orgId);
-  if (!roomRes.ok) return roomRes.response;
-  const { room } = roomRes;
+  // Same order as the server: path, body, blob owner, then the room, so a bad request is 400 before 404.
+  const roomIdRes = roomIdFor(ctx);
+  if (!roomIdRes.ok) return roomIdRes.response;
 
   const rejected = rejectBody(ctx.init, ctx.requestId);
   if (rejected) return rejected;
@@ -170,6 +179,8 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
     return errorResponse('not_found', ctx.requestId);
   }
 
+  const room = roomById(ctx, auth.caller.orgId, roomIdRes.id);
+  if (!room) return errorResponse('not_found', ctx.requestId);
   if (room.archivedAt !== null) {
     return errorResponse('conflict', ctx.requestId, { message: 'Archived rooms cannot take new photos or videos.' });
   }
@@ -218,9 +229,9 @@ export async function handleReorderRoomMedia(ctx: RequestContext): Promise<Respo
   if (!auth.ok) return auth.response;
   const adminErr = requireCalendarAdmin(auth.caller, ctx.requestId, ADMIN_MESSAGE);
   if (adminErr) return adminErr;
-  const roomRes = roomFor(ctx, auth.caller.orgId);
-  if (!roomRes.ok) return roomRes.response;
-  const { room } = roomRes;
+  // Same order as the server: path, body, then the room, so a bad request is 400 before 404.
+  const roomIdRes = roomIdFor(ctx);
+  if (!roomIdRes.ok) return roomIdRes.response;
 
   const rejected = rejectBody(ctx.init, ctx.requestId);
   if (rejected) return rejected;
@@ -239,6 +250,8 @@ export async function handleReorderRoomMedia(ctx: RequestContext): Promise<Respo
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
+  const room = roomById(ctx, auth.caller.orgId, roomIdRes.id);
+  if (!room) return errorResponse('not_found', ctx.requestId);
   const current = mediaItemsForRoom(ctx.store.calendar, room.id);
   const ids = obj.mediaIds as string[];
   const known = new Set(current.map((i) => i.id));

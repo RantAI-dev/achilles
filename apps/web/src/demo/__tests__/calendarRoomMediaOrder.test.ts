@@ -94,3 +94,40 @@ describe('room media attach error order on the demo store', () => {
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('room_media_limit_reached');
   });
 });
+
+describe('room media body checks run before the room lookup on the demo store', () => {
+  async function codeOf(res: Response): Promise<string> {
+    return ((await res.json()) as { error: { code: string } }).error.code;
+  }
+
+  test('attach and reorder with a bad body on a room that does not exist answer invalid_request', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const alex = await login(fetch, ALEX.email);
+    const missingRoom = crypto.randomUUID();
+
+    const attachRes = await call(fetch, alex, 'POST', `/v1/calendar/rooms/${missingRoom}/media`, { blobId: 'not-a-uuid' });
+    expect(attachRes.status).toBe(400);
+    expect(await codeOf(attachRes)).toBe('invalid_request');
+
+    const reorderRes = await call(fetch, alex, 'POST', `/v1/calendar/rooms/${missingRoom}/media/reorder`, { mediaIds: 'nope' });
+    expect(reorderRes.status).toBe(400);
+    expect(await codeOf(reorderRes)).toBe('invalid_request');
+  });
+
+  test('a valid body on a room that does not exist still answers not_found', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const alex = await login(fetch, ALEX.email);
+    const missingRoom = crypto.randomUUID();
+    const blobId = await upload(fetch, alex, 'image/png', 'image/png');
+
+    const attachRes = await attach(fetch, alex, missingRoom, blobId);
+    expect(attachRes.status).toBe(404);
+    expect(await codeOf(attachRes)).toBe('not_found');
+
+    const reorderRes = await call(fetch, alex, 'POST', `/v1/calendar/rooms/${missingRoom}/media/reorder`, { mediaIds: [] });
+    expect(reorderRes.status).toBe(404);
+    expect(await codeOf(reorderRes)).toBe('not_found');
+  });
+});
