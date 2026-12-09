@@ -64,6 +64,7 @@ pub fn build_app_with_org(
     org: OrgState,
     blobs: Option<Arc<BlobService>>,
 ) -> Router {
+    let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
     layered(state, auth, blobs, org::router().with_state(org))
 }
@@ -76,6 +77,7 @@ pub fn build_app_with_realtime(
     blobs: Option<Arc<BlobService>>,
     ws: WsState,
 ) -> Router {
+    let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
     let extra = Router::new()
         .merge(org::router().with_state(org))
@@ -91,6 +93,7 @@ pub fn build_app_with_chat(
     ws: WsState,
     chat: ChatState,
 ) -> Router {
+    let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
     let extra = Router::new()
         .merge(org::router().with_state(org))
@@ -137,6 +140,7 @@ pub fn build_app_for_env(
     env: AppEnv,
     test_jobs: Option<TestJobsState>,
 ) -> Router {
+    let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
     let extra = module_routes(org, ws, chat, notifications, None, env, test_jobs);
     layered(state, auth, blobs, extra)
@@ -161,6 +165,7 @@ pub fn build_app_with_meetings(
     env: AppEnv,
     test_jobs: Option<TestJobsState>,
 ) -> Router {
+    let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
     let extra = module_routes(org, ws, chat, notifications, Some(calls), env, test_jobs)
         .merge(meetings::router().with_state(meetings));
