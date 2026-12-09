@@ -4,12 +4,12 @@ import { cn } from '../../lib/cn';
 import { groupInitials } from '../../lib/initials';
 
 const GROUP_TONES = [
-  'bg-sky-600/15 text-sky-700 border-sky-600/20 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-400/25',
-  'bg-emerald-600/15 text-emerald-700 border-emerald-600/20 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-400/25',
-  'bg-amber-600/15 text-amber-700 border-amber-600/20 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-400/25',
-  'bg-teal-600/15 text-teal-700 border-teal-600/20 dark:bg-teal-500/20 dark:text-teal-300 dark:border-teal-400/25',
-  'bg-rose-600/15 text-rose-700 border-rose-600/20 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-400/25',
-  'bg-slate-600/15 text-slate-700 border-slate-600/20 dark:bg-slate-500/20 dark:text-slate-300 dark:border-slate-400/25',
+  'bg-sky-600/15 text-sky-800 border-sky-600/20 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-400/25',
+  'bg-emerald-600/15 text-emerald-800 border-emerald-600/20 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-400/25',
+  'bg-amber-600/15 text-amber-800 border-amber-600/20 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-400/25',
+  'bg-teal-600/15 text-teal-800 border-teal-600/20 dark:bg-teal-500/20 dark:text-teal-300 dark:border-teal-400/25',
+  'bg-rose-600/15 text-rose-800 border-rose-600/20 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-400/25',
+  'bg-slate-600/15 text-slate-800 border-slate-600/20 dark:bg-slate-500/20 dark:text-slate-300 dark:border-slate-400/25',
 ];
 
 function getGroupInitials(name: string): string {

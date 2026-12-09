@@ -59,7 +59,7 @@
   --brand-soft: #eeeeed;
   --brand-soft-2: #e5e5e4;
   /* Unread counts and the bell dot are a notice, so they use red, not the brand. */
-  --badge: #e5534b;
+  --badge: #cf3f37;
   --logo-ring: #5cb6f9;
   --logo-face: transparent;
   --logo-eye: #050a30;
@@ -121,7 +121,7 @@
   --brand-text: #ededed;
   --brand-soft: rgb(255 255 255 / 0.08);
   --brand-soft-2: rgb(255 255 255 / 0.13);
-  --badge: #e5534b;
+  --badge: #cf3f37;
   --logo-ring: #ffffff;
   --logo-face: transparent;
   --logo-eye: #ffffff;
@@ -554,13 +554,15 @@ input[type='number']::-webkit-outer-spin-button {
   opacity: 1;
 }
 
-/* Calendar event tones (Notion Calendar palette). See lib/calendarTone.ts. */
-.cal-tone-blue { --ce-bar: #4a9ee0; --ce-bg-light: #e1f0fb; --ce-text-light: #1d68a6; }
-.cal-tone-orange { --ce-bar: #ec8a47; --ce-bg-light: #fce6d4; --ce-text-light: #a24e18; }
-.cal-tone-purple { --ce-bar: #a66bdb; --ce-bg-light: #f3e5fb; --ce-text-light: #833cbb; }
+/* Calendar event tones (Notion Calendar palette). See lib/calendarTone.ts. Text shades are a step
+   darker than Notion's so they keep 4.5:1 on the tone wash, its hover and the avatar fill; red is a
+   step deeper so white text on it (badges, today) reaches 4.5:1 too. */
+.cal-tone-blue { --ce-bar: #4a9ee0; --ce-bg-light: #e1f0fb; --ce-text-light: #1b629c; }
+.cal-tone-orange { --ce-bar: #ec8a47; --ce-bg-light: #fce6d4; --ce-text-light: #984917; }
+.cal-tone-purple { --ce-bar: #a66bdb; --ce-bg-light: #f3e5fb; --ce-text-light: #7e3ab4; }
 .cal-tone-yellow { --ce-bar: #e5b43d; --ce-bg-light: #fbefca; --ce-text-light: #7b5a0d; }
-.cal-tone-red { --ce-bar: #e5534b; --ce-bg-light: #fbe1de; --ce-text-light: #ab382d; }
-.cal-tone-green { --ce-bar: #5fb06c; --ce-bg-light: #ddf0df; --ce-text-light: #2b7738; }
+.cal-tone-red { --ce-bar: #cf3f37; --ce-bg-light: #fbe1de; --ce-text-light: #a1352a; }
+.cal-tone-green { --ce-bar: #5fb06c; --ce-bg-light: #ddf0df; --ce-text-light: #286d34; }
 .cal-tone-gray { --ce-bar: #a1a19d; --ce-bg-light: #eeeeec; --ce-text-light: #56564f; }
 [class*='cal-tone-'] {
   --ce-bg: var(--ce-bg-light);

@@ -30,19 +30,24 @@ export const HomeDueSoon: React.FC<DueSoonProps> = ({ tasks, onToggle, onOpen, o
               aria-checked={t.completed}
               aria-label={`Complete ${t.title}`}
               onClick={() => onToggle(t.id)}
-              className={cn(
-                'grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full outline-none transition-[background-color,box-shadow,transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.88] cursor-pointer focus-visible:ring-2 focus-visible:ring-ring',
-                t.completed
-                  ? 'bg-ok text-white shadow-none'
-                  : 'text-transparent shadow-[inset_0_0_0_1.5px_var(--input)] hover:text-ok hover:shadow-[inset_0_0_0_1.5px_var(--ok)]'
-              )}
+              // 24 px target (WCAG 2.2 target size) around the 18 px circle.
+              className="group/chk -ml-[3px] grid h-6 w-6 shrink-0 place-items-center rounded-full outline-none cursor-pointer"
             >
-              <Check className="h-3 w-3" strokeWidth={3} />
+              <span
+                className={cn(
+                  'grid h-[18px] w-[18px] place-items-center rounded-full transition-[background-color,box-shadow,transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-active/chk:scale-[0.88] group-focus-visible/chk:ring-2 group-focus-visible/chk:ring-ring',
+                  t.completed
+                    ? 'bg-ok text-white shadow-none'
+                    : 'text-transparent shadow-[inset_0_0_0_1.5px_var(--input)] group-hover/chk:text-ok group-hover/chk:shadow-[inset_0_0_0_1.5px_var(--ok)]'
+                )}
+              >
+                <Check className="h-3 w-3" strokeWidth={3} />
+              </span>
             </button>
             <button
               type="button"
               onClick={() => onOpen(t.id)}
-              className="min-w-0 flex-1 truncate text-left text-sm text-foreground outline-none cursor-pointer focus-visible:underline"
+              className="h-6 min-w-0 flex-1 truncate text-left text-sm text-foreground outline-none cursor-pointer focus-visible:underline"
             >
               {t.title}
             </button>
