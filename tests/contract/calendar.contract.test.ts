@@ -47,7 +47,7 @@ const DEFAULTS = {
 };
 const SETTINGS_KEYS = ["defaultTimeZone", "updatedAt", "weekStartsOn", "workingHours"];
 const HOLIDAY_KEYS = ["createdAt", "id", "kind", "name", "occursOn", "updatedAt"];
-const ROOM_KEYS = ["archivedAt", "capacity", "color", "createdAt", "equipment", "floor", "id", "isApprovalRequired", "name", "notes", "updatedAt"];
+const ROOM_KEYS = ["archivedAt", "capacity", "color", "coverMediaId", "createdAt", "equipment", "floor", "id", "isApprovalRequired", "mediaCount", "name", "notes", "updatedAt"];
 const BLOCKED = "calendar.room_booking_blocked";
 
 function unique(prefix: string): string {

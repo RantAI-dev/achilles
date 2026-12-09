@@ -1,0 +1,160 @@
+{
+  "description": "Media types recognised from the first bytes of an object, at most 64 bytes. Read by crates/achilles-blobs/tests/sniff_fixture.rs and apps/web/src/lib/__tests__/mediaSniff.test.ts; both must agree. Written by the lead before the build; do not edit to make them pass.",
+  "cases": [
+    {
+      "name": "jpeg jfif",
+      "prefixHex": "ffd8ffe000104a46494600010100000100010000",
+      "expect": "image/jpeg"
+    },
+    {
+      "name": "jpeg exif",
+      "prefixHex": "ffd8ffe11c45457869660000",
+      "expect": "image/jpeg"
+    },
+    {
+      "name": "png",
+      "prefixHex": "89504e470d0a1a0a0000000d4948445200000280000001e00806000000",
+      "expect": "image/png"
+    },
+    {
+      "name": "webp lossy",
+      "prefixHex": "52494646a832000057454250565038209c320000",
+      "expect": "image/webp"
+    },
+    {
+      "name": "webp lossless",
+      "prefixHex": "524946461a000000574542505650384c0d000000",
+      "expect": "image/webp"
+    },
+    {
+      "name": "riff wave is audio",
+      "prefixHex": "524946462408000057415645666d7420",
+      "expect": null
+    },
+    {
+      "name": "riff avi is not accepted",
+      "prefixHex": "5249464624080000415649204c495354",
+      "expect": null
+    },
+    {
+      "name": "mp4 isom",
+      "prefixHex": "000000206674797069736f6d0000020069736f6d69736f32617663316d703431",
+      "expect": "video/mp4"
+    },
+    {
+      "name": "mp4 mp42",
+      "prefixHex": "00000018667479706d7034320000000069736f6d6d703432",
+      "expect": "video/mp4"
+    },
+    {
+      "name": "mp4 iso5 dash",
+      "prefixHex": "000000186674797069736f350000020069736f3564617368",
+      "expect": "video/mp4"
+    },
+    {
+      "name": "mp4 avc1",
+      "prefixHex": "0000001466747970617663310000000069736f6d",
+      "expect": "video/mp4"
+    },
+    {
+      "name": "m4v",
+      "prefixHex": "00000020667479704d345620000000014d3456204d3441206d70343269736f6d",
+      "expect": "video/mp4"
+    },
+    {
+      "name": "heic is an image the server does not accept",
+      "prefixHex": "000000186674797068656963000000006d69663168656963",
+      "expect": null
+    },
+    {
+      "name": "avif",
+      "prefixHex": "0000001c667479706176696600000000617669666d6966316d696166",
+      "expect": null
+    },
+    {
+      "name": "quicktime",
+      "prefixHex": "0000001466747970717420202005030071742020",
+      "expect": null
+    },
+    {
+      "name": "m4a is audio only",
+      "prefixHex": "00000020667479704d344120000000004d3441206d70343269736f6d00000000",
+      "expect": null
+    },
+    {
+      "name": "3gp",
+      "prefixHex": "0000001466747970336770340000000033677034",
+      "expect": null
+    },
+    {
+      "name": "ftyp not at offset 4",
+      "prefixHex": "000000186674797069736f6d",
+      "expect": null
+    },
+    {
+      "name": "webm",
+      "prefixHex": "1a45dfa3a34286810142f7810142f2810442f381084282847765626d4287810442858102",
+      "expect": "video/webm"
+    },
+    {
+      "name": "matroska is not webm",
+      "prefixHex": "1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b614287810442858102",
+      "expect": null
+    },
+    {
+      "name": "ebml magic alone",
+      "prefixHex": "1a45dfa3",
+      "expect": null
+    },
+    {
+      "name": "pdf named png",
+      "prefixHex": "255044462d312e370a25e2e3cfd30a",
+      "expect": null
+    },
+    {
+      "name": "html",
+      "prefixHex": "3c21646f63747970652068746d6c3e3c68746d6c3e3c626f64793e",
+      "expect": null
+    },
+    {
+      "name": "svg",
+      "prefixHex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667223e",
+      "expect": null
+    },
+    {
+      "name": "gif",
+      "prefixHex": "47494638396101000100800000",
+      "expect": null
+    },
+    {
+      "name": "zip",
+      "prefixHex": "504b0304140000000800",
+      "expect": null
+    },
+    {
+      "name": "empty",
+      "prefixHex": "",
+      "expect": null
+    },
+    {
+      "name": "jpeg truncated to two bytes",
+      "prefixHex": "ffd8",
+      "expect": null
+    },
+    {
+      "name": "png truncated",
+      "prefixHex": "89504e470d0a",
+      "expect": null
+    },
+    {
+      "name": "webp truncated before the form type",
+      "prefixHex": "52494646a83200005745",
+      "expect": null
+    },
+    {
+      "name": "mp4 truncated inside the brand",
+      "prefixHex": "00000018667479706d70",
+      "expect": null
+    }
+  ]
+}
