@@ -314,6 +314,15 @@ pub(crate) async fn reorder_media(
         Ok(v) => v,
         Err(err) => return err.into_response(),
     };
+    // An unknown key names itself; anything else wrong with the body is about `mediaIds`.
+    if let Some(unknown) = value
+        .as_object()
+        .and_then(|obj| obj.keys().find(|key| key.as_str() != "mediaIds"))
+    {
+        let pointer = unknown.replace('~', "~0").replace('/', "~1");
+        return media_field_error(&format!("/{pointer}"), "This field is not allowed.")
+            .into_response();
+    }
     let request: ReorderMediaRequest = match serde_json::from_value(value) {
         Ok(r) => r,
         Err(_) => {

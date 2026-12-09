@@ -229,10 +229,11 @@ describeContract("calendar.settings", (target) => {
       const env = await expectErrorEnvelope(await call(org.admin, "POST", `/v1/calendar/rooms/${room.id}/media/reorder`, body), "invalid_request");
       expect(env.error.errors?.map((e) => e.field)).toContain("/mediaIds");
     }
-    await expectErrorEnvelope(
+    const extra = await expectErrorEnvelope(
       await call(org.admin, "POST", `/v1/calendar/rooms/${room.id}/media/reorder`, { mediaIds: [b.id, a.id], extra: true }),
       "invalid_request",
     );
+    expect(extra.error.errors?.map((e) => e.field)).toEqual(["/extra"]);
     expect((await list(org.member, room.id)).map((m) => m.id)).toEqual([a.id, b.id]);
   });
 
