@@ -17,6 +17,8 @@ export const calKeys = {
   timeline: (epoch: number, fromAt: string, toAt: string) => ['cal', epoch, 'timeline', fromAt, toAt] as const,
   timelineAll: (epoch: number) => ['cal', epoch, 'timeline'] as const,
   availability: (epoch: number, userId: string) => ['cal', epoch, 'availability', userId] as const,
+  media: (epoch: number, roomId: string) => ['cal', epoch, 'media', roomId] as const,
+  mediaUrl: (epoch: number, mediaId: string) => ['cal', epoch, 'mediaUrl', mediaId] as const,
 };
 
 export const calendarQueryClient = createFallbackQueryClient('cal');
