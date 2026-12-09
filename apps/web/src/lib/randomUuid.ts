@@ -2,7 +2,7 @@
 // LAN IP `crypto.randomUUID` is undefined while `getRandomValues` still works.
 export interface RandomSource {
   randomUUID?: () => string;
-  getRandomValues?: <T extends ArrayBufferView>(array: T) => T;
+  getRandomValues?: (array: Uint8Array) => Uint8Array;
 }
 
 function format(bytes: Uint8Array): string {

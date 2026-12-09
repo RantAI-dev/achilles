@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { DemoStore } from '../../demo/store';
-import { randomUuid } from '../randomUuid';
+import { randomUuid, type RandomSource } from '../randomUuid';
 
 const SRC = join(import.meta.dir, '..', '..');
 const ALLOWED = 'lib/randomUuid.ts';
@@ -48,9 +48,9 @@ describe('randomUuid', () => {
   });
 
   it('uses crypto.randomUUID when available', () => {
-    const source = { randomUUID: () => '123e4567-e89b-42d3-a456-426614174000' };
-    const first = randomUuid(source as any);
-    const second = randomUuid(source as any);
+    const source: RandomSource = { randomUUID: () => '123e4567-e89b-42d3-a456-426614174000' };
+    const first = randomUuid(source);
+    const second = randomUuid(source);
     expect(first).toMatch(V4);
     expect(second).toMatch(V4);
     // Same injected value keeps both equal; differing is checked on the other tiers.
@@ -58,17 +58,17 @@ describe('randomUuid', () => {
 
   it('falls back to crypto.getRandomValues', () => {
     const fill = fillFromSeed(42);
-    const source = { getRandomValues: (array: Uint8Array) => fill(array) };
-    const first = randomUuid(source as any);
-    const second = randomUuid(source as any);
+    const source: RandomSource = { getRandomValues: (array: Uint8Array) => fill(array) };
+    const first = randomUuid(source);
+    const second = randomUuid(source);
     expect(first).toMatch(V4);
     expect(second).toMatch(V4);
   });
 
   it('falls back to Math.random when neither is available', () => {
-    const source = {};
-    const first = randomUuid(source as any);
-    const second = randomUuid(source as any);
+    const source: RandomSource = {};
+    const first = randomUuid(source);
+    const second = randomUuid(source);
     expect(first).toMatch(V4);
     expect(second).toMatch(V4);
     expect(first).not.toBe(second);
@@ -76,7 +76,7 @@ describe('randomUuid', () => {
 
   it('two calls differ on each tier', () => {
     const fill = fillFromSeed(7);
-    const sourcesToTry: any[] = [
+    const sourcesToTry: RandomSource[] = [
       { randomUUID: () => crypto.randomUUID() },
       { getRandomValues: (array: Uint8Array) => fill(array) },
       {},
