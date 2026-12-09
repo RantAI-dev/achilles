@@ -1,3 +1,4 @@
+// CI proof: a protected path changed without the owner-approved label.
 import { describe, expect, it } from 'bun:test';
 import type {
   AgentDefinition,
