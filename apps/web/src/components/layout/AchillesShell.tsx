@@ -152,7 +152,9 @@ export const AchillesShell: React.FC = () => {
             <div className="flex-1 min-w-0 flex flex-col">
               <TopBar />
               <div className="flex-1 min-h-0 flex pr-2 pb-2 max-md:p-0">
-                <div className="flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none bg-background shadow-[0_0_0_1px_var(--panel-ring),0_1px_2px_rgb(16_24_40/0.04)]">
+                {/* A real border, not an outer ring: the rail and top bar stack above the panel and hid
+                    an outer ring's straight edges, leaving only the corner curve visible. */}
+                <div className="flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none max-md:border-0 border border-panel-ring bg-background">
                   {effectiveAppMode === 'prototype' ? (
                     <>
                       <ContextSidebar className={panes.sidebar} />
