@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useAccess } from '../AccessProvider';
 import { useRuntime, useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import { fetchDownload, uploadFile, type BlobResource } from '../clients/blobs';
@@ -133,6 +133,10 @@ export function useRoomMediaUrl(
   const mediaId = media?.id ?? '';
   const contentType = media?.contentType ?? '';
   const queryKey = calKeys.mediaUrl(epoch, mediaId);
+  // Holds taken when a download creates its object URL, before any effect can run. A consumer that
+  // unmounts while the download is in flight leaves its URL held here, so reset can still revoke it
+  // instead of leaking a URL no holder will ever release.
+  const pendingHolds = useRef(new Map<string, () => void>());
 
   const query = useQuery<string>(
     {
@@ -140,7 +144,15 @@ export function useRoomMediaUrl(
       queryFn: async () => {
         const { download } = await getRoomMediaDownload(transport, roomId, mediaId);
         const bytes = await fetchDownload(runtime.router.external('calendar.settings'), download.url);
-        return createMediaObjectUrl(bytes, contentType);
+        const url = createMediaObjectUrl(bytes, contentType);
+        pendingHolds.current.set(
+          url,
+          holdObjectUrl(url, {
+            graceMs: ROOM_MEDIA_STALE_MS,
+            onRevoked: () => queryClient.removeQueries({ queryKey, exact: true }),
+          })
+        );
+        return url;
       },
       enabled: enabled && media !== null && canAccess('calendar.settings'),
       staleTime: ROOM_MEDIA_STALE_MS,
@@ -152,6 +164,13 @@ export function useRoomMediaUrl(
   const url = query.data ?? null;
   useEffect(() => {
     if (!url) return;
+    // Take over the hold the download took at creation, so this view releases it on unmount. A view
+    // that renders from the query cache (no pending hold) takes a fresh hold instead.
+    const pending = pendingHolds.current.get(url);
+    if (pending) {
+      pendingHolds.current.delete(url);
+      return pending;
+    }
     return holdObjectUrl(url, {
       graceMs: ROOM_MEDIA_STALE_MS,
       onRevoked: () => queryClient.removeQueries({ queryKey, exact: true }),
