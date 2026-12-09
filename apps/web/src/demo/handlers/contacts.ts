@@ -27,6 +27,7 @@ import {
 } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { queueContactClosed } from '../callsClosers';
+import { randomUuid } from '../../lib/randomUuid';
 
 type DirectoryEntryResponse = components['schemas']['DirectoryEntryResponse'];
 type ExternalContactResponse = components['schemas']['ExternalContact'];
@@ -395,7 +396,7 @@ export async function handleRequestExternalContact(ctx: RequestContext): Promise
 
   const now = ctx.store.nowIso();
   const outgoing: ExternalContactRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: auth.caller.orgId,
     userId: auth.caller.userId,
     contactUserId,
@@ -421,7 +422,7 @@ export async function handleRequestExternalContact(ctx: RequestContext): Promise
         )
     );
     ctx.store.externalContacts.push({
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       orgId: contactOrgId,
       userId: contactUserId,
       contactUserId: auth.caller.userId,

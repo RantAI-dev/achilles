@@ -10,6 +10,7 @@ import { pairAccepted, pairBlocked, samePerson } from './callsContactPairs';
 import { revokeCallPerson, settleCallAfterDeparture } from './callsLifecycle';
 import type { JobRunReport } from './callsJobs';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 export type CloserKind = CloserJob['kind'];
 
@@ -18,7 +19,7 @@ const DEACTIVATION_FOLLOW_UP_MS = 15_000;
 /** Queues `calls.contact_closed` under the org of `a`, the caller who blocked or removed the contact. */
 export function queueContactClosed(store: DemoStore, a: PersonKey, b: PersonKey): void {
   store.calls.closerJobs.push({
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: a.orgId,
     runAtMs: Date.now(),
     kind: 'calls.contact_closed',
@@ -33,7 +34,7 @@ export function queueMemberDeactivated(store: DemoStore, orgId: string, userId: 
   const now = Date.now();
   for (const runAtMs of [now, now + DEACTIVATION_FOLLOW_UP_MS]) {
     store.calls.closerJobs.push({
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       orgId,
       runAtMs,
       kind: 'calls.member_deactivated',
@@ -77,7 +78,7 @@ function runContactClosed(store: DemoStore, job: ContactClosedJob): void {
   const [first] = candidates;
   if (!first) return;
   if (candidates.length === 2) {
-    store.calls.closerJobs.push({ ...job, id: crypto.randomUUID(), runAtMs: Date.now() });
+    store.calls.closerJobs.push({ ...job, id: randomUuid(), runAtMs: Date.now() });
   }
 
   if (first.scope === 'direct') {
@@ -176,7 +177,7 @@ function runMemberDeactivated(store: DemoStore, job: MemberDeactivatedJob): void
   const [call] = live;
   if (!call) return;
   if (live.length === 2) {
-    store.calls.closerJobs.push({ ...job, id: crypto.randomUUID(), runAtMs: Date.now() });
+    store.calls.closerJobs.push({ ...job, id: randomUuid(), runAtMs: Date.now() });
   }
 
   const row = revokeCallPerson(store, call, person.orgId, person.userId);

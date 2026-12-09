@@ -2,6 +2,7 @@ import type { components } from '../api/schema.gen';
 import { trimWhitespace } from './http';
 import { countVisibleUnread, isTargetVisible } from './notificationsCount';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 export type NotificationResponse = components['schemas']['NotificationResponse'];
 export type NotificationSettingsResponse = components['schemas']['NotificationSettingsResponse'];
@@ -485,7 +486,7 @@ export class NotificationsStore {
   /** Asks the leaver's client to recount after a roster change, even when the count is unchanged. */
   publishRestricted(store: DemoStore, orgId: string, userId: string): void {
     store.eventBus.publishToUser(orgId, userId, {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       type: 'notification.restricted',
       occurredAt: store.nowIso(),
       tenantId: orgId,
@@ -541,7 +542,7 @@ export class NotificationsStore {
     const notification = toWireNotification(store, row, row.orgId, row.recipientId);
     const unreadCount = this.unreadCount(store, row.orgId, row.recipientId);
     store.eventBus.publishToUser(row.orgId, row.recipientId, {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       type: eventType,
       occurredAt: store.nowIso(),
       tenantId: row.orgId,
@@ -558,7 +559,7 @@ export class NotificationsStore {
     unreadCount = this.unreadCount(store, orgId, userId)
   ): void {
     store.eventBus.publishToUser(orgId, userId, {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       type: 'notification.read',
       occurredAt: store.nowIso(),
       tenantId: orgId,

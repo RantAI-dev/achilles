@@ -5,6 +5,7 @@ import { onDemoMessageCreated } from './chatNotificationSource';
 import { publishMessageCreated, publishMessageUpdated } from './handlers/chatEvents';
 import type { CallRecord } from './callsStore';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 export const CALL_CARD_TYPE = 'calls.call';
 
@@ -28,7 +29,7 @@ export function postCallCard(store: DemoStore, conv: ConversationRecord, call: C
   conv.lastSeq += 1;
   const seq = conv.lastSeq;
   const record: MessageRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     conversationId: conv.id,
     seq,
     threadSeq: seq,

@@ -18,6 +18,7 @@ import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { buildDirectoryEntry } from './contacts';
 import { validateCreateUserGroupShape, validatePatchUserGroupShape } from './directoryValidate';
 import { HANDLE_RE, isEligibleTeamMember, validateTeamDescription, validateTeamName } from './teamsValidate';
+import { randomUuid } from '../../lib/randomUuid';
 
 type UserGroupResponse = components['schemas']['UserGroupResponse'];
 type DirectoryEntryResponse = components['schemas']['DirectoryEntryResponse'];
@@ -145,7 +146,7 @@ export async function handleCreateUserGroup(ctx: RequestContext): Promise<Respon
   }
 
   const now = ctx.store.nowIso();
-  const groupId = crypto.randomUUID();
+  const groupId = randomUuid();
   const group: UserGroupRecord = {
     id: groupId,
     orgId: auth.caller.orgId,
@@ -159,7 +160,7 @@ export async function handleCreateUserGroup(ctx: RequestContext): Promise<Respon
 
   for (const userId of memberIds) {
     ctx.store.directory.userGroupMembers.push({
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       orgId: auth.caller.orgId,
       groupId,
       userId,
@@ -420,7 +421,7 @@ export async function handleAddUserGroupMember(ctx: RequestContext): Promise<Res
   }
 
   ctx.store.directory.userGroupMembers.push({
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: auth.caller.orgId,
     groupId,
     userId,

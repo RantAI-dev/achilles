@@ -19,9 +19,10 @@ import type { DemoStore } from '../store';
 import { onDemoTargetedMessage } from '../chatNotificationSource';
 import { isVisibleToMember, recipientsWhoSee, threadSeqFor } from '../chatHistoryVisibility';
 import { withQuoteFor } from '../chatQuotes';
+import { randomUuid } from '../../lib/randomUuid';
 
 export function publishConversationCreated(store: DemoStore, conv: ConversationRecord): void {
-  const eventId = crypto.randomUUID();
+  const eventId = randomUuid();
   const occurredAt = store.nowIso();
   for (const member of activeEligibleMembers(store, conv)) {
     const rendered = renderConversation(store, conv, member.orgId, member.userId);
@@ -43,7 +44,7 @@ function publishToMembers(
   eventType: string,
   data: unknown
 ): void {
-  const eventId = crypto.randomUUID();
+  const eventId = randomUuid();
   const occurredAt = store.nowIso();
   for (const member of members) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
@@ -76,7 +77,7 @@ function publishMessageEvent(
   eventType: 'message.created' | 'message.updated'
 ): void {
   const threadSeq = threadSeqFor(store, conv.id, message.seq, message.threadRootId);
-  const eventId = crypto.randomUUID();
+  const eventId = randomUuid();
   const occurredAt = store.nowIso();
   for (const member of recipientsWhoSee(activeEligibleMembers(store, conv), threadSeq)) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
@@ -124,7 +125,7 @@ export function publishMessageReplied(
   const preview = buildEventPreview(replyMsg.body);
   for (const member of recipients) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       type: 'message.replied',
       occurredAt,
       tenantId: member.orgId,
@@ -157,7 +158,7 @@ export function publishMessageReacted(
   if (!authorMember || !isVisibleToMember(authorMember, targetMsg)) return;
   const occurredAt = store.nowIso();
   store.eventBus.publishToUser(authorMember.orgId, authorMember.userId, {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     type: 'message.reacted',
     occurredAt,
     tenantId: authorMember.orgId,
@@ -197,14 +198,14 @@ export function publishReadEvents(
 ): void {
   const occurredAt = store.nowIso();
   store.eventBus.publishToUser(readerOrgId, readerUserId, {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     type: 'conversation.read',
     occurredAt,
     tenantId: readerOrgId,
     data: { conversationId: conv.id, lastReadSeq, unreadCount },
   });
 
-  const memberReadEventId = crypto.randomUUID();
+  const memberReadEventId = randomUuid();
   for (const member of activeEligibleMembers(store, conv)) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
       id: memberReadEventId,
@@ -226,7 +227,7 @@ export function publishLeaveEvents(
 ): void {
   const occurredAt = store.nowIso();
   store.eventBus.publishToUser(leaverOrgId, leaverUserId, {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     type: 'conversation.left',
     occurredAt,
     tenantId: leaverOrgId,
@@ -308,7 +309,7 @@ export function publishMessageMentioned(
   const notifyPreview = messageNotificationPreview(msg.body, msg.attachments);
   for (const member of recipients) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       type: 'message.mentioned',
       occurredAt,
       tenantId: member.orgId,
@@ -347,7 +348,7 @@ export function publishMessageBuzzed(
   const notifyPreview = messageNotificationPreview(msg.body, msg.attachments);
   for (const member of visible) {
     store.eventBus.publishToUser(member.orgId, member.userId, {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       type: 'message.buzzed',
       occurredAt,
       tenantId: member.orgId,
@@ -396,7 +397,7 @@ export function publishMessageBuzzAcknowledged(
     !(senderMember.orgId === acknowledgerOrgId && senderMember.userId === acknowledgerUserId)
   ) {
     store.eventBus.publishToUser(senderMember.orgId, senderMember.userId, {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       type: 'message.buzz_acknowledged',
       occurredAt,
       tenantId: senderMember.orgId,
@@ -404,7 +405,7 @@ export function publishMessageBuzzAcknowledged(
     });
   }
   store.eventBus.publishToUser(acknowledgerOrgId, acknowledgerUserId, {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     type: 'message.buzz_acknowledged',
     occurredAt,
     tenantId: acknowledgerOrgId,

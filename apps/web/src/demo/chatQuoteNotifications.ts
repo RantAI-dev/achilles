@@ -3,6 +3,7 @@ import type { ConversationRecord, MessageRecord } from './chatStore';
 import { buildEventPreview, findActiveEligibleMember } from './chatStoreMessages';
 import { messageNotificationPreview } from '../lib/notifications/messagePreview';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 /**
  * `message.quoted` and `chat_quote_reply` for the quoted author (docs/notifications.md, W2-17). Only in
@@ -27,7 +28,7 @@ export function notifyQuotedAuthor(
   if (!author || !isVisibleToMember(author, quoted)) return notified;
 
   store.eventBus.publishToUser(author.orgId, author.userId, {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     type: 'message.quoted',
     occurredAt: quoting.createdAt,
     tenantId: author.orgId,

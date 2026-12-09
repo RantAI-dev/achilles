@@ -27,6 +27,7 @@ import { type CallerContext, type RequestContext, resolveCaller, validateDisplay
 import { publishMemberUpdatedForUser } from './chatEvents';
 import { handOverOwnedChannels } from './chatRoles';
 import { queueMemberDeactivated } from '../callsClosers';
+import { randomUuid } from '../../lib/randomUuid';
 
 type AdminUserResponse = components['schemas']['AdminUserResponse'];
 
@@ -165,7 +166,7 @@ export async function handleInviteUser(ctx: RequestContext): Promise<Response> {
     });
   }
 
-  const userId = crypto.randomUUID();
+  const userId = randomUuid();
   const now = ctx.store.nowIso();
   const user: UserRecord = {
     id: userId,
@@ -177,7 +178,7 @@ export async function handleInviteUser(ctx: RequestContext): Promise<Response> {
     acceptAnyNonEmptyPassword: false,
   };
   const membership: MembershipRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: auth.caller.orgId,
     userId,
     role,

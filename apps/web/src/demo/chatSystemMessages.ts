@@ -7,6 +7,7 @@ import {
 import { onDemoMessageCreated } from './chatNotificationSource';
 import { publishMessageCreated } from './handlers/chatEvents';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 /** Up to three target display names appear in the body; a longer list ends with "and N others". */
 const MAX_SYSTEM_BODY_NAMES = 3;
@@ -110,7 +111,7 @@ export function appendSystemMessage(
   const seq = conv.lastSeq;
   const now = store.nowIso();
   const record: MessageRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     conversationId: conv.id,
     seq,
     threadSeq: seq,

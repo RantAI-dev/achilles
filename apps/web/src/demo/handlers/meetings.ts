@@ -23,6 +23,7 @@ import type {
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { extDmPairError } from './calls';
 import { requireConversationMember } from './chatShared';
+import { randomUuid } from '../../lib/randomUuid';
 
 type JoinMeetingResponse = components['schemas']['JoinMeetingResponseSchema'];
 type MeetingPageResponse = components['schemas']['MeetingPageResponse'];
@@ -243,11 +244,11 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const now = ctx.store.meetings.nowIso();
   const participants: MeetingParticipantRecord[] = [
     {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       orgId: caller.orgId,
       userId: caller.userId,
       role: 'host',
@@ -256,7 +257,7 @@ export async function handleCreateMeeting(ctx: RequestContext): Promise<Response
       connectedAtMs: null,
     },
     ...invitedUserIds.map((uid) => ({
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       orgId: caller.orgId,
       userId: uid,
       role: 'participant' as const,

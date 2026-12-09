@@ -7,6 +7,7 @@ import { SESSION_COOKIE } from './http';
 import { directConversationBetween, PEER_CALLBACK_DELAY_MS, PEER_REPLY_DELAY_MS, PEER_TICK_MS, peerBehaviourOf } from './callPeerPersonas';
 import type { ServerFrame } from './eventBus';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 export type PeerFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -89,7 +90,7 @@ export function createDemoCallPeers(options: {
       if (behaviour === 'decline') {
         send(peerId, `/v1/calls/${call.id}/decline`);
       } else {
-        send(peerId, `/v1/calls/${call.id}/accept`, { clientId: crypto.randomUUID() });
+        send(peerId, `/v1/calls/${call.id}/accept`, { clientId: randomUuid() });
       }
     });
   }
@@ -107,7 +108,7 @@ export function createDemoCallPeers(options: {
       if (peerId === acting) return;
       const dm = directConversationBetween(store, peerId, acting);
       if (!dm) return;
-      send(peerId, '/v1/calls', { conversationId: dm.id, mediaKind: 'audio', clientId: crypto.randomUUID() });
+      send(peerId, '/v1/calls', { conversationId: dm.id, mediaKind: 'audio', clientId: randomUuid() });
     });
   }
 
@@ -139,7 +140,7 @@ export function createDemoCallPeers(options: {
     for (const membership of store.memberships) {
       if (membership.orgId !== orgId || membership.deactivatedAt !== null) continue;
       const peerId = membership.userId;
-      const token = crypto.randomUUID();
+      const token = randomUuid();
       store.createSession(token, peerId, orgId);
       sessions.set(peerId, token);
       unsubscribes.push(store.eventBus.subscribeUser(orgId, peerId, (frame) => onFrame(peerId, frame)));

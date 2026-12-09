@@ -1,6 +1,7 @@
 import type { components } from '../api/schema.gen';
 import meetingsFixture from './fixtures/meetings.json';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 export type MeetingKind = components['schemas']['MeetingKindResponse'];
 export type MeetingStatus = components['schemas']['MeetingStatusResponse'];
@@ -93,7 +94,7 @@ export class MeetingsStore {
       if (!hostMembership) continue;
       const participants: MeetingParticipantRecord[] = [
         {
-          id: crypto.randomUUID(),
+          id: randomUuid(),
           orgId: hostMembership.orgId,
           userId: raw.hostId,
           role: 'host',
@@ -107,7 +108,7 @@ export class MeetingsStore {
         const member = store.findMembership(hostMembership.orgId, pid);
         if (!member) continue;
         participants.push({
-          id: crypto.randomUUID(),
+          id: randomUuid(),
           orgId: hostMembership.orgId,
           userId: pid,
           role: 'participant',

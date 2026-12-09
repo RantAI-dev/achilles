@@ -50,6 +50,7 @@ import {
   requireConversationMember,
   sameStringArray,
 } from './chatShared';
+import { randomUuid } from '../../lib/randomUuid';
 
 const MAX_MESSAGE_LIMIT = 100;
 const MAX_MESSAGE_BODY_LEN = 4000;
@@ -352,7 +353,7 @@ export async function handleSendMessage(ctx: RequestContext): Promise<Response> 
   const seq = conv.lastSeq;
   const now = ctx.store.nowIso();
   const record: MessageRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     conversationId: convId,
     seq,
     threadSeq: rootMsg ? rootMsg.seq : seq,

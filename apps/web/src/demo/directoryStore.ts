@@ -5,6 +5,7 @@ import userGroupsFixture from './fixtures/user-groups.json';
 import usersFixture from './fixtures/users.json';
 import { isEligibleTeamMember } from './handlers/teamsValidate';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 export type WorkingHours = components['schemas']['WorkingHours'];
 
@@ -168,7 +169,7 @@ export class DirectoryStore {
         if (seen.has(userId)) continue;
         seen.add(userId);
         this.userGroupMembers.push({
-          id: crypto.randomUUID(),
+          id: randomUuid(),
           orgId: orgFixture.id,
           groupId: g.id,
           userId,

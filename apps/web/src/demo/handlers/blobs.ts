@@ -17,6 +17,7 @@ import {
 import { detectMediaType } from '../../lib/mediaSniff';
 import { type RequestContext, resolveCaller } from './auth';
 import { isPlainObject, parseChatJsonBody } from './chatShared';
+import { randomUuid } from '../../lib/randomUuid';
 
 const MAX_FILENAME_CHARS = 255;
 const MAX_SIZE_BYTES = 26_214_400;
@@ -189,7 +190,7 @@ export async function handleCreateBlob(ctx: RequestContext): Promise<Response> {
   }
 
   const sha256 = rawSha.toLowerCase();
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const nowMs = Date.now();
   const createdAt = new Date(nowMs).toISOString();
   const expiresAtMs = nowMs + UPLOAD_TTL_MS;

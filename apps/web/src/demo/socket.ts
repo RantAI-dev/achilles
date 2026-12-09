@@ -3,6 +3,7 @@ import type { PresenceStatus, ServerFrame } from './eventBus';
 import { parseUuid } from './http';
 import { hasDuplicateTopLevelKey } from './jsonKeys';
 import type { DemoStore, OrgRole } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 const MAX_TEXT_BYTES = 16 * 1024;
 const MAX_WATCHED_USERS = 100;
@@ -125,7 +126,7 @@ export function createContractSocketClass(
     onerror: ((event: unknown) => void) | null = null;
 
     private readonly listeners = new Map<string, ListenerEntry[]>();
-    private readonly requestId = crypto.randomUUID();
+    private readonly requestId = randomUuid();
     private readonly socketOrigin: string | null;
 
     private openTimer: ReturnType<typeof setTimeout> | null = null;

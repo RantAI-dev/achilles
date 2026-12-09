@@ -24,8 +24,8 @@ function sources(dir: string): string[] {
 const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function fillFromSeed(seed: number) {
+  let value = seed;
   return (array: Uint8Array) => {
-    let value = seed;
     for (let i = 0; i < array.length; i++) {
       value = (value * 1103515245 + 12345) & 0x7fffffff;
       array[i] = value & 0xff;
@@ -90,8 +90,9 @@ describe('randomUuid', () => {
 describe('DemoStore on an insecure context', () => {
   it('constructs with only getRandomValues available', () => {
     const original = globalThis.crypto;
+    const getRandomValues = original.getRandomValues.bind(original);
     Object.defineProperty(globalThis, 'crypto', {
-      value: { getRandomValues: (array: Uint8Array) => crypto.getRandomValues(array) },
+      value: { getRandomValues: (array: Uint8Array) => getRandomValues(array) },
       configurable: true,
     });
     try {

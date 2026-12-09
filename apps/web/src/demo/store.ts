@@ -12,6 +12,7 @@ import { isValidEmail, normalizeEmail } from './http';
 import { MeetingsStore } from './meetingsStore';
 import { NotificationsStore } from './notificationsStore';
 import { runScheduledJobs } from './scheduledJobs';
+import { randomUuid } from '../lib/randomUuid';
 
 export type OrgRole = components['schemas']['OrgRole'];
 export type MembershipStatus = components['schemas']['AdminUserStatus'];
@@ -235,7 +236,7 @@ export class DemoStore {
       });
       this.userIdsByEmail.set(normalized, u.id);
       this.memberships.push({
-        id: crypto.randomUUID(),
+        id: randomUuid(),
         orgId: orgFixture.id,
         userId: u.id,
         role: u.orgRole as OrgRole,
@@ -264,7 +265,7 @@ export class DemoStore {
       const roster = [t.leadId, ...t.memberIds.filter((id) => (seen.has(id) ? false : (seen.add(id), true)))];
       for (const userId of roster) {
         this.teamMembers.push({
-          id: crypto.randomUUID(),
+          id: randomUuid(),
           orgId: orgFixture.id,
           teamId: t.id,
           userId,
@@ -290,7 +291,7 @@ export class DemoStore {
       });
       this.userIdsByEmail.set(normalized, extUser.id);
       this.memberships.push({
-        id: crypto.randomUUID(),
+        id: randomUuid(),
         orgId: extUser.orgId,
         userId: extUser.id,
         role: extUser.orgRole as OrgRole,
@@ -422,7 +423,7 @@ export class DemoStore {
   createAuthToken(userId: string, kind: 'invite' | 'password_reset', token: string): AuthTokenRecord {
     const ttl = kind === 'invite' ? INVITE_TTL_MS : RESET_TTL_MS;
     const rec: AuthTokenRecord = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       userId,
       kind,
       token,
@@ -459,7 +460,7 @@ export class DemoStore {
     metadata?: Record<string, unknown>
   ): void {
     this.auditLogs.push({
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       seq: this.nextSeq(),
       orgId,
       action,
@@ -479,14 +480,14 @@ export class DemoStore {
   contractFixtures(): ContractFixturesApi {
     return {
       createOrg: async (name = 'Contract Org') => {
-        const id = crypto.randomUUID();
+        const id = randomUuid();
         this.orgs.set(id, { id, name });
         return id;
       },
       createUser: async (opts = {}) => {
         const orgId = opts.orgId ?? (await this.contractFixtures().createOrg());
-        const userId = crypto.randomUUID();
-        const email = `user-${crypto.randomUUID().replaceAll('-', '')}@contract.test`;
+        const userId = randomUuid();
+        const email = `user-${randomUuid().replaceAll('-', '')}@contract.test`;
         const normalized = normalizeEmail(email);
         const status = (opts.status ?? 'active') as MembershipStatus;
         const role = (opts.role ?? 'member') as OrgRole;
@@ -503,7 +504,7 @@ export class DemoStore {
         });
         this.userIdsByEmail.set(normalized, userId);
         this.memberships.push({
-          id: crypto.randomUUID(),
+          id: randomUuid(),
           orgId,
           userId,
           role,
@@ -530,7 +531,7 @@ export class DemoStore {
       addMembership: async (orgId, userId, role) => {
         const now = this.nowIso();
         this.memberships.push({
-          id: crypto.randomUUID(),
+          id: randomUuid(),
           orgId,
           userId,
           role: role as OrgRole,
@@ -553,7 +554,7 @@ export class DemoStore {
         if (!isValidEmail(normalized)) return;
         const now = this.nowIso();
         this.externalContacts.push({
-          id: crypto.randomUUID(),
+          id: randomUuid(),
           orgId,
           userId,
           contactUserId: null,

@@ -20,6 +20,7 @@ import {
   validatePatchTeamFields,
   validatePatchTeamShape,
 } from './teamsValidate';
+import { randomUuid } from '../../lib/randomUuid';
 
 type TeamResponse = components['schemas']['TeamResponse'];
 type TeamMemberResponse = components['schemas']['TeamMemberResponse'];
@@ -146,7 +147,7 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
     });
   }
 
-  const teamId = crypto.randomUUID();
+  const teamId = randomUuid();
   const now = ctx.store.nowIso();
   const team: TeamRecord = {
     id: teamId,
@@ -169,7 +170,7 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
   ];
   for (const userId of roster) {
     ctx.store.teamMembers.push({
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       orgId: auth.caller.orgId,
       teamId,
       userId,
@@ -265,7 +266,7 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
     );
     if (!alreadyMember) {
       ctx.store.teamMembers.push({
-        id: crypto.randomUUID(),
+        id: randomUuid(),
         orgId: auth.caller.orgId,
         teamId: team.id,
         userId: finalLeadId,
@@ -394,7 +395,7 @@ export async function handleAddTeamMember(ctx: RequestContext): Promise<Response
   }
 
   const tm: TeamMemberRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: auth.caller.orgId,
     teamId,
     userId,

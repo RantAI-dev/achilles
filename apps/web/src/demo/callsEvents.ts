@@ -4,12 +4,13 @@ import { activeEligibleMembers, type ConversationRecord } from './chatStore';
 import type { CallParticipantRecord, CallRecord } from './callsStore';
 import { toCallSnapshot } from './callsView';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 export type RingStopReason = 'answered' | 'declined' | 'cancelled' | 'missed' | 'revoked' | 'ended';
 
 function publishTo(store: DemoStore, orgId: string, userId: string, type: string, data: unknown): void {
   store.eventBus.publishToUser(orgId, userId, {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     type,
     occurredAt: store.nowIso(),
     tenantId: orgId,
@@ -44,7 +45,7 @@ export function publishRingStopped(
 /** `call.updated` to every active member of the conversation, the server's aggregate delivery. */
 export function publishUpdatedToMembers(store: DemoStore, conv: ConversationRecord | undefined, call: CallRecord): void {
   if (!conv) return;
-  const eventId = crypto.randomUUID();
+  const eventId = randomUuid();
   const occurredAt = store.nowIso();
   const data = { call: toCallSnapshot(call) };
   for (const member of activeEligibleMembers(store, conv)) {
