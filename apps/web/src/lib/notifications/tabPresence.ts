@@ -1,9 +1,10 @@
-import { randomUuid } from '../randomUuid';
 /**
  * Sibling-tab presence for OS alerts. Every open tab receives the same live frames, so without
  * this each tab would fire its own alert. Tabs announce their visibility and focus on a
  * BroadcastChannel, and only tabs of the same user count as siblings.
  */
+
+import { randomUuid } from '../randomUuid';
 
 export const TAB_PRESENCE_CHANNEL = 'achilles-notify';
 /** Each tab re-announces this often, so a tab that stays visible never looks stale. */

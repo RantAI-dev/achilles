@@ -48,12 +48,16 @@ describe('randomUuid', () => {
   });
 
   it('uses crypto.randomUUID when available', () => {
-    const source: RandomSource = { randomUUID: () => '123e4567-e89b-42d3-a456-426614174000' };
-    const first = randomUuid(source);
-    const second = randomUuid(source);
-    expect(first).toMatch(V4);
-    expect(second).toMatch(V4);
-    // Same injected value keeps both equal; differing is checked on the other tiers.
+    const fixed = '123e4567-e89b-42d3-a456-426614174000';
+    let calls = 0;
+    const source: RandomSource = {
+      randomUUID: () => {
+        calls += 1;
+        return fixed;
+      },
+    };
+    expect(randomUuid(source)).toBe(fixed);
+    expect(calls).toBe(1);
   });
 
   it('falls back to crypto.getRandomValues', () => {
