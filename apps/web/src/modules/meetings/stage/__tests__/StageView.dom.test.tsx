@@ -154,10 +154,9 @@ describe('StageView controls', () => {
     expect(changes.at(-1)?.pinnedIdentity).toBeNull();
   });
 
-  it('hides my view from the tile menu, then shows it again', async () => {
+  it('hides my floating self view with its minimize button, then shows it again', () => {
     render(<Harness participants={[ME, ANA]} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Options for Alex Rahman' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Hide my view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize my view' }));
     expect(slot('self')).toHaveLength(0);
     expect(slot('main')[0].getAttribute('data-participant-id')).toBe(ANA.userId);
 
@@ -171,6 +170,21 @@ describe('StageView controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Minimize my view' }));
     expect(slot('self')).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Show my view' })).toBeTruthy();
+  });
+
+  it('gives the floating self view its minimize button and no tile menu', () => {
+    render(<Harness participants={[ME, ANA]} />);
+    const selfWrapper = slot('self')[0].parentElement as HTMLElement;
+    expect(selfWrapper.querySelector('button[aria-label="Minimize my view"]')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Options for Alex Rahman' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Options for Ana Putri' })).toBeTruthy();
+  });
+
+  it('sizes the minimize button for a 72 px self tile (class only: happy-dom has no layout)', () => {
+    render(<Harness participants={[ME, ANA]} />);
+    const minimize = screen.getByRole('button', { name: 'Minimize my view' });
+    expect(minimize.className).toContain('h-6');
+    expect(minimize.className).toContain('w-6');
   });
 
   it('folds the people that do not fit into a +N tile that switches to speaker view', () => {
