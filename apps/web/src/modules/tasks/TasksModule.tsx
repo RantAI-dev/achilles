@@ -9,7 +9,6 @@ import {
   Bookmark,
   Bug,
   Calendar,
-  Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
@@ -27,9 +26,7 @@ import {
   Minus,
   Play,
   Plus,
-  Send,
   Settings,
-  X,
   XCircle,
 } from 'lucide-react';
 import { useOrgCalendarSettings } from '../../api/queries/useCalendar';
@@ -43,6 +40,7 @@ import { MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSepa
 import { PageHeader, PageMoreMenu } from '../../components/layout/PageHeader';
 import { TaskFilterMenu } from './TaskFilterMenu';
 import { TaskListTable } from './TaskListTable';
+import { TaskDetailPanel } from './TaskDetailPanel';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { Tooltip } from '../../components/ui/tooltip';
@@ -314,9 +312,6 @@ export const TasksModule: React.FC = () => {
     startSprint,
     completeSprint,
     createSprint,
-    toggleTaskSubtask,
-    addTaskSubtask,
-    addTaskComment,
     navigateToEntity,
     getUserById,
     showToast,
@@ -344,8 +339,6 @@ export const TasksModule: React.FC = () => {
   const [newSprintGoal, setNewSprintGoal] = useState('');
 
   // Drawer interactive inputs
-  const [subtaskInput, setSubtaskInput] = useState('');
-  const [commentInput, setCommentInput] = useState('');
 
   // Create Issue Dialog state. Open state lives in context so AppRail and CommandPalette can open it.
   const [draftType, setDraftType] = useState<TaskIssueType>('story');
@@ -2672,518 +2665,27 @@ export const TasksModule: React.FC = () => {
           )}
         </div>
 
-        {/* Rich Right-Side Issue Drawer (w-[420px], progressive disclosure) */}
         {selectedTask && (
-          <aside className="w-[420px] shrink-0 border-l border-border bg-card p-5 pb-24 flex flex-col gap-4 overflow-y-auto">
-            {/* Top Bar */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-medium text-foreground capitalize">
-                  <IssueTypeIcon type={selectedTask.issueType} />
-                  <span>{selectedTask.issueType ?? 'task'}</span>
-                </span>
-                {selectedTask.key && (
-                  <span className="text-xs font-mono font-semibold text-muted-foreground tabular-nums">
-                    {selectedTask.key}
-                  </span>
-                )}
-              </div>
-              <Tooltip content="Close details" side="left">
-                <button
-                  type="button"
-                  onClick={() => setSelectedTaskId(null)}
-                  aria-label="Close issue details"
-                  className="h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </Tooltip>
-            </div>
-
-            {/* Editable Title */}
-            <div>
-              <input
-                type="text"
-                value={selectedTask.title}
-                onChange={(e) => updateTask(selectedTask.id, { title: e.target.value })}
-                className="w-full rounded-md border border-transparent hover:border-border focus:border-primary bg-transparent px-2 py-1.5 -mx-2 text-base font-semibold text-foreground focus:outline-none transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
-              />
-            </div>
-
-            {/* Blocked By Badge + Source Link */}
-            {(selectedTask.blockedByKey || selectedTask.sourceModule !== 'tasks') && (
-              <div className="flex flex-wrap items-center gap-2">
-                {selectedTask.blockedByKey && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const blocker = tasksByKey.get(selectedTask.blockedByKey!);
-                      if (blocker) setSelectedTaskId(blocker.id);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                  >
-                    <AlertOctagon className="h-3.5 w-3.5" />
-                    <span className="tabular-nums">Blocked by {selectedTask.blockedByKey}</span>
-                  </button>
-                )}
-
-                {selectedTask.sourceModule !== 'tasks' && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2.5 text-xs text-primary"
-                    onClick={() =>
-                      navigateToEntity(selectedTask.sourceModule, selectedTask.sourceEntityId)
-                    }
-                  >
-                    <span className="truncate">Open in {selectedTask.sourceLabel}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-                  </Button>
-                )}
-              </div>
-            )}
-
-            {/* Reporter & Triage Provenance */}
-            {(selectedTask.reporterId || selectedTask.triagedById) && (
-              <div className="rounded-md border border-border/80 bg-muted/30 px-3 py-2.5 space-y-1.5 text-xs">
-                {selectedTask.reporterId && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">Reported by</span>
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <UserAvatar user={getUserById(selectedTask.reporterId)} size="xs" />
-                      <span className="font-medium text-foreground truncate">
-                        {getUserById(selectedTask.reporterId).name}
-                      </span>
-                      {selectedTask.reportedAt && (
-                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums shrink-0">
-                          · {selectedTask.reportedAt}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {selectedTask.triagedById && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">
-                      {selectedTask.triageDecision === 'declined'
-                        ? 'Declined by'
-                        : selectedTask.triageDecision === 'duplicate'
-                          ? 'Marked duplicate by'
-                          : 'Accepted by'}
-                    </span>
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <UserAvatar user={getUserById(selectedTask.triagedById)} size="xs" />
-                      <span className="font-medium text-foreground truncate">
-                        {getUserById(selectedTask.triagedById).name}
-                      </span>
-                      {selectedTask.triagedAt && (
-                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums shrink-0">
-                          · {selectedTask.triagedAt}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Editable Description */}
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-muted-foreground block">Description</span>
-              <textarea
-                rows={3}
-                value={selectedTask.notes ?? ''}
-                onChange={(e) => updateTask(selectedTask.id, { notes: e.target.value })}
-                placeholder="Add acceptance criteria, links, or context..."
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
-              />
-            </label>
-
-            {/* Environment & Steps to Reproduce (when present) */}
-            {(selectedTask.environment || selectedTask.stepsToReproduce) && (
-              <div className="rounded-md border border-border bg-muted/25 p-3 space-y-2.5">
-                {selectedTask.environment && (
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block">
-                      Environment
-                    </span>
-                    <span className="inline-flex items-center rounded border border-border bg-background px-2 py-0.5 text-xs font-mono text-foreground">
-                      {selectedTask.environment}
-                    </span>
-                  </div>
-                )}
-                {selectedTask.stepsToReproduce && (
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block">
-                      Steps to Reproduce
-                    </span>
-                    <p className="text-xs text-foreground/90 whitespace-pre-wrap leading-relaxed">
-                      {selectedTask.stepsToReproduce}
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Structured Metadata Grid */}
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Status</span>
-                <Select
-                  value={selectedTask.status}
-                  onValueChange={(next) => updateTask(selectedTask.id, { status: next })}
-                  options={STATUS_SELECT_OPTIONS}
-                  aria-label="Issue status"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Priority</span>
-                <Select
-                  value={selectedTask.priority}
-                  onValueChange={(next) => updateTask(selectedTask.id, { priority: next })}
-                  options={PRIORITY_SELECT_OPTIONS}
-                  aria-label="Issue priority"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Type</span>
-                <Select
-                  value={selectedTask.issueType ?? 'task'}
-                  onValueChange={(next) => updateTask(selectedTask.id, { issueType: next })}
-                  options={ISSUE_TYPE_SELECT_OPTIONS}
-                  aria-label="Issue type"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Story Points</span>
-                <Select
-                  value={
-                    selectedTask.storyPoints !== undefined
-                      ? String(selectedTask.storyPoints)
-                      : '__none__'
-                  }
-                  onValueChange={(next) =>
-                    updateTask(selectedTask.id, {
-                      storyPoints:
-                        next === '__none__' ? undefined : Number.parseInt(next, 10),
-                    })
-                  }
-                  options={STORY_POINTS_OPTIONS}
-                  aria-label="Story points"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Assignee</span>
-                <Select
-                  value={selectedTask.assigneeId}
-                  onValueChange={(next) => updateTask(selectedTask.id, { assigneeId: next })}
-                  options={assigneeOptions}
-                  aria-label="Assignee"
-                  className="w-full"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Project</span>
-                <Select
-                  value={selectedTask.projectId ?? '__none__'}
-                  onValueChange={(next) =>
-                    updateTask(selectedTask.id, {
-                      projectId: next === '__none__' ? undefined : next,
-                      sprintId: undefined,
-                      epicId: undefined,
-                    })
-                  }
-                  options={projectOptions}
-                  aria-label="Project"
-                  className="w-full"
-                />
-              </div>
-
-              {selectedTask.projectId && selectedTask.issueType !== 'epic' && (
-                <>
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-medium text-muted-foreground block">Sprint</span>
-                    <Select
-                      value={selectedTask.sprintId ?? '__backlog__'}
-                      onValueChange={(next) =>
-                        updateTask(selectedTask.id, {
-                          sprintId: next === '__backlog__' ? undefined : next,
-                        })
-                      }
-                      options={[
-                        { value: '__backlog__', label: 'Backlog' },
-                        ...selectedTaskSprints.map((s) => ({
-                          value: s.id,
-                          label: s.status === 'active' ? `${s.name} (Active)` : s.name,
-                        })),
-                      ]}
-                      aria-label="Sprint"
-                      className="w-full"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-medium text-muted-foreground block">
-                      Parent Epic
-                    </span>
-                    <Select
-                      value={selectedTask.epicId ?? '__none__'}
-                      onValueChange={(next) =>
-                        updateTask(selectedTask.id, {
-                          epicId: next === '__none__' ? undefined : next,
-                        })
-                      }
-                      options={[
-                        { value: '__none__', label: 'None' },
-                        ...selectedTaskEpics.map((ep) => ({
-                          value: ep.id,
-                          label: `${ep.key ?? ''} ${ep.title}`.trim(),
-                        })),
-                      ]}
-                      aria-label="Parent epic"
-                      className="w-full"
-                    />
-                  </div>
-                </>
-              )}
-
-              <div className="space-y-1.5 block">
-                <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                  <Calendar className="h-3.5 w-3.5" /> Start Date
-                </span>
-                <DatePicker
-                  className="w-full"
-                  value={selectedTask.startDate ?? ''}
-                  onValueChange={(next) => updateTask(selectedTask.id, { startDate: next })}
-                  clearable
-                  weekStartsOn={calSettings.weekStartsOn}
-                  workingDays={calSettings.workingDays}
-                  holidayByDate={holidayByDate}
-                  aria-label="Start date"
-                />
-              </div>
-
-              <div className="space-y-1.5 block">
-                <span className="text-xs font-medium text-muted-foreground flex items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1">
-                    <Calendar className="h-3.5 w-3.5" /> Due Date
-                  </span>
-                  {selectedTask.dueDate && (
-                    <TaskDueBadge
-                      dueDate={selectedTask.dueDate}
-                      completed={selectedTask.completed}
-                      status={selectedTask.status}
-                      compact
-                    />
-                  )}
-                </span>
-                <DatePicker
-                  className="w-full"
-                  value={selectedTask.dueDate}
-                  onValueChange={(next) => updateTask(selectedTask.id, { dueDate: next })}
-                  clearable
-                  weekStartsOn={calSettings.weekStartsOn}
-                  workingDays={calSettings.workingDays}
-                  holidayByDate={holidayByDate}
-                  aria-label="Due date"
-                />
-              </div>
-
-              <div className="col-span-2 space-y-1.5">
-                <DueDatePresetPills
-                  value={selectedTask.dueDate}
-                  onChange={(nextIso) => updateTask(selectedTask.id, { dueDate: nextIso })}
-                  sprintEndDate={
-                    selectedTask.projectId
-                      ? sprints.find((s) => s.id === selectedTask.sprintId)?.endDate ??
-                        sprints.find(
-                          (s) => s.projectId === selectedTask.projectId && s.status === 'active'
-                        )?.endDate
-                      : undefined
-                  }
-                />
-                {selectedTask.startDate &&
-                  selectedTask.dueDate &&
-                  selectedTask.dueDate < selectedTask.startDate && (
-                    <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                      <span>Due date is earlier than start date.</span>
-                    </p>
-                  )}
-              </div>
-            </div>
-
-            {/* Subtasks Section */}
-            <div className="pt-3 border-t border-border space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Subtasks
-                </span>
-                <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                  {selectedTask.subtasks?.filter((s) => s.done).length ?? 0}/
-                  {selectedTask.subtasks?.length ?? 0} completed
-                </span>
-              </div>
-
-              {(selectedTask.subtasks?.length ?? 0) > 0 && (
-                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                  <div
-                    className="h-full bg-emerald-500 transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]"
-                    style={{
-                      width: `${Math.round(
-                        ((selectedTask.subtasks?.filter((s) => s.done).length ?? 0) /
-                          (selectedTask.subtasks?.length || 1)) *
-                          100
-                      )}%`,
-                    }}
-                  />
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                {(selectedTask.subtasks ?? []).map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => toggleTaskSubtask(selectedTask.id, st.id)}
-                    className="w-full flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-muted/50 transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] cursor-pointer"
-                  >
-                    <span
-                      className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                        st.done
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-border bg-background'
-                      }`}
-                    >
-                      {st.done && <Check className="h-3 w-3" />}
-                    </span>
-                    <span
-                      className={`text-sm ${
-                        st.done ? 'line-through text-muted-foreground' : 'text-foreground'
-                      }`}
-                    >
-                      {st.title}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!subtaskInput.trim()) return;
-                  addTaskSubtask(selectedTask.id, subtaskInput);
-                  setSubtaskInput('');
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  type="text"
-                  value={subtaskInput}
-                  onChange={(e) => setSubtaskInput(e.target.value)}
-                  placeholder="+ Add subtask..."
-                  className="flex-1 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                />
-                {subtaskInput.trim() && (
-                  <Button type="submit" size="sm" variant="outline" className="h-9">
-                    Add
-                  </Button>
-                )}
-              </form>
-            </div>
-
-            {/* Comments & Activity Section */}
-            <div className="pt-3 border-t border-border space-y-3">
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground tabular-nums block">
-                Comments &amp; Activity ({(selectedTask.comments?.length ?? 0) + (selectedTask.activityLog?.length ?? 0)})
-              </span>
-
-              {(selectedTask.activityLog?.length ?? 0) > 0 && (
-                <div className="rounded-md border border-border/80 bg-muted/20 divide-y divide-border/60">
-                  {(selectedTask.activityLog ?? []).map((entry) => {
-                    const actor = getUserById(entry.actorId);
-                    return (
-                      <div
-                        key={entry.id}
-                        className="px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <UserAvatar user={actor} size="xs" />
-                          <span className="text-muted-foreground truncate">{entry.text}</span>
-                        </div>
-                        <span className="text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
-                          {entry.timestamp}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="space-y-2.5">
-                {(selectedTask.comments ?? []).map((cmt) => {
-                  const author = getUserById(cmt.authorId);
-                  return (
-                    <div
-                      key={cmt.id}
-                      className="rounded-md border border-border/80 bg-muted/25 p-2.5 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <UserAvatar user={author} size="xs" />
-                          <span className="text-xs font-semibold text-foreground truncate">
-                            {author.name}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
-                          {cmt.timestamp}
-                        </span>
-                      </div>
-                      <p className="text-sm text-foreground/90 leading-snug">{cmt.content}</p>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!commentInput.trim()) return;
-                  addTaskComment(selectedTask.id, commentInput);
-                  setCommentInput('');
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  type="text"
-                  value={commentInput}
-                  onChange={(e) => setCommentInput(e.target.value)}
-                  placeholder="Add a comment..."
-                  className="flex-1 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                />
-                <Tooltip content="Post comment" side="top">
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={!commentInput.trim()}
-                    className="h-9 px-3"
-                    aria-label="Post comment"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                  </Button>
-                </Tooltip>
-              </form>
-            </div>
-          </aside>
+          <TaskDetailPanel
+            key={selectedTask.id}
+            task={selectedTask}
+            onClose={() => setSelectedTaskId(null)}
+            onOpenTask={setSelectedTaskId}
+            tasksByKey={tasksByKey}
+            assigneeOptions={assigneeOptions}
+            projectOptions={projectOptions}
+            sprints={selectedTaskSprints}
+            epics={selectedTaskEpics}
+            sprintEndDate={
+              selectedTask.projectId
+                ? sprints.find((s) => s.id === selectedTask.sprintId)?.endDate ??
+                  sprints.find((s) => s.projectId === selectedTask.projectId && s.status === 'active')?.endDate
+                : undefined
+            }
+            weekStartsOn={calSettings.weekStartsOn}
+            workingDays={calSettings.workingDays}
+            holidayByDate={holidayByDate}
+          />
         )}
           </>
         )}

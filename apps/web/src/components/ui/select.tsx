@@ -14,7 +14,8 @@ export interface SelectProps<T extends string = string> {
   options: ReadonlyArray<SelectOption<T>>;
   placeholder?: string;
   size?: 'sm' | 'md';
-  variant?: 'default' | 'cell';
+  /** `property`: a borderless value in a property list (task details), with no chevron. */
+  variant?: 'default' | 'cell' | 'property';
   hideChevron?: boolean;
   renderValue?: (selectedOption: SelectOption<T> | undefined, value: T) => React.ReactNode;
   renderOption?: (option: SelectOption<T>) => React.ReactNode;
@@ -56,7 +57,9 @@ export function Select<T extends string = string>({
         id={id}
         aria-label={ariaLabel}
         className={cn(
-          variant === 'cell'
+          variant === 'property'
+            ? 'inline-flex max-w-full items-center gap-2 h-8 -mx-2 px-2 rounded-md bg-transparent text-[13px] text-foreground select-none cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover data-[popup-open]:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50'
+            : variant === 'cell'
             ? 'inline-flex items-center justify-between gap-1.5 w-full h-full px-2.5 bg-transparent text-foreground select-none cursor-pointer transition-[background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-muted/35 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50'
             : cn(
                 'inline-flex items-center justify-between gap-2 rounded-md border border-border bg-background text-foreground select-none cursor-pointer transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
@@ -74,7 +77,7 @@ export function Select<T extends string = string>({
             return matched ? matched.label : placeholder ?? String(selectedValue ?? '');
           }}
         </BaseSelect.Value>
-        {!hideChevron && (
+        {!hideChevron && variant !== 'property' && (
           <BaseSelect.Icon className="shrink-0 text-muted-foreground">
             <ChevronDown className={size === 'sm' || variant === 'cell' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
           </BaseSelect.Icon>
