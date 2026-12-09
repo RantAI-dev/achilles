@@ -40,6 +40,7 @@ import { SearchInput } from '../ui/SearchInput';
 import { SpaceIcon } from '../ui/SpaceIcon';
 import { Switch } from '../ui/switch';
 import { Tooltip } from '../ui/tooltip';
+import { useSidebarWidth } from './sidebarWidth';
 import {
   canCreateSpace,
   canEditAsset,
@@ -130,6 +131,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     everOpen.current = true;
   }
   const activeModule = shownRef.current;
+  const sidebarSize = useSidebarWidth();
   const {
     layers: calendarLayers,
     toggleLayer: toggleCalendarLayer,
@@ -254,11 +256,11 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
   return (
     <div
       inert={!open}
-      style={{ '--sbw': open ? (activeModule === 'chat' ? '288px' : '232px') : '0px' } as React.CSSProperties}
-      className={`h-full shrink-0 w-[var(--sbw)] overflow-hidden transition-[width] duration-[240ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${className ?? ''}`}
+      style={{ '--sbw': open && !sidebarSize.collapsing ? `${sidebarSize.width}px` : '0px', '--sbw-open': `${sidebarSize.width}px` } as React.CSSProperties}
+      className={`h-full shrink-0 w-[var(--sbw)] overflow-hidden ${sidebarSize.resizing && !sidebarSize.collapsing ? '' : 'transition-[width] duration-[240ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none'} ${className ?? ''}`}
     >
     <aside
-      className={`${activeModule === 'chat' ? 'w-[288px]' : 'w-[232px]'} max-md:w-full h-full bg-sidebar shadow-[inset_-1px_0_0_var(--sidebar-border)] flex flex-col overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none ${open ? 'opacity-100' : 'opacity-0'}`}
+      className={`w-[var(--sbw-open)] max-md:w-full h-full bg-sidebar border-r border-sidebar-border flex flex-col overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none ${open ? 'opacity-100' : 'opacity-0'}`}
     >
       {/* LARK MESSENGER CHAT SIDEBAR */}
       {activeModule === 'chat' && <ChatSidebarSection />}
