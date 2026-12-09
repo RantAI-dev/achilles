@@ -1,4 +1,5 @@
 import type { ConnectionState, DisconnectReason, Room, Track } from 'livekit-client';
+import { requireDeviceSwitched, toDeviceOptions } from './deviceOptions';
 import {
   MEDIA_TOPICS,
   MEETING_REACTIONS,
@@ -409,6 +410,15 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             binding.track?.detach(element);
             binding.track = null;
           };
+        },
+        async listDevices(kind) {
+          return toDeviceOptions(await lk.Room.getLocalDevices(kind, false), kind);
+        },
+        getActiveDevice(kind) {
+          return room.getActiveDevice(kind);
+        },
+        async switchDevice(kind, deviceId) {
+          requireDeviceSwitched(await room.switchActiveDevice(kind, deviceId));
         },
         async leave() {
           if (leftByUser) return;
