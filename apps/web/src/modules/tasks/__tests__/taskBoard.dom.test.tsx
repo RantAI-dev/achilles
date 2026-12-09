@@ -83,4 +83,25 @@ describe('TaskBoard', () => {
     drag(card, column('To do'));
     expect(onMove).not.toHaveBeenCalled();
   });
+
+  it('changes status without dragging through the next-step button on each card', () => {
+    const { onMove, column } = setup([task('a', 'todo'), task('b', 'in_progress'), task('c', 'in_review'), task('d', 'done')]);
+    const step = (col: string, name: RegExp) => fireEvent.click(within(column(col)).getByRole('button', { name }));
+    step('To do', /^Start: move to In progress$/);
+    step('In progress', /^Review: move to In review$/);
+    step('In review', /^Done: move to Done$/);
+    step('Done', /^Reopen: move to To do$/);
+    expect(onMove.mock.calls).toEqual([
+      ['a', 'in_progress'],
+      ['b', 'in_review'],
+      ['c', 'done'],
+      ['d', 'todo'],
+    ]);
+  });
+
+  it('starts a backlog item shown under To do on my tasks', () => {
+    const { onMove, column } = setup([task('a', 'backlog')], true);
+    fireEvent.click(within(column('To do')).getByRole('button', { name: /^Start:/ }));
+    expect(onMove).toHaveBeenCalledWith('a', 'in_progress');
+  });
 });
