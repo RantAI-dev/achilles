@@ -27,7 +27,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  resolve:
+  # One job on purpose: every job waits in the org's shared runner queue, and the old
+  # resolve -> build-web/build-server -> tag-staging graph paid that queue three times.
+  images:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' &&
@@ -35,9 +37,7 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      target_sha: ${{ steps.target.outputs.target_sha }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,73 +65,50 @@ jobs:
             echo "TARGET_SHA $target_sha is not on origin/main" >&2
             exit 1
           fi
+          # The checkout above is the event's ref (current main on workflow_run), not TARGET_SHA.
+          # Building that tree would tag a newer commit as sha-<TARGET_SHA>.
+          git checkout --detach "$target_sha"
+          test "$(git rev-parse HEAD)" = "$target_sha"
           echo "Resolved TARGET_SHA=$target_sha"
           echo "target_sha=$target_sha" >> "$GITHUB_OUTPUT"
-
-  build-web:
-    needs: resolve
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.resolve.outputs.target_sha }}
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # The build cache lives in its own GHCR package, so it uses no Actions cache quota and adds
+      # no tag to the image packages. A failed cache push warns instead of failing the deploy.
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: deploy/staging/web.Dockerfile
           push: true
-          tags: ghcr.io/rantai-dev/achilles-web:sha-${{ needs.resolve.outputs.target_sha }}
-          labels: org.opencontainers.image.revision=${{ needs.resolve.outputs.target_sha }}
-          cache-from: type=gha,scope=achilles-web
-          cache-to: type=gha,mode=max,scope=achilles-web
-
-  build-server:
-    needs: resolve
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.resolve.outputs.target_sha }}
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          tags: ghcr.io/rantai-dev/achilles-web:sha-${{ steps.target.outputs.target_sha }}
+          labels: org.opencontainers.image.revision=${{ steps.target.outputs.target_sha }}
+          cache-from: type=registry,ref=ghcr.io/rantai-dev/achilles-web-cache:buildcache
+          cache-to: type=registry,ref=ghcr.io/rantai-dev/achilles-web-cache:buildcache,mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile
           push: true
-          tags: ghcr.io/rantai-dev/achilles-server:sha-${{ needs.resolve.outputs.target_sha }}
-          labels: org.opencontainers.image.revision=${{ needs.resolve.outputs.target_sha }}
-          cache-from: type=gha,scope=achilles-server
-          cache-to: type=gha,mode=max,scope=achilles-server
-
-  tag-staging:
-    needs: [resolve, build-web, build-server]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+          tags: ghcr.io/rantai-dev/achilles-server:sha-${{ steps.target.outputs.target_sha }}
+          labels: org.opencontainers.image.revision=${{ steps.target.outputs.target_sha }}
+          cache-from: type=registry,ref=ghcr.io/rantai-dev/achilles-server-cache:buildcache
+          cache-to: type=registry,ref=ghcr.io/rantai-dev/achilles-server-cache:buildcache,mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
+      # Checked after both builds: main may have moved while they ran.
       - id: tip
         env:
-          TARGET_SHA: ${{ needs.resolve.outputs.target_sha }}
+          TARGET_SHA: ${{ steps.target.outputs.target_sha }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main --depth=1
-          main_tip="$(git rev-parse FETCH_HEAD)"
+          main_tip="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if ! [[ "$main_tip" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Could not read the tip of origin/main: '$main_tip'" >&2
+            exit 1
+          fi
           echo "TARGET_SHA=$TARGET_SHA; origin/main=$main_tip; force=$FORCE"
           if [ "$TARGET_SHA" = "$main_tip" ] || [ "$FORCE" = true ]; then
             echo "promote=true" >> "$GITHUB_OUTPUT"
@@ -140,16 +117,8 @@ jobs:
             echo "promote=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.tip.outputs.promote == 'true'
-        uses: docker/setup-buildx-action@v3
-      - if: steps.tip.outputs.promote == 'true'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - if: steps.tip.outputs.promote == 'true'
         env:
-          TARGET_SHA: ${{ needs.resolve.outputs.target_sha }}
+          TARGET_SHA: ${{ steps.target.outputs.target_sha }}
         run: |
           set -euo pipefail
           docker buildx imagetools create \
