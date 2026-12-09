@@ -32,6 +32,7 @@ import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { useMeetingSession } from './state/useMeetingSession';
 import { StageAudio } from './stage/StageAudio';
+import { useReserveCallWindowBottom } from '../calls/state/callWindowInset';
 import { useFullscreen } from './stage/useFullscreen';
 import { useIdleControls } from './stage/useIdleControls';
 import { usePictureInPicture } from './stage/usePictureInPicture';
@@ -108,6 +109,9 @@ export const MeetingsModule: React.FC = () => {
   const controlsVisible = useIdleControls(stageRef, { enabled: fullscreen.isFullscreen });
   const connected = sessionState.phase === 'connected';
   const pip = usePictureInPicture(stageRef, connected);
+  // A floating call window must not cover this bar while the meeting is connected.
+  const barRef = useRef<HTMLDivElement | null>(null);
+  useReserveCallWindowBottom(barRef, connected);
 
   const runHostAction = async (fn: () => Promise<unknown>, fallbackMessage: string) => {
     try {
@@ -266,20 +270,22 @@ export const MeetingsModule: React.FC = () => {
                   onViewChange={stageView.setView}
                 />
               </div>
-              <MeetingControlBar
-                meeting={meeting}
-                sessionState={sessionState}
-                view={stageView.view}
-                onViewChange={stageView.setView}
-                onPictureInPicture={pip.supported ? () => void pip.enter() : undefined}
-                isHost={isHost}
-                host={hostActions}
-                panel={panel}
-                onPanelChange={setPanelChoice}
-                notesAvailable={Boolean(notes)}
-                fullscreen={fullscreen}
-                controlsVisible={controlsVisible}
-              />
+              <div ref={barRef}>
+                <MeetingControlBar
+                  meeting={meeting}
+                  sessionState={sessionState}
+                  view={stageView.view}
+                  onViewChange={stageView.setView}
+                  onPictureInPicture={pip.supported ? () => void pip.enter() : undefined}
+                  isHost={isHost}
+                  host={hostActions}
+                  panel={panel}
+                  onPanelChange={setPanelChoice}
+                  notesAvailable={Boolean(notes)}
+                  fullscreen={fullscreen}
+                  controlsVisible={controlsVisible}
+                />
+              </div>
             </div>
           </div>
 
