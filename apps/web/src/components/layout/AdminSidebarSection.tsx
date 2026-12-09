@@ -30,7 +30,7 @@ export const AdminSidebarSection: React.FC = () => {
       {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
       <h2 className="sr-only">Admin</h2>
 
-      <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+      <div className="flex-1 px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
         {(showTeams || showUsers || showDepartments || showGroups || showChats) && (
           <>
             <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">

@@ -269,7 +269,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
           {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
           <h2 className="sr-only">Mail</h2>
 
-          <div className="flex-1 flex flex-col px-2 pb-2 overflow-y-auto scroll-fade-y">
+          <div className="flex-1 flex flex-col px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
             <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
               Folders
             </p>
@@ -652,7 +652,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
           {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
           <h2 className="sr-only">Workspace</h2>
 
-          <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+          <div className="flex-1 px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
             <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
               Drive
             </p>
@@ -761,7 +761,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
             {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
             <h2 className="sr-only">Approvals</h2>
 
-            <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+            <div className="flex-1 px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
               <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
                 Queues
               </p>
@@ -869,7 +869,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
           {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
           <h2 className="sr-only">Agents</h2>
 
-          <div className="flex-1 overflow-y-auto scroll-fade-y px-2 pt-1 pb-2 space-y-4">
+          <div className="flex-1 overflow-y-auto scroll-fade-y p-2 space-y-4">
             <div className="space-y-0.5">
               {(
                 [
