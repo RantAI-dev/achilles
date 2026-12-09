@@ -87,8 +87,8 @@
       "expect": null
     },
     {
-      "name": "ftyp not at offset 4",
-      "prefixHex": "000000186674797069736f6d",
+      "name": "ftyp at offset 2, not 4",
+      "prefixHex": "0018667479706d70343200000000",
       "expect": null
     },
     {
