@@ -49,6 +49,15 @@ export interface MediaSessionSnapshot {
   disconnectReason: MediaDisconnectReason | null;
 }
 
+/** The device kinds the control bar can switch. */
+export type MediaDeviceKindIn = 'audioinput' | 'videoinput';
+
+export interface MediaDeviceOption {
+  deviceId: string;
+  /** Never empty: an unnamed device becomes "Microphone 1" or "Camera 1". */
+  label: string;
+}
+
 export interface MediaSession {
   getSnapshot(): MediaSessionSnapshot;
   /** Calls `listener` after every snapshot change. Returns the unsubscribe function. */
@@ -63,6 +72,12 @@ export interface MediaSession {
    * <audio> for microphone). Returns the detach function. The simulated stage draws a placeholder.
    */
   attach(identity: string, source: MediaTrackSource, element: HTMLMediaElement): () => void;
+  /** Optional: the input devices of one kind. Without it the control bar shows no device chevron. */
+  listDevices?(kind: MediaDeviceKindIn): Promise<MediaDeviceOption[]>;
+  /** Optional: the device id in use for one kind, when known. */
+  getActiveDevice?(kind: MediaDeviceKindIn): string | undefined;
+  /** Optional: switches the input device of one kind. */
+  switchDevice?(kind: MediaDeviceKindIn, deviceId: string): Promise<void>;
   /** Disconnects and stops local tracks. Safe to call twice. */
   leave(): Promise<void>;
 }
