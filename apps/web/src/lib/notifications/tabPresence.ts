@@ -1,3 +1,4 @@
+import { randomUuid } from '../randomUuid';
 /**
  * Sibling-tab presence for OS alerts. Every open tab receives the same live frames, so without
  * this each tab would fire its own alert. Tabs announce their visibility and focus on a
@@ -78,7 +79,7 @@ export interface TabPresence {
 }
 
 function newTabId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+  return randomUuid();
 }
 
 /** Opens a `BroadcastChannel`, or null when the browser has none. The bus's one channel helper. */

@@ -20,6 +20,7 @@ import {
   parseChatJsonBody,
   requireConversationMember,
 } from './chatShared';
+import { randomUuid } from '../../lib/randomUuid';
 
 const MAX_IDEMPOTENCY_KEY_LEN = 128;
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._-]+$/;
@@ -142,7 +143,7 @@ export async function handlePostCard(ctx: RequestContext): Promise<Response> {
   const seq = conv.lastSeq;
   const now = ctx.store.nowIso();
   const record: MessageRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     conversationId: convId,
     seq,
     threadSeq: seq,

@@ -40,6 +40,7 @@ import {
   requireConversationMember,
   sameStringArray,
 } from './chatShared';
+import { randomUuid } from '../../lib/randomUuid';
 
 const MAX_BUZZES_PER_MESSAGE = 5;
 const MAX_BUZZ_RECIPIENTS = 499;
@@ -308,11 +309,11 @@ export async function handleBuzzMessage(ctx: RequestContext): Promise<Response> 
 
   const now = ctx.store.nowIso();
   const order = ctx.store.chat.nextOrder();
-  const buzzId = crypto.randomUUID();
+  const buzzId = randomUuid();
   targets.sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
 
   const recipientRows: BuzzRecipientRecord[] = targets.map((member) => ({
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     buzzId,
     conversationId: conv.id,
     messageId: msg.id,

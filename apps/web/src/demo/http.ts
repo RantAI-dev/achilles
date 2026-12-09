@@ -1,6 +1,7 @@
 import { ERROR_CODES, type ErrorCode } from '../api/error-codes.gen';
 import type { components } from '../api/schema.gen';
 import { hasDuplicateTopLevelKey } from './jsonKeys';
+import { randomUuid } from '../lib/randomUuid';
 
 export type FieldError = components['schemas']['FieldError'];
 
@@ -31,7 +32,7 @@ export function resolveRequestId(headersInit: HeadersInit | undefined): string {
   if (candidate !== null && REQUEST_ID_RE.test(candidate)) {
     return candidate;
   }
-  return crypto.randomUUID();
+  return randomUuid();
 }
 
 export function escapeJsonPointer(segment: string): string {

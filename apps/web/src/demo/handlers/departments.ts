@@ -21,6 +21,7 @@ import {
   validatePatchDepartmentShape,
 } from './directoryValidate';
 import { isEligibleTeamMember, validateTeamName } from './teamsValidate';
+import { randomUuid } from '../../lib/randomUuid';
 
 type DepartmentResponse = components['schemas']['DepartmentResponse'];
 
@@ -164,7 +165,7 @@ export async function handleCreateDepartment(ctx: RequestContext): Promise<Respo
 
   const now = ctx.store.nowIso();
   const dept: DepartmentRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: auth.caller.orgId,
     name: finalName,
     parentId,

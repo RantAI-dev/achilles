@@ -2,6 +2,7 @@
 import type { MeetingParticipantRecord, MeetingRecord } from './meetingsStore';
 import type { CallEndReason } from './callsStore';
 import type { DemoStore } from './store';
+import { randomUuid } from '../lib/randomUuid';
 
 export type CallAdmission = MeetingParticipantRecord['admissionState'];
 
@@ -22,11 +23,11 @@ export function createCallMeeting(
   callees: readonly Person[],
   crossOrg: boolean
 ): MeetingRecord {
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const now = store.nowIso();
   const participants: MeetingParticipantRecord[] = [
     {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       orgId: initiator.orgId,
       userId: initiator.userId,
       role: 'host',
@@ -36,7 +37,7 @@ export function createCallMeeting(
     },
     ...callees.map(
       (callee): MeetingParticipantRecord => ({
-        id: crypto.randomUUID(),
+        id: randomUuid(),
         orgId: callee.orgId,
         userId: callee.userId,
         role: 'participant',
@@ -87,7 +88,7 @@ export function setCallAdmission(
     row.admissionState = admission;
   } else if (admission === 'admitted') {
     meeting.participants.push({
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       orgId: person.orgId,
       userId: person.userId,
       role: 'participant',

@@ -35,6 +35,7 @@ import {
   requireConversationMember,
   resolveActiveOrgMemberIds,
 } from './chatShared';
+import { randomUuid } from '../../lib/randomUuid';
 
 const MAX_CONVERSATION_LIMIT = 200;
 const MAX_CHANNEL_NAME_LEN = 80;
@@ -274,7 +275,7 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
         joinedOrder: ctx.store.chat.nextOrder(),
       }));
   const conv: ConversationRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: caller.orgId,
     kind: 'channel',
     isExternal,
@@ -353,7 +354,7 @@ function handleCreateDm(ctx: RequestContext, caller: CallerContext, obj: Record<
   const pair = [caller.userId, targetId].sort();
   const now = ctx.store.nowIso();
   const conv: ConversationRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: caller.orgId,
     kind: 'dm',
     isExternal: false,
@@ -431,7 +432,7 @@ function handleCreateExtDm(ctx: RequestContext, caller: CallerContext, obj: Reco
   );
   const now = ctx.store.nowIso();
   const conv: ConversationRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: null,
     kind: 'ext_dm',
     isExternal: true,

@@ -8,11 +8,12 @@ import type { DemoStore } from '../store';
 import { type RequestContext, resolveCaller } from './auth';
 import { isOrgAdmin, parseNoFieldsBody } from './chatArchive';
 import { NIL_UUID } from './chatShared';
+import { randomUuid } from '../../lib/randomUuid';
 
 /** One `conversation.left` per removed member, targeted at that member only (the client drops the room). */
 function publishDissolvedLeft(store: DemoStore, conv: ConversationRecord, member: ConversationMemberRecord): void {
   store.eventBus.publishToUser(member.orgId, member.userId, {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     type: 'conversation.left',
     occurredAt: store.nowIso(),
     tenantId: member.orgId,

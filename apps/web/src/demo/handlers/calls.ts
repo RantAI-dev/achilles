@@ -19,6 +19,7 @@ import { createCallMeeting, setCallAdmission } from '../callsMeeting';
 import type { DemoStore } from '../store';
 import type { CallerContext } from './auth';
 import { isActiveOrgMember, requireConversationMember } from './chatShared';
+import { randomUuid } from '../../lib/randomUuid';
 
 export interface Failure {
   ok: false;
@@ -123,7 +124,7 @@ export function startCall(
   const title = input.mediaKind === 'video' ? 'Video call' : 'Audio call';
   const meeting = createCallMeeting(store, caller, conv.id, title, ringing ? callees : [], crossOrg);
   const call: CallRecord = {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     orgId: caller.orgId,
     conversationId: conv.id,
     meetingId: meeting.id,
