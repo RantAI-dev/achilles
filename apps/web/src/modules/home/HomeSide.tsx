@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check } from 'lucide-react';
+import { CalendarDays, Check, CircleCheck } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import type { TaskItem } from '../../types/achilles';
 import { formatTaskDueDate, isTaskDueToday, isTaskOverdue } from '../../lib/taskDates';
@@ -14,7 +14,7 @@ interface DueSoonProps {
 }
 
 export const HomeDueSoon: React.FC<DueSoonProps> = ({ tasks, onToggle, onOpen, onAll }) => (
-  <HomeCard title="Due soon" label="My tasks" action={<HomeLink onClick={onAll}>My tasks</HomeLink>}>
+  <HomeCard title="Due soon" icon={CircleCheck} label="My tasks" action={<HomeLink onClick={onAll}>My tasks</HomeLink>}>
     {tasks.length === 0 ? (
       <HomeEmpty>All tasks completed.</HomeEmpty>
     ) : (
@@ -87,8 +87,8 @@ interface ScheduleProps {
 }
 
 export const HomeSchedule: React.FC<ScheduleProps> = ({ today, next, live, onOpen, onAll }) => (
-  <HomeCard title="Schedule" action={<HomeLink onClick={onAll}>Calendar</HomeLink>}>
-    <div className="space-y-2 px-4 pb-4">
+  <HomeCard title="Schedule" icon={CalendarDays} action={<HomeLink onClick={onAll}>Calendar</HomeLink>}>
+    <div className="space-y-2">
       {live && (
         <div className="flex items-center gap-2 text-[13px]">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-label="Live now" />
@@ -103,7 +103,7 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, next, live, onOpe
         </div>
       )}
       {today.length === 0 ? (
-        <p className="pb-1 pt-1 text-[13px] text-fg-2">Nothing on your calendar today.</p>
+        <p className="py-1 text-[13px] text-fg-2">Nothing on your calendar today.</p>
       ) : (
         today.slice(0, 4).map((e) => <EventBlock key={e.id} event={e} onOpen={() => onOpen(e.id)} />)
       )}

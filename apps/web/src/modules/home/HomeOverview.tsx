@@ -45,7 +45,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="@container/home flex min-h-full flex-col px-6 pb-4 pt-4">
+      <div className="@container/home mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-8 pb-4 pt-6">
         <div className="flex h-9 items-center gap-2 pt-1">
           <h1 className="min-w-0 flex-1 truncate text-[22px] font-semibold tracking-[-0.02em] text-foreground">
             {getDynamicGreeting()}, {firstName}
@@ -53,7 +53,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           {headerActions}
         </div>
 
-        <p className="mb-5 mt-1.5 flex items-center gap-1.5 text-[13.5px] tabular-nums text-fg-2">
+        <p className="mb-8 mt-1.5 flex items-center gap-1.5 text-[13.5px] tabular-nums text-fg-2">
           <span className="truncate">
             {schedule.todayLabel} · <b className={strong}>{plural(approvals.length, 'approval')}</b> waiting ·{' '}
             <b className={strong}>{plural(dueTodayCount, 'task')}</b> due today ·{' '}
@@ -77,35 +77,34 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           )}
         </p>
 
-        <div className="mb-4 grid items-start gap-5 @[720px]/home:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
-          <div className="grid min-w-0 gap-5">
-            <HomeInbox
-              approvals={approvals}
-              items={inbox}
-              getUser={getUserById}
-              onOpenApproval={(id) => navigateToEntity('approvals', id)}
-              onDecide={decideApproval}
-            />
-            <HomeFiles
-              assets={assets}
-              getUser={getUserById}
-              onOpen={openWorkspaceAsset}
-              onAll={() => setActiveModule('workspace')}
-            />
-          </div>
-          <div className="grid min-w-0 gap-5">
-            <HomeDueSoon
-              tasks={tasks}
-              onToggle={toggleTask}
-              onOpen={(id) => navigateToEntity('tasks', id)}
-              onAll={() => setActiveModule('tasks')}
-            />
+        <HomeFiles
+          assets={assets}
+          getUser={getUserById}
+          onOpen={openWorkspaceAsset}
+          onAll={() => setActiveModule('workspace')}
+        />
+
+        <div className="mb-6 mt-9 grid items-start gap-x-12 gap-y-9 @[720px]/home:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <HomeInbox
+            approvals={approvals}
+            items={inbox}
+            getUser={getUserById}
+            onOpenApproval={(id) => navigateToEntity('approvals', id)}
+            onDecide={decideApproval}
+          />
+          <div className="grid min-w-0 gap-9">
             <HomeSchedule
               today={schedule.today}
               next={schedule.next}
               live={liveMeeting ? { title: liveMeeting.title, onJoin: () => navigateToEntity('meetings', liveMeeting.id) } : null}
               onOpen={() => setActiveModule('calendar')}
               onAll={() => setActiveModule('calendar')}
+            />
+            <HomeDueSoon
+              tasks={tasks}
+              onToggle={toggleTask}
+              onOpen={(id) => navigateToEntity('tasks', id)}
+              onAll={() => setActiveModule('tasks')}
             />
           </div>
         </div>
