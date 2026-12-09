@@ -7,6 +7,7 @@ import {
   computeStageLayout,
   fitGrid,
   fitRect,
+  floatingSelfWidth,
   galleryPositions,
   stripPlacement,
   type StageViewState,
@@ -271,5 +272,17 @@ describe('galleryPositions', () => {
 
   it('returns no positions for no tiles', () => {
     expect(galleryPositions(0, fit2, 8)).toEqual([]);
+  });
+});
+
+describe('floatingSelfWidth', () => {
+  it('is a quarter of the main tile', () => {
+    expect(floatingSelfWidth(600)).toBe(150);
+  });
+
+  it('clamps to 72 px on a small main tile and 176 px on a large one', () => {
+    expect(floatingSelfWidth(100)).toBe(72);
+    expect(floatingSelfWidth(0)).toBe(72);
+    expect(floatingSelfWidth(1200)).toBe(176);
   });
 });
