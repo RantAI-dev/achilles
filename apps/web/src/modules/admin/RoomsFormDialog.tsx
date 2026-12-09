@@ -9,6 +9,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } fr
 import { Select, type SelectOption } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { DIALOG_CLASS, FIELD_ERROR_CLASS, INPUT_CLASS, LABEL_CLASS } from './adminFormStyles';
+import { RoomMediaEditor } from './RoomMediaEditor';
 
 const ROOM_COLOR_OPTIONS: SelectOption<string>[] = [
   { value: 'blue', label: 'Blue' },
@@ -280,6 +281,14 @@ export const RoomsFormDialog: React.FC<RoomsFormDialogProps> = ({ room, onOpenCh
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
               />
               {fieldErrors['/notes'] && <p role="alert" className={FIELD_ERROR_CLASS}>{fieldErrors['/notes']}</p>}
+            </div>
+
+            <div className="border-t border-border pt-4">
+              {room ? (
+                <RoomMediaEditor room={room} />
+              ) : (
+                <p className="text-xs text-muted-foreground">Add photos and videos after you create the room.</p>
+              )}
             </div>
 
             {formError && <p role="alert" className={FIELD_ERROR_CLASS}>{formError}</p>}
