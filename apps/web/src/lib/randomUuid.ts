@@ -12,7 +12,7 @@ function format(bytes: Uint8Array): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function randomUuid(source: RandomSource = globalThis.crypto as RandomSource): string {
+export function randomUuid(source: RandomSource = (globalThis.crypto as RandomSource | undefined) ?? {}): string {
   if (typeof source.randomUUID === 'function') {
     return source.randomUUID();
   }
