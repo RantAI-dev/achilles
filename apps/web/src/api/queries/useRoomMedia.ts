@@ -133,6 +133,10 @@ export function useRoomMediaUrl(
   const mediaId = media?.id ?? '';
   const contentType = media?.contentType ?? '';
   const queryKey = calKeys.mediaUrl(epoch, mediaId);
+  // A refetch may have cached a newer URL by the time an older one is revoked; that one stays.
+  const dropCachedUrl = (revoked: string) => {
+    if (queryClient.getQueryData(queryKey) === revoked) queryClient.removeQueries({ queryKey, exact: true });
+  };
 
   const query = useQuery<string>(
     {
@@ -144,10 +148,7 @@ export function useRoomMediaUrl(
         // Registered and released at once, so the grace timer runs from now: a view that mounts within
         // the grace takes its own hold and stops the timer; if every view unmounted while the download
         // was in flight, the URL is revoked when the grace ends instead of leaking.
-        holdObjectUrl(url, {
-          graceMs: ROOM_MEDIA_STALE_MS,
-          onRevoked: () => queryClient.removeQueries({ queryKey, exact: true }),
-        })();
+        holdObjectUrl(url, { graceMs: ROOM_MEDIA_STALE_MS, onRevoked: () => dropCachedUrl(url) })();
         return url;
       },
       enabled: enabled && media !== null && canAccess('calendar.settings'),
@@ -160,11 +161,8 @@ export function useRoomMediaUrl(
   const url = query.data ?? null;
   useEffect(() => {
     if (!url) return;
-    return holdObjectUrl(url, {
-      graceMs: ROOM_MEDIA_STALE_MS,
-      onRevoked: () => queryClient.removeQueries({ queryKey, exact: true }),
-    });
-  }, [url, queryClient, queryKey]);
+    return holdObjectUrl(url, { graceMs: ROOM_MEDIA_STALE_MS, onRevoked: () => dropCachedUrl(url) });
+  }, [url, queryClient, queryKey, dropCachedUrl]);
 
   return { url, isLoading: query.isLoading, isError: query.isError };
 }
