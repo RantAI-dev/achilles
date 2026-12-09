@@ -262,3 +262,26 @@ describe('StageView controls', () => {
     }
   });
 });
+
+describe('StageView compact filmstrip', () => {
+  it('fits three strip tiles, with their gaps, inside a 300 x 169 floating window while someone shares', () => {
+    // The floating window's box is 300 x 169; the stage pads 8 px on each side.
+    render(
+      <Harness
+        participants={[ME, { ...ANA, screenSharing: true }, BUDI]}
+        compact
+        size={{ width: 300, height: 169 }}
+      />
+    );
+    expect(root().getAttribute('data-layout')).toBe('screen');
+    const tiles = Array.from(
+      root().querySelectorAll<HTMLElement>('[data-slot="filmstrip"] [data-slot="filmstrip-track"] > div')
+    );
+    expect(tiles).toHaveLength(3);
+    const heights = tiles.map((tile) => parseFloat(tile.style.height));
+    const gaps = 8 * (tiles.length - 1);
+    const stageHeight = 169 - 8 * 2;
+    expect(heights.reduce((sum, h) => sum + h, 0) + gaps).toBeLessThanOrEqual(stageHeight + 0.001);
+    for (const h of heights) expect(h).toBeGreaterThanOrEqual(36);
+  });
+});

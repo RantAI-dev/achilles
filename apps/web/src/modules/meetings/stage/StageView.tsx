@@ -119,6 +119,7 @@ export const StageView: React.FC<StageViewProps> = ({
           showSelfPill={showSelfPill && layout.floatingSelf === null}
           onShowSelf={() => onViewChange({ ...view, hideSelf: false })}
           onMinimizeSelf={compact ? undefined : () => onViewChange({ ...view, hideSelf: true })}
+          compact={compact}
         />
       )}
       {layout.kind === 'screen' && (
@@ -130,6 +131,7 @@ export const StageView: React.FC<StageViewProps> = ({
           strip={layout.strip}
           session={session}
           renderTile={renderTile}
+          compact={compact}
         />
       )}
     </div>
