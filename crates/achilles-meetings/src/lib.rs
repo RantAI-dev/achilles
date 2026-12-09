@@ -8,6 +8,8 @@ pub mod calls;
 mod conference;
 mod error;
 mod host_controls;
+mod invite;
+mod invite_events;
 mod jobs;
 pub mod livekit;
 mod lobby;
@@ -23,6 +25,7 @@ mod webhook;
 pub use caller::Caller;
 pub use conference::{MeetingsConferenceProvisioner, PgLiveMeetingAvailability};
 pub use error::MeetingError;
+pub use invite::AddParticipantsInput;
 pub use jobs::{
     MeetingsDeleteRoomHandler, MeetingsReapHandler, MeetingsRemoveParticipantHandler,
     register_job_handlers,
