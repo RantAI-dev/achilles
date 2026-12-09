@@ -170,6 +170,12 @@ export const Filmstrip: React.FC<{
 /** Tiles never shrink below this width; past it the filmstrip scrolls. */
 export const MIN_STRIP_TILE_WIDTH = 112;
 
+/**
+ * The floating call window's floor. Its box is about 300 x 169 px, so the tiles must get small
+ * enough for every slot to fit beside the shared screen.
+ */
+export const COMPACT_MIN_STRIP_TILE_WIDTH = 64;
+
 /** The filmstrip's slots: the shown tiles, plus the "+N" tile when some fold away. */
 export function stripSlotCount(people: number): number {
   return people > STRIP_MAX_TILES ? STRIP_MAX_TILES + 1 : people;
@@ -178,23 +184,26 @@ export function stripSlotCount(people: number): number {
 /**
  * A 16:9 tile for each of `count` slots in a `stripWidth` x `stripHeight` box. Tiles start at the
  * box's full size and shrink to fit it. Bottom: the tiles share the width. Right: they share the
- * height. Past the minimum they stop shrinking, and the strip scrolls.
+ * height. Past the minimum they stop shrinking, and the strip scrolls. `compact` (the floating
+ * window) lowers the minimum so every slot fits the box, and the strip scrolls only past that.
  */
 export function stripTileSize(
   placement: 'right' | 'bottom',
   stripWidth: number,
   stripHeight: number,
-  count: number
+  count: number,
+  compact = false
 ): { tileWidth: number; tileHeight: number } {
   const n = Math.max(1, count);
+  const minWidth = compact ? COMPACT_MIN_STRIP_TILE_WIDTH : MIN_STRIP_TILE_WIDTH;
   if (placement === 'right') {
     const tileHeight = Math.max(
-      (MIN_STRIP_TILE_WIDTH * 9) / 16,
+      (minWidth * 9) / 16,
       Math.min((stripWidth * 9) / 16, (stripHeight - GAP * (n - 1)) / n)
     );
     return { tileWidth: tileHeight * ASPECT, tileHeight };
   }
-  const tileWidth = Math.max(MIN_STRIP_TILE_WIDTH, Math.min(stripHeight * ASPECT, (stripWidth - GAP * (n - 1)) / n));
+  const tileWidth = Math.max(minWidth, Math.min(stripHeight * ASPECT, (stripWidth - GAP * (n - 1)) / n));
   return { tileWidth, tileHeight: (tileWidth * 9) / 16 };
 }
 
@@ -202,10 +211,10 @@ export function stripTileSize(
  * The main area and the filmstrip for `slots` strip slots (0 for no strip). The strip takes the
  * size its tiles need, so a shrunk strip gives the space back to the main area.
  */
-export function splitStage(width: number, height: number, slots: number) {
+export function splitStage(width: number, height: number, slots: number, compact = false) {
   const hasStrip = slots > 0;
   const split = splitArea(width, height, hasStrip);
-  const tile = stripTileSize(split.placement, split.stripWidth, split.stripHeight, slots);
+  const tile = stripTileSize(split.placement, split.stripWidth, split.stripHeight, slots, compact);
   const right = split.placement === 'right' && hasStrip;
   const stripWidth = right ? tile.tileWidth : 0;
   const stripHeight = hasStrip && !right ? tile.tileHeight : 0;
@@ -228,8 +237,10 @@ export const SpeakerLayout: React.FC<{
   onShowSelf: () => void;
   /** Omit for the floating call window, whose self tile is too small for a button. */
   onMinimizeSelf?: () => void;
-}> = ({ width, height, main, strip, floatingSelf, renderTile, showSelfPill, onShowSelf, onMinimizeSelf }) => {
-  const stage = splitStage(width, height, stripSlotCount(strip.length));
+  /** The floating call window: its filmstrip tiles may go smaller so every slot fits. */
+  compact?: boolean;
+}> = ({ width, height, main, strip, floatingSelf, renderTile, showSelfPill, onShowSelf, onMinimizeSelf, compact = false }) => {
+  const stage = splitStage(width, height, stripSlotCount(strip.length), compact);
   const mainFit = fitRect(Math.max(0, stage.mainWidth), Math.max(0, stage.mainHeight), ASPECT);
   const selfWidth = floatingSelf ? floatingSelfWidth(mainFit.width) : 0;
   return (
@@ -296,8 +307,10 @@ export const ScreenLayout: React.FC<{
   strip: MediaParticipantState[];
   session: MediaSession | null;
   renderTile: TileRenderer;
-}> = ({ width, height, screen, sharerName, strip, session, renderTile }) => {
-  const stage = splitStage(width, height, stripSlotCount(strip.length));
+  /** The floating call window: its filmstrip tiles may go smaller so every slot fits. */
+  compact?: boolean;
+}> = ({ width, height, screen, sharerName, strip, session, renderTile, compact = false }) => {
+  const stage = splitStage(width, height, stripSlotCount(strip.length), compact);
   return (
     <div className={cn('flex h-full w-full', stage.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
       <div className="flex min-h-0 min-w-0 flex-1">
