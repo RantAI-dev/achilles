@@ -181,6 +181,13 @@ export const serverFixtures = {
     }[];
     return rows.map((row) => row.action);
   },
+  async auditRows(orgId: string): Promise<{ action: string; objectType: string | null; objectId: string | null }[]> {
+    const rows = (await sql().unsafe(
+      "SELECT action, object_type, object_id::text AS object_id FROM audit_logs WHERE org_id = $1 ORDER BY created_at, id",
+      [orgId],
+    )) as { action: string; object_type: string | null; object_id: string | null }[];
+    return rows.map((row) => ({ action: row.action, objectType: row.object_type, objectId: row.object_id }));
+  },
   async contactRowCount(userId: string): Promise<number> {
     const [row] = (await sql().unsafe("SELECT count(*)::int AS n FROM contact_connections WHERE user_id = $1", [userId])) as { n: number }[];
     return row.n;

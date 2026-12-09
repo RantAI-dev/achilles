@@ -138,7 +138,7 @@ import {
   handleUpdateUserGroup,
 } from './handlers/userGroups';
 import { handleWsTicket } from './handlers/wsTicket';
-import { errorResponse, rejectBody, resolveRequestId } from './http';
+import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
 import { createContractSocketClass } from './socket';
 import { type ContractFixturesApi, DemoStore } from './store';
 
@@ -423,12 +423,9 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
 
       if (auth.caller.role === 'guest') {
         if (pathname === '/v1/calendar/rooms' || pathname.startsWith('/v1/calendar/rooms/')) {
-          store.audit(
-            auth.caller.orgId,
-            'calendar.room_booking_blocked',
-            'room',
-            '00000000-0000-0000-0000-000000000000'
-          );
+          // As the server: the room the path names, or the nil id (no object) when it names none.
+          const roomId = parseUuid(pathname.split('/')[4] ?? '') ?? '00000000-0000-0000-0000-000000000000';
+          store.audit(auth.caller.orgId, 'calendar.room_booking_blocked', 'room', roomId);
           return errorResponse('permission_denied', requestId);
         }
         if (

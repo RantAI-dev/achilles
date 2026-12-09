@@ -8,7 +8,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
 import { type ContractTarget, describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
-import { api, auditActions, json, orgWithRoles, type Page, type Person } from "./org-fixtures.ts";
+import { api, auditActions, auditRows, json, orgWithRoles, type Page, type Person } from "./org-fixtures.ts";
 
 interface Room {
   id: string;
@@ -104,10 +104,6 @@ describeContract("calendar.settings", (target) => {
 
   async function getRoom(who: Person, roomId: string): Promise<Room> {
     return json<Room>(await call(who, "GET", `/v1/calendar/rooms/${roomId}`), 200);
-  }
-
-  function count(actions: string[], action: string): number {
-    return actions.filter((a) => a === action).length;
   }
 
   test("openapi.json documents every room media path", () => {
@@ -317,7 +313,7 @@ describeContract("calendar.settings", (target) => {
     const room = await createRoom(org.admin);
     const media = await addMedia(org.admin, room.id);
     const base = `/v1/calendar/rooms/${room.id}/media`;
-    const before = count(await auditActions(target(), org.orgId), BLOCKED);
+    const before = (await auditRows(target(), org.orgId)).length;
     const attempts: [string, string, unknown?][] = [
       ["GET", base],
       ["POST", base, { blobId: media.blobId }],
@@ -331,7 +327,9 @@ describeContract("calendar.settings", (target) => {
     for (const [method, path, body] of attempts) {
       await expectErrorEnvelope(await call(org.guest, method, path, body), "permission_denied");
     }
-    expect(count(await auditActions(target(), org.orgId), BLOCKED) - before).toBe(attempts.length);
+    const blocked = (await auditRows(target(), org.orgId)).slice(before).filter((row) => row.action === BLOCKED);
+    // Each row names the room it was about, never the media item; the unparseable room id records none.
+    expect(blocked.map((row) => row.objectId)).toEqual([...attempts.slice(0, -1).map(() => room.id), null]);
     await expectErrorEnvelope(await call(org.admin, "PUT", base, {}), "method_not_allowed");
     await expectErrorEnvelope(await call(org.admin, "GET", `${base}/${media.id}/x`), "not_found");
   });

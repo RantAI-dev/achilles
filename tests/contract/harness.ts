@@ -30,6 +30,8 @@ export interface ContractFixtures {
   addPendingOutgoingContact(orgId: string, userId: string, email: string): Promise<void>;
   /** Audit actions recorded for `orgId`, oldest first. */
   auditActions(orgId: string): Promise<string[]>;
+  /** Audit rows recorded for `orgId`, oldest first; `objectId` is null where none was recorded. */
+  auditRows(orgId: string): Promise<AuditRow[]>;
   /** External-contact rows owned by `userId`, real or shadow. */
   contactRowCount(userId: string): Promise<number>;
   /** Sets the status of `userId`'s contact row for `contactUserId` behind the API, so no hook runs. */
@@ -43,6 +45,13 @@ export interface ContractFixtures {
    * The server target calls the test-only endpoint; the demo transport has no jobs and reports zeros.
    */
   advanceScheduledJobs(body: { orgId: string; advanceSeconds?: number; kind?: string }): Promise<JobRunReport>;
+}
+
+/** The parts of an audit row a contract test may assert on. */
+export interface AuditRow {
+  action: string;
+  objectType: string | null;
+  objectId: string | null;
 }
 
 /** What one scheduled-job run did (W3-0a). */
@@ -61,6 +70,7 @@ const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
   "setAuthToken",
   "addPendingOutgoingContact",
   "auditActions",
+  "auditRows",
   "contactRowCount",
   "setContactStatus",
   "conversationArchive",
