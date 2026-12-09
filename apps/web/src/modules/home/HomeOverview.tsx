@@ -95,10 +95,10 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           <div className="grid min-w-0 gap-9">
             <HomeSchedule
               today={schedule.today}
-              todayLabel={schedule.todayShort}
-              next={schedule.next}
-              live={liveMeeting ? { title: liveMeeting.title, onJoin: () => navigateToEntity('meetings', liveMeeting.id) } : null}
+              upcoming={schedule.upcoming}
+              live={liveMeeting}
               onOpen={() => setActiveModule('calendar')}
+              onJoin={(id) => navigateToEntity('meetings', id)}
               onAll={() => setActiveModule('calendar')}
             />
             <HomeDueSoon
