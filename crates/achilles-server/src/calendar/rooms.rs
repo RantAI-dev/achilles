@@ -74,6 +74,27 @@ pub(super) fn router() -> Router<OrgState> {
                 .fallback(rooms_method_not_allowed),
         )
         .route(
+            "/v1/calendar/rooms/{roomId}/media",
+            axum::routing::get(super::room_media::list_media)
+                .post(super::room_media::attach_media)
+                .fallback(rooms_method_not_allowed),
+        )
+        .route(
+            "/v1/calendar/rooms/{roomId}/media/reorder",
+            axum::routing::post(super::room_media::reorder_media)
+                .fallback(rooms_method_not_allowed),
+        )
+        .route(
+            "/v1/calendar/rooms/{roomId}/media/{mediaId}",
+            axum::routing::delete(super::room_media::remove_media)
+                .fallback(rooms_method_not_allowed),
+        )
+        .route(
+            "/v1/calendar/rooms/{roomId}/media/{mediaId}/download",
+            axum::routing::get(super::room_media::download_media)
+                .fallback(rooms_method_not_allowed),
+        )
+        .route(
             "/v1/calendar/rooms/{roomId}/archive",
             axum::routing::post(archive_room).fallback(rooms_method_not_allowed),
         )
@@ -138,6 +159,10 @@ pub(crate) struct RoomResponse {
     pub archived_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The image with the lowest position, or null when the room has no image.
+    #[schema(required = true)]
+    pub cover_media_id: Option<String>,
+    pub media_count: i32,
 }
 
 impl From<MeetingRoom> for RoomResponse {
@@ -154,6 +179,8 @@ impl From<MeetingRoom> for RoomResponse {
             archived_at: r.archived_at,
             created_at: r.created_at,
             updated_at: r.updated_at,
+            cover_media_id: r.cover_media_id.map(|id| id.to_string()),
+            media_count: r.media_count,
         }
     }
 }

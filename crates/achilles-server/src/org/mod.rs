@@ -18,6 +18,7 @@ use std::sync::Arc;
 use achilles_auth::{
     AuthService, ContactPairHook, MembershipHook, NoopContactPairHook, NoopMembershipHook,
 };
+use achilles_blobs::BlobService;
 use achilles_calendar::EventService;
 use achilles_contacts::Caller;
 use achilles_contacts::external::ExternalContactService;
@@ -52,6 +53,8 @@ pub struct OrgState {
     /// Whether a media plane exists, so the conference routes can answer 503 before reading a path id.
     conference_available: bool,
     outbox_wake: Option<Arc<Notify>>,
+    /// Object storage for room photos and videos; `None` answers those routes with 503.
+    blobs: Option<Arc<BlobService>>,
 }
 
 impl OrgState {
@@ -68,7 +71,20 @@ impl OrgState {
             conference: Arc::new(NoopConferenceProvisioner),
             conference_available: false,
             outbox_wake: None,
+            blobs: None,
         }
+    }
+
+    /// Attaches the blob service the room media routes use. The router passes the same service
+    /// it gives `/v1/blobs`.
+    #[must_use]
+    pub fn with_blobs(mut self, blobs: Option<Arc<BlobService>>) -> Self {
+        self.blobs = blobs;
+        self
+    }
+
+    pub(crate) fn blobs(&self) -> Option<Arc<BlobService>> {
+        self.blobs.clone()
     }
 
     /// Attaches the realtime gateway so deactivation disconnects the user's sockets in this org.

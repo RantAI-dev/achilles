@@ -9,6 +9,7 @@ mod events;
 mod free_busy;
 mod holidays;
 mod room_bookings;
+mod room_media;
 mod rooms;
 mod rsvp;
 mod settings;
@@ -49,6 +50,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = settings::SettingsDoc::openapi();
     doc.merge(holidays::HolidaysDoc::openapi());
     doc.merge(rooms::RoomsDoc::openapi());
+    doc.merge(room_media::RoomMediaDoc::openapi());
     doc.merge(room_bookings::RoomBookingsDoc::openapi());
     doc.merge(events::EventsDoc::openapi());
     doc.merge(free_busy::FreeBusyDoc::openapi());
