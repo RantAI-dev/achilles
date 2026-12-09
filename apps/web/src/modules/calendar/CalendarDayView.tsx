@@ -26,6 +26,7 @@ import {
   type CalendarViewEvent,
 } from './calendarMappers';
 import { EventPopoverBody } from './EventPopoverContent';
+import { TODAY_BADGE } from '../../lib/calendarTone';
 
 const HOUR_HEIGHT = 72;
 
@@ -103,15 +104,15 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
           <div className="flex items-center gap-2">
             <span
               className={`text-[11px] font-medium uppercase tracking-wider ${
-                isToday ? 'text-primary' : 'text-muted-foreground'
+                isToday ? 'text-foreground' : 'text-muted-foreground'
               }`}
             >
               {weekdayShort}
             </span>
             {isToday ? (
               <span className="inline-flex items-center gap-1.5">
-                <span className="text-sm font-medium text-primary">{monthShort}</span>
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground text-sm font-semibold tabular-nums shadow-2xs">
+                <span className="text-sm font-medium text-foreground">{monthShort}</span>
+                <span className={`inline-flex h-6 min-w-6 items-center justify-center px-1 text-sm font-semibold tabular-nums ${TODAY_BADGE}`}>
                   {dayNumber}
                 </span>
               </span>
@@ -133,8 +134,8 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
               <span
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium ${
                   dayHoliday.kind === 'public'
-                    ? 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                    : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    ? 'cal-tone-red border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
+                    : 'cal-tone-yellow border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
                 }`}
               >
                 {dayHoliday.kind === 'public' ? 'Public Holiday' : 'Company Off'}:{' '}
@@ -168,7 +169,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
                   onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                 >
                   <Popover.Trigger
-                    className={`rounded border px-2 py-0.5 text-xs font-medium cursor-pointer ${COLOR_STYLES[ev.color]}`}
+                    className={`rounded-[5px] border px-2 py-0.5 text-xs font-medium cursor-pointer transition-colors duration-150 ${COLOR_STYLES[ev.color]}`}
                   >
                     <SeriesMark row={ev} />
                     {ev.title}

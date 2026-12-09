@@ -5,6 +5,7 @@ import type { TaskItem } from '../../types/achilles';
 import { formatTaskDueDate, isTaskDueToday, isTaskOverdue } from '../../lib/taskDates';
 import { HomeCard, HomeEmpty, HomeLink, ROW_BASE } from './homeUi';
 import type { ScheduleEvent } from './useHomeSchedule';
+import { COLOR_STYLES, TODAY_BADGE } from '../../lib/calendarTone';
 
 interface DueSoonProps {
   tasks: TaskItem[];
@@ -62,31 +63,55 @@ export const HomeDueSoon: React.FC<DueSoonProps> = ({ tasks, onToggle, onOpen, o
   </HomeCard>
 );
 
-const EventBlock: React.FC<{ event: ScheduleEvent; prefix?: string; onOpen: () => void }> = ({ event, prefix, onOpen }) => (
+/** One event in the Notion Calendar style: pastel block, thick left bar, title and time in the event's hue. */
+const EventBlock: React.FC<{ event: ScheduleEvent; onOpen: () => void }> = ({ event, onOpen }) => (
   <button
     type="button"
     onClick={onOpen}
-    className="block w-full rounded-[10px] bg-ev-bg px-3 py-2.5 text-left shadow-[inset_3px_0_0_var(--ev-bar)] outline-none transition-[filter,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:brightness-[0.97] active:scale-[0.99] cursor-pointer focus-visible:ring-2 focus-visible:ring-ring"
+    className={cn(
+      COLOR_STYLES[event.color],
+      'relative block w-full overflow-hidden rounded-[6px] py-2 pl-3.5 pr-3 text-left outline-none transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] cursor-pointer focus-visible:ring-2 focus-visible:ring-ring'
+    )}
   >
-    <div className="truncate text-[12.5px] tabular-nums text-fg-2">
-      {prefix ? `${prefix} · ` : ''}
-      {prefix ? `${event.dateLabel}, ` : ''}
-      {event.range}
+    <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[var(--ce-bar)]" />
+    <div className="flex min-w-0 items-baseline gap-1.5">
+      <span className="truncate text-[13.5px] font-semibold">{event.title}</span>
+      <span className="shrink-0 text-[12px] tabular-nums opacity-75">{event.range}</span>
     </div>
-    <div className="truncate text-sm font-medium text-ev-text">{event.title}</div>
-    {event.detail && <div className="truncate text-[12.5px] text-fg-2">{event.detail}</div>}
+    {event.detail && <div className="truncate text-[12px] opacity-75">{event.detail}</div>}
   </button>
 );
 
+/** Day header over a group of events. Today carries the red date square, as in Notion Calendar. */
+const DayLabel: React.FC<{ label: string; today?: boolean }> = ({ label, today }) => {
+  const [wd, day] = label.split(' ');
+  return (
+    <div className="flex h-6 items-center gap-1.5 text-[13px] font-medium text-fg-2">
+      {today ? (
+        <>
+          <span>Today · {wd}</span>
+          <span className={cn('inline-flex h-5 min-w-5 items-center justify-center px-1 text-[12px] font-semibold tabular-nums', TODAY_BADGE)}>
+            {day}
+          </span>
+        </>
+      ) : (
+        <span>Next · {label}</span>
+      )}
+    </div>
+  );
+};
+
 interface ScheduleProps {
   today: ScheduleEvent[];
+  /** Today as "Wed 9 Dec", for the day header. */
+  todayLabel: string;
   next: ScheduleEvent | null;
   live?: { title: string; onJoin: () => void } | null;
   onOpen: (id: string) => void;
   onAll: () => void;
 }
 
-export const HomeSchedule: React.FC<ScheduleProps> = ({ today, next, live, onOpen, onAll }) => (
+export const HomeSchedule: React.FC<ScheduleProps> = ({ today, todayLabel, next, live, onOpen, onAll }) => (
   <HomeCard title="Schedule" icon={CalendarDays} action={<HomeLink onClick={onAll}>Calendar</HomeLink>}>
     <div className="space-y-2">
       {live && (
@@ -102,12 +127,21 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, next, live, onOpe
           </button>
         </div>
       )}
-      {today.length === 0 ? (
-        <p className="py-1 text-[13px] text-fg-2">Nothing on your calendar today.</p>
-      ) : (
-        today.slice(0, 4).map((e) => <EventBlock key={e.id} event={e} onOpen={() => onOpen(e.id)} />)
+      {today.length > 0 && (
+        <>
+          <DayLabel label={todayLabel} today />
+          {today.slice(0, 4).map((e) => (
+            <EventBlock key={e.id} event={e} onOpen={() => onOpen(e.id)} />
+          ))}
+        </>
       )}
-      {next && <EventBlock event={next} prefix="Next" onOpen={() => onOpen(next.id)} />}
+      {today.length === 0 && <p className="py-1 text-[13px] text-fg-2">Nothing on your calendar today.</p>}
+      {next && (
+        <div className="space-y-1.5 pt-1">
+          <DayLabel label={next.dateLabel} />
+          <EventBlock event={next} onOpen={() => onOpen(next.id)} />
+        </div>
+      )}
     </div>
   </HomeCard>
 );

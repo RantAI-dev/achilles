@@ -57,6 +57,7 @@ import {
   isTeamMember,
 } from '../../lib/permissions';
 import { getTaskDateBucket } from '../../lib/taskDates';
+import { COLOR_BAR } from '../../lib/calendarTone';
 import {
   addDays,
   formatHour,
@@ -408,7 +409,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                   const isGuest = currentUser.orgRole === 'guest';
                   const primaryTeam = teams.find((t) => isTeamMember(currentUser.id, t));
                   const layerItems: { id: CalendarLayer; label: string; dot: string }[] = [
-                    { id: 'personal', label: `Personal (${firstName})`, dot: 'bg-emerald-500' },
+                    { id: 'personal', label: `Personal (${firstName})`, dot: COLOR_BAR.emerald },
                     {
                       id: 'team',
                       label: isGuest
@@ -416,11 +417,11 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
                         : primaryTeam
                           ? `Team (${primaryTeam.name})`
                           : 'Team Syncs',
-                      dot: 'bg-blue-500',
+                      dot: COLOR_BAR.blue,
                     },
                   ];
                   if (!isGuest) {
-                    layerItems.push({ id: 'rooms', label: 'Meeting Rooms', dot: 'bg-amber-500' });
+                    layerItems.push({ id: 'rooms', label: 'Meeting Rooms', dot: COLOR_BAR.amber });
                   }
                   return layerItems;
                 })().map((layer) => (

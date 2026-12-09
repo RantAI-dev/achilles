@@ -7,10 +7,10 @@ import type { RoomResponse } from '../../api/clients/calendar';
 import { formatHour, formatShortDate, type MonthGridCell } from '../../lib/schedule';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
-import { COLOR_BAR } from './CalendarTimelineItems';
+import { COLOR_BAR, COLOR_STYLES } from './CalendarTimelineItems';
+import { TODAY_BADGE } from '../../lib/calendarTone';
 import {
   eventOccursOnDate,
-  type CalendarEventColor,
   type CalendarViewEvent,
 } from './calendarMappers';
 import { EventPopoverBody } from './EventPopoverContent';
@@ -18,12 +18,6 @@ import { EventPopoverBody } from './EventPopoverContent';
 const WEEKDAYS_MON_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 const WEEKDAYS_SUN_FIRST = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
-const MONTH_PILL_STYLES: Record<CalendarEventColor, string> = {
-  blue: 'bg-primary/[0.09] border-primary/20 text-foreground hover:border-primary/45',
-  emerald: 'bg-emerald-500/[0.09] border-emerald-500/25 text-foreground hover:border-emerald-500/45',
-  amber: 'bg-amber-500/[0.09] border-amber-500/25 text-foreground hover:border-amber-500/45',
-  sky: 'bg-sky-500/[0.09] border-sky-500/25 text-foreground hover:border-sky-500/45',
-};
 
 interface CalendarMonthViewProps {
   selectedDate: string;
@@ -121,11 +115,11 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                     e.stopPropagation();
                     onSelectDay(cell.iso);
                   }}
-                  className={`h-6 min-w-6 px-1.5 rounded-full text-xs font-semibold tabular-nums inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer ${
+                  className={`h-6 min-w-6 px-1.5 rounded-[6px] text-xs font-semibold tabular-nums inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer ${
                     isToday
-                      ? 'bg-primary text-primary-foreground'
+                      ? TODAY_BADGE
                       : isSelected
-                        ? 'bg-accent text-foreground ring-1 ring-primary/35'
+                        ? 'bg-accent text-foreground'
                         : cell.inCurrentMonth
                           ? 'text-foreground hover:bg-accent'
                           : 'text-muted-foreground/55 hover:bg-accent'
@@ -152,8 +146,8 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                   title={`${holiday.kind === 'public' ? 'Public Holiday' : 'Company Off'}: ${holiday.name}`}
                   className={`rounded border px-1.5 py-0.5 text-[11px] font-medium truncate ${
                     holiday.kind === 'public'
-                      ? 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                      : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      ? 'cal-tone-red border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
+                      : 'cal-tone-yellow border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
                   }`}
                 >
                   {holiday.name}
@@ -174,12 +168,12 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                     >
                       <Popover.Trigger
                         onClick={(e) => e.stopPropagation()}
-                        className={`w-full rounded border px-1.5 py-0.5 text-left text-[11px] flex items-center gap-1 min-w-0 transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${MONTH_PILL_STYLES[ev.color]}`}
+                        className={`w-full rounded-[5px] border px-1.5 py-0.5 text-left text-[11px] font-medium flex items-center gap-1 min-w-0 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${COLOR_STYLES[ev.color]}`}
                       >
                         <span
                           className={`h-1.5 w-1.5 rounded-full shrink-0 ${COLOR_BAR[ev.color]}`}
                         />
-                        <span className="font-mono text-[10px] text-muted-foreground shrink-0 tabular-nums">
+                        <span className="text-[10px] opacity-75 shrink-0 tabular-nums">
                           {ev.isAllDay ? 'All day' : formatHour(ev.startHour)}
                         </span>
                         <span className="truncate font-medium flex-1 min-w-0">
@@ -187,7 +181,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                           {ev.title}
                         </span>
                         {room && (
-                          <Building2 className="h-2.5 w-2.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <Building2 className="h-2.5 w-2.5 shrink-0 opacity-75" />
                         )}
                       </Popover.Trigger>
 
