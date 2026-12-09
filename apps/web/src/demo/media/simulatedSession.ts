@@ -10,6 +10,7 @@ import {
   type MediaTrackSource,
   type MeetingReaction,
 } from '../../api/media/mediaSession';
+import { createSimulatedDevices } from './simulatedDevices';
 import type { HostActionEvent, MeetingRosterSource } from './rosterSource';
 
 const REACTION_TTL_MS = 4000;
@@ -233,7 +234,9 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       }
       const unsubscribeRoster = roster.onRosterChange?.(options.meetingId, syncJoined) ?? (() => {});
 
+      const devices = createSimulatedDevices();
       return {
+        ...devices,
         getSnapshot: () => snapshot,
         subscribe(listener) {
           listeners.add(listener);

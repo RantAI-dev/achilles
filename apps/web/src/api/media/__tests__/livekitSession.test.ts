@@ -139,6 +139,25 @@ class FakeRoom {
     }
   }
 
+  static devices: Array<{ deviceId: string; label: string; kind: string }> = [];
+
+  static async getLocalDevices(kind?: string): Promise<Array<{ deviceId: string; label: string; kind: string }>> {
+    return FakeRoom.devices.filter((d) => d.kind === kind);
+  }
+
+  activeDevices = new Map<string, string>();
+  switchResult = true;
+
+  getActiveDevice(kind: string): string | undefined {
+    return this.activeDevices.get(kind);
+  }
+
+  async switchActiveDevice(kind: string, deviceId: string): Promise<boolean> {
+    if (!this.switchResult) return false;
+    this.activeDevices.set(kind, deviceId);
+    return true;
+  }
+
   async connect(serverUrl: string, token: string): Promise<void> {
     this.connectCalls.push({ serverUrl, token });
     this.state = ConnectionState.Connected;
@@ -170,6 +189,47 @@ const baseOptions = {
   micOn: true,
   cameraOn: false,
 };
+
+describe('createLiveKitAdapter device members', () => {
+  beforeEach(() => {
+    FakeRoom.devices = [
+      { deviceId: 'default', label: 'Default', kind: 'audioinput' },
+      { deviceId: 'mic-built-in', label: 'Built-in microphone', kind: 'audioinput' },
+      { deviceId: 'mic-usb', label: '', kind: 'audioinput' },
+      { deviceId: 'cam-1', label: 'Webcam', kind: 'videoinput' },
+    ];
+  });
+
+  afterEach(() => {
+    FakeRoom.devices = [];
+  });
+
+  it('lists the audio inputs without the default alias and names an unnamed one', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    expect(await session.listDevices?.('audioinput')).toEqual([
+      { deviceId: 'mic-built-in', label: 'Built-in microphone' },
+      { deviceId: 'mic-usb', label: 'Microphone 2' },
+    ]);
+    await session.leave();
+  });
+
+  it('reports the active device and switches it through the room', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.activeDevices.set('videoinput', 'cam-1');
+    expect(session.getActiveDevice?.('videoinput')).toBe('cam-1');
+    await session.switchDevice?.('audioinput', 'mic-usb');
+    expect(session.getActiveDevice?.('audioinput')).toBe('mic-usb');
+    await session.leave();
+  });
+
+  it('turns a false result from switchActiveDevice into a thrown error', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    FakeRoom.lastInstance!.switchResult = false;
+    await expect(session.switchDevice?.('audioinput', 'mic-usb')).rejects.toThrow('Could not change the device');
+    await session.leave();
+  });
+});
 
 describe('createLiveKitAdapter', () => {
   beforeEach(() => {
