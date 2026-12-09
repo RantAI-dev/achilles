@@ -89,6 +89,18 @@ export const HomeComposer: React.FC<HomeComposerProps> = ({ value, onChange, onS
         />
         <div className="flex items-center gap-1.5">
           <ComposerAskMenu />
+          {/* On a phone the chip row is hidden (it would sit over the list), so history moves here. */}
+          <span className="sm:hidden">
+            {onResume ? (
+              <Tooltip content="Continue chat" side="top">
+                <button type="button" onClick={onResume} aria-label="Continue chat" className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-hover hover:text-foreground cursor-pointer">
+                  <MessageSquareText className="h-4 w-4" />
+                </button>
+              </Tooltip>
+            ) : (
+              <HistoryMenu align="start" variant="icon" {...history} />
+            )}
+          </span>
           <div className="flex-1" />
           <Tooltip content="Send" shortcut="↵" side="top">
             <button
@@ -105,7 +117,7 @@ export const HomeComposer: React.FC<HomeComposerProps> = ({ value, onChange, onS
 
       {/* One row: whatever does not fit wraps below and is clipped. The history chip comes first so it
           never clips: "Continue chat" while a conversation is open, otherwise the recent-chats list. */}
-      <div className="flex h-7 flex-wrap justify-center gap-1.5 overflow-hidden">
+      <div className="hidden h-7 flex-wrap justify-center gap-1.5 overflow-hidden sm:flex">
         {onResume ? (
           <button type="button" onClick={onResume} className={HOME_CHIP}>
             <MessageSquareText className="h-3.5 w-3.5 text-muted-foreground" />

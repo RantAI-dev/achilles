@@ -43,18 +43,21 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const inbox = useHomeInbox();
   const strong = 'font-medium text-foreground';
 
+  // The composer sits below the scroll area, not over it, so no row is ever hidden behind it.
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="@container/home mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-8 pb-4 pt-6">
-        <div className="flex h-9 items-center gap-2 pt-1">
-          <h1 className="min-w-0 flex-1 truncate text-[22px] font-semibold tracking-[-0.02em] text-foreground">
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="@container/home mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-4 pb-6 pt-6 sm:px-8">
+        {/* On a phone the greeting gets its own line and the actions move below it together. */}
+        <div className="flex min-h-9 flex-wrap items-center gap-2 pt-1 sm:flex-nowrap">
+          <h1 className="min-w-0 flex-1 basis-full truncate text-[22px] sm:basis-auto font-semibold tracking-[-0.02em] text-foreground">
             {getDynamicGreeting()}, {firstName}
           </h1>
-          {headerActions}
+          <div className="flex shrink-0 items-center gap-2">{headerActions}</div>
         </div>
 
         <p className="mb-8 mt-1.5 flex items-center gap-1.5 text-[13.5px] tabular-nums text-fg-2">
-          <span className="truncate">
+          <span className="sm:truncate">
             {schedule.todayLabel} · <b className={strong}>{plural(approvals.length, 'approval')}</b> waiting ·{' '}
             <b className={strong}>{plural(dueTodayCount, 'task')}</b> due today ·{' '}
             {schedule.today.length === 0 ? 'no meetings today' : plural(schedule.today.length, 'meeting')}
@@ -109,9 +112,9 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
             />
           </div>
         </div>
-
-        {composer}
       </div>
+      </div>
+      <div className="mx-auto w-full max-w-[1120px] shrink-0 px-4 pb-4 sm:px-8">{composer}</div>
     </div>
   );
 };

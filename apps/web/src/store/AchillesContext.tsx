@@ -370,7 +370,6 @@ export const AchillesProvider: React.FC<{
   const [activeCopilotSessionId, setActiveCopilotSessionId] = useState<string>(
     initialSnapshot.copilotSessions[0]?.id ?? ''
   );
-  const [copilotDockPosition, setCopilotDockPosition] = useState<'bottom' | 'right'>('bottom');
   const [copilotScope, setCopilotScope] = useState<CopilotScope>('all');
   const [copilotFocusTick, setCopilotFocusTick] = useState<number>(0);
 
@@ -6727,8 +6726,6 @@ export const AchillesProvider: React.FC<{
     auditLogs,
     copilotSessions,
     activeCopilotSessionId,
-    copilotDockPosition,
-    setCopilotDockPosition,
     copilotScope,
     setCopilotScope,
     copilotFocusTick,
