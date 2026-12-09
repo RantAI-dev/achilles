@@ -19,6 +19,7 @@ use sha2_011::{Digest, Sha256};
 
 use crate::error::BlobError;
 use crate::sigv4::{self, Credentials};
+use crate::sniff::SNIFF_PREFIX_BYTES;
 
 /// Boxed future so [`ObjectStore`] stays object-safe without `async-trait`.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -41,6 +42,8 @@ pub enum StoreError {
 pub struct VerifiedObject {
     pub length: u64,
     pub sha256: [u8; 32],
+    /// The first `SNIFF_PREFIX_BYTES` bytes of the object, collected across body frames.
+    pub prefix: Vec<u8>,
     pub content_type: Option<String>,
     pub content_disposition: Option<String>,
 }
@@ -249,6 +252,7 @@ impl ObjectStore for S3ObjectStore {
             let mut hasher = Sha256::new();
             let mut total: u64 = 0;
             let stop_at = max_bytes.saturating_add(1);
+            let mut prefix = Vec::with_capacity(SNIFF_PREFIX_BYTES);
 
             while let Some(frame_res) = body.frame().await {
                 let frame = frame_res
@@ -262,6 +266,8 @@ impl ObjectStore for S3ObjectStore {
                         hasher.update(slice);
                         total =
                             total.saturating_add(u64::try_from(slice.len()).unwrap_or(u64::MAX));
+                        let want = SNIFF_PREFIX_BYTES.saturating_sub(prefix.len());
+                        prefix.extend_from_slice(&slice[..want.min(slice.len())]);
                     }
                     if total >= stop_at {
                         break;
@@ -272,6 +278,7 @@ impl ObjectStore for S3ObjectStore {
             Ok(VerifiedObject {
                 length: total,
                 sha256: hasher.finalize().into(),
+                prefix,
                 content_type,
                 content_disposition,
             })
@@ -453,6 +460,14 @@ mod tests {
         let verified = test_store(ep).read_verified("k", 10).await.unwrap();
         assert_eq!(verified.length, 11);
         assert_eq!(verified.content_type.as_deref(), Some("text/plain"));
+
+        let body: String = (0..100)
+            .map(|i| char::from(b'a' + (i % 26) as u8))
+            .collect();
+        let response = format!("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{body}");
+        let ep = serve_once(Box::leak(response.into_boxed_str()).as_bytes()).await;
+        let verified = test_store(ep).read_verified("k", 1000).await.unwrap();
+        assert_eq!(verified.prefix, body.as_bytes()[..64]);
 
         // Declared Content-Length 20 but server closes after 5 bytes -> mid-stream read error.
         let truncated_ep = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nhello").await;
