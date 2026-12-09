@@ -35,6 +35,8 @@ meeting_ended	409	This meeting has ended. Start a new meeting to meet again.
 meeting_locked	409	The host has locked this meeting. Ask the host to unlock it.
 meeting_not_admitted	409	The host has not admitted you to this meeting yet. Wait for the host to admit you.
 meeting_rejected	409	The host has not let you into this meeting. Ask the host to admit you.
+meeting_managed_by_calendar	409	This meeting belongs to a calendar event. Add people to the event instead.
+meeting_participant_limit_reached	409	This meeting already has 100 people. Remove someone before adding more.
 room_booking_conflict	409	The room is already booked for part of that time. Check its availability and pick another slot.
 room_media_limit_reached	409	The room already has 10 photos and videos. Remove one before adding another.
 call_already_answered	409	This call was already answered on another device.
