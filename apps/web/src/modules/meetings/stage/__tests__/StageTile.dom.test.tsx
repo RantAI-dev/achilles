@@ -37,6 +37,16 @@ describe('StageTile', () => {
     expect(container.querySelector('[data-slot="grid"]')).not.toBeNull();
   });
 
+  it('labels the small floating self view "You" with no host suffix, at the bottom left', () => {
+    tile({ participant: ME, isHostParticipant: true, variant: 'self' });
+    expect(screen.getByText('You')).toBeTruthy();
+    expect(screen.queryByText('Alex Rahman (You)')).toBeNull();
+    expect(screen.queryByText('Host')).toBeNull();
+    const pill = screen.getByText('You').closest('div');
+    expect(pill?.className).toContain('bottom-1');
+    expect(pill?.className).toContain('left-1');
+  });
+
   it('shows "{name} muted" only when the mic is off', () => {
     tile({ participant: person('ana', { micOn: false }) });
     expect(screen.getByLabelText('Ana Putri muted')).toBeTruthy();
