@@ -1,0 +1,85 @@
+{
+  "description": "Photos of the four seeded meeting rooms, two per room, in position order. Read by apps/web/src/demo/calendarRoomMediaStore.ts; the files load on first download. Generated pictures, not photographs. seed-dev does not read this file.",
+  "items": [
+    {
+      "id": "50462df5-f23f-5970-98b9-0044a184f844",
+      "blobId": "7492b87d-51e0-5318-aff0-a4b5d4ba6a8e",
+      "roomId": "d8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4",
+      "position": 0,
+      "file": "room-a-1.webp",
+      "contentType": "image/webp",
+      "sizeBytes": 3280,
+      "sha256": "1beebcfe071d4545c640a6e87bc5b9ed3f7f6eae15c8d04532125b0d8c48976e"
+    },
+    {
+      "id": "cf56eb76-0f2e-566a-8dd3-0bca34ec6754",
+      "blobId": "4f59ff2e-4a3e-5fb9-b77f-ef98085787cc",
+      "roomId": "d8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4",
+      "position": 1,
+      "file": "room-a-2.webp",
+      "contentType": "image/webp",
+      "sizeBytes": 3060,
+      "sha256": "9cba61574fa5baab3c8bf78dfd0221f82e449b60f4ccf4263f498c384d8b8d20"
+    },
+    {
+      "id": "e7b384f5-28cd-5c0a-a838-4bfb3e854689",
+      "blobId": "788b48a7-325e-5a48-a5af-cb05507663f0",
+      "roomId": "6d763044-f20f-57bb-b062-1223a31350fd",
+      "position": 0,
+      "file": "room-b-1.webp",
+      "contentType": "image/webp",
+      "sizeBytes": 3032,
+      "sha256": "fc58ce29def1fbf013c6f81d3f5f3da6369a73ca77b646bde2f0f429f65ca38a"
+    },
+    {
+      "id": "4b071249-8482-51f5-a47f-15bba6151173",
+      "blobId": "b1823930-1d04-5ca2-a021-89c44a67aaef",
+      "roomId": "6d763044-f20f-57bb-b062-1223a31350fd",
+      "position": 1,
+      "file": "room-b-2.webp",
+      "contentType": "image/webp",
+      "sizeBytes": 3072,
+      "sha256": "bc89ae92000ab93e15ade2cb5d98de8c0ff5730e7b37171d4b2b1e2670969128"
+    },
+    {
+      "id": "ed005886-f4ac-55fb-9c96-3834c410802d",
+      "blobId": "df451b22-6db2-531e-8bcb-e2a00ef69bbd",
+      "roomId": "42b13216-29cd-57cc-a8d5-02631f3f37c7",
+      "position": 0,
+      "file": "room-c-1.webp",
+      "contentType": "image/webp",
+      "sizeBytes": 2930,
+      "sha256": "b2c1ed3598c92efa9213499a94d03d4daf4821f78bd97e40b58e2df3cc19690a"
+    },
+    {
+      "id": "23378301-dcfb-560c-a59f-0ce1e537cda5",
+      "blobId": "06620861-98e0-5490-b804-5c8ec5dcb8d1",
+      "roomId": "42b13216-29cd-57cc-a8d5-02631f3f37c7",
+      "position": 1,
+      "file": "room-c-2.webp",
+      "contentType": "image/webp",
+      "sizeBytes": 2644,
+      "sha256": "454391aa35f601704c2a1834e2d83fe13473646185103a410f0d03c51e3f45f1"
+    },
+    {
+      "id": "bd6d8bf2-4b38-5968-ae77-c50d708adf6e",
+      "blobId": "e9bec941-21dc-53cb-a999-289d5e8b94c7",
+      "roomId": "4b9ec443-6bfd-5a33-b2bf-d737af8bf0b3",
+      "position": 0,
+      "file": "room-d-1.webp",
+      "contentType": "image/webp",
+      "sizeBytes": 2956,
+      "sha256": "ce2a9ff586e50e4a1fb47367827ed45f8ae5cbc379c9b09954c5c69a0e13469e"
+    },
+    {
+      "id": "d2893ff6-130c-5eee-9eb3-2bdc04ab19fc",
+      "blobId": "be1d5448-57d6-5de6-8ac0-08c6dd3399d9",
+      "roomId": "4b9ec443-6bfd-5a33-b2bf-d737af8bf0b3",
+      "position": 1,
+      "file": "room-d-2.webp",
+      "contentType": "image/webp",
+      "sizeBytes": 2986,
+      "sha256": "c80dad2938cbfce98b0461820f22941abd13af4a7bdba3f344d08acd9c681d2c"
+    }
+  ]
+}
