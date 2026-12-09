@@ -1,6 +1,7 @@
 // POST /v1/meetings/{id}/participants: the host adds people of the org to a meeting after it exists.
 // Checks run in the server's order (plan W3-30, "Behaviour"): path id, body, field validation, participant,
 // host, then membership of each id, call, calendar-linked, ended, the 100-row cap, and only then the writes.
+import { randomUuid } from '../../lib/randomUuid';
 import { publishTo } from '../callsEvents';
 import {
   collectUnknownFields,
@@ -88,7 +89,7 @@ function notifyInvited(store: DemoStore, meeting: MeetingRecord, orgId: string, 
     target: { type: 'meeting', id: meeting.id, parentId: null },
     preview: meeting.title,
     // The server keys each invite by its outbox event, so a re-invite after a kick notifies again.
-    groupKey: `${meeting.id}:${crypto.randomUUID()}`,
+    groupKey: `${meeting.id}:${randomUuid()}`,
     groupSeq: null,
     once: true,
   });
@@ -118,7 +119,7 @@ function seatInvitees(
       row.admissionState = seatState;
     } else {
       meeting.participants.push({
-        id: crypto.randomUUID(),
+        id: randomUuid(),
         orgId: caller.orgId,
         userId,
         role: 'participant',
