@@ -142,7 +142,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
                       {isParticipantHost ? ' (Host)' : ''}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {p.isConnected ? 'Connected' : 'Invited'}
+                      {p.isConnected ? 'Connected' : isParticipantHost ? 'Not joined' : 'Invited'}
                     </p>
                   </div>
                 </div>
