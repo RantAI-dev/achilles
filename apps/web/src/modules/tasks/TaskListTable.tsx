@@ -21,6 +21,11 @@ export interface TaskListTableProps {
   empty: React.ReactNode;
   /** Hide the project column inside a single project, where every row has the same one. */
   showProject?: boolean;
+  /** Columns added after Due, such as the backlog's points and sprint. */
+  extraColumns?: DataColumn<TaskItem>[];
+  /** For a table stacked under another with the same columns (backlog sections). */
+  headerless?: boolean;
+  ariaLabel?: string;
 }
 
 /** Status as its icon alone, in the tone colour, with the word in a tooltip. */
@@ -57,7 +62,7 @@ const TitleButton: React.FC<{ task: TaskItem; onOpen: (id: string) => void }> = 
 };
 
 /** Tasks as one-line rows on the shared table: Key · Title · Project · Status · Priority · Assignee · Due. */
-export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true }) => {
+export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], headerless, ariaLabel = 'Tasks' }) => {
   const [box, width] = useElementWidth<HTMLDivElement>();
   // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
   // and move the words to a tooltip, so the title keeps room to be read.
@@ -171,18 +176,20 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
         );
       },
     },
+    ...extraColumns,
   ];
 
   return (
     <div ref={box}>
       <DataTable
-      ariaLabel="Tasks"
-      rows={tasks}
-      columns={columns}
-      rowKey={(t) => t.id}
-      selectedKey={selectedId}
-      onRowClick={(t) => onOpen(t.id)}
+        ariaLabel={ariaLabel}
+        rows={tasks}
+        columns={columns}
+        rowKey={(t) => t.id}
+        selectedKey={selectedId}
+        onRowClick={(t) => onOpen(t.id)}
         empty={empty}
+        headerless={headerless}
       />
     </div>
   );
