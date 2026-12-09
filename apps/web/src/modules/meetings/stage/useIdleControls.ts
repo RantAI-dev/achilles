@@ -2,10 +2,19 @@ import { useEffect, useState, type RefObject } from 'react';
 
 const ACTIVITY_EVENTS = ['pointermove', 'pointerdown', 'keydown'] as const;
 
-/** The user is in the controls: focus is inside one, or one is open (a menu, the device list). */
+// The last input on the page. A button clicked with the mouse keeps focus in Chrome, so the
+// fullscreen button stayed focused after entering fullscreen and held the controls forever.
+// Listening on the document from module load sees the click that precedes the hook's effect.
+let lastInput: 'pointer' | 'keyboard' = 'keyboard';
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', () => { lastInput = 'pointer'; }, true);
+  document.addEventListener('keydown', () => { lastInput = 'keyboard'; }, true);
+}
+
+/** The user is in the controls: keyboard focus is inside one, or one is open (a menu, the device list). */
 function controlsHeld(root: HTMLElement): boolean {
   const active = root.ownerDocument.activeElement;
-  if (active && root.contains(active) && active.closest('[data-controls]')) return true;
+  if (lastInput === 'keyboard' && active && root.contains(active) && active.closest('[data-controls]')) return true;
   return root.querySelector('[data-controls] [aria-expanded="true"]') !== null;
 }
 
@@ -19,7 +28,8 @@ export interface IdleControlsOptions {
 /**
  * Whether the controls in `ref` are visible. They hide after `idleMs` with no pointer movement,
  * press or key press inside the element, and show again on any of them or on focus. They stay
- * visible while focus or an open menu is inside a `[data-controls]` element. Hidden controls
+ * visible while keyboard focus or an open menu is inside a `[data-controls]` element; focus left
+ * on a clicked button does not hold them. Hidden controls
  * should get `opacity-0 pointer-events-none` but stay in the tab order, so focusing one shows them.
  */
 export function useIdleControls(
