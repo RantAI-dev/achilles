@@ -1,6 +1,7 @@
 import React from 'react';
-import { CalendarDays, Check, CircleCheck } from 'lucide-react';
+import { CalendarDays, CircleCheck } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { CompleteCheck } from '../../components/ui/CompleteCheck';
 import type { TaskItem } from '../../types/achilles';
 import { formatTaskDueDate, isTaskDueToday, isTaskOverdue } from '../../lib/taskDates';
 import { HomeCard, HomeEmpty, HomeLink, ROW_BASE } from './homeUi';
@@ -24,26 +25,7 @@ export const HomeDueSoon: React.FC<DueSoonProps> = ({ tasks, onToggle, onOpen, o
         const today = isTaskDueToday(t.dueDate, t.completed, t.status);
         return (
           <div key={t.id} className={cn(ROW_BASE, 'h-11 pr-3')}>
-            <button
-              type="button"
-              role="checkbox"
-              aria-checked={t.completed}
-              aria-label={`Complete ${t.title}`}
-              onClick={() => onToggle(t.id)}
-              // 24 px target (WCAG 2.2 target size) around the 18 px circle.
-              className="group/chk -ml-[3px] grid h-6 w-6 shrink-0 place-items-center rounded-full outline-none cursor-pointer"
-            >
-              <span
-                className={cn(
-                  'grid h-[18px] w-[18px] place-items-center rounded-full transition-[background-color,box-shadow,transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-active/chk:scale-[0.88] group-focus-visible/chk:ring-2 group-focus-visible/chk:ring-ring',
-                  t.completed
-                    ? 'bg-ok text-white shadow-none'
-                    : 'text-transparent shadow-[inset_0_0_0_1.5px_var(--input)] group-hover/chk:text-ok group-hover/chk:shadow-[inset_0_0_0_1.5px_var(--ok)]'
-                )}
-              >
-                <Check className="h-3 w-3" strokeWidth={3} />
-              </span>
-            </button>
+            <CompleteCheck checked={t.completed} label={t.title} onToggle={() => onToggle(t.id)} className="-ml-[3px]" />
             <button
               type="button"
               onClick={() => onOpen(t.id)}
