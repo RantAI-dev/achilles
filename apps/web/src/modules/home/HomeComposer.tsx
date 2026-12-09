@@ -25,6 +25,8 @@ interface HomeComposerProps {
   history: Omit<ComponentProps<typeof HistoryMenu>, 'align' | 'variant'>;
   /** Shown only when a conversation already exists. */
   onResume?: () => void;
+  /** "dock" pins it to the bottom of Home; "widget" sits in the Home grid like any other widget. */
+  variant?: 'dock' | 'widget';
   className?: string;
 }
 
@@ -33,7 +35,7 @@ interface HomeComposerProps {
  * text row that grows while typing and a control bar. Short content leaves it at the bottom of the
  * screen (mt-auto); long content scrolls under it (sticky).
  */
-export const HomeComposer: React.FC<HomeComposerProps> = ({ value, onChange, onSend, textareaRef, history, onResume, className }) => {
+export const HomeComposer: React.FC<HomeComposerProps> = ({ value, onChange, onSend, textareaRef, history, onResume, variant = 'dock', className }) => {
   const { setCopilotScope, setHomeSelectedAgentId } = useAchilles();
   // Publishes the composer height so toasts dock above it instead of covering it.
   const composerRef = useComposerHeight<HTMLDivElement>();
@@ -43,9 +45,13 @@ export const HomeComposer: React.FC<HomeComposerProps> = ({ value, onChange, onS
     <div
       ref={composerRef}
       className={cn(
-        'sticky bottom-4 z-10 mx-auto mt-auto grid w-full max-w-[720px] gap-2',
-        // Content scrolling under the box fades out instead of showing between the chips.
-        'before:pointer-events-none before:absolute before:-inset-x-6 before:-bottom-4 before:-top-6 before:-z-10 before:bg-gradient-to-t before:from-background before:from-60% before:to-transparent',
+        variant === 'widget'
+          ? 'grid w-full gap-2.5'
+          : [
+              'sticky bottom-4 z-10 mx-auto mt-auto grid w-full max-w-[720px] gap-2',
+              // Content scrolling under the box fades out instead of showing between the chips.
+              'before:pointer-events-none before:absolute before:-inset-x-6 before:-bottom-4 before:-top-6 before:-z-10 before:bg-gradient-to-t before:from-background before:from-60% before:to-transparent',
+            ],
         className
       )}
     >
@@ -54,7 +60,7 @@ export const HomeComposer: React.FC<HomeComposerProps> = ({ value, onChange, onS
           e.preventDefault();
           onSend();
         }}
-        className="order-last rounded-[18px] bg-card px-3.5 pb-2 pt-3 shadow-[inset_0_0_0_1px_var(--border),0_16px_40px_-16px_rgb(16_24_64/0.2)] transition-shadow duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] focus-within:shadow-[inset_0_0_0_1px_var(--input),0_0_0_3px_var(--ai-soft)]"
+        className={cn(variant === 'dock' && 'order-last', 'rounded-[18px] bg-card px-3.5 pb-2 pt-3 shadow-[inset_0_0_0_1px_var(--border),0_16px_40px_-16px_rgb(16_24_64/0.2)] transition-shadow duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] focus-within:shadow-[inset_0_0_0_1px_var(--input),0_0_0_3px_var(--ai-soft)]')}
       >
         {selected && (
           <span className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-ai-soft px-2.5 py-0.5 text-xs font-medium text-foreground">
@@ -117,7 +123,7 @@ export const HomeComposer: React.FC<HomeComposerProps> = ({ value, onChange, onS
 
       {/* One row: whatever does not fit wraps below and is clipped. The history chip comes first so it
           never clips: "Continue chat" while a conversation is open, otherwise the recent-chats list. */}
-      <div className="hidden h-7 flex-wrap justify-center gap-1.5 overflow-hidden sm:flex">
+      <div className={cn('hidden h-7 flex-wrap gap-1.5 overflow-hidden sm:flex', variant === 'dock' && 'justify-center')}>
         {onResume ? (
           <button type="button" onClick={onResume} className={HOME_CHIP}>
             <MessageSquareText className="h-3.5 w-3.5 text-muted-foreground" />

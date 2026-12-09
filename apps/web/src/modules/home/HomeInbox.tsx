@@ -21,11 +21,14 @@ interface HomeInboxProps {
   getUser: (id: string) => UserProfile;
   onOpenApproval: (id: string) => void;
   onDecide: (id: string, decision: 'approved' | 'rejected') => void;
+  /** Narrow widget: four rows and no filter. */
+  compact?: boolean;
 }
 
 const sub = 'text-[12.5px] text-fg-3 truncate';
 
-export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser, onOpenApproval, onDecide }) => {
+export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser, onOpenApproval, onDecide, compact = false }) => {
+  const maxRows = compact ? 4 : MAX_ROWS;
   const [filter, setFilter] = useState<Filter>('all');
   const [peekId, setPeekId] = useState<string | null>(null);
   // Chat read state comes back from the server a moment later; show it as read right away.
@@ -38,9 +41,9 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
   };
   const isUnread = (i: InboxItem) => i.unread && !(i.app === 'Chat' && seen.has(i.id));
 
-  const shownApprovals = filter === 'mentions' ? [] : filter === 'all' ? approvals.slice(0, MAX_ROWS) : approvals;
+  const shownApprovals = filter === 'mentions' ? [] : filter === 'all' ? approvals.slice(0, maxRows) : approvals;
   const rest = filter === 'approvals' ? [] : filter === 'mentions' ? items.filter((i) => i.kind !== 'mail') : items;
-  const shownRest = filter === 'all' ? rest.slice(0, Math.max(0, MAX_ROWS - shownApprovals.length)) : rest;
+  const shownRest = filter === 'all' ? rest.slice(0, Math.max(0, maxRows - shownApprovals.length)) : rest;
   const empty = shownApprovals.length + shownRest.length === 0;
 
   return (
@@ -48,7 +51,7 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
       title="Inbox"
       icon={InboxIcon}
       action={
-        <SegmentedControl<Filter>
+        compact ? undefined : <SegmentedControl<Filter>
           size="sm"
           value={filter}
           onValueChange={setFilter}

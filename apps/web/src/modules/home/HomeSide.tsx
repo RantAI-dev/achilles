@@ -255,7 +255,7 @@ export const HomeSchedule: React.FC<ScheduleProps> = ({ today, upcoming, live, o
   const freeToday = today.length === 0 && !live;
 
   return (
-    <HomeCard title="Schedule" icon={CalendarDays} action={<HomeLink onClick={onAll}>Calendar</HomeLink>}>
+    <HomeCard title="Up next" icon={CalendarDays} action={<HomeLink onClick={onAll}>Calendar</HomeLink>}>
       {freeToday && focus && <p className="mb-2 text-[12.5px] text-fg-2">Nothing today · next up</p>}
       {focus ? (
         <FocusCard
