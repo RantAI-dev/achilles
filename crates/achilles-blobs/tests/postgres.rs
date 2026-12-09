@@ -113,15 +113,22 @@ impl ObjectStore for FakeStore {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
+            let copied = {
+                let mut g = self.state.lock().unwrap();
+                match g.objects.get(from).cloned() {
+                    Some(src) => {
+                        g.objects.insert(to.to_owned(), src);
+                        Ok(())
+                    }
+                    None => Err(StoreError::Missing),
+                }
+            };
+            // After the copy, not before: every caller's final key exists before any of them can
+            // reach UPDATE, so the loser always has its own key to clean up.
             if let Some(b) = barrier {
                 b.wait().await;
             }
-            let mut g = self.state.lock().unwrap();
-            let Some(src) = g.objects.get(from).cloned() else {
-                return Err(StoreError::Missing);
-            };
-            g.objects.insert(to.to_owned(), src);
-            Ok(())
+            copied
         })
     }
 
@@ -547,7 +554,9 @@ async fn complete_success_and_concurrent_completes_emit_one_audit_and_clean_lose
     f.store
         .put(&stage, data, "application/octet-stream", "race.bin");
 
-    // Synchronize both completes after COPY so both create their own final key before UPDATE.
+    // Both completes copy before either goes on, so each has its own final key before UPDATE and
+    // the loser always deletes one. Without this the winner can delete staging first, and the loser
+    // then returns the winner's row with no key of its own: also correct, but not what this checks.
     f.store.state.lock().unwrap().copy_barrier = Some(Arc::new(Barrier::new(2)));
 
     let (res_a, res_b) = tokio::join!(
