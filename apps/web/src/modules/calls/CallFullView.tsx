@@ -4,6 +4,7 @@ import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import type { UserProfile } from '../../types/achilles';
 import { cn } from '../../lib/cn';
 import { useMediaQuery } from '../../lib/useMediaQuery';
+import { useAccess } from '../../api/AccessProvider';
 import { PortalContainerContext } from '../../components/ui/portalContainer';
 import { MeetingBarMore } from '../meetings/MeetingBarMore';
 import { StageView } from '../meetings/stage/StageView';
@@ -69,6 +70,9 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
     if (newRing && isFullscreen) void exit();
   }, [ringing, isFullscreen, exit]);
 
+  const { canAccess } = useAccess();
+  const clearCopilot = placement === 'host' || canAccess('copilot');
+
   const fade = cn('transition-opacity duration-200 motion-reduce:transition-none', visible ? 'opacity-100' : 'pointer-events-none opacity-0');
 
   return (
@@ -82,8 +86,8 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
         )}
       >
         {/* The stage stops above the bar (Google Meet), so the self view never covers Hang up. */}
-        {/* In the module area the Copilot pill floats at the bottom edge, so the bar sits above it. */}
-        <div className={cn('absolute inset-x-0 top-14', placement === 'host' ? 'bottom-34' : 'bottom-20')}>
+        {/* The Copilot pill floats at the bottom edge (z-50, above this view), so the bar sits above it. */}
+        <div className={cn('absolute inset-x-0 top-14', clearCopilot ? 'bottom-34' : 'bottom-20')}>
           <StageView
             snapshot={snapshot}
             session={bar.media}
@@ -116,7 +120,7 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
           className={cn(
             '@container absolute inset-x-0 bottom-0 z-10 flex items-center justify-center gap-2 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-8',
             wideViewport ? 'flex-wrap' : 'flex-nowrap',
-            placement === 'host' && 'pb-17',
+            clearCopilot && 'pb-17',
             fade
           )}
         >
