@@ -34,7 +34,7 @@ export function RoomCoverThumb({ room, size = 40 }: RoomCoverThumbProps) {
   return (
     <img
       src={url}
-      alt={room.name}
+      alt=""
       style={box}
       className="shrink-0 rounded-md border border-border object-cover"
     />
