@@ -1,0 +1,243 @@
+import React from 'react';
+import { Minimize2 } from 'lucide-react';
+import type { MediaParticipantState } from '../../../api/media/mediaSession';
+import { cn } from '../../../lib/cn';
+import { ScreenShareView } from './ScreenShareView';
+import type { StageTileVariant } from './StageTile';
+import { STRIP_MAX_TILES, fitGrid, fitRect, maxGridTiles, stripPlacement, type GridFit } from './stageLayout';
+import type { MediaSession } from '../../../api/media/mediaSession';
+
+/** The gap between tiles and between the main area and the strip, in px (Tailwind gap-2). */
+export const GAP = 8;
+const ASPECT = 16 / 9;
+const PRESS =
+  'transition-[transform,background-color,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
+
+/** Renders one person's tile. StageView supplies it, so the layouts stay free of view state. */
+export type TileRenderer = (participant: MediaParticipantState, variant: StageTileVariant) => React.ReactNode;
+
+function clamp(value: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, value));
+}
+
+/** The gallery's shape: the people that fit, with the rest folded into one "+N" slot. */
+export function galleryShape(count: number, width: number, height: number) {
+  const cap = maxGridTiles(width, height);
+  const folded = count > cap;
+  const shownCount = folded ? cap - 1 : count;
+  const more = count - shownCount;
+  const slots = shownCount + (folded ? 1 : 0);
+  return { cap, shownCount, more, fit: fitGrid(slots, width, height) };
+}
+
+export const GalleryLayout: React.FC<{
+  tiles: MediaParticipantState[];
+  width: number;
+  height: number;
+  renderTile: TileRenderer;
+  onMore: () => void;
+}> = ({ tiles, width, height, renderTile, onMore }) => {
+  const shape = galleryShape(tiles.length, width, height);
+  const shown = tiles.slice(0, shape.shownCount);
+  const fit: GridFit = shape.fit;
+  const exact = fit.tileWidth > 0;
+  return (
+    <div className="flex h-full w-full items-center justify-center">
+      <div
+        className="grid gap-2"
+        style={
+          exact
+            ? {
+                width: fit.cols * fit.tileWidth + GAP * (fit.cols - 1),
+                height: fit.rows * fit.tileHeight + GAP * (fit.rows - 1),
+                gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))`,
+              }
+            : { width: '100%', height: '100%', gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))` }
+        }
+      >
+        {shown.map((p) => (
+          <div
+            key={p.identity}
+            className="min-h-0 min-w-0"
+            style={exact ? { width: fit.tileWidth, height: fit.tileHeight } : undefined}
+          >
+            {renderTile(p, 'grid')}
+          </div>
+        ))}
+        {shape.more > 0 && (
+          <div className="min-h-0 min-w-0" style={exact ? { width: fit.tileWidth, height: fit.tileHeight } : undefined}>
+            <button
+              type="button"
+              aria-label={`${shape.more} more people`}
+              onClick={onMore}
+              className={cn(
+                'flex h-full w-full items-center justify-center rounded-xl bg-zinc-800 text-lg font-semibold text-white outline-none hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-ring',
+                PRESS
+              )}
+            >
+              +{shape.more}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Splits the stage into the main area and the filmstrip. The strip goes right on wide stages and
+ * below otherwise (stripPlacement); its size is a quarter of the stage, clamped.
+ */
+export function splitArea(width: number, height: number, hasStrip: boolean) {
+  if (!hasStrip || width <= 0 || height <= 0) {
+    return { placement: 'bottom' as const, stripWidth: 0, stripHeight: 0 };
+  }
+  if (stripPlacement(width, height) === 'right') {
+    return { placement: 'right' as const, stripWidth: clamp(width * 0.25, 96, 240), stripHeight: height };
+  }
+  return { placement: 'bottom' as const, stripWidth: width, stripHeight: clamp(height * 0.25, 72, 140) };
+}
+
+/** Tiles in the filmstrip, at 16:9, then one "+N" when there are more than STRIP_MAX_TILES. */
+export const Filmstrip: React.FC<{
+  tiles: MediaParticipantState[];
+  placement: 'right' | 'bottom';
+  tileWidth: number;
+  tileHeight: number;
+  renderTile: TileRenderer;
+}> = ({ tiles, placement, tileWidth, tileHeight, renderTile }) => {
+  const shown = tiles.slice(0, STRIP_MAX_TILES);
+  const more = tiles.length - shown.length;
+  const right = placement === 'right';
+  return (
+    <div
+      data-slot="filmstrip"
+      className={cn(
+        'flex shrink-0 gap-2 overflow-auto',
+        right ? 'flex-col' : 'flex-row'
+      )}
+      style={{ width: right ? tileWidth : undefined, height: right ? undefined : tileHeight }}
+    >
+      {shown.map((p) => (
+        <div key={p.identity} className="shrink-0" style={{ width: tileWidth, height: tileHeight }}>
+          {renderTile(p, 'strip')}
+        </div>
+      ))}
+      {more > 0 && (
+        <div
+          className="flex shrink-0 items-center justify-center rounded-xl bg-zinc-800 text-sm font-semibold text-white"
+          style={{ width: tileWidth, height: tileHeight }}
+        >
+          +{more}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** The filmstrip's tile size: full width of the column on the right, a 16:9 cell below. */
+export function stripTileSize(placement: 'right' | 'bottom', stripWidth: number, stripHeight: number) {
+  if (placement === 'right') return { tileWidth: stripWidth, tileHeight: stripWidth / ASPECT };
+  return { tileWidth: stripHeight * ASPECT, tileHeight: stripHeight };
+}
+
+export const SpeakerLayout: React.FC<{
+  width: number;
+  height: number;
+  main: MediaParticipantState;
+  strip: MediaParticipantState[];
+  floatingSelf: MediaParticipantState | null;
+  renderTile: TileRenderer;
+  showSelfPill: boolean;
+  onShowSelf: () => void;
+  onMinimizeSelf: () => void;
+}> = ({ width, height, main, strip, floatingSelf, renderTile, showSelfPill, onShowSelf, onMinimizeSelf }) => {
+  const split = splitArea(width, height, strip.length > 0);
+  const mainWidth = split.placement === 'right' ? width - split.stripWidth - GAP : width;
+  const mainHeight = split.placement === 'right' ? height : height - split.stripHeight - GAP;
+  const mainFit = fitRect(Math.max(0, mainWidth), Math.max(0, mainHeight), ASPECT);
+  const stripTile = stripTileSize(split.placement, split.stripWidth, split.stripHeight);
+  return (
+    <div className={cn('flex h-full w-full', split.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
+      <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center">
+        <div className="relative shrink-0" style={{ width: mainFit.width, height: mainFit.height }}>
+          {renderTile(main, 'main')}
+        </div>
+        {floatingSelf && (
+          <div className="group/self absolute right-2 bottom-2 z-20 aspect-video w-24 overflow-hidden rounded-xl shadow-lg sm:w-40">
+            {renderTile(floatingSelf, 'self')}
+            <button
+              type="button"
+              aria-label="Minimize my view"
+              onClick={onMinimizeSelf}
+              className={cn(
+                'absolute top-1 left-1 z-30 inline-flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white outline-none backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring',
+                'opacity-100 sm:opacity-0 sm:group-hover/self:opacity-100 sm:focus-visible:opacity-100',
+                PRESS
+              )}
+            >
+              <Minimize2 aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {showSelfPill && (
+          <button
+            type="button"
+            onClick={onShowSelf}
+            className={cn(
+              'absolute right-2 bottom-2 z-20 rounded-full bg-zinc-800/95 px-3 py-1.5 text-xs font-medium text-white shadow-lg outline-none hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-ring',
+              PRESS
+            )}
+          >
+            Show my view
+          </button>
+        )}
+      </div>
+      {strip.length > 0 && (
+        <Filmstrip
+          tiles={strip}
+          placement={split.placement}
+          tileWidth={stripTile.tileWidth}
+          tileHeight={stripTile.tileHeight}
+          renderTile={renderTile}
+        />
+      )}
+    </div>
+  );
+};
+
+/** The shared screen in the main area, the people in the filmstrip. */
+export const ScreenLayout: React.FC<{
+  width: number;
+  height: number;
+  screen: MediaParticipantState;
+  sharerName: string;
+  strip: MediaParticipantState[];
+  session: MediaSession | null;
+  renderTile: TileRenderer;
+}> = ({ width, height, screen, sharerName, strip, session, renderTile }) => {
+  const split = splitArea(width, height, true);
+  const mainWidth = split.placement === 'right' ? width - split.stripWidth - GAP : width;
+  const mainHeight = split.placement === 'right' ? height : height - split.stripHeight - GAP;
+  const stripTile = stripTileSize(split.placement, split.stripWidth, split.stripHeight);
+  return (
+    <div className={cn('flex h-full w-full', split.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <ScreenShareView
+          screen={screen}
+          sharerName={sharerName}
+          session={session}
+          width={Math.max(0, mainWidth)}
+          height={Math.max(0, mainHeight)}
+        />
+      </div>
+      <Filmstrip
+        tiles={strip}
+        placement={split.placement}
+        tileWidth={stripTile.tileWidth}
+        tileHeight={stripTile.tileHeight}
+        renderTile={renderTile}
+      />
+    </div>
+  );
+};
