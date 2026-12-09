@@ -3456,6 +3456,463 @@
         }
       }
     },
+    "/v1/calendar/rooms/{roomId}/media": {
+      "get": {
+        "tags": [],
+        "summary": "Lists a room's photos and videos in position order.",
+        "operationId": "list_media",
+        "parameters": [
+          {
+            "name": "roomId",
+            "in": "path",
+            "description": "Meeting room id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=50, default 20)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of room media",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomMediaPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path id or query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot access meeting rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting room not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Attaches a ready upload the caller owns to a room, as its next photo or video.",
+        "operationId": "attach_media",
+        "parameters": [
+          {
+            "name": "roomId",
+            "in": "path",
+            "description": "Meeting room id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachMediaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Attached photo or video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomMediaResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or path id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only org owners or admins can change room media",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting room or upload not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Room is archived, already has this upload, or is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The image or video is over its size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The upload is not a photo or video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Object storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/rooms/{roomId}/media/reorder": {
+      "post": {
+        "tags": [],
+        "summary": "Puts a room's photos and videos in a new order.",
+        "operationId": "reorder_media",
+        "parameters": [
+          {
+            "name": "roomId",
+            "in": "path",
+            "description": "Meeting room id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderMediaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The room's media in the new order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomMediaPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "mediaIds is not every current item, exactly once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only org owners or admins can change room media",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting room not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/rooms/{roomId}/media/{mediaId}": {
+      "delete": {
+        "tags": [],
+        "summary": "Removes one photo or video. The blob stays; the remaining items close the gap in positions.",
+        "operationId": "remove_media",
+        "parameters": [
+          {
+            "name": "roomId",
+            "in": "path",
+            "description": "Meeting room id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mediaId",
+            "in": "path",
+            "description": "Room media id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "400": {
+            "description": "Invalid path id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only org owners or admins can change room media",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting room or media not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/calendar/rooms/{roomId}/media/{mediaId}/download": {
+      "get": {
+        "tags": [],
+        "summary": "Issues a short-lived download URL for one photo or video. The response is `no-store`.",
+        "operationId": "download_media",
+        "parameters": [
+          {
+            "name": "roomId",
+            "in": "path",
+            "description": "Meeting room id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mediaId",
+            "in": "path",
+            "description": "Room media id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Download URL for the photo or video",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Always no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadBlobResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests cannot access meeting rooms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting room or media not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Object storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/calendar/rooms/{roomId}/unarchive": {
       "post": {
         "tags": [],
@@ -10527,6 +10984,19 @@
         },
         "additionalProperties": false
       },
+      "AttachMediaRequest": {
+        "type": "object",
+        "description": "Request body to attach a ready upload to a room.",
+        "required": [
+          "blobId"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "AttachmentResponse": {
         "type": "object",
         "description": "Attachment metadata on a message.",
@@ -14150,6 +14620,22 @@
           }
         }
       },
+      "ReorderMediaRequest": {
+        "type": "object",
+        "description": "Request body to reorder a room's media: every current id, in the new order.",
+        "required": [
+          "mediaIds"
+        ],
+        "properties": {
+          "mediaIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "RoomAvailabilityRequestBody": {
         "type": "object",
         "required": [
@@ -14246,6 +14732,79 @@
           }
         }
       },
+      "RoomMediaPageResponse": {
+        "type": "object",
+        "description": "A page of a room's media, in position order.",
+        "required": [
+          "data",
+          "nextCursor"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomMediaResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RoomMediaResponse": {
+        "type": "object",
+        "description": "A photo or video of a meeting room.",
+        "required": [
+          "id",
+          "roomId",
+          "blobId",
+          "kind",
+          "contentType",
+          "sizeBytes",
+          "position",
+          "isCover",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isCover": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "example": "image"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "roomId": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
       "RoomPageResponse": {
         "type": "object",
         "description": "A page of meeting rooms.",
@@ -14282,7 +14841,9 @@
           "notes",
           "archivedAt",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "coverMediaId",
+          "mediaCount"
         ],
         "properties": {
           "archivedAt": {
@@ -14298,6 +14859,13 @@
           "color": {
             "type": "string",
             "example": "blue"
+          },
+          "coverMediaId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The image with the lowest position, or null when the room has no image."
           },
           "createdAt": {
             "type": "string"
@@ -14316,6 +14884,10 @@
           },
           "isApprovalRequired": {
             "type": "boolean"
+          },
+          "mediaCount": {
+            "type": "integer",
+            "format": "int32"
           },
           "name": {
             "type": "string"

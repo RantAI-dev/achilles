@@ -1,13 +1,11 @@
 /**
- * The room fields the media components read. RoomResponse fits this shape. `coverMediaId` and
- * `mediaCount` are the W3-24 additions; they are optional until schema.gen.ts carries them, and a
- * missing value means no media.
+ * The room fields the media components read. RoomResponse fits this shape.
  */
 export interface RoomMediaRoom {
   id: string;
   name: string;
   floor: string;
   capacity: number;
-  coverMediaId?: string | null;
-  mediaCount?: number;
+  coverMediaId: string | null;
+  mediaCount: number;
 }
