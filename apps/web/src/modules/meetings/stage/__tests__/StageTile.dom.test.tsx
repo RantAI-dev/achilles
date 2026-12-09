@@ -52,6 +52,23 @@ describe('StageTile', () => {
     expect(screen.getByLabelText('Ana Putri muted')).toBeTruthy();
   });
 
+  it('shows a mic-on state on every tile, not only when muted', () => {
+    tile({ participant: person('ana', { micOn: true }) });
+    expect(screen.getByRole('img', { name: 'Ana Putri mic on' })).toBeTruthy();
+    expect(screen.queryByLabelText('Ana Putri muted')).toBeNull();
+  });
+
+  it('shows a muted state and no mic-on state when the mic is off', () => {
+    tile({ participant: person('ana', { micOn: false }) });
+    expect(screen.getByRole('img', { name: 'Ana Putri muted' })).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'Ana Putri mic on' })).toBeNull();
+  });
+
+  it('shows the mic state on the floating self view too', () => {
+    tile({ participant: ME, variant: 'self' });
+    expect(screen.getByRole('img', { name: 'Alex Rahman mic on' })).toBeTruthy();
+  });
+
   it('marks a speaking tile with data-speaking and the emerald inset ring', () => {
     const { container } = tile({ participant: person('ana', { isSpeaking: true }) });
     const root = container.querySelector('[data-participant-id]') as HTMLElement;

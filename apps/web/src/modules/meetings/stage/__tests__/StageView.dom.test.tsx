@@ -104,6 +104,13 @@ describe('StageView layouts', () => {
     }
   });
 
+  it('shows a mic state on the main tile and the floating self view in the compact window', () => {
+    render(<Harness participants={[ME, ANA]} size={{ width: 320, height: 180 }} compact />);
+    expect(root().getAttribute('data-layout')).toBe('speaker');
+    expect(screen.getByRole('img', { name: 'Ana Putri mic on' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Alex Rahman mic on' })).toBeTruthy();
+  });
+
   it('forces the speaker layout when compact, whatever the mode', () => {
     render(
       <Harness

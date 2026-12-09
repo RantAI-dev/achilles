@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { EllipsisVertical, EyeOff, Hand, MicOff, Pin, PinOff } from 'lucide-react';
+import { EllipsisVertical, EyeOff, Hand, Mic, MicOff, Pin, PinOff } from 'lucide-react';
 import type { MediaParticipantState, MediaReactionEvent, MediaSession } from '../../../api/media/mediaSession';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
@@ -92,7 +92,11 @@ export const StageTile: React.FC<StageTileProps> = ({
           isSelfView ? 'bottom-1 left-1 max-w-[calc(100%-0.5rem)] px-1.5 py-0.5' : 'bottom-2 left-2 max-w-[calc(100%-1rem)] px-2 py-1'
         )}
       >
-        {!participant.micOn && (
+        {participant.micOn ? (
+          <span role="img" aria-label={`${name} mic on`} className="inline-flex shrink-0 text-white/80">
+            <Mic aria-hidden="true" className="h-3.5 w-3.5" />
+          </span>
+        ) : (
           <span role="img" aria-label={`${name} muted`} className="inline-flex shrink-0 text-rose-300">
             <MicOff aria-hidden="true" className="h-3.5 w-3.5" />
           </span>
