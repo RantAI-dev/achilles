@@ -70,7 +70,7 @@ async fn add_in_tx(
     // participant rows. Two adds of one id therefore serialize on the meeting row.
     let mut sorted: Vec<Uuid> = invitees.iter().map(|(_, uid)| *uid).collect();
     sorted.sort_unstable();
-    let active = find_active_org_members(&mut **tx, caller.org_id, &sorted, true).await?;
+    let active = find_active_org_members(tx, caller.org_id, &sorted, true).await?;
 
     let mut errors = Vec::new();
     for (idx, uid) in invitees {
@@ -217,7 +217,7 @@ async fn add_in_tx(
         .map(|uid| uid.hyphenated().to_string())
         .collect();
     achilles_audit::record(
-        &mut **tx,
+        tx,
         &AuditEvent {
             org_id: Some(caller.org_id),
             actor: caller.actor()?,
@@ -232,15 +232,7 @@ async fn add_in_tx(
     .await?;
 
     for uid in &added {
-        emit_meeting_invited(
-            &mut **tx,
-            caller.org_id,
-            meeting_id,
-            &title,
-            caller.user_id,
-            *uid,
-        )
-        .await?;
+        emit_meeting_invited(tx, caller.org_id, meeting_id, &title, caller.user_id, *uid).await?;
     }
 
     // Everyone who can see the meeting after the write, except the host who made the change.
@@ -267,7 +259,7 @@ async fn add_in_tx(
         }
     }
     for (org_id, uid) in audience {
-        emit_roster_changed(&mut **tx, org_id, meeting_id, uid).await?;
+        emit_roster_changed(tx, org_id, meeting_id, uid).await?;
     }
 
     load_detail(tx, caller, meeting_id).await
@@ -278,7 +270,7 @@ async fn load_detail(
     caller: &Caller,
     meeting_id: Uuid,
 ) -> Result<MeetingDetail, MeetingError> {
-    fetch_meeting_detail(&mut **tx, meeting_id, caller.org_id, caller.user_id)
+    fetch_meeting_detail(tx, meeting_id, caller.org_id, caller.user_id)
         .await?
         .ok_or(MeetingError::NotFound)
 }
