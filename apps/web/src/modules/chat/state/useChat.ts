@@ -22,6 +22,7 @@ import {
 } from '../../../api/clients/chat';
 import { listExternalContacts, type ExternalContact } from '../../../api/clients/contacts';
 import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
+import { holdObjectUrl, resetObjectUrlRefCounts } from '../../../api/queries/objectUrls';
 import { dirKeys, useDirectoryQueryClient } from '../../../api/queries/queryKeys';
 import { useExternalContacts } from '../../../api/queries/useContacts';
 import { noopWs } from '../../../api/ws';
@@ -419,14 +420,7 @@ export function useUploadAttachment() {
   );
 }
 
-const objectUrlRefCounts = new Map<string, number>();
-
-/** Revokes every held object URL and forgets its counts; resetAllStores also runs this on persona switch, demo reset, logout and a 401, so no URL leaks into the next session. */
-export function resetObjectUrlRefCounts(): void {
-  for (const url of objectUrlRefCounts.keys()) URL.revokeObjectURL(url);
-  objectUrlRefCounts.clear();
-}
-
+// resetAllStores runs the reset on persona switch, demo reset, logout and a 401, so no URL leaks into the next session.
 registerStoreReset(resetObjectUrlRefCounts);
 
 export function useAttachmentDownload(
@@ -464,17 +458,7 @@ export function useAttachmentDownload(
   const url = query.data;
   useEffect(() => {
     if (!url) return;
-    objectUrlRefCounts.set(url, (objectUrlRefCounts.get(url) ?? 0) + 1);
-    return () => {
-      const next = (objectUrlRefCounts.get(url) ?? 1) - 1;
-      if (next <= 0) {
-        objectUrlRefCounts.delete(url);
-        URL.revokeObjectURL(url);
-        queryClient.removeQueries({ queryKey, exact: true });
-      } else {
-        objectUrlRefCounts.set(url, next);
-      }
-    };
+    return holdObjectUrl(url, { onRevoked: () => queryClient.removeQueries({ queryKey, exact: true }) });
   }, [url, queryClient, queryKey]);
 
   return query;
