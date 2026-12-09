@@ -364,7 +364,7 @@ pub(crate) async fn remove_media(
     if let Err(resp) = guard_guest(
         &state,
         &caller,
-        Uuid::parse_str(raw_media).ok(),
+        Uuid::parse_str(raw_room).ok(),
         "media_remove",
     )
     .await
@@ -418,7 +418,7 @@ pub(crate) async fn download_media(
     if let Err(resp) = guard_guest(
         &state,
         &caller,
-        Uuid::parse_str(raw_media).ok(),
+        Uuid::parse_str(raw_room).ok(),
         "media_download",
     )
     .await
