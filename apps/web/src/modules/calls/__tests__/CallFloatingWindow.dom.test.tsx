@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { DEFAULT_STAGE_VIEW } from '../../meetings/stage/stageLayout';
 import { CallFloatingWindow, type CallFloatingWindowProps } from '../CallFloatingWindow';
 import { barOf, fakeMediaSession, recorder, twoPeopleSnapshot, userOf } from './callViewFixtures';
+import { resetCallWindowInset, setCallWindowReservation } from '../state/callWindowInset';
 import type { CallCorner } from '../state/callView';
 import type { StageViewState } from '../../meetings/stage/stageLayout';
 
 afterEach(() => {
   cleanup();
+  resetCallWindowInset();
 });
 
 function mountWindow(over: Partial<CallFloatingWindowProps> = {}) {
@@ -96,5 +98,17 @@ describe('CallFloatingWindow', () => {
   it('shows the camera toggle only for a video call', () => {
     mountWindow({ bar: barOf(fakeMediaSession(), { videoCall: false }) });
     expect(screen.queryByRole('button', { name: 'Turn camera on' })).toBeNull();
+  });
+
+  it('lifts a bottom window above the strip the page reserves', () => {
+    act(() => setCallWindowReservation({}, 120));
+    mountWindow({ corner: 'br' });
+    expect(screen.getByRole('region', { name: 'Call window' }).style.bottom).toBe('120px');
+  });
+
+  it('leaves a top window where its corner puts it', () => {
+    act(() => setCallWindowReservation({}, 120));
+    mountWindow({ corner: 'tr' });
+    expect(screen.getByRole('region', { name: 'Call window' }).style.bottom).toBe('');
   });
 });
