@@ -89,18 +89,51 @@ pub(crate) fn validate_create_input(
         ));
     }
 
-    if input.participant_ids.len() > MAX_INVITED_PARTICIPANTS {
+    let invitees = parse_invitee_ids(
+        caller_user_id,
+        &input.participant_ids,
+        "/participantIds",
+        "participants",
+    );
+    errors.extend(invitees.errors);
+
+    CheckedCreateInput {
+        kind,
+        title: trimmed_title.to_owned(),
+        participant_ids: invitees.ids,
+        errors,
+    }
+}
+
+/// Invitee ids that passed the format checks, each with its index in the request array.
+pub(crate) struct CheckedInvitees {
+    pub ids: Vec<(usize, Uuid)>,
+    pub errors: Vec<FieldError>,
+}
+
+/// Checks a list of invited user ids: at most 99, each a UUID, not the caller, and no repeats.
+/// The count error sits at `pointer_prefix`, each item error at `{pointer_prefix}/{index}`.
+/// `noun` names the invitees in the count message ("participants" or "people").
+pub(crate) fn parse_invitee_ids(
+    caller_user_id: Uuid,
+    raw_ids: &[String],
+    pointer_prefix: &str,
+    noun: &str,
+) -> CheckedInvitees {
+    let mut errors = Vec::new();
+
+    if raw_ids.len() > MAX_INVITED_PARTICIPANTS {
         errors.push(field_error(
-            "/participantIds",
+            pointer_prefix,
             "too_many_items",
-            "At most 99 participants may be invited.",
+            &format!("At most 99 {noun} may be invited."),
         ));
     }
 
     let mut seen = HashSet::new();
-    let mut parsed_ids = Vec::with_capacity(input.participant_ids.len());
-    for (idx, raw) in input.participant_ids.iter().enumerate() {
-        let ptr = format!("/participantIds/{idx}");
+    let mut parsed_ids = Vec::with_capacity(raw_ids.len());
+    for (idx, raw) in raw_ids.iter().enumerate() {
+        let ptr = format!("{pointer_prefix}/{idx}");
         let Ok(uid) = Uuid::parse_str(raw) else {
             errors.push(field_error(&ptr, "invalid_uuid", "Must be a valid UUID."));
             continue;
@@ -120,12 +153,23 @@ pub(crate) fn validate_create_input(
         parsed_ids.push((idx, uid));
     }
 
-    CheckedCreateInput {
-        kind,
-        title: trimmed_title.to_owned(),
-        participant_ids: parsed_ids,
+    CheckedInvitees {
+        ids: parsed_ids,
         errors,
     }
+}
+
+/// Checks the body of `POST /v1/meetings/{id}/participants`: one to 99 ids, with the same item rules
+/// as create. An empty list is `required` at `/userIds`.
+pub(crate) fn validate_add_user_ids(caller_user_id: Uuid, raw_ids: &[String]) -> CheckedInvitees {
+    let mut checked = parse_invitee_ids(caller_user_id, raw_ids, "/userIds", "people");
+    if raw_ids.is_empty() {
+        checked.errors.insert(
+            0,
+            field_error("/userIds", "required", "Name at least one person to add."),
+        );
+    }
+    checked
 }
 
 pub(crate) fn parse_meeting_page(
@@ -255,5 +299,70 @@ mod tests {
             parse_meeting_page(None, Some("not-base64")),
             Err(MeetingError::Invalid(_))
         ));
+    }
+
+    fn fields(errors: &[FieldError]) -> Vec<&str> {
+        errors.iter().map(|e| e.field.as_str()).collect()
+    }
+
+    #[test]
+    fn invitee_pointers_and_messages_match_each_route() {
+        let caller = Uuid::now_v7();
+        let raw = vec!["not-a-uuid".to_owned(), caller.to_string()];
+
+        let create = validate_create_input(
+            caller,
+            &CreateMeetingInput {
+                kind: "instant".to_owned(),
+                title: "Standup".to_owned(),
+                participant_ids: raw.clone(),
+                is_lobby_enabled: false,
+            },
+        );
+        assert_eq!(
+            fields(&create.errors),
+            vec!["/participantIds/0", "/participantIds/1"]
+        );
+
+        let add = validate_add_user_ids(caller, &raw);
+        assert_eq!(fields(&add.errors), vec!["/userIds/0", "/userIds/1"]);
+        assert_eq!(add.errors[0].code, "invalid_uuid");
+        assert_eq!(add.errors[1].code, "invalid");
+
+        let hundred: Vec<String> = (0..100).map(|_| Uuid::now_v7().to_string()).collect();
+        let add = validate_add_user_ids(caller, &hundred);
+        assert_eq!(fields(&add.errors), vec!["/userIds"]);
+        assert_eq!(add.errors[0].code, "too_many_items");
+        assert_eq!(add.errors[0].message, "At most 99 people may be invited.");
+
+        let create = validate_create_input(
+            caller,
+            &CreateMeetingInput {
+                kind: "instant".to_owned(),
+                title: "Standup".to_owned(),
+                participant_ids: hundred,
+                is_lobby_enabled: false,
+            },
+        );
+        assert_eq!(fields(&create.errors), vec!["/participantIds"]);
+        assert_eq!(
+            create.errors[0].message,
+            "At most 99 participants may be invited."
+        );
+    }
+
+    #[test]
+    fn add_requires_one_id_and_rejects_repeats_at_the_item() {
+        let caller = Uuid::now_v7();
+        let empty = validate_add_user_ids(caller, &[]);
+        assert_eq!(fields(&empty.errors), vec!["/userIds"]);
+        assert_eq!(empty.errors[0].code, "required");
+        assert!(empty.ids.is_empty());
+
+        let dup = Uuid::now_v7().to_string();
+        let repeated = validate_add_user_ids(caller, &[dup.clone(), dup]);
+        assert_eq!(fields(&repeated.errors), vec!["/userIds/1"]);
+        assert_eq!(repeated.errors[0].code, "duplicate");
+        assert_eq!(repeated.ids.len(), 1);
     }
 }

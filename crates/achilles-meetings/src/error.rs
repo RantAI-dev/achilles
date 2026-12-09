@@ -52,6 +52,12 @@ pub enum MeetingError {
     /// The conversation is archived.
     #[error("conversation archived")]
     ConversationArchived,
+    /// The meeting is linked to a calendar event, so its roster follows the event's attendees.
+    #[error("meeting managed by calendar")]
+    ManagedByCalendar,
+    /// Adding these people would take the meeting past its 100-row roster cap.
+    #[error("meeting participant limit reached")]
+    ParticipantLimitReached,
     /// LiveKit returned an error or could not be reached.
     #[error("upstream failed: {0}")]
     UpstreamFailed(String),
@@ -99,6 +105,10 @@ impl From<MeetingError> for ApiError {
             MeetingError::CallEnded => Self::new(ErrorCode::CallEnded),
             MeetingError::CallCrossOrgUnsupported => Self::new(ErrorCode::CallCrossOrgUnsupported),
             MeetingError::ConversationArchived => Self::new(ErrorCode::ConversationArchived),
+            MeetingError::ManagedByCalendar => Self::new(ErrorCode::MeetingManagedByCalendar),
+            MeetingError::ParticipantLimitReached => {
+                Self::new(ErrorCode::MeetingParticipantLimitReached)
+            }
             MeetingError::Conflict(msg) => Self::new(ErrorCode::Conflict).with_message(msg),
             MeetingError::UpstreamFailed(cause) => {
                 Self::new(ErrorCode::UpstreamFailed).with_cause(cause)
@@ -199,6 +209,20 @@ mod tests {
             (
                 MeetingError::ConversationArchived,
                 ErrorCode::ConversationArchived,
+            ),
+        ] {
+            let api = ApiError::from(err);
+            assert_eq!(api.code(), code);
+            assert_eq!(api.status(), 409);
+        }
+        for (err, code) in [
+            (
+                MeetingError::ManagedByCalendar,
+                ErrorCode::MeetingManagedByCalendar,
+            ),
+            (
+                MeetingError::ParticipantLimitReached,
+                ErrorCode::MeetingParticipantLimitReached,
             ),
         ] {
             let api = ApiError::from(err);
