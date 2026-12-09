@@ -158,10 +158,54 @@ export const Filmstrip: React.FC<{
   );
 };
 
-/** The filmstrip's tile size: full width of the column on the right, a 16:9 cell below. */
-export function stripTileSize(placement: 'right' | 'bottom', stripWidth: number, stripHeight: number) {
-  if (placement === 'right') return { tileWidth: stripWidth, tileHeight: stripWidth / ASPECT };
-  return { tileWidth: stripHeight * ASPECT, tileHeight: stripHeight };
+/** Tiles never shrink below this width; past it the filmstrip scrolls. */
+export const MIN_STRIP_TILE_WIDTH = 112;
+
+/** The filmstrip's slots: the shown tiles, plus the "+N" tile when some fold away. */
+export function stripSlotCount(people: number): number {
+  return people > STRIP_MAX_TILES ? STRIP_MAX_TILES + 1 : people;
+}
+
+/**
+ * A 16:9 tile for each of `count` slots in a `stripWidth` x `stripHeight` box. Tiles start at the
+ * box's full size and shrink to fit it. Bottom: the tiles share the width. Right: they share the
+ * height. Past the minimum they stop shrinking, and the strip scrolls.
+ */
+export function stripTileSize(
+  placement: 'right' | 'bottom',
+  stripWidth: number,
+  stripHeight: number,
+  count: number
+): { tileWidth: number; tileHeight: number } {
+  const n = Math.max(1, count);
+  if (placement === 'right') {
+    const tileHeight = Math.max(
+      (MIN_STRIP_TILE_WIDTH * 9) / 16,
+      Math.min((stripWidth * 9) / 16, (stripHeight - GAP * (n - 1)) / n)
+    );
+    return { tileWidth: tileHeight * ASPECT, tileHeight };
+  }
+  const tileWidth = Math.max(MIN_STRIP_TILE_WIDTH, Math.min(stripHeight * ASPECT, (stripWidth - GAP * (n - 1)) / n));
+  return { tileWidth, tileHeight: (tileWidth * 9) / 16 };
+}
+
+/**
+ * The main area and the filmstrip for `slots` strip slots (0 for no strip). The strip takes the
+ * size its tiles need, so a shrunk strip gives the space back to the main area.
+ */
+export function splitStage(width: number, height: number, slots: number) {
+  const hasStrip = slots > 0;
+  const split = splitArea(width, height, hasStrip);
+  const tile = stripTileSize(split.placement, split.stripWidth, split.stripHeight, slots);
+  const right = split.placement === 'right' && hasStrip;
+  const stripWidth = right ? tile.tileWidth : 0;
+  const stripHeight = hasStrip && !right ? tile.tileHeight : 0;
+  return {
+    placement: split.placement,
+    tile,
+    mainWidth: right ? width - stripWidth - GAP : width,
+    mainHeight: right ? height : height - stripHeight - GAP,
+  };
 }
 
 export const SpeakerLayout: React.FC<{
@@ -175,14 +219,11 @@ export const SpeakerLayout: React.FC<{
   onShowSelf: () => void;
   onMinimizeSelf: () => void;
 }> = ({ width, height, main, strip, floatingSelf, renderTile, showSelfPill, onShowSelf, onMinimizeSelf }) => {
-  const split = splitArea(width, height, strip.length > 0);
-  const mainWidth = split.placement === 'right' ? width - split.stripWidth - GAP : width;
-  const mainHeight = split.placement === 'right' ? height : height - split.stripHeight - GAP;
-  const mainFit = fitRect(Math.max(0, mainWidth), Math.max(0, mainHeight), ASPECT);
-  const stripTile = stripTileSize(split.placement, split.stripWidth, split.stripHeight);
+  const stage = splitStage(width, height, stripSlotCount(strip.length));
+  const mainFit = fitRect(Math.max(0, stage.mainWidth), Math.max(0, stage.mainHeight), ASPECT);
   const selfWidth = floatingSelf ? floatingSelfWidth(mainFit.width) : 0;
   return (
-    <div className={cn('flex h-full w-full', split.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
+    <div className={cn('flex h-full w-full', stage.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
       <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center">
         <div className="relative shrink-0" style={{ width: mainFit.width, height: mainFit.height }}>
           {renderTile(main, 'main', floatingSelf ? { labelReserveRight: selfWidth + 8 } : undefined)}
@@ -224,9 +265,9 @@ export const SpeakerLayout: React.FC<{
       {strip.length > 0 && (
         <Filmstrip
           tiles={strip}
-          placement={split.placement}
-          tileWidth={stripTile.tileWidth}
-          tileHeight={stripTile.tileHeight}
+          placement={stage.placement}
+          tileWidth={stage.tile.tileWidth}
+          tileHeight={stage.tile.tileHeight}
           renderTile={renderTile}
         />
       )}
@@ -244,26 +285,23 @@ export const ScreenLayout: React.FC<{
   session: MediaSession | null;
   renderTile: TileRenderer;
 }> = ({ width, height, screen, sharerName, strip, session, renderTile }) => {
-  const split = splitArea(width, height, true);
-  const mainWidth = split.placement === 'right' ? width - split.stripWidth - GAP : width;
-  const mainHeight = split.placement === 'right' ? height : height - split.stripHeight - GAP;
-  const stripTile = stripTileSize(split.placement, split.stripWidth, split.stripHeight);
+  const stage = splitStage(width, height, stripSlotCount(strip.length));
   return (
-    <div className={cn('flex h-full w-full', split.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
+    <div className={cn('flex h-full w-full', stage.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
       <div className="flex min-h-0 min-w-0 flex-1">
         <ScreenShareView
           screen={screen}
           sharerName={sharerName}
           session={session}
-          width={Math.max(0, mainWidth)}
-          height={Math.max(0, mainHeight)}
+          width={Math.max(0, stage.mainWidth)}
+          height={Math.max(0, stage.mainHeight)}
         />
       </div>
       <Filmstrip
         tiles={strip}
-        placement={split.placement}
-        tileWidth={stripTile.tileWidth}
-        tileHeight={stripTile.tileHeight}
+        placement={stage.placement}
+        tileWidth={stage.tile.tileWidth}
+        tileHeight={stage.tile.tileHeight}
         renderTile={renderTile}
       />
     </div>
