@@ -12,11 +12,24 @@ import calendarFixture from './fixtures/calendar.json';
 import orgFixture from './fixtures/org.json';
 import { type CallerContext, type RequestContext, resolveCaller } from './handlers/auth';
 import { errorResponse, type FieldError, fieldError, parseUuid } from './http';
+import {
+  coverMediaIdFor,
+  mediaItemsForRoom,
+  type RoomMediaRecord,
+  seedRoomMediaFixtures,
+} from './calendarRoomMediaStore';
 import { computeMembershipStatus, type DemoStore } from './store';
 
 export type CalendarSettingsResponse = components['schemas']['CalendarSettingsResponse'];
 export type HolidayResponse = components['schemas']['HolidayResponse'];
-export type RoomResponse = components['schemas']['RoomResponse'];
+/**
+ * `coverMediaId` and `mediaCount` are the W3-24 additions to RoomResponse. Until schema.gen.ts is
+ * regenerated they are declared here; afterwards this intersection is redundant and can go.
+ */
+export type RoomResponse = components['schemas']['RoomResponse'] & {
+  coverMediaId: string | null;
+  mediaCount: number;
+};
 export type EventResponse = components['schemas']['EventResponse'];
 export type EventAttendeeResponse = components['schemas']['EventAttendeeResponse'];
 export type WeekStart = 'monday' | 'sunday';
@@ -187,7 +200,8 @@ export function cloneSettings(s: CalendarSettingsRecord): CalendarSettingsRespon
   };
 }
 
-export function toRoomResponse(r: RoomRecord): RoomResponse {
+export function toRoomResponse(r: RoomRecord, calendar: CalendarStore): RoomResponse {
+  const media = mediaItemsForRoom(calendar, r.id);
   return {
     id: r.id,
     name: r.name,
@@ -200,6 +214,8 @@ export function toRoomResponse(r: RoomRecord): RoomResponse {
     archivedAt: r.archivedAt,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
+    coverMediaId: coverMediaIdFor(media),
+    mediaCount: media.length,
   };
 }
 
@@ -218,6 +234,8 @@ export class CalendarStore {
   settingsByOrg = new Map<string, CalendarSettingsRecord>();
   holidays = new Map<string, HolidayRecord>();
   rooms = new Map<string, RoomRecord>();
+  /** Room photos and videos by media id (calendarRoomMediaStore.ts). */
+  roomMedia = new Map<string, RoomMediaRecord>();
   events = new Map<string, CalendarEventRecord>();
   /** Overrides per series master, per occurrence key, per attendee (calendarAnswers.ts). */
   occurrenceAnswers = new Map<string, Map<string, Map<string, AttendeeAnswer>>>();
@@ -230,6 +248,7 @@ export class CalendarStore {
     this.settingsByOrg.clear();
     this.holidays.clear();
     this.rooms.clear();
+    this.roomMedia.clear();
     this.events.clear();
     this.occurrenceAnswers.clear();
     this.deliveredReminders.clear();
@@ -282,6 +301,7 @@ export class CalendarStore {
         updatedAt: now,
       });
     }
+    seedRoomMediaFixtures(store);
 
     const fixtureEvents = (calendarFixture as { events?: CalendarFixtureEvent[] }).events ?? [];
     for (const e of fixtureEvents) {

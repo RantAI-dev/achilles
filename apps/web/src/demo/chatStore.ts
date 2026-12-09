@@ -108,6 +108,10 @@ export interface BlobRecord {
   expiresAtMs: number;
   stagedBytes: Uint8Array | null;
   finalBytes: Uint8Array | null;
+  /** The type `detectMediaType` found in the bytes at complete; null before that (room media reads it). */
+  detectedType: string | null;
+  /** Fixture blobs: where the bytes are fetched on first download, instead of being uploaded. */
+  sourceUrl: string | null;
 }
 
 export interface UploadTokenRecord {
