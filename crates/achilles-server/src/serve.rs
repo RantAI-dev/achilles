@@ -207,7 +207,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         )))?
         .register(Arc::new(CalendarNotificationSource::new(db.pool().clone())))?;
     if media.is_some() {
-        registry = registry.register(Arc::new(CallsNotificationSource::new(Arc::clone(&perm))))?;
+        registry = registry.register(Arc::new(CallsNotificationSource::new(
+            Arc::clone(&perm),
+            db.pool().clone(),
+        )))?;
     }
     let registry = Arc::new(registry);
     let publisher: Arc<dyn NotificationPublisher> =

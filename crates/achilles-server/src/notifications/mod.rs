@@ -30,8 +30,9 @@ pub(crate) use publisher::GatewayNotificationPublisher;
 #[must_use]
 pub fn calls_source_for_test(
     perm: Arc<dyn achilles_perm::PermissionService>,
+    pool: PgPool,
 ) -> Arc<dyn achilles_notify::NotificationSource> {
-    Arc::new(CallsNotificationSource::new(perm))
+    Arc::new(CallsNotificationSource::new(perm, pool))
 }
 
 /// Constructs the chat [`achilles_notify::NotificationSource`] for integration tests.
