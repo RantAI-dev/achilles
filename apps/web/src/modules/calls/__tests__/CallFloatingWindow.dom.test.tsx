@@ -1,0 +1,100 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { AchillesProvider } from '../../../store/AchillesContext';
+import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { DEFAULT_STAGE_VIEW } from '../../meetings/stage/stageLayout';
+import { CallFloatingWindow, type CallFloatingWindowProps } from '../CallFloatingWindow';
+import { barOf, fakeMediaSession, recorder, twoPeopleSnapshot, userOf } from './callViewFixtures';
+import type { CallCorner } from '../state/callView';
+import type { StageViewState } from '../../meetings/stage/stageLayout';
+
+afterEach(() => {
+  cleanup();
+});
+
+function mountWindow(over: Partial<CallFloatingWindowProps> = {}) {
+  const media = fakeMediaSession();
+  const props: CallFloatingWindowProps = {
+    title: 'Jordan Lee',
+    elapsed: '01:05',
+    corner: 'br',
+    snapshot: twoPeopleSnapshot(),
+    userOf,
+    stage: DEFAULT_STAGE_VIEW,
+    onStageChange: recorder<[StageViewState]>(),
+    bar: barOf(media),
+    onCorner: recorder<[CallCorner]>(),
+    onExpand: recorder(),
+    ...over,
+  };
+  render(
+    <AchillesProvider dataSource={seedWorkspaceDataSource}>
+      <CallFloatingWindow {...props} />
+    </AchillesProvider>
+  );
+  return { props, media };
+}
+
+describe('CallFloatingWindow', () => {
+  it('shows the title, the timer and the people in a compact stage', () => {
+    mountWindow();
+    expect(screen.getByText('Jordan Lee', { selector: 'p' })).toBeTruthy();
+    expect(screen.getByText('01:05')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Stage' }).getAttribute('data-layout')).toBe('speaker');
+  });
+
+  it('expands the call from the header button', () => {
+    const { props } = mountWindow();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand call' }));
+    expect(props.onExpand.calls.length).toBe(1);
+  });
+
+  it('moves to the neighbouring corner with the arrow keys on the move handle', () => {
+    const { props } = mountWindow({ corner: 'br' });
+    const handle = screen.getByRole('button', { name: 'Move call window' });
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    expect(props.onCorner.calls.at(-1)).toEqual(['bl']);
+    fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    expect(props.onCorner.calls.at(-1)).toEqual(['tr']);
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    expect(props.onCorner.calls.length).toBe(2);
+  });
+
+  it('snaps to the corner nearest the pointer on release', () => {
+    const { props } = mountWindow({ corner: 'br' });
+    const handle = screen.getByRole('button', { name: 'Move call window' });
+    Object.defineProperty(window, 'innerWidth', { value: 1000, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 900, clientY: 700 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 300, clientY: 100 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 300, clientY: 100 });
+    expect(props.onCorner.calls.at(-1)).toEqual(['tl']);
+  });
+
+  it('shows the bar notice on the window, inside it, as a status line', () => {
+    mountWindow({ bar: barOf(fakeMediaSession(), { notice: 'Could not change the device' }) });
+    expect(screen.getByRole('status').textContent).toBe('Could not change the device');
+  });
+
+  it('hands a mic toggle to the bar and keeps the mic name', () => {
+    const media = fakeMediaSession();
+    const bar = barOf(media, { micOn: true });
+    mountWindow({ bar });
+    fireEvent.click(screen.getByRole('button', { name: 'Mute microphone' }));
+    expect(bar.onToggleMic.calls.length).toBe(1);
+  });
+
+  it('gives every button an accessible name', () => {
+    mountWindow();
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.length).toBeGreaterThan(3);
+    for (const button of buttons) {
+      expect((button.getAttribute('aria-label') ?? button.textContent ?? '').trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it('shows the camera toggle only for a video call', () => {
+    mountWindow({ bar: barOf(fakeMediaSession(), { videoCall: false }) });
+    expect(screen.queryByRole('button', { name: 'Turn camera on' })).toBeNull();
+  });
+});
