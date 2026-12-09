@@ -57,4 +57,31 @@ describe('useRoomMediaUrl object URL lifetime', () => {
     resetObjectUrlRefCounts();
     expect(revoked).toEqual(created);
   });
+
+  it('revokes a download-created URL when the grace ends with no view holding it, without a reset', async () => {
+    const graceTimers: (() => void)[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      // The 240 s object URL grace is run by hand below; every other timer keeps working.
+      if (ms === 240_000) {
+        graceTimers.push(fn);
+        return 0 as unknown as ReturnType<typeof setTimeout>;
+      }
+      return realSetTimeout(fn, ms);
+    }) as typeof setTimeout;
+    try {
+      const { unmount } = renderOnDemo(<Consumer />);
+      unmount();
+      for (let i = 0; i < 100 && created.length === 0; i++) {
+        await new Promise((r) => realSetTimeout(r, 10));
+      }
+      expect(created).toHaveLength(1);
+      expect(revoked).toEqual([]);
+      expect(graceTimers).toHaveLength(1);
+      graceTimers[0]();
+      expect(revoked).toEqual(created);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
 });
