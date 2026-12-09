@@ -14,6 +14,7 @@ import {
   parseUuid,
   trimWhitespace,
 } from '../http';
+import { detectMediaType } from '../../lib/mediaSniff';
 import { type RequestContext, resolveCaller } from './auth';
 import { isPlainObject, parseChatJsonBody } from './chatShared';
 
@@ -62,6 +63,16 @@ function sha256HexToBase64(hex: string): string {
     binary += String.fromCharCode(Number.parseInt(hex.slice(i, i + 2), 16));
   }
   return btoa(binary);
+}
+
+async function fetchFixtureBytes(url: string): Promise<Uint8Array | null> {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    return new Uint8Array(await response.arrayBuffer());
+  } catch {
+    return null;
+  }
 }
 
 async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
@@ -199,6 +210,8 @@ export async function handleCreateBlob(ctx: RequestContext): Promise<Response> {
     expiresAtMs,
     stagedBytes: null,
     finalBytes: null,
+    detectedType: null,
+    sourceUrl: null,
   };
   ctx.store.chat.blobs.set(id, blob);
 
@@ -313,6 +326,7 @@ export async function handleCompleteBlob(ctx: RequestContext): Promise<Response>
     return errorResponse('conflict', ctx.requestId);
   }
 
+  blob.detectedType = detectMediaType(blob.stagedBytes);
   blob.finalBytes = blob.stagedBytes;
   blob.stagedBytes = null;
   blob.status = 'ready';
@@ -381,7 +395,7 @@ export async function handleDemoBlobUpload(ctx: RequestContext): Promise<Respons
   return new Response(null, { status: 200, headers: { 'X-Request-Id': ctx.requestId } });
 }
 
-export function handleDemoBlobDownload(ctx: RequestContext): Response {
+export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Response> {
   const blobId = parseUuid(ctx.params.blobId ?? '');
   const token = parseRawQuery(ctx.rawQuery).values.get('token') ?? '';
   const tokenRec = ctx.store.chat.downloadTokens.get(token);
@@ -390,7 +404,16 @@ export function handleDemoBlobDownload(ctx: RequestContext): Response {
   }
 
   const blob = ctx.store.chat.blobs.get(blobId);
-  if (!blob || blob.status !== 'ready' || !blob.finalBytes) {
+  if (!blob || blob.status !== 'ready') {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (!blob.finalBytes && blob.sourceUrl) {
+    // Fixture bytes load on first download, so the app bundle does not carry them.
+    const loaded = await fetchFixtureBytes(blob.sourceUrl);
+    if (!loaded) return errorResponse('not_found', ctx.requestId);
+    blob.finalBytes = loaded;
+  }
+  if (!blob.finalBytes) {
     return errorResponse('not_found', ctx.requestId);
   }
 

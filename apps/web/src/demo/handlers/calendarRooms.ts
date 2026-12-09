@@ -86,7 +86,7 @@ export function handleListRooms(ctx: RequestContext): Response {
 
   const page = paginate(matching, (r) => r.id, pageRes.page);
   return jsonResponse(
-    { data: page.data.map(toRoomResponse), nextCursor: page.nextCursor },
+    { data: page.data.map((r) => toRoomResponse(r, ctx.store.calendar)), nextCursor: page.nextCursor },
     200,
     ctx.requestId
   );
@@ -106,7 +106,7 @@ export function handleGetRoom(ctx: RequestContext): Response {
     return errorResponse('not_found', ctx.requestId);
   }
 
-  return jsonResponse(toRoomResponse(room), 200, ctx.requestId);
+  return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
 }
 
 interface ValidatedRoomFields {
@@ -325,7 +325,7 @@ export async function handleCreateRoom(ctx: RequestContext): Promise<Response> {
   };
   ctx.store.calendar.rooms.set(room.id, room);
   ctx.store.audit(auth.caller.orgId, 'calendar.room_created', 'room', room.id);
-  return jsonResponse(toRoomResponse(room), 201, ctx.requestId);
+  return jsonResponse(toRoomResponse(room, ctx.store.calendar), 201, ctx.requestId);
 }
 
 export async function handlePatchRoom(ctx: RequestContext): Promise<Response> {
@@ -389,7 +389,7 @@ export async function handlePatchRoom(ctx: RequestContext): Promise<Response> {
     validated.equipment.every((v, i) => v === room.equipment[i]);
 
   if (unchanged) {
-    return jsonResponse(toRoomResponse(room), 200, ctx.requestId);
+    return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
   }
 
   room.name = validated.name;
@@ -401,7 +401,7 @@ export async function handlePatchRoom(ctx: RequestContext): Promise<Response> {
   room.notes = validated.notes;
   room.updatedAt = ctx.store.nowIso();
   ctx.store.audit(auth.caller.orgId, 'calendar.room_updated', 'room', room.id);
-  return jsonResponse(toRoomResponse(room), 200, ctx.requestId);
+  return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
 }
 
 export function handleArchiveRoom(ctx: RequestContext): Response {
@@ -421,14 +421,14 @@ export function handleArchiveRoom(ctx: RequestContext): Response {
   }
 
   if (room.archivedAt !== null) {
-    return jsonResponse(toRoomResponse(room), 200, ctx.requestId);
+    return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
   }
 
   const now = ctx.store.nowIso();
   room.archivedAt = now;
   room.updatedAt = now;
   ctx.store.audit(auth.caller.orgId, 'calendar.room_archived', 'room', room.id);
-  return jsonResponse(toRoomResponse(room), 200, ctx.requestId);
+  return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
 }
 
 export function handleUnarchiveRoom(ctx: RequestContext): Response {
@@ -448,7 +448,7 @@ export function handleUnarchiveRoom(ctx: RequestContext): Response {
   }
 
   if (room.archivedAt === null) {
-    return jsonResponse(toRoomResponse(room), 200, ctx.requestId);
+    return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
   }
 
   if (hasActiveRoomNameConflict(ctx, auth.caller.orgId, room.name, room.id)) {
@@ -458,5 +458,5 @@ export function handleUnarchiveRoom(ctx: RequestContext): Response {
   room.archivedAt = null;
   room.updatedAt = ctx.store.nowIso();
   ctx.store.audit(auth.caller.orgId, 'calendar.room_unarchived', 'room', room.id);
-  return jsonResponse(toRoomResponse(room), 200, ctx.requestId);
+  return jsonResponse(toRoomResponse(room, ctx.store.calendar), 200, ctx.requestId);
 }

@@ -44,18 +44,7 @@ import {
   handleFreeBusy,
   handleUserAvailability,
 } from './handlers/calendarFreeBusy';
-import {
-  handleRoomAvailability,
-  handleRoomTimeline,
-} from './handlers/calendarRoomBookings';
-import {
-  handleArchiveRoom,
-  handleCreateRoom,
-  handleGetRoom,
-  handleListRooms,
-  handlePatchRoom,
-  handleUnarchiveRoom,
-} from './handlers/calendarRooms';
+import { CALENDAR_ROOM_ROUTE_SPECS } from './handlers/calendarRoomRoutes';
 import {
   handleCreateHoliday,
   handleDeleteHoliday,
@@ -178,6 +167,9 @@ interface RouteEntry {
 
 const MEETING_ROUTES: RouteEntry[] = MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 const CALL_ROUTES: RouteEntry[] = CALL_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
+const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([pattern, caller, methods]) =>
+  route(pattern, caller, methods)
+);
 
 const ROUTES: RouteEntry[] = [
   route('/v1/auth/me', false, { GET: handleMe }),
@@ -289,18 +281,7 @@ const ROUTES: RouteEntry[] = [
     PATCH: handlePatchHoliday,
     DELETE: handleDeleteHoliday,
   }),
-  route('/v1/calendar/rooms', true, {
-    GET: handleListRooms,
-    POST: handleCreateRoom,
-  }),
-  route('/v1/calendar/rooms/availability', true, { POST: handleRoomAvailability }),
-  route('/v1/calendar/rooms/timeline', true, { GET: handleRoomTimeline }),
-  route('/v1/calendar/rooms/:roomId', true, {
-    GET: handleGetRoom,
-    PATCH: handlePatchRoom,
-  }),
-  route('/v1/calendar/rooms/:roomId/archive', true, { POST: handleArchiveRoom }),
-  route('/v1/calendar/rooms/:roomId/unarchive', true, { POST: handleUnarchiveRoom }),
+  ...CALENDAR_ROOM_ROUTES,
   route('/v1/calendar/events', true, {
     GET: handleListEvents,
     POST: handleCreateEvent,
