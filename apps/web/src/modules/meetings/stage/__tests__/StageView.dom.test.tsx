@@ -1,0 +1,174 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { MediaParticipantState, MediaSession } from '../../../../api/media/mediaSession';
+import { StageView, type StageViewProps } from '../StageView';
+import { fitGrid, maxGridTiles, type StageViewState } from '../stageLayout';
+import { useStageViewState } from '../useStageViewState';
+import { ANA, BUDI, CITRA, ME, fakeMedia, person, snapshotOf, userOf } from './stageFixtures';
+
+afterEach(() => {
+  cleanup();
+});
+
+type HarnessProps = {
+  participants: MediaParticipantState[];
+  session?: MediaSession | null;
+  initial?: StageViewState;
+  size?: { width: number; height: number };
+  compact?: boolean;
+  onChange?: (next: StageViewState) => void;
+  hostUserId?: string;
+};
+
+/** StageView with real view state, so pin, hide and the +N tile change what the test sees. */
+function Harness({ participants, session = null, initial, size = { width: 800, height: 500 }, compact, onChange, hostUserId }: HarnessProps) {
+  const { view, setView } = useStageViewState(initial);
+  const props: StageViewProps = {
+    snapshot: snapshotOf(participants),
+    session,
+    userOf,
+    view,
+    onViewChange: (next) => {
+      onChange?.(next);
+      setView(next);
+    },
+    size,
+    compact,
+    hostUserId,
+  };
+  return <StageView {...props} />;
+}
+
+const root = () => screen.getByRole('region', { name: 'Stage' });
+const slot = (name: string) => root().querySelectorAll(`[data-slot="${name}"]`);
+
+describe('StageView layouts', () => {
+  it('shows a gallery with data-layout, data-mode and data-cols for three people', () => {
+    render(<Harness participants={[ME, ANA, BUDI]} />);
+    expect(root().getAttribute('data-layout')).toBe('gallery');
+    expect(root().getAttribute('data-mode')).toBe('auto');
+    expect(root().getAttribute('data-cols')).toBe(String(fitGrid(3, 784, 484).cols));
+    expect(slot('grid')).toHaveLength(3);
+  });
+
+  it('shows speaker view with the first remote large and the others in the strip', () => {
+    render(<Harness participants={[ME, ANA, BUDI]} initial={{ mode: 'speaker', pinnedIdentity: null, hideSelf: false }} />);
+    expect(root().getAttribute('data-layout')).toBe('speaker');
+    expect(root().getAttribute('data-mode')).toBe('speaker');
+    expect(slot('main')).toHaveLength(1);
+    expect(slot('main')[0].getAttribute('data-participant-id')).toBe(ANA.userId);
+    expect(slot('strip')).toHaveLength(2);
+    expect(root().getAttribute('data-cols')).toBeNull();
+  });
+
+  it('shows the shared screen with the sharer label and everyone in the strip', () => {
+    render(<Harness participants={[ME, { ...ANA, screenSharing: true }, BUDI]} />);
+    expect(root().getAttribute('data-layout')).toBe('screen');
+    expect(slot('screen')).toHaveLength(1);
+    expect(screen.getByText('Ana Putri is presenting')).toBeTruthy();
+    expect(slot('strip')).toHaveLength(3);
+  });
+
+  it('shows the two-person floating self view in auto mode', () => {
+    render(<Harness participants={[ME, ANA]} />);
+    expect(root().getAttribute('data-layout')).toBe('speaker');
+    expect(root().getAttribute('data-mode')).toBe('auto');
+    expect(slot('main')[0].getAttribute('data-participant-id')).toBe(ANA.userId);
+    expect(slot('self')).toHaveLength(1);
+    expect(slot('strip')).toHaveLength(0);
+  });
+
+  it('keeps the 300 x 169 stage at one main tile and two strip tiles, with and without compact', () => {
+    for (const compact of [false, true]) {
+      const { unmount } = render(
+        <Harness participants={[ME, ANA, BUDI]} size={{ width: 300, height: 169 }} compact={compact} />
+      );
+      expect(root().getAttribute('data-layout')).toBe('speaker');
+      expect(slot('main')).toHaveLength(1);
+      expect(slot('strip')).toHaveLength(2);
+      unmount();
+    }
+  });
+
+  it('forces the speaker layout when compact, whatever the mode', () => {
+    render(
+      <Harness
+        participants={[ME, ANA, BUDI, CITRA]}
+        compact
+        initial={{ mode: 'gallery', pinnedIdentity: null, hideSelf: false }}
+      />
+    );
+    expect(root().getAttribute('data-layout')).toBe('speaker');
+    expect(root().getAttribute('data-mode')).toBe('speaker');
+    expect(screen.queryByRole('button', { name: /^Options for/ })).toBeNull();
+  });
+});
+
+describe('StageView controls', () => {
+  it('pins and unpins a person through the tile menu', async () => {
+    const changes: StageViewState[] = [];
+    render(<Harness participants={[ME, ANA, BUDI]} onChange={(v) => changes.push(v)} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Options for Budi Santoso' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin Budi Santoso' }));
+    expect(changes.at(-1)?.pinnedIdentity).toBe('budi');
+    expect(root().getAttribute('data-layout')).toBe('speaker');
+    expect(slot('main')[0].getAttribute('data-participant-id')).toBe(BUDI.userId);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Options for Budi Santoso' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Unpin Budi Santoso' }));
+    expect(changes.at(-1)?.pinnedIdentity).toBeNull();
+  });
+
+  it('hides my view from the tile menu, then shows it again', async () => {
+    render(<Harness participants={[ME, ANA]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Options for Alex Rahman' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Hide my view' }));
+    expect(slot('self')).toHaveLength(0);
+    expect(slot('main')[0].getAttribute('data-participant-id')).toBe(ANA.userId);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show my view' }));
+    expect(slot('self')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Show my view' })).toBeNull();
+  });
+
+  it('minimizes my view from the floating self view', () => {
+    render(<Harness participants={[ME, ANA]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize my view' }));
+    expect(slot('self')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Show my view' })).toBeTruthy();
+  });
+
+  it('folds the people that do not fit into a +N tile that switches to speaker view', () => {
+    const cap = maxGridTiles(784, 484);
+    const many = [ME, ...Array.from({ length: cap + 1 }, (_, i) => person(`p${i}`))];
+    const changes: StageViewState[] = [];
+    render(<Harness participants={many} onChange={(v) => changes.push(v)} />);
+    const more = screen.getByRole('button', { name: `${many.length - (cap - 1)} more people` });
+    expect(more.textContent).toBe(`+${many.length - (cap - 1)}`);
+    fireEvent.click(more);
+    expect(changes.at(-1)?.mode).toBe('speaker');
+    expect(root().getAttribute('data-layout')).toBe('speaker');
+  });
+
+  it('shows the local presenter a card with Stop sharing, never their own screen', () => {
+    const media = fakeMedia([{ ...ME, screenSharing: true }, ANA]);
+    render(<Harness participants={[{ ...ME, screenSharing: true }, ANA]} session={media.session} />);
+    expect(root().getAttribute('data-layout')).toBe('screen');
+    expect(screen.getByText('You are presenting')).toBeTruthy();
+    expect(slot('screen')).toHaveLength(1);
+    expect(root().querySelector('video[muted]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop sharing' }));
+    expect(media.screenShare).toEqual([false]);
+  });
+
+  it('gives every button an accessible name, with the tile menu open', async () => {
+    render(<Harness participants={[ME, ANA, BUDI]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Options for Alex Rahman' }));
+    await screen.findByRole('menuitem', { name: 'Pin Alex Rahman' });
+    const buttons = Array.from(document.querySelectorAll('button'));
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      expect((button.getAttribute('aria-label') ?? button.textContent ?? '').trim()).not.toBe('');
+    }
+  });
+});
