@@ -30,7 +30,9 @@
   --hover: oklch(0.218 0.008 223.9 / 0.045);
   --fg-2: oklch(0.45 0.017 213.2);
   --fg-3: oklch(0.525 0.021 213.5);
-  --panel-ring: oklch(0.218 0.008 223.9 / 0.08);
+  /* Lines, not tints, set the panes apart: the panel edge splits the rail from the sidebar and the
+     sidebar edge splits it from the page (owner, 2026-12-09: "rail nya tetap sama … kasih border aja"). */
+  --panel-ring: oklch(0.218 0.008 223.9 / 0.14);
   --tip: oklch(0.218 0.008 223.9);
   --tip-foreground: oklch(0.987 0.002 197.1);
 
@@ -38,7 +40,7 @@
   --sidebar-foreground: oklch(0.148 0.004 228.8);
   --sidebar-accent: oklch(0.963 0.002 197.1);
   --sidebar-accent-foreground: oklch(0.218 0.008 223.9);
-  --sidebar-border: oklch(0.925 0.005 214.3);
+  --sidebar-border: oklch(0.9 0.006 214);
   --sidebar-ring: oklch(0.723 0.014 214.4);
 }
 
@@ -73,7 +75,7 @@
   --hover: oklch(1 0 0 / 6%);
   --fg-2: oklch(0.723 0.014 214.4);
   --fg-3: oklch(0.6 0.021 213.5);
-  --panel-ring: oklch(1 0 0 / 10%);
+  --panel-ring: oklch(1 0 0 / 14%);
   --card-lift: 0 0 #0000;
   --tip: oklch(0.925 0.005 214.3);
   --tip-foreground: oklch(0.148 0.004 228.8);
@@ -82,7 +84,7 @@
   --sidebar-foreground: oklch(0.987 0.002 197.1);
   --sidebar-accent: oklch(0.275 0.011 216.9);
   --sidebar-accent-foreground: oklch(0.987 0.002 197.1);
-  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-border: oklch(1 0 0 / 13%);
   --sidebar-ring: oklch(0.56 0.021 213.5);
 }
 
