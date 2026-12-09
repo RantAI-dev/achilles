@@ -145,6 +145,8 @@ impl ObjectStore for FakeStore {
             Ok(VerifiedObject {
                 length: taken.len() as u64,
                 sha256: digest,
+                prefix: taken[..taken.len().min(achilles_blobs::sniff::SNIFF_PREFIX_BYTES)]
+                    .to_vec(),
                 content_type: obj.content_type.clone(),
                 content_disposition: obj.content_disposition.clone(),
             })
