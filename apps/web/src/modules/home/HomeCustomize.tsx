@@ -60,11 +60,14 @@ export const TemplatesMenu: React.FC<{ layout: PlacedWidget[]; onApply: (id: Tem
                 <span className={cn(PREVIEW, 'block bg-[linear-gradient(#eaf3fa,var(--muted))] dark:bg-[linear-gradient(#16222b,var(--muted))]', on && PREVIEW_ON)}>
                   <span aria-hidden="true" className="absolute inset-x-[9px] inset-y-1.5 grid grid-flow-row-dense auto-rows-[1.5px] grid-cols-12 gap-x-[3px] overflow-hidden">
                     {t.widgets.map((w) => (
-                      <b
-                        key={w.id}
-                        className="mb-[3px] rounded-[2px] bg-card shadow-[0_0_0_1px_var(--border)]"
-                        style={{ gridColumn: `span ${SIZE_COLS[w.size]}`, gridRow: `span ${MINI_ROWS[w.id]}` }}
-                      />
+                      <React.Fragment key={w.id}>
+                        {/* Empty rows a template leaves on purpose (Focus keeps the scene open above the composer), at the picture's scale. */}
+                        {w.y ? <i style={{ gridColumn: 'span 12', gridRow: `span ${Math.round(w.y * 0.35)}` }} /> : null}
+                        <b
+                          className="mb-[3px] rounded-[2px] bg-card shadow-[0_0_0_1px_var(--border)]"
+                          style={{ gridColumn: `span ${SIZE_COLS[w.size]}`, gridRow: `span ${MINI_ROWS[w.id]}` }}
+                        />
+                      </React.Fragment>
                     ))}
                   </span>
                 </span>

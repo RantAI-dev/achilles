@@ -58,6 +58,9 @@ export const SIZE_HINT: Record<WidgetSize, string> = {
   f: 'Full row',
 };
 
+/** Rows (4 px each) left empty above the composer in the Focus template. */
+const FOCUS_GAP = 32;
+
 export type TemplateId = 'overview' | 'balanced' | 'focus';
 
 const place = (items: [WidgetId, WidgetSize][]): PlacedWidget[] => items.map(([id, size]) => ({ id, size }));
@@ -73,7 +76,8 @@ export const TEMPLATES: Record<TemplateId, { name: string; widgets: PlacedWidget
   },
   focus: {
     name: 'Focus',
-    widgets: place([['composer', 'f'], ['approvals', 's'], ['upnext', 's'], ['due', 's']]),
+    // The composer sits lower so the scene shows between it and the greeting.
+    widgets: [{ id: 'composer', size: 'f', x: 0, y: FOCUS_GAP }, ...place([['approvals', 's'], ['upnext', 's'], ['due', 's']])],
   },
 };
 
