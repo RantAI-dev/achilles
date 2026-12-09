@@ -1,28 +1,17 @@
 import React from 'react';
-import { DoorOpen, Lock, Plus, ShieldCheck, Unlock } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { Button } from '../../components/ui/button';
 import { formatMeetingStatusLabel } from './state/statusLabel';
 
 interface MeetingHeaderProps {
   meeting: MeetingDetail;
-  isHost: boolean;
   canCreate: boolean;
-  isPatchPending: boolean;
   onNewMeeting: () => void;
-  onToggleLock: () => void;
-  onToggleLobby: () => void;
 }
 
-export const MeetingHeader: React.FC<MeetingHeaderProps> = ({
-  meeting,
-  isHost,
-  canCreate,
-  isPatchPending,
-  onNewMeeting,
-  onToggleLock,
-  onToggleLobby,
-}) => {
+/** The slim page header: the title, the status pill and New Meeting. Host actions live in the bar. */
+export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate, onNewMeeting }) => {
   const statusLabel = formatMeetingStatusLabel(meeting);
   const statusPillClass =
     meeting.status === 'live'
@@ -37,57 +26,19 @@ export const MeetingHeader: React.FC<MeetingHeaderProps> = ({
         <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
           {meeting.title}
         </h1>
-        <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium text-muted-foreground shrink-0">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          Verified Room
-        </span>
-      </div>
-
-      <div className="flex items-center gap-2 shrink-0">
         <span
           className={`rounded-md border px-2.5 py-1 text-xs font-mono font-semibold tabular-nums shrink-0 ${statusPillClass}`}
         >
           {statusLabel}
         </span>
-
-        {isHost && meeting.status !== 'ended' && (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isPatchPending}
-              onClick={onToggleLock}
-              aria-label={meeting.isLocked ? 'Unlock meeting' : 'Lock meeting'}
-            >
-              {meeting.isLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-              <span className="hidden md:inline">
-                {meeting.isLocked ? 'Unlock meeting' : 'Lock meeting'}
-              </span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isPatchPending}
-              onClick={onToggleLobby}
-              aria-label={meeting.isLobbyEnabled ? 'Turn off lobby' : 'Turn on lobby'}
-            >
-              <DoorOpen className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">
-                {meeting.isLobbyEnabled ? 'Turn off lobby' : 'Turn on lobby'}
-              </span>
-            </Button>
-          </>
-        )}
-
-        {canCreate && (
-          <Button variant="default" size="md" onClick={onNewMeeting} className="shrink-0">
-            <Plus className="h-4 w-4" />
-            <span>New Meeting</span>
-          </Button>
-        )}
       </div>
+
+      {canCreate && (
+        <Button variant="default" size="md" onClick={onNewMeeting} className="shrink-0">
+          <Plus className="h-4 w-4" />
+          <span>New Meeting</span>
+        </Button>
+      )}
     </header>
   );
 };

@@ -1,37 +1,78 @@
-import React, { useState } from 'react';
-import {
-  Hand,
-  LogIn,
-  LogOut,
-  Mic,
-  MicOff,
-  MonitorOff,
-  MonitorUp,
-  Smile,
-  Users,
-  Video,
-  VideoOff,
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import NumberFlow from '@number-flow/react';
+import { ChevronUp, Hand, LogIn, Maximize2, Minimize2, MonitorUp, NotebookText, PhoneOff, Users } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
-import { MEETING_REACTIONS, type MeetingReaction } from '../../api/media/mediaSession';
+import type { MeetingReaction } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
+import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
+import { cn } from '../../lib/cn';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
+import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
+import { MeetingBarMore } from './MeetingBarMore';
+import { MeetingBarTitle } from './MeetingBarTitle';
+import type { MeetingPanel } from './MeetingSidePanel';
 import type { MeetingSessionState } from './state/useMeetingSession';
+import { ControlButton, controlButtonClass } from './stage/controls/ControlButton';
+import { DeviceToggleButton } from './stage/controls/DeviceToggleButton';
+import { LayoutMenu } from './stage/controls/LayoutMenu';
+import { ReactionPicker } from './stage/controls/ReactionPicker';
+import type { StageViewState } from './stage/stageLayout';
+import type { FullscreenControl } from './stage/useFullscreen';
 
-interface MeetingControlBarProps {
+export interface MeetingControlBarProps {
   meeting: MeetingDetail;
   sessionState: MeetingSessionState;
+  /** The stage layout. The Layout menu shows only when both view and onViewChange are given. */
+  view?: StageViewState;
+  onViewChange?: (next: StageViewState) => void;
+  /** Adds "Picture in picture" to the layout menu. */
+  onPictureInPicture?: () => void;
+  isHost?: boolean;
+  host?: MeetingHostActions;
+  /** The open side panel. The Participants and Notes buttons show only when onPanelChange is given. */
+  panel?: MeetingPanel | null;
+  onPanelChange?: (panel: MeetingPanel | null) => void;
+  notesAvailable?: boolean;
+  fullscreen?: FullscreenControl;
+  /** False hides the bar (idle in fullscreen). Hidden controls stay in the tab order. */
+  controlsVisible?: boolean;
 }
 
+const DEVICE_ERROR_MS = 4000;
+
+/**
+ * The meeting control bar on the dark stage, in three zones (Google Meet): title and clock on the
+ * left; mic, camera, share, react, raise hand, layout, fullscreen and Leave in the centre; the
+ * participants, notes and host menu on the right. Below 640 px the centre keeps mic, camera and
+ * Leave, and the rest moves into More.
+ */
 export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   meeting,
   sessionState,
+  view,
+  onViewChange,
+  onPictureInPicture,
+  isHost = false,
+  host,
+  panel = null,
+  onPanelChange,
+  notesAvailable = false,
+  fullscreen,
+  controlsVisible = true,
 }) => {
   const { phase, session, snapshot, join, leave } = sessionState;
   const { showToast } = useAchilles();
+  const wide = useMediaQuery('(min-width: 640px)');
   const [preMicOn, setPreMicOn] = useState(true);
   const [preCamOn, setPreCamOn] = useState(true);
-  const [reactMenuOpen, setReactMenuOpen] = useState(false);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!deviceError) return;
+    const timer = setTimeout(() => setDeviceError(null), DEVICE_ERROR_MS);
+    return () => clearTimeout(timer);
+  }, [deviceError]);
 
   // Media toggles can fail (a cancelled screen picker rejects in Door 2). The button state comes
   // from the session snapshot, so a failure leaves it truthful; the toast is plain text, never
@@ -46,6 +87,8 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   const cameraOn = isConnected ? (localParticipant?.cameraOn ?? false) : preCamOn;
   const screenSharing = localParticipant?.screenSharing ?? false;
   const handRaised = localParticipant?.handRaised ?? false;
+  const showMedia = meeting.status !== 'ended';
+  const hostMenu = host && showsHostMenu(meeting, isHost) ? host : null;
 
   const participantCount = isConnected
     ? (snapshot?.participants.length ?? 0)
@@ -94,7 +137,6 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   };
 
   const handleReact = async (reaction: MeetingReaction) => {
-    setReactMenuOpen(false);
     if (!session) return;
     try {
       await session.sendReaction(reaction);
@@ -103,132 +145,119 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
     }
   };
 
+  const togglePanel = (next: MeetingPanel) => onPanelChange?.(panel === next ? null : next);
+
+  // While you present, the stage card holds "Stop sharing"; a second one here would be a duplicate.
+  const shareAction = isConnected && !screenSharing ? () => void handleToggleScreen() : undefined;
+  const leaveGroup = (
+    <div className="inline-flex items-center gap-0.5">
+      <ControlButton
+        icon={PhoneOff}
+        label="Leave"
+        aria-label="Leave meeting"
+        danger
+        joined={hostMenu ? 'start' : null}
+        onClick={() => void leave()}
+      />
+      {hostMenu && (
+        <MenuRoot>
+          <MenuTrigger aria-label="Leave options" className={controlButtonClass({ danger: true, joined: 'end' })}>
+            <ChevronUp aria-hidden="true" className="h-4 w-4" />
+          </MenuTrigger>
+          <MenuContent aria-label="Leave options" side="top" align="end">
+            <MenuItem destructive disabled={hostMenu.isBusy} onClick={hostMenu.onEndForAll}>
+              End meeting for all
+            </MenuItem>
+          </MenuContent>
+        </MenuRoot>
+      )}
+    </div>
+  );
+
   return (
-    <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between flex-wrap gap-2 relative">
-      <div className="flex items-center gap-2 text-xs text-zinc-400 tabular-nums">
-        <Users className="h-4 w-4" />
-        <span>{participantCount} participants</span>
+    <div
+      data-controls
+      className={cn(
+        'relative flex items-center justify-between gap-2 border-t border-white/10 bg-zinc-950 px-3 py-2.5',
+        'transition-opacity duration-200 motion-reduce:transition-none',
+        !controlsVisible && 'pointer-events-none opacity-0'
+      )}
+    >
+      {deviceError && (
+        <p
+          role="status"
+          className="absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-zinc-800 px-3 py-1.5 text-xs text-zinc-100 shadow-lg"
+        >
+          {deviceError}
+        </p>
+      )}
+
+      <div className="flex min-w-0 flex-1 basis-0 justify-start">
+        <MeetingBarTitle title={meeting.title} />
       </div>
 
-      <div className="flex items-center gap-2 flex-wrap">
-        {meeting.status !== 'ended' && (
-          <>
-            <Button
-              type="button"
-              variant={micOn ? 'secondary' : 'destructive'}
-              size="md"
-              aria-label={micOn ? 'Turn off microphone' : 'Turn on microphone'}
-              onClick={() => void handleToggleMic()}
-              className={
-                micOn ? 'bg-zinc-800 text-zinc-100 hover:bg-zinc-700 border border-white/10' : ''
-              }
-            >
-              {micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
-              <span>{micOn ? 'Mic On' : 'Muted'}</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant={cameraOn ? 'secondary' : 'destructive'}
-              size="md"
-              aria-label={cameraOn ? 'Turn off camera' : 'Turn on camera'}
-              onClick={() => void handleToggleCam()}
-              className={
-                cameraOn ? 'bg-zinc-800 text-zinc-100 hover:bg-zinc-700 border border-white/10' : ''
-              }
-            >
-              {cameraOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
-              <span>{cameraOn ? 'Cam On' : 'Cam Off'}</span>
-            </Button>
-          </>
+      <div className="flex shrink-0 items-center justify-center gap-2">
+        {showMedia && (
+          <DeviceToggleButton
+            kind="microphone"
+            on={micOn}
+            onToggle={() => void handleToggleMic()}
+            session={isConnected ? session : null}
+            onError={setDeviceError}
+            ariaLabel={micOn ? 'Turn off microphone' : 'Turn on microphone'}
+          />
+        )}
+        {showMedia && (
+          <DeviceToggleButton
+            kind="camera"
+            on={cameraOn}
+            onToggle={() => void handleToggleCam()}
+            session={isConnected ? session : null}
+            onError={setDeviceError}
+            ariaLabel={cameraOn ? 'Turn off camera' : 'Turn on camera'}
+          />
         )}
 
-        {isConnected && (
+        {isConnected && wide && (
           <>
-            <Button
-              type="button"
-              variant={screenSharing ? 'default' : 'secondary'}
-              size="md"
-              aria-label={screenSharing ? 'Stop sharing' : 'Share screen'}
-              onClick={() => void handleToggleScreen()}
-              className={
-                screenSharing
-                  ? ''
-                  : 'bg-zinc-800 text-zinc-100 hover:bg-zinc-700 border border-white/10'
-              }
-            >
-              {screenSharing ? (
-                <MonitorOff className="h-4 w-4" />
-              ) : (
-                <MonitorUp className="h-4 w-4" />
-              )}
-              <span>{screenSharing ? 'Stop sharing' : 'Share screen'}</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant={handRaised ? 'default' : 'secondary'}
-              size="md"
+            {shareAction && (
+              <ControlButton icon={MonitorUp} label="Share screen" aria-label="Share screen" onClick={shareAction} />
+            )}
+            <ReactionPicker onReact={(reaction) => void handleReact(reaction)} />
+            <ControlButton
+              icon={Hand}
+              label={handRaised ? 'Lower hand' : 'Raise hand'}
               aria-label={handRaised ? 'Lower hand' : 'Raise hand'}
+              active={handRaised}
               onClick={() => void handleToggleHand()}
-              className={
-                handRaised
-                  ? ''
-                  : 'bg-zinc-800 text-zinc-100 hover:bg-zinc-700 border border-white/10'
-              }
-            >
-              <Hand className="h-4 w-4" />
-              <span>{handRaised ? 'Lower hand' : 'Raise hand'}</span>
-            </Button>
-
-            {/* Above the stage tiles (badges at z-10) while the menu is open. */}
-            <div className="relative z-40">
-              <Button
-                type="button"
-                variant="secondary"
-                size="md"
-                aria-label="React"
-                aria-expanded={reactMenuOpen}
-                onClick={() => setReactMenuOpen((open) => !open)}
-                className="bg-zinc-800 text-zinc-100 hover:bg-zinc-700 border border-white/10"
-              >
-                <Smile className="h-4 w-4" />
-                <span>React</span>
-              </Button>
-              {reactMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label="Reactions"
-                  className="absolute bottom-full right-0 mb-2 flex items-center gap-1 rounded-lg border border-white/15 bg-zinc-900 p-1.5 shadow-lg z-50"
-                >
-                  {MEETING_REACTIONS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      role="menuitem"
-                      aria-label={emoji}
-                      onClick={() => void handleReact(emoji)}
-                      className="h-8 w-8 rounded-md flex items-center justify-center text-base hover:bg-zinc-800 cursor-pointer"
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <Button
-              type="button"
-              variant="destructive"
-              size="md"
-              aria-label="Leave meeting"
-              onClick={() => void leave()}
-            >
-              <LogOut className="h-4 w-4" />
-              <span>Leave meeting</span>
-            </Button>
+            />
+            {view && onViewChange && (
+              <LayoutMenu view={view} onViewChange={onViewChange} onPictureInPicture={onPictureInPicture} />
+            )}
+            {fullscreen?.supported && (
+              <ControlButton
+                icon={fullscreen.isFullscreen ? Minimize2 : Maximize2}
+                aria-label={fullscreen.isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+                onClick={() => void fullscreen.toggle()}
+              />
+            )}
           </>
         )}
+
+        {isConnected && !wide && (
+          <MeetingBarMore
+            onShare={shareAction}
+            handRaised={handRaised}
+            onRaiseHand={() => void handleToggleHand()}
+            onReact={(reaction) => void handleReact(reaction)}
+            view={view}
+            onViewChange={onViewChange}
+            onPictureInPicture={onPictureInPicture}
+            fullscreen={fullscreen}
+          />
+        )}
+
+        {isConnected && leaveGroup}
 
         {!isConnected && phase !== 'waiting' && meeting.status !== 'ended' && (
           <Button
@@ -243,6 +272,31 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             <span>{phase === 'joining' ? 'Joining...' : 'Join meeting'}</span>
           </Button>
         )}
+      </div>
+
+      <div className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-2">
+        {onPanelChange && (
+          <button
+            type="button"
+            aria-label="Participants"
+            aria-pressed={panel === 'participants'}
+            onClick={() => togglePanel('participants')}
+            className={controlButtonClass({ label: true, active: panel === 'participants' })}
+          >
+            <Users aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
+            <NumberFlow value={participantCount} className="tabular-nums" />
+          </button>
+        )}
+        {onPanelChange && notesAvailable && (
+          <ControlButton
+            icon={NotebookText}
+            aria-label="Notes"
+            aria-pressed={panel === 'notes'}
+            active={panel === 'notes'}
+            onClick={() => togglePanel('notes')}
+          />
+        )}
+        {hostMenu && <HostMenu meeting={meeting} host={hostMenu} />}
       </div>
     </div>
   );

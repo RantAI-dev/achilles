@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Mic, MicOff, PhoneOff, UserMinus, VolumeX, X } from 'lucide-react';
+import { Check, Mic, MicOff, UserMinus, X } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
@@ -16,8 +16,6 @@ interface MeetingParticipantsPanelProps {
   onDeny: (userId: string) => void;
   onMute: (userId: string) => void;
   onRemove: (userId: string) => void;
-  onMuteAll: () => void;
-  onEndForAll: () => void;
 }
 
 export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> = ({
@@ -30,8 +28,6 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   onDeny,
   onMute,
   onRemove,
-  onMuteAll,
-  onEndForAll,
 }) => {
   const waitingParticipants = meeting.participants.filter(
     (p) => p.admissionState === 'waiting'
@@ -45,33 +41,6 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
 
   return (
     <div className="space-y-4">
-      {isHost && meeting.status !== 'ended' && (
-        <div className="flex flex-wrap items-center gap-2">
-          {meeting.status === 'live' && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isBusy}
-              onClick={onMuteAll}
-            >
-              <VolumeX className="h-3.5 w-3.5" />
-              <span>Mute everyone</span>
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            disabled={isBusy}
-            onClick={onEndForAll}
-          >
-            <PhoneOff className="h-3.5 w-3.5" />
-            <span>End meeting for all</span>
-          </Button>
-        </div>
-      )}
-
       {isHost && waitingParticipants.length > 0 && (
         <div className="space-y-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
