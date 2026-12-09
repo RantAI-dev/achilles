@@ -90,14 +90,6 @@ export const TaskBacklog: React.FC<TaskBacklogProps> = (p) => {
 
   const extraColumns: DataColumn<TaskItem>[] = [
     {
-      id: 'points',
-      header: 'Points',
-      width: 64,
-      align: 'right',
-      sortValue: (t) => t.storyPoints ?? -1,
-      cell: (t) => <span className="text-[13px] tabular-nums text-fg-2">{t.storyPoints ?? '—'}</span>,
-    },
-    {
       id: 'sprint',
       header: 'Sprint',
       width: 160,

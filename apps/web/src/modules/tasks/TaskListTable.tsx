@@ -8,7 +8,7 @@ import { cn } from '../../lib/cn';
 import { formatTaskDueDate, isTaskOverdue } from '../../lib/taskDates';
 import type { TaskItem, TaskProject, UserProfile } from '../../types/achilles';
 import { useElementWidth } from '../../lib/useElementWidth';
-import { PriorityIcon, PriorityLabel, PRIORITY_RANK, PRIORITY_TEXT, STATUS_ORDER, STATUS_TEXT, STATUS_TONE_CLASS, StatusBadge, StatusIcon } from './taskVisuals';
+import { PriorityIcon, PriorityLabel, PRIORITY_RANK, PRIORITY_TEXT, ptsText, STATUS_ORDER, STATUS_TEXT, STATUS_TONE_CLASS, StatusBadge, StatusIcon, TYPE_TEXT, TypeIcon } from './taskVisuals';
 
 export interface TaskListTableProps {
   tasks: TaskItem[];
@@ -21,7 +21,7 @@ export interface TaskListTableProps {
   empty: React.ReactNode;
   /** Hide the project column inside a single project, where every row has the same one. */
   showProject?: boolean;
-  /** Columns added after Due, such as the backlog's points and sprint. */
+  /** Columns added after Points, such as the backlog's sprint. */
   extraColumns?: DataColumn<TaskItem>[];
   /** For a table stacked under another with the same columns (backlog sections). */
   headerless?: boolean;
@@ -63,7 +63,7 @@ const TitleButton: React.FC<{ task: TaskItem; onOpen: (id: string) => void }> = 
   );
 };
 
-/** Tasks as one-line rows on the shared table: Key · Title · Project · Status · Priority · Assignee · Due. */
+/** Tasks as one-line rows on the shared table: Key · Title · Project · Type · Status · Priority · Assignee · Due · Points. */
 export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], headerless, ariaLabel = 'Tasks', showDone = true }) => {
   const [box, width] = useElementWidth<HTMLDivElement>();
   // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
@@ -116,6 +116,30 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
           } satisfies DataColumn<TaskItem>,
         ]
       : []),
+    {
+      id: 'type',
+      header: 'Type',
+      width: tight ? 40 : 88,
+      iconHeader: tight ? <TypeIcon type="story" className="h-[13px] w-[13px]" /> : undefined,
+      sortValue: (t) => TYPE_TEXT[t.issueType ?? 'task'],
+      cell: (t) => {
+        const type = t.issueType ?? 'task';
+        if (tight)
+          return (
+            <Tooltip content={TYPE_TEXT[type]}>
+              <span className="inline-flex" aria-label={TYPE_TEXT[type]}>
+                <TypeIcon type={type} />
+              </span>
+            </Tooltip>
+          );
+        return (
+          <span className="flex min-w-0 items-center gap-2 text-[13px] text-fg-2">
+            <TypeIcon type={type} />
+            <span className="truncate">{TYPE_TEXT[type]}</span>
+          </span>
+        );
+      },
+    },
     {
       id: 'status',
       header: 'Status',
@@ -179,6 +203,18 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
           </span>
         );
       },
+    },
+    {
+      id: 'points',
+      header: 'Points',
+      width: 64,
+      align: 'right',
+      sortValue: (t) => t.storyPoints ?? -1,
+      cell: (t) => (
+        <span className={cn('whitespace-nowrap text-[13px] tabular-nums', t.storyPoints === undefined ? 'text-fg-3' : 'text-fg-2')}>
+          {t.storyPoints === undefined ? '—' : ptsText(t.storyPoints)}
+        </span>
+      ),
     },
     ...extraColumns,
   ];
