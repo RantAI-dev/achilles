@@ -162,24 +162,25 @@ export const SpeakerLayout: React.FC<{
       <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center">
         <div className="relative shrink-0" style={{ width: mainFit.width, height: mainFit.height }}>
           {renderTile(main, 'main')}
+          {/* Over the main tile's corner (Google Meet), so it never drifts into the bar below. */}
+          {floatingSelf && (
+            <div className="group/self absolute right-2 bottom-2 z-20 aspect-video w-24 overflow-hidden rounded-xl shadow-lg sm:w-40">
+              {renderTile(floatingSelf, 'self')}
+              <button
+                type="button"
+                aria-label="Minimize my view"
+                onClick={onMinimizeSelf}
+                className={cn(
+                  'absolute top-1 right-1 z-30 inline-flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white outline-none backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring',
+                  'opacity-100 sm:opacity-0 sm:group-hover/self:opacity-100 sm:focus-visible:opacity-100',
+                  PRESS
+                )}
+              >
+                <Minimize2 aria-hidden="true" className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </div>
-        {floatingSelf && (
-          <div className="group/self absolute right-2 bottom-2 z-20 aspect-video w-24 overflow-hidden rounded-xl shadow-lg sm:w-40">
-            {renderTile(floatingSelf, 'self')}
-            <button
-              type="button"
-              aria-label="Minimize my view"
-              onClick={onMinimizeSelf}
-              className={cn(
-                'absolute top-1 left-1 z-30 inline-flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white outline-none backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring',
-                'opacity-100 sm:opacity-0 sm:group-hover/self:opacity-100 sm:focus-visible:opacity-100',
-                PRESS
-              )}
-            >
-              <Minimize2 aria-hidden="true" className="h-4 w-4" />
-            </button>
-          </div>
-        )}
         {showSelfPill && (
           <button
             type="button"

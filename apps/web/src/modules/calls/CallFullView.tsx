@@ -78,7 +78,8 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
         )}
       >
         {/* The stage stops above the bar (Google Meet), so the self view never covers Hang up. */}
-        <div className="absolute inset-x-0 top-14 bottom-20">
+        {/* In the module area the Copilot pill floats at the bottom edge, so the bar sits above it. */}
+        <div className={cn('absolute inset-x-0 top-14', placement === 'host' ? 'bottom-34' : 'bottom-20')}>
           <StageView
             snapshot={snapshot}
             session={bar.media}
@@ -108,7 +109,11 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
 
         <footer
           data-controls
-          className={cn('@container absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center justify-center gap-2 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-8', fade)}
+          className={cn(
+            '@container absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center justify-center gap-2 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-8',
+            placement === 'host' && 'pb-17',
+            fade
+          )}
         >
           {bar.notice && (
             <p role="status" className="w-full text-center text-xs text-zinc-200">

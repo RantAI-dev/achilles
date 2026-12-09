@@ -58,6 +58,7 @@ export const StageTile: React.FC<StageTileProps> = ({
 
   const name = user.name;
   const youSuffix = participant.isLocal ? ' (You)' : '';
+  const isSelfView = variant === 'self';
   const latestReaction = reactions.filter((r) => r.identity === participant.identity).at(-1);
   const showMenu = !compact && (onTogglePin !== undefined || (participant.isLocal && onHideSelf !== undefined));
 
@@ -85,7 +86,12 @@ export const StageTile: React.FC<StageTileProps> = ({
         </div>
       )}
 
-      <div className="absolute bottom-2 left-2 z-10 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 text-xs text-white backdrop-blur-sm">
+      <div
+        className={cn(
+          'absolute z-10 flex items-center gap-1.5 rounded-md bg-black/60 text-xs text-white backdrop-blur-sm',
+          isSelfView ? 'bottom-1 left-1 max-w-[calc(100%-0.5rem)] px-1.5 py-0.5' : 'bottom-2 left-2 max-w-[calc(100%-1rem)] px-2 py-1'
+        )}
+      >
         {!participant.micOn && (
           <span role="img" aria-label={`${name} muted`} className="inline-flex shrink-0 text-rose-300">
             <MicOff aria-hidden="true" className="h-3.5 w-3.5" />
@@ -96,11 +102,9 @@ export const StageTile: React.FC<StageTileProps> = ({
             <Pin aria-hidden="true" className="h-3.5 w-3.5" />
           </span>
         )}
-        <span className="truncate">
-          {name}
-          {youSuffix}
-        </span>
-        {isHostParticipant && <span className="shrink-0 text-white/70">Host</span>}
+        {/* The small floating self view says only "You", so the label fits a 96 px tile. */}
+        <span className="truncate">{isSelfView ? 'You' : `${name}${youSuffix}`}</span>
+        {isHostParticipant && !isSelfView && <span className="shrink-0 text-white/70">Host</span>}
       </div>
 
       {(participant.handRaised || latestReaction) && (
