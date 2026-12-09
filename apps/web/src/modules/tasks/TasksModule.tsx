@@ -1,28 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  AlertOctagon,
-  ArrowDown,
-  ArrowUp,
-  ArrowUpRight,
-  Bookmark,
   Bug,
   Calendar,
   CheckCircle2,
-  CheckSquare,
-  Clock,
-  Copy,
-  Flag,
   GitBranch,
-  Inbox,
   Kanban,
   Layers,
   List,
-  Lock,
-  Minus,
   Plus,
   Settings,
-  XCircle,
 } from 'lucide-react';
 import { useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
@@ -39,9 +26,9 @@ import { TaskDetailPanel } from './TaskDetailPanel';
 import { TaskBoard } from './TaskBoard';
 import { SprintBar, TaskBacklog } from './TaskSprints';
 import { TaskTimeline } from './TaskTimeline';
+import { TriageIdle, TriageQueue, TriageReview } from './TaskTriage';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
-import { UserAvatar } from '../../components/ui/UserAvatar';
 import {
   canManageProject,
   canTriageProject,
@@ -51,10 +38,7 @@ import {
   WORKSPACE_TODAY_ISO,
   addDaysIso,
   computeTimelineWindow,
-  formatTaskDueDate,
   getTaskDateBucket,
-  isTaskDueToday,
-  isTaskOverdue,
 } from '../../lib/taskDates';
 import type {
   TaskIssueType,
@@ -106,113 +90,7 @@ const STORY_POINTS_OPTIONS: SelectOption[] = [
   { value: '13', label: '13 pts' },
 ];
 
-const STATUS_BADGE_STYLES: Record<TaskStatus, string> = {
-  triage: 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  backlog: 'border-border bg-muted/60 text-muted-foreground',
-  todo: 'border-border bg-background text-foreground',
-  in_progress: 'border-primary/35 bg-primary/10 text-primary',
-  in_review: 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  done: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  declined: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
-};
-
-const STATUS_LABELS: Record<TaskStatus, string> = {
-  triage: 'In Triage',
-  backlog: 'Backlog',
-  todo: 'To Do',
-  in_progress: 'In Progress',
-  in_review: 'In Review',
-  done: 'Done',
-  declined: 'Declined',
-};
-
 const QUICK_LABELS = ['frontend', 'design', 'release', 'mobile', 'ops'];
-
-const IssueTypeIcon: React.FC<{ type?: TaskIssueType; className?: string }> = ({
-  type = 'task',
-  className = 'h-3.5 w-3.5',
-}) => {
-  if (type === 'epic') {
-    return <Layers className={`${className} text-amber-600 dark:text-amber-400 shrink-0`} />;
-  }
-  if (type === 'story') {
-    return <Bookmark className={`${className} text-emerald-600 dark:text-emerald-400 shrink-0`} />;
-  }
-  if (type === 'bug') {
-    return <Bug className={`${className} text-rose-600 dark:text-rose-400 shrink-0`} />;
-  }
-  return <CheckSquare className={`${className} text-sky-600 dark:text-sky-400 shrink-0`} />;
-};
-
-const PriorityIndicator: React.FC<{ priority: TaskPriority; showLabel?: boolean }> = ({
-  priority,
-  showLabel = false,
-}) => {
-  const config: Record<TaskPriority, { label: string; cls: string; Icon: React.FC<{ className?: string }> }> = {
-    urgent: { label: 'Urgent', cls: 'text-rose-600 dark:text-rose-400', Icon: AlertOctagon },
-    high: { label: 'High', cls: 'text-amber-600 dark:text-amber-400', Icon: ArrowUp },
-    medium: { label: 'Medium', cls: 'text-sky-600 dark:text-sky-400', Icon: Minus },
-    low: { label: 'Low', cls: 'text-muted-foreground', Icon: ArrowDown },
-  };
-  const { label, cls, Icon } = config[priority];
-  return (
-    <span className={`inline-flex items-center gap-1 text-xs font-medium ${cls}`} title={`Priority: ${label}`}>
-      <Icon className="h-3.5 w-3.5 shrink-0" />
-      {showLabel && <span>{label}</span>}
-    </span>
-  );
-};
-
-const TaskDueBadge: React.FC<{
-  dueDate?: string;
-  completed?: boolean;
-  status?: TaskStatus;
-  includeOverduePrefix?: boolean;
-  compact?: boolean;
-}> = ({ dueDate, completed, status, includeOverduePrefix = true, compact = false }) => {
-  const overdue = isTaskOverdue(dueDate, completed, status);
-  const dueToday = isTaskDueToday(dueDate, completed, status);
-  const label = formatTaskDueDate(dueDate, { completed, status, includeOverduePrefix });
-
-  if (overdue) {
-    return (
-      <span
-        className={`inline-flex items-center gap-1 rounded border border-red-500/20 bg-red-500/10 text-red-600 dark:text-red-400 font-medium tabular-nums shrink-0 ${
-          compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.5 text-xs'
-        }`}
-        title={dueDate || label}
-      >
-        <AlertCircle className="h-3 w-3 shrink-0" />
-        <span>{label}</span>
-      </span>
-    );
-  }
-
-  if (dueToday) {
-    return (
-      <span
-        className={`inline-flex items-center gap-1 rounded border border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-medium tabular-nums shrink-0 ${
-          compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.5 text-xs'
-        }`}
-        title={dueDate || label}
-      >
-        <Clock className="h-3 w-3 shrink-0" />
-        <span>{label}</span>
-      </span>
-    );
-  }
-
-  return (
-    <span
-      className={`text-muted-foreground tabular-nums shrink-0 ${
-        compact ? 'text-[11px]' : 'text-xs'
-      } ${!dueDate ? 'opacity-70' : ''}`}
-      title={dueDate || 'No due date'}
-    >
-      {label}
-    </span>
-  );
-};
 
 const DueDatePresetPills: React.FC<{
   value: string;
@@ -340,16 +218,6 @@ export const TasksModule: React.FC = () => {
   const [draftLabels, setDraftLabels] = useState<string[]>(['frontend']);
 
   // Triage View state
-  const [triageProjectFilter, setTriageProjectFilter] = useState<string>('all');
-  const [triageDraftProjectId, setTriageDraftProjectId] = useState<string>(
-    projects[0]?.id ?? '__none__'
-  );
-  const [triageDraftAssigneeId, setTriageDraftAssigneeId] = useState<string>(
-    projects[0]?.leadId ?? currentUser.id
-  );
-  const [triageDraftPriority, setTriageDraftPriority] = useState<TaskPriority>('medium');
-  const [triageDraftDueDate, setTriageDraftDueDate] = useState<string>('');
-  const [triageDecisionNote, setTriageDecisionNote] = useState('');
 
   // Report Issue Dialog state
   const [reportModalOpen, setReportModalOpen] = useState(false);
@@ -502,16 +370,6 @@ export const TasksModule: React.FC = () => {
   const visibleTriageIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allTriageIssues.filter((t) => {
-      if (!scopedProject) {
-        if (triageProjectFilter === '__general__' && t.projectId) return false;
-        if (
-          triageProjectFilter !== 'all' &&
-          triageProjectFilter !== '__general__' &&
-          t.projectId !== triageProjectFilter
-        ) {
-          return false;
-        }
-      }
       if (q) {
         const matchTitle = t.title.toLowerCase().includes(q);
         const matchKey = t.key?.toLowerCase().includes(q) ?? false;
@@ -520,7 +378,7 @@ export const TasksModule: React.FC = () => {
       }
       return true;
     });
-  }, [allTriageIssues, scopedProject, triageProjectFilter, searchQuery]);
+  }, [allTriageIssues, searchQuery]);
 
   const selectedTriageIssue = useMemo(
     () =>
@@ -529,23 +387,6 @@ export const TasksModule: React.FC = () => {
       null,
     [visibleTriageIssues, selectedTaskId]
   );
-
-  useEffect(() => {
-    if (!selectedTriageIssue) return;
-    const resolvedProjId =
-      selectedTriageIssue.projectId ?? viewableProjects[0]?.id ?? '__none__';
-    const resolvedProj = projects.find((p) => p.id === resolvedProjId);
-    const resolvedActiveSprint = sprints.find(
-      (s) => s.projectId === resolvedProjId && s.status === 'active'
-    );
-    setTriageDraftProjectId(resolvedProjId);
-    setTriageDraftAssigneeId(
-      selectedTriageIssue.assigneeId || resolvedProj?.leadId || currentUser.id
-    );
-    setTriageDraftPriority(selectedTriageIssue.priority);
-    setTriageDraftDueDate(selectedTriageIssue.dueDate || resolvedActiveSprint?.endDate || '');
-    setTriageDecisionNote('');
-  }, [selectedTriageIssue?.id]);
 
   const reportedByMeIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -705,7 +546,6 @@ export const TasksModule: React.FC = () => {
       assigneeId: reportAssigneeId === '__auto__' ? undefined : reportAssigneeId,
     });
     setReportModalOpen(false);
-    setTriageProjectFilter('all');
     setTaskScope('triage');
     setSelectedTaskId(created.id);
   };
@@ -919,7 +759,7 @@ export const TasksModule: React.FC = () => {
           ) : undefined
         }
       >
-        <ExpandingSearch value={searchQuery} onChange={setSearchQuery} label="Search tasks" />
+        <ExpandingSearch value={searchQuery} onChange={setSearchQuery} label={taskScope === 'triage' ? 'Search triage' : 'Search tasks'} />
         {(taskScope === 'project' || taskScope === 'my') && (
           <TaskFilterMenu
             value={{ source: tasksSourceFilter, type: issueTypeFilter, priority: priorityFilter, assignee: assigneeFilter }}
@@ -1005,82 +845,6 @@ export const TasksModule: React.FC = () => {
         )}
       </PageHeader>
 
-      {/* Triage Project Filter Strip */}
-      {taskScope === 'triage' && (
-        <div className="px-6 py-2 border-b border-border bg-card/60 flex items-center gap-1.5 overflow-x-auto shrink-0">
-          {scopedProject ? (
-            <>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary shrink-0">
-                <span
-                  className="h-2 w-2 rounded-full shrink-0"
-                  style={{ backgroundColor: scopedProject.color }}
-                />
-                <span>Scoped to {scopedProject.key}</span>
-                <span className="font-mono tabular-nums opacity-80">{allTriageIssues.length}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveProjectScope(null)}
-                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0"
-              >
-                Show all projects
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setTriageProjectFilter('all')}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0 ${
-                  triageProjectFilter === 'all'
-                    ? 'border-primary/40 bg-primary/10 text-primary'
-                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span>All Triage</span>
-                <span className="font-mono tabular-nums opacity-80">{allTriageIssues.length}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTriageProjectFilter('__general__')}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0 ${
-                  triageProjectFilter === '__general__'
-                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span>General Triage</span>
-                <span className="font-mono tabular-nums opacity-80">
-                  {allTriageIssues.filter((t) => !t.projectId).length}
-                </span>
-              </button>
-              {viewableProjects.map((proj) => {
-                const count = allTriageIssues.filter((t) => t.projectId === proj.id).length;
-                return (
-                  <button
-                    key={proj.id}
-                    type="button"
-                    onClick={() => setTriageProjectFilter(proj.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] shrink-0 ${
-                      triageProjectFilter === proj.id
-                        ? 'border-primary/40 bg-primary/10 text-primary'
-                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: proj.color }}
-                    />
-                    <span>{proj.key}</span>
-                    <span className="font-mono tabular-nums opacity-80">{count}</span>
-                  </button>
-                );
-              })}
-            </>
-          )}
-        </div>
-      )}
-
       {/* Responsive Project View Bar for narrow screens */}
       {taskScope === 'project' && (
         <div className="lg:hidden px-6 py-2 border-b border-border bg-card flex items-center overflow-x-auto shrink-0">
@@ -1103,480 +867,52 @@ export const TasksModule: React.FC = () => {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {taskScope === 'triage' ? (
           <div className="flex-1 flex min-h-0 overflow-hidden">
-            {/* Left Queue Pane */}
-            <div className="w-[380px] max-w-[44%] shrink-0 border-r border-border bg-card/40 overflow-y-auto pb-24 divide-y divide-border/70">
-              {visibleTriageIssues.length === 0 ? (
-                <div className="py-14 px-6 text-center space-y-2.5">
-                  <CheckCircle2 className="h-8 w-8 text-emerald-500/80 mx-auto" />
-                  <p className="text-sm font-semibold text-foreground">
-                    {scopedProject
-                      ? `No triage issues in ${scopedProject.name}`
-                      : 'Triage queue is clear'}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {scopedProject
-                      ? 'Switch back to all projects or report a new issue for this project.'
-                      : 'No incoming issues match this filter. Report a new issue or bug anytime.'}
-                  </p>
-                  <div className="flex items-center justify-center gap-2 pt-1">
-                    {scopedProject && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setActiveProjectScope(null)}
-                      >
-                        <span>Show all projects</span>
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openReportIssueDialog()}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Report Issue</span>
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                visibleTriageIssues.map((issue) => {
-                  const reporter = getUserById(issue.reporterId ?? currentUser.id);
-                  const targetProject = issue.projectId
-                    ? projects.find((p) => p.id === issue.projectId)
-                    : undefined;
-                  const isSelected = selectedTriageIssue?.id === issue.id;
-                  return (
-                    <button
-                      key={issue.id}
-                      type="button"
-                      onClick={() => setSelectedTaskId(issue.id)}
-                      className={`w-full text-left px-4 py-3.5 space-y-2 transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] cursor-pointer border-l-2 ${
-                        isSelected
-                          ? 'bg-primary/[0.06] border-l-primary'
-                          : 'border-l-transparent hover:bg-muted/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <IssueTypeIcon type={issue.issueType} />
-                          <span className="text-xs font-mono font-semibold text-muted-foreground tabular-nums">
-                            {issue.key ?? 'TRI'}
-                          </span>
-                          <PriorityIndicator priority={issue.priority} />
-                          {targetProject ? (
-                            <span className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-                              <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{ backgroundColor: targetProject.color }}
-                              />
-                              {targetProject.key}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                              General Triage
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {issue.dueDate && (
-                            <TaskDueBadge
-                              dueDate={issue.dueDate}
-                              completed={issue.completed}
-                              status={issue.status}
-                              compact
-                            />
-                          )}
-                          <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
-                            {issue.reportedAt ||
-                              (issue.dueDate ? formatTaskDueDate(issue.dueDate) : 'Just now')}
-                          </span>
-                        </div>
-                      </div>
-
-                      <p className="text-sm font-medium text-foreground leading-snug line-clamp-2">
-                        {issue.title}
-                      </p>
-
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <UserAvatar user={reporter} size="xs" />
-                          <span className="text-xs text-muted-foreground truncate">
-                            {reporter.name}
-                          </span>
-                        </div>
-                        <span className="rounded bg-muted/70 px-1.5 py-0.5 text-[11px] text-muted-foreground truncate max-w-[140px]">
-                          {issue.sourceLabel}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Right Review & Decision Pane */}
-            <div className="flex-1 min-w-0 overflow-y-auto px-6 py-5 pb-24">
-              {!selectedTriageIssue ? (
-                <div className="h-full flex flex-col items-center justify-center text-center text-muted-foreground">
-                  <Inbox className="h-9 w-9 mb-2.5 opacity-35" />
-                  <p className="text-sm font-medium text-foreground">Select a triage issue</p>
-                  <p className="text-xs mt-1">
-                    Review steps to reproduce, assign a project &amp; owner, or decline duplicates.
-                  </p>
-                </div>
-              ) : (
+            <TriageQueue
+              issues={visibleTriageIssues}
+              projects={projects}
+              getUser={getUserById}
+              fallbackReporterId={currentUser.id}
+              selectedId={selectedTriageIssue?.id ?? null}
+              onSelect={setSelectedTaskId}
+              empty={
+                <span className="inline-flex flex-col items-center gap-2">
+                  <CheckCircle2 className="h-6 w-6 opacity-60" />
+                  {scopedProject ? `Nothing waiting in ${scopedProject.name}.` : 'Nothing waiting. The queue is clear.'}
+                </span>
+              }
+            />
+            <div className="min-w-0 flex-1 overflow-y-auto">
+              {selectedTriageIssue ? (
                 (() => {
-                  const reporter = getUserById(selectedTriageIssue.reporterId ?? currentUser.id);
-                  const targetProject = selectedTriageIssue.projectId
+                  const project = selectedTriageIssue.projectId
                     ? projects.find((p) => p.id === selectedTriageIssue.projectId)
                     : undefined;
-                  const targetLead = targetProject ? getUserById(targetProject.leadId) : undefined;
-                  const canTriage = canTriageProject(currentUser, targetProject, teams);
-                  const draftProjActiveSprint = sprints.find(
-                    (s) => s.projectId === triageDraftProjectId && s.status === 'active'
-                  );
-                  const draftProjHasActiveSprint = Boolean(draftProjActiveSprint);
-
                   return (
-                    <div className="max-w-3xl space-y-5">
-                      {/* Issue Header */}
-                      <div className="space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-medium text-foreground capitalize">
-                              <IssueTypeIcon type={selectedTriageIssue.issueType} />
-                              <span>{selectedTriageIssue.issueType ?? 'bug'}</span>
-                            </span>
-                            <span className="text-xs font-mono font-semibold text-muted-foreground tabular-nums">
-                              {selectedTriageIssue.key ?? 'TRI'}
-                            </span>
-                            <span
-                              className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium ${STATUS_BADGE_STYLES.triage}`}
-                            >
-                              In Triage
-                            </span>
-                            {targetLead ? (
-                              <span className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground">
-                                <Clock className="h-3 w-3 text-amber-500" />
-                                Waiting for {targetLead.name}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                                General Triage · Needs Project
-                              </span>
-                            )}
-                          </div>
-
-                          {selectedTriageIssue.sourceModule !== 'tasks' && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-7 px-2.5 text-xs text-primary"
-                              onClick={() =>
-                                navigateToEntity(
-                                  selectedTriageIssue.sourceModule,
-                                  selectedTriageIssue.sourceEntityId
-                                )
-                              }
-                            >
-                              <span className="truncate">
-                                Open in {selectedTriageIssue.sourceLabel}
-                              </span>
-                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-                            </Button>
-                          )}
-                        </div>
-
-                        <h2 className="text-lg font-semibold tracking-[-0.02em] text-foreground leading-snug">
-                          {selectedTriageIssue.title}
-                        </h2>
-
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <UserAvatar user={reporter} size="xs" />
-                          <span>
-                            Reported by <strong className="font-medium text-foreground">{reporter.name}</strong>
-                          </span>
-                          <span>·</span>
-                          <span>via {selectedTriageIssue.sourceLabel}</span>
-                          <span>·</span>
-                          <span className="font-mono tabular-nums">
-                            {selectedTriageIssue.reportedAt || 'Dec 1'}
-                          </span>
-                          {selectedTriageIssue.dueDate && (
-                            <>
-                              <span>·</span>
-                              <TaskDueBadge
-                                dueDate={selectedTriageIssue.dueDate}
-                                completed={selectedTriageIssue.completed}
-                                status={selectedTriageIssue.status}
-                                compact
-                              />
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Bug / Issue Details */}
-                      {(selectedTriageIssue.environment ||
-                        selectedTriageIssue.stepsToReproduce ||
-                        selectedTriageIssue.notes) && (
-                        <div className="rounded-lg border border-border bg-card p-4 space-y-3.5">
-                          {selectedTriageIssue.environment && (
-                            <div className="space-y-1">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block">
-                                Environment
-                              </span>
-                              <span className="inline-flex items-center rounded border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono text-foreground">
-                                {selectedTriageIssue.environment}
-                              </span>
-                            </div>
-                          )}
-
-                          {selectedTriageIssue.stepsToReproduce && (
-                            <div className="space-y-1">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block">
-                                Steps to Reproduce
-                              </span>
-                              <p className="text-sm text-foreground/90 whitespace-pre-wrap leading-relaxed">
-                                {selectedTriageIssue.stepsToReproduce}
-                              </p>
-                            </div>
-                          )}
-
-                          {selectedTriageIssue.notes && (
-                            <div className="space-y-1">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block">
-                                Context &amp; Notes
-                              </span>
-                              <p className="text-sm text-foreground/90 whitespace-pre-wrap leading-relaxed">
-                                {selectedTriageIssue.notes}
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Triage Decision Card */}
-                      <div className="rounded-lg border border-border bg-card p-4 space-y-4">
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <h3 className="text-sm font-semibold text-foreground">
-                              Triage Decision
-                            </h3>
-                            <p className="text-xs text-muted-foreground">
-                              Assign a project, owner, priority, and due date to accept into delivery — or decline.
-                            </p>
-                          </div>
-                          {!canTriage && (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground shrink-0">
-                              <Lock className="h-3 w-3" />
-                              Read-only
-                            </span>
-                          )}
-                        </div>
-
-                        {!canTriage && (
-                          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
-                            <Lock className="h-3.5 w-3.5 shrink-0" />
-                            <span>
-                              Only Org Admins, the Project Lead
-                              {targetLead ? ` (${targetLead.name})` : ''}, or the Owner Team Lead can accept or decline this issue. You can still report issues or view Reported by Me.
-                            </span>
-                          </div>
-                        )}
-
-                        <div className={!canTriage ? 'opacity-60 pointer-events-none space-y-4' : 'space-y-4'}>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                            <div className="space-y-1.5">
-                              <span className="text-xs font-medium text-muted-foreground block">
-                                Project
-                              </span>
-                              <Select
-                                value={triageDraftProjectId}
-                                onValueChange={(nextProjId) => {
-                                  setTriageDraftProjectId(nextProjId);
-                                  const nextProj = projects.find((p) => p.id === nextProjId);
-                                  if (nextProj?.leadId) {
-                                    setTriageDraftAssigneeId(nextProj.leadId);
-                                  }
-                                }}
-                                options={projectOnlyOptions}
-                                aria-label="Target project"
-                                className="w-full"
-                              />
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <span className="text-xs font-medium text-muted-foreground block">
-                                Assignee
-                              </span>
-                              <Select
-                                value={triageDraftAssigneeId}
-                                onValueChange={setTriageDraftAssigneeId}
-                                options={assigneeOptions}
-                                aria-label="Assignee"
-                                className="w-full"
-                              />
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <span className="text-xs font-medium text-muted-foreground block">
-                                Priority
-                              </span>
-                              <Select
-                                value={triageDraftPriority}
-                                onValueChange={setTriageDraftPriority}
-                                options={PRIORITY_SELECT_OPTIONS}
-                                aria-label="Priority"
-                                className="w-full"
-                              />
-                            </div>
-
-                            <div className="space-y-1.5 block">
-                              <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                                <Calendar className="h-3.5 w-3.5" /> Due Date
-                              </span>
-                              <DatePicker
-                                className="w-full"
-                                value={triageDraftDueDate}
-                                onValueChange={setTriageDraftDueDate}
-                                disabled={!canTriage}
-                                clearable
-                                weekStartsOn={calSettings.weekStartsOn}
-                                workingDays={calSettings.workingDays}
-                                holidayByDate={holidayByDate}
-                                aria-label="Triage due date"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs text-muted-foreground">Quick deadline:</span>
-                            <DueDatePresetPills
-                              value={triageDraftDueDate}
-                              onChange={setTriageDraftDueDate}
-                              sprintEndDate={draftProjActiveSprint?.endDate}
-                            />
-                          </div>
-
-                          <input
-                            type="text"
-                            disabled={!canTriage}
-                            value={triageDecisionNote}
-                            onChange={(e) => setTriageDecisionNote(e.target.value)}
-                            placeholder="Optional note or duplicate ref (e.g. Duplicate of WEB-102)..."
-                            className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                          />
-
-                          <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                disabled={!canTriage}
-                                onClick={() =>
-                                  declineTriageIssue(
-                                    selectedTriageIssue.id,
-                                    'declined',
-                                    triageDecisionNote.trim() || undefined
-                                  )
-                                }
-                                className="text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 hover:text-rose-700"
-                              >
-                                <XCircle className="h-3.5 w-3.5" />
-                                <span>Decline</span>
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                disabled={!canTriage}
-                                onClick={() =>
-                                  declineTriageIssue(
-                                    selectedTriageIssue.id,
-                                    'duplicate',
-                                    triageDecisionNote.trim() || undefined
-                                  )
-                                }
-                                className="text-muted-foreground hover:text-foreground"
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                                <span>Duplicate</span>
-                              </Button>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={!canTriage}
-                                onClick={() =>
-                                  acceptTriageIssue(selectedTriageIssue.id, {
-                                    destination: 'backlog',
-                                    projectId: triageDraftProjectId,
-                                    assigneeId: triageDraftAssigneeId,
-                                    priority: triageDraftPriority,
-                                    dueDate: triageDraftDueDate,
-                                  })
-                                }
-                              >
-                                <Layers className="h-3.5 w-3.5" />
-                                <span>Accept to Backlog</span>
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={!canTriage || !draftProjHasActiveSprint}
-                                onClick={() =>
-                                  acceptTriageIssue(selectedTriageIssue.id, {
-                                    destination: 'sprint',
-                                    projectId: triageDraftProjectId,
-                                    assigneeId: triageDraftAssigneeId,
-                                    priority: triageDraftPriority,
-                                    dueDate: triageDraftDueDate,
-                                  })
-                                }
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>Add to Active Sprint</span>
-                              </Button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Activity Log */}
-                      {(selectedTriageIssue.activityLog?.length ?? 0) > 0 && (
-                        <div className="space-y-2">
-                          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block">
-                            Activity
-                          </span>
-                          <div className="rounded-lg border border-border bg-card divide-y divide-border/70">
-                            {(selectedTriageIssue.activityLog ?? []).map((entry) => {
-                              const actor = getUserById(entry.actorId);
-                              return (
-                                <div
-                                  key={entry.id}
-                                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <UserAvatar user={actor} size="xs" />
-                                    <span className="text-foreground/90 truncate">{entry.text}</span>
-                                  </div>
-                                  <span className="font-mono text-muted-foreground shrink-0">
-                                    {entry.timestamp}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                    <TriageReview
+                      key={selectedTriageIssue.id}
+                      issue={selectedTriageIssue}
+                      project={project}
+                      lead={project ? getUserById(project.leadId) : undefined}
+                      reporter={getUserById(selectedTriageIssue.reporterId ?? currentUser.id)}
+                      canTriage={canTriageProject(currentUser, project, teams)}
+                      projects={projects}
+                      projectOptions={projectOnlyOptions}
+                      assigneeOptions={assigneeOptions}
+                      sprints={sprints}
+                      defaultProjectId={viewableProjects[0]?.id ?? '__none__'}
+                      fallbackAssigneeId={currentUser.id}
+                      getUser={getUserById}
+                      onOpenSource={() => navigateToEntity(selectedTriageIssue.sourceModule, selectedTriageIssue.sourceEntityId)}
+                      onAccept={(destination, draft) => acceptTriageIssue(selectedTriageIssue.id, { destination, ...draft })}
+                      onDecline={(decision, note) => declineTriageIssue(selectedTriageIssue.id, decision, note)}
+                      weekStartsOn={calSettings.weekStartsOn}
+                      workingDays={calSettings.workingDays}
+                      holidayByDate={holidayByDate}
+                    />
                   );
                 })()
+              ) : (
+                <TriageIdle />
               )}
             </div>
           </div>
@@ -1585,161 +921,28 @@ export const TasksModule: React.FC = () => {
             <div className="flex-1 overflow-y-auto px-6 py-4 pb-24 space-y-4">
               {/* REPORTED BY ME VIEW */}
               {taskScope === 'reported' && (
-                <div className="rounded-lg border border-border bg-card overflow-hidden">
-                  {reportedByMeIssues.length === 0 ? (
-                    <div className="py-14 px-6 text-center space-y-2.5">
-                      <Flag className="h-8 w-8 text-muted-foreground/45 mx-auto" />
-                      <p className="text-sm font-semibold text-foreground">
-                        {scopedProject
-                          ? `No issues reported by you in ${scopedProject.name}`
-                          : 'No issues reported by you yet'}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {scopedProject
-                          ? 'Switch back to all projects or report a new issue for this project.'
-                          : 'Report a bug or issue to track its triage decision and progress here.'}
-                      </p>
-                      <div className="flex items-center justify-center gap-2 pt-1">
-                        {scopedProject && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setActiveProjectScope(null)}
-                          >
-                            <span>Show all projects</span>
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openReportIssueDialog()}
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>Report Issue</span>
+                <TaskListTable
+                  ariaLabel="Reported by me"
+                  tasks={reportedByMeIssues}
+                  projects={projects}
+                  getUser={getUserById}
+                  selectedId={selectedTaskId}
+                  onOpen={setSelectedTaskId}
+                  onToggle={toggleTask}
+                  showDone={false}
+                  empty={
+                    scopedProject ? (
+                      <span className="inline-flex flex-col items-center gap-2">
+                        <span>You haven't reported anything in {scopedProject.name}.</span>
+                        <Button variant="ghost" size="sm" onClick={() => setActiveProjectScope(null)}>
+                          Show all projects
                         </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <div className="divide-y divide-border/80 min-w-[820px]">
-                        <div className="grid grid-cols-[96px_1fr_145px_265px_90px_130px] gap-3 px-4 py-2.5 bg-muted/40 text-xs font-medium text-muted-foreground">
-                          <span>Key</span>
-                          <span>Issue</span>
-                          <span>Project</span>
-                          <span>Status &amp; Provenance</span>
-                          <span>Priority</span>
-                          <span className="text-right">Due / Reported</span>
-                        </div>
-                        {reportedByMeIssues.map((task) => {
-                          const project = task.projectId
-                            ? projects.find((p) => p.id === task.projectId)
-                            : undefined;
-                          const lead = project ? getUserById(project.leadId) : undefined;
-                          const triager = task.triagedById ? getUserById(task.triagedById) : undefined;
-                          const assignee = task.assigneeId ? getUserById(task.assigneeId) : undefined;
-                          const isSelected = selectedTaskId === task.id;
-
-                          let provenanceText = '';
-                          if (task.status === 'triage') {
-                            provenanceText = lead ? `Waiting for ${lead.name}` : 'General Triage';
-                          } else if (task.status === 'declined') {
-                            const decisionLabel =
-                              task.triageDecision === 'duplicate' ? 'Duplicate' : 'Declined';
-                            provenanceText = triager
-                              ? `${decisionLabel} by ${triager.name}`
-                              : decisionLabel;
-                          } else if (triager && assignee) {
-                            provenanceText = `Accepted by ${triager.name} → ${assignee.name}`;
-                          } else if (assignee) {
-                            provenanceText = `Assigned to ${assignee.name}`;
-                          }
-
-                          return (
-                            <div
-                              key={task.id}
-                              onClick={() => setSelectedTaskId(task.id)}
-                              className={`grid grid-cols-[96px_1fr_145px_265px_90px_130px] gap-3 px-4 py-3 items-center cursor-pointer transition-colors ${
-                                isSelected ? 'bg-primary/[0.06]' : 'hover:bg-muted/35'
-                              }`}
-                            >
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <IssueTypeIcon type={task.issueType} />
-                                <span className="text-xs font-mono text-muted-foreground tabular-nums truncate">
-                                  {task.key ?? '—'}
-                                </span>
-                              </div>
-
-                              <div className="min-w-0">
-                                <p
-                                  className={`text-sm font-medium truncate ${
-                                    task.completed && task.status === 'done'
-                                      ? 'line-through text-muted-foreground'
-                                      : 'text-foreground'
-                                  }`}
-                                >
-                                  {task.title}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground truncate">
-                                  via {task.sourceLabel}
-                                </p>
-                              </div>
-
-                              <div className="min-w-0">
-                                {project ? (
-                                  <span className="inline-flex items-center gap-1.5 rounded border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground max-w-full">
-                                    <span
-                                      className="h-2 w-2 rounded-full shrink-0"
-                                      style={{ backgroundColor: project.color }}
-                                    />
-                                    <span className="truncate">{project.name}</span>
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
-                                    General Triage
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium shrink-0 ${STATUS_BADGE_STYLES[task.status]}`}
-                                >
-                                  {task.status === 'declined' && task.triageDecision === 'duplicate'
-                                    ? 'Duplicate'
-                                    : STATUS_LABELS[task.status]}
-                                </span>
-                                {provenanceText && (
-                                  <span className="text-xs text-muted-foreground truncate">
-                                    {provenanceText}
-                                  </span>
-                                )}
-                              </div>
-
-                              <div>
-                                <PriorityIndicator priority={task.priority} showLabel />
-                              </div>
-
-                              <div className="flex flex-col items-end gap-0.5 text-right">
-                                {task.dueDate && (
-                                  <TaskDueBadge
-                                    dueDate={task.dueDate}
-                                    completed={task.completed}
-                                    status={task.status}
-                                    compact
-                                  />
-                                )}
-                                <span className="text-[11px] font-mono text-muted-foreground tabular-nums truncate">
-                                  {task.reportedAt ??
-                                    (task.dueDate ? formatTaskDueDate(task.dueDate) : '—')}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
+                      </span>
+                    ) : (
+                      'Issues you report show up here, with where they stand.'
+                    )
+                  }
+                />
               )}
 
               {/* BOARD (project: the active sprint; my tasks: everything in view) */}

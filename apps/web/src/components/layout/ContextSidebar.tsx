@@ -14,9 +14,7 @@ import {
   HardDrive,
   Inbox,
   Lock,
-  Plus,
   Send,
-  Settings,
   Star,
   Table2,
   Users,
@@ -32,31 +30,29 @@ import { CreateSpaceDialog } from '../overlays/CreateSpaceDialog';
 import { ChatSidebarSection } from '../../modules/chat/ChatSidebarSection';
 import { ContactsSidebarSection } from '../../modules/contacts/ContactsSidebarSection';
 import { AdminSidebarSection } from './AdminSidebarSection';
+import { SidebarSectionAddButton } from './SidebarSectionAddButton';
+import { TasksSidebarSection } from '../../modules/tasks/TasksSidebarSection';
 import { useShellModules } from './useShellModules';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
 import { Calendar } from '../ui/calendar';
 import { SearchInput } from '../ui/SearchInput';
-import { Select, type SelectOption } from '../ui/select';
 import { SpaceIcon } from '../ui/SpaceIcon';
 import { Switch } from '../ui/switch';
 import { Tooltip } from '../ui/tooltip';
 import {
   canCreateSpace,
   canEditAsset,
-  canManageProject,
   canViewAgent,
   canViewApproval,
   canViewAsset,
   canViewEmail,
-  canViewProject,
   canViewSpace,
   getAllowedAgentVisibilities,
   isApprovalPendingForUser,
   isOrgAdmin,
   isTeamMember,
 } from '../../lib/permissions';
-import { getTaskDateBucket } from '../../lib/taskDates';
 import { COLOR_BAR } from '../../lib/calendarTone';
 import {
   addDays,
@@ -70,23 +66,6 @@ import {
   toIsoDate,
 } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
-
-const SidebarSectionAddButton: React.FC<{
-  tooltip: string;
-  ariaLabel?: string;
-  onClick: () => void;
-}> = ({ tooltip, ariaLabel, onClick }) => (
-  <Tooltip content={tooltip}>
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={ariaLabel ?? tooltip}
-      className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
-    >
-      <Plus className="h-3.5 w-3.5" />
-    </button>
-  </Tooltip>
-);
 
 export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) => {
   const {
@@ -122,18 +101,8 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
     organization,
     currentUser,
     teams,
-    tasks,
     projects,
-    taskScope,
-    setTaskScope,
-    activeProjectId,
-    setActiveProjectId,
     activeProjectScope,
-    openCreateProjectDialog,
-    openEditProjectDialog,
-    setSelectedTaskId,
-    tasksFilter,
-    setTasksFilter,
     // Approvals
     approvalsFilter,
     setApprovalsFilter,
@@ -173,7 +142,6 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
   } = useCalendarUiStore();
   const primaryIanaTz = getTimezoneIana(primaryTimezone);
 
-  const [projectTeamFilter, setProjectTeamFilter] = useState<string>('all');
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const [baseTableSearch, setBaseTableSearch] = useState('');
   const [addingBaseTable, setAddingBaseTable] = useState(false);
@@ -783,265 +751,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
       )}
 
       {/* TASKS SIDEBAR */}
-      {activeModule === 'tasks' && (() => {
-        const allViewableProjects = projects.filter(
-          (p) => p.status !== 'archived' && canViewProject(currentUser, p, teams)
-        );
-        const viewableProjectIds = new Set(allViewableProjects.map((p) => p.id));
-        const scopedTasks = (
-          activeProjectScope
-            ? tasks.filter((t) => t.projectId === activeProjectScope)
-            : tasks
-        ).filter((t) => !t.projectId || viewableProjectIds.has(t.projectId));
-        const triageCount = scopedTasks.filter((t) => t.status === 'triage').length;
-        const reportedByMeCount = scopedTasks.filter((t) => t.reporterId === currentUser.id).length;
-        const activePersonalTasks = scopedTasks.filter(
-          (t) =>
-            t.assigneeId === currentUser.id &&
-            t.issueType !== 'epic' &&
-            t.status !== 'triage' &&
-            t.status !== 'declined'
-        );
-        const viewableProjects = allViewableProjects.filter(
-          (p) => projectTeamFilter === 'all' || p.ownerTeamId === projectTeamFilter
-        );
-
-        return (
-          <div className="flex flex-col h-full overflow-hidden">
-            {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
-            <h2 className="sr-only">Tasks</h2>
-
-            <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
-              <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
-                My Tasks
-              </p>
-              <div className="space-y-0.5 mb-5">
-                {(
-                  [
-                    {
-                      id: 'today',
-                      label: 'Today',
-                      count: activePersonalTasks.filter(
-                        (t) => !t.completed && getTaskDateBucket(t.dueDate, t.completed, t.status) === 'today'
-                      ).length,
-                    },
-                    {
-                      id: 'upcoming',
-                      label: 'Upcoming',
-                      count: activePersonalTasks.filter(
-                        (t) => !t.completed && getTaskDateBucket(t.dueDate, t.completed, t.status) === 'upcoming'
-                      ).length,
-                    },
-                    {
-                      id: 'overdue',
-                      label: 'Overdue',
-                      count: activePersonalTasks.filter(
-                        (t) => !t.completed && getTaskDateBucket(t.dueDate, t.completed, t.status) === 'overdue'
-                      ).length,
-                    },
-                    {
-                      id: 'completed',
-                      label: 'Completed',
-                      count: activePersonalTasks.filter((t) => t.completed).length,
-                    },
-                  ] as const
-                ).map((v) => {
-                  const active = taskScope === 'my' && tasksFilter === v.id;
-                  return (
-                    <button
-                      key={v.id}
-                      type="button"
-                      onClick={() => {
-                        setTaskScope('my');
-                        setTasksFilter(v.id);
-                        setSelectedTaskId(null);
-                      }}
-                      className={`w-full h-8 flex items-center justify-between rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                        active
-                          ? 'bg-brand-soft text-brand-text font-medium'
-                          : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
-                      }`}
-                    >
-                      <span>{v.label}</span>
-                      <span className="text-xs text-fg-3 tabular-nums">{v.count}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
-                Issues
-              </p>
-              <div className="space-y-0.5 mb-5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTaskScope('triage');
-                    setSelectedTaskId(null);
-                  }}
-                  className={`w-full h-8 flex items-center justify-between rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                    taskScope === 'triage'
-                      ? 'bg-brand-soft text-brand-text font-medium'
-                      : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Inbox className="h-4 w-4 opacity-80 shrink-0" />
-                    <span className="truncate">Triage</span>
-                  </span>
-                  {triageCount > 0 ? (
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                        taskScope === 'triage'
-                          ? 'bg-brand-soft text-brand-text'
-                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      }`}
-                    >
-                      <NumberFlow value={triageCount} />
-                    </span>
-                  ) : (
-                    <span className="text-xs text-fg-3 tabular-nums">0</span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTaskScope('reported');
-                    setSelectedTaskId(null);
-                  }}
-                  className={`w-full h-8 flex items-center justify-between rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
-                    taskScope === 'reported'
-                      ? 'bg-brand-soft text-brand-text font-medium'
-                      : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Flag className="h-4 w-4 opacity-80 shrink-0" />
-                    <span className="truncate">Reported by Me</span>
-                  </span>
-                  <span className="text-xs text-fg-3 tabular-nums">
-                    {reportedByMeCount}
-                  </span>
-                </button>
-              </div>
-
-              <div className="px-2 pt-2 mb-1.5 flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Projects
-                </p>
-                {currentUser.orgRole !== 'guest' && (
-                  <SidebarSectionAddButton
-                    tooltip="New Project"
-                    onClick={() => openCreateProjectDialog()}
-                  />
-                )}
-              </div>
-
-              {currentUser.orgRole !== 'guest' && teams.length > 1 && (
-                <div className="mb-2 px-1">
-                  <Select
-                    size="sm"
-                    value={projectTeamFilter}
-                    onValueChange={setProjectTeamFilter}
-                    options={[
-                      { value: 'all', label: 'All Teams' },
-                      ...teams.map((t): SelectOption => ({
-                        value: t.id,
-                        label: `${t.name} (@${t.handle})`,
-                      })),
-                    ]}
-                    aria-label="Filter projects by team"
-                    className="w-full"
-                    renderValue={(opt) => (
-                      <span className="inline-flex items-center gap-1.5 truncate text-xs">
-                        <Users className="h-3 w-3 text-muted-foreground shrink-0" />
-                        <span className="truncate">{opt?.label ?? 'All Teams'}</span>
-                      </span>
-                    )}
-                  />
-                </div>
-              )}
-
-              <div className="space-y-0.5">
-                {viewableProjects.map((proj) => {
-                  const active = taskScope === 'project' && activeProjectId === proj.id;
-                  const canManage = canManageProject(currentUser, proj, teams);
-                  const ownerTeam = proj.ownerTeamId
-                    ? teams.find((t) => t.id === proj.ownerTeamId)
-                    : undefined;
-                  const openCount = tasks.filter(
-                    (t) =>
-                      !t.completed &&
-                      t.issueType !== 'epic' &&
-                      t.status !== 'triage' &&
-                      t.status !== 'declined' &&
-                      t.projectId === proj.id
-                  ).length;
-                  return (
-                    <div
-                      key={proj.id}
-                      className={`group relative flex items-center rounded-lg transition-[background-color,color] duration-150 ${
-                        active
-                          ? 'bg-brand-soft text-brand-text'
-                          : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
-                      }`}
-                    >
-                      <Tooltip
-                        content={
-                          `${proj.key} · ${ownerTeam ? `Owned by ${ownerTeam.name} (@${ownerTeam.handle})`
-                            : proj.visibility === 'private' ? 'Private project' : 'Cross-functional project'}`
-                        }
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTaskScope('project');
-                            setActiveProjectId(proj.id);
-                            setSelectedTaskId(null);
-                          }}
-                          className="flex-1 min-w-0 h-8 flex items-center justify-between gap-2 px-2 text-[13.5px] font-medium transition-[transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <span
-                              className="h-2 w-2 rounded-[3px] shrink-0"
-                              style={{ backgroundColor: proj.color }}
-                            />
-                            <span className="truncate">{proj.name}</span>
-                            {proj.visibility === 'private' && (
-                              <Lock className="h-3 w-3 opacity-60 shrink-0" />
-                            )}
-                          </span>
-                          <span
-                            className={`text-xs text-fg-3 tabular-nums shrink-0 transition-opacity duration-150 ${
-                              canManage ? 'group-hover:opacity-0 group-focus-within:opacity-0' : ''
-                            }`}
-                          >
-                            {openCount}
-                          </span>
-                        </button>
-                      </Tooltip>
-
-                      {canManage && (
-                        <Tooltip content="Edit project" side="right">
-                          <button
-                            type="button"
-                            onClick={() => openEditProjectDialog(proj.id)}
-                            aria-label={`Edit ${proj.name}`}
-                            className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 rounded-md inline-flex items-center justify-center text-fg-3 hover:text-foreground hover:bg-background/80 opacity-0 group-hover:opacity-100 focus-within:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 transition-[opacity,color,background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] cursor-pointer shrink-0"
-                          >
-                            <Settings className="h-3.5 w-3.5" />
-                          </button>
-                        </Tooltip>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {activeModule === 'tasks' && <TasksSidebarSection />}
 
       {/* APPROVALS SIDEBAR */}
       {activeModule === 'approvals' && (() => {

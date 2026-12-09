@@ -26,6 +26,8 @@ export interface TaskListTableProps {
   /** For a table stacked under another with the same columns (backlog sections). */
   headerless?: boolean;
   ariaLabel?: string;
+  /** Leave out the done checkbox, for lists of other people's work (reported by me). */
+  showDone?: boolean;
 }
 
 /** Status as its icon alone, in the tone colour, with the word in a tooltip. */
@@ -62,22 +64,24 @@ const TitleButton: React.FC<{ task: TaskItem; onOpen: (id: string) => void }> = 
 };
 
 /** Tasks as one-line rows on the shared table: Key · Title · Project · Status · Priority · Assignee · Due. */
-export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], headerless, ariaLabel = 'Tasks' }) => {
+export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], headerless, ariaLabel = 'Tasks', showDone = true }) => {
   const [box, width] = useElementWidth<HTMLDivElement>();
   // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
   // and move the words to a tooltip, so the title keeps room to be read.
   const tight = width > 0 && width < 880;
   const projectOf = (t: TaskItem) => (t.projectId ? projects.find((p) => p.id === t.projectId) : undefined);
 
-  const columns: DataColumn<TaskItem>[] = [
-    {
+  const doneColumn: DataColumn<TaskItem> = {
       id: 'done',
       header: 'Done',
       hideHeader: true,
       width: 40,
       className: 'pl-2 pr-0',
       cell: (t) => <CompleteCheck checked={t.completed} label={t.title} onToggle={() => onToggle(t.id)} />,
-    },
+    };
+
+  const columns: DataColumn<TaskItem>[] = [
+    ...(showDone ? [doneColumn] : []),
     {
       id: 'key',
       header: 'Key',
