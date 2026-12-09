@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import type { MediaParticipantState } from '../../../../api/media/mediaSession';
 import {
   DEFAULT_STAGE_VIEW,
+  MAX_GRID_TILES,
+  maxGridTiles,
   computeStageLayout,
   fitGrid,
   fitRect,
@@ -28,6 +30,7 @@ const ana = person('ana');
 const budi = person('budi');
 const citra = person('citra');
 const speaker: StageViewState = { mode: 'speaker', pinnedIdentity: null, hideSelf: false };
+const gallery: StageViewState = { mode: 'gallery', pinnedIdentity: null, hideSelf: false };
 const ids = (ps: MediaParticipantState[]) => ps.map((p) => p.identity);
 
 describe('computeStageLayout', () => {
@@ -37,14 +40,61 @@ describe('computeStageLayout', () => {
     });
   });
 
-  it('gallery shows everyone in order', () => {
+  it('defaults to auto', () => {
+    expect(DEFAULT_STAGE_VIEW).toEqual({ mode: 'auto', pinnedIdentity: null, hideSelf: false });
+  });
+
+  it('auto shows two people as the other person large with a floating self view', () => {
+    const layout = computeStageLayout({ participants: [me, ana], view: DEFAULT_STAGE_VIEW, lastSpeakerIdentity: null });
+    if (layout.kind !== 'speaker') throw new Error(layout.kind);
+    expect(layout.main.identity).toBe('ana');
+    expect(layout.strip).toEqual([]);
+    expect(layout.floatingSelf?.identity).toBe('me');
+  });
+
+  it('auto shows the user alone in the main area', () => {
+    const layout = computeStageLayout({ participants: [me], view: DEFAULT_STAGE_VIEW, lastSpeakerIdentity: null });
+    if (layout.kind !== 'speaker') throw new Error(layout.kind);
+    expect(layout.main.identity).toBe('me');
+    expect(layout.floatingSelf).toBeNull();
+  });
+
+  it('auto shows three or more people as a gallery', () => {
     const layout = computeStageLayout({ participants: [me, ana, budi], view: DEFAULT_STAGE_VIEW, lastSpeakerIdentity: null });
+    expect(layout.kind).toBe('gallery');
+  });
+
+  it('auto with hide self and two people shows only the other person', () => {
+    const layout = computeStageLayout({
+      participants: [me, ana],
+      view: { ...DEFAULT_STAGE_VIEW, hideSelf: true },
+      lastSpeakerIdentity: null,
+    });
+    if (layout.kind !== 'speaker') throw new Error(layout.kind);
+    expect(layout.main.identity).toBe('ana');
+    expect(layout.floatingSelf).toBeNull();
+  });
+
+  it('pinning yourself with two people puts you large and the other person in the strip', () => {
+    const layout = computeStageLayout({
+      participants: [me, ana],
+      view: { ...DEFAULT_STAGE_VIEW, pinnedIdentity: 'me' },
+      lastSpeakerIdentity: null,
+    });
+    if (layout.kind !== 'speaker') throw new Error(layout.kind);
+    expect(layout.main.identity).toBe('me');
+    expect(ids(layout.strip)).toEqual(['ana']);
+    expect(layout.floatingSelf).toBeNull();
+  });
+
+  it('gallery shows everyone in order', () => {
+    const layout = computeStageLayout({ participants: [me, ana, budi], view: gallery, lastSpeakerIdentity: null });
     expect(layout.kind).toBe('gallery');
     if (layout.kind === 'gallery') expect(ids(layout.tiles)).toEqual(['me', 'ana', 'budi']);
   });
 
   it('hide self drops the local tile, but never when the user is alone', () => {
-    const view = { ...DEFAULT_STAGE_VIEW, hideSelf: true };
+    const view = { ...gallery, hideSelf: true };
     const layout = computeStageLayout({ participants: [me, ana], view, lastSpeakerIdentity: null });
     if (layout.kind !== 'gallery') throw new Error(layout.kind);
     expect(ids(layout.tiles)).toEqual(['ana']);
@@ -81,7 +131,7 @@ describe('computeStageLayout', () => {
   });
 
   it('a pinned person takes the main area over the speaker, in both modes', () => {
-    for (const mode of ['speaker', 'gallery'] as const) {
+    for (const mode of ['auto', 'speaker', 'gallery'] as const) {
       const layout = computeStageLayout({
         participants: [me, ana, { ...budi, isSpeaking: true }, citra],
         view: { mode, pinnedIdentity: 'citra', hideSelf: false },
@@ -96,7 +146,7 @@ describe('computeStageLayout', () => {
   it('a pin on someone who left is ignored', () => {
     const layout = computeStageLayout({
       participants: [me, ana],
-      view: { mode: 'gallery', pinnedIdentity: 'gone', hideSelf: false },
+      view: { ...gallery, pinnedIdentity: 'gone' },
       lastSpeakerIdentity: null,
     });
     expect(layout.kind).toBe('gallery');
@@ -158,6 +208,24 @@ describe('fitGrid', () => {
 
   it('returns an empty grid for no tiles', () => {
     expect(fitGrid(0, 800, 600).cols).toBe(0);
+  });
+});
+
+describe('maxGridTiles', () => {
+  it('picks the tile count from the space', () => {
+    const wide = maxGridTiles(1280, 720);
+    expect(wide).toBeGreaterThanOrEqual(25);
+    expect(fitGrid(wide, 1280, 720).tileWidth).toBeGreaterThanOrEqual(160);
+    expect(fitGrid(wide + 1, 1280, 720).tileWidth).toBeLessThan(160);
+    const phone = maxGridTiles(390, 700);
+    expect(fitGrid(phone, 390, 700).tileWidth).toBeGreaterThanOrEqual(160);
+    expect(phone).toBeLessThan(wide);
+  });
+
+  it('is at least one and at most the cap', () => {
+    expect(maxGridTiles(100, 50)).toBe(1);
+    expect(maxGridTiles(0, 0)).toBe(MAX_GRID_TILES);
+    expect(maxGridTiles(100000, 100000)).toBe(MAX_GRID_TILES);
   });
 });
 

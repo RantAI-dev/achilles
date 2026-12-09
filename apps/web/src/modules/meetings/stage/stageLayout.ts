@@ -2,7 +2,11 @@
 // the sizes are computed here and tested without a DOM; the components only render the result.
 import type { MediaParticipantState } from '../../../api/media/mediaSession';
 
-export type StageMode = 'speaker' | 'gallery';
+/**
+ * `auto` (Google Meet): a screen share takes the main area; two people show the other person large
+ * with a floating self view; three or more show the gallery. `speaker` and `gallery` are fixed.
+ */
+export type StageMode = 'auto' | 'speaker' | 'gallery';
 
 export interface StageViewState {
   mode: StageMode;
@@ -12,11 +16,20 @@ export interface StageViewState {
   hideSelf: boolean;
 }
 
-export const DEFAULT_STAGE_VIEW: StageViewState = { mode: 'gallery', pinnedIdentity: null, hideSelf: false };
+export const DEFAULT_STAGE_VIEW: StageViewState = { mode: 'auto', pinnedIdentity: null, hideSelf: false };
 
 export type StageLayout =
   | { kind: 'gallery'; tiles: MediaParticipantState[] }
-  | { kind: 'speaker'; main: MediaParticipantState; strip: MediaParticipantState[] }
+  /**
+   * `floatingSelf` is the local user drawn as a small picture over the main area instead of in the
+   * strip: set for two people in `auto` or `speaker` mode when the main person is the other one.
+   */
+  | {
+      kind: 'speaker';
+      main: MediaParticipantState;
+      strip: MediaParticipantState[];
+      floatingSelf: MediaParticipantState | null;
+    }
   /** `screen` is the sharer; `strip` holds everyone shown as a person, the sharer included. */
   | { kind: 'screen'; screen: MediaParticipantState; strip: MediaParticipantState[] }
   | { kind: 'empty' };
@@ -44,11 +57,10 @@ export function computeStageLayout({ participants, view, lastSpeakerIdentity }: 
     return { kind: 'screen', screen, strip: shown };
   }
 
-  if (view.mode === 'gallery' && !view.pinnedIdentity) return { kind: 'gallery', tiles: shown };
-  if (view.mode === 'gallery' && !shown.some((p) => p.identity === view.pinnedIdentity)) {
-    return { kind: 'gallery', tiles: shown };
-  }
-  if (shown.length === 1) return { kind: 'speaker', main: shown[0], strip: [] };
+  const pinnedShown = view.pinnedIdentity !== null && shown.some((p) => p.identity === view.pinnedIdentity);
+  const gallery = view.mode === 'gallery' || (view.mode === 'auto' && participants.length >= 3);
+  if (gallery && !pinnedShown) return { kind: 'gallery', tiles: shown };
+  if (shown.length === 1) return { kind: 'speaker', main: shown[0], strip: [], floatingSelf: null };
 
   const main =
     shown.find((p) => p.identity === view.pinnedIdentity) ??
@@ -56,7 +68,11 @@ export function computeStageLayout({ participants, view, lastSpeakerIdentity }: 
     shown.find((p) => p.identity === lastSpeakerIdentity) ??
     shown.find((p) => !p.isLocal) ??
     shown[0];
-  return { kind: 'speaker', main, strip: shown.filter((p) => p.identity !== main.identity) };
+  const strip = shown.filter((p) => p.identity !== main.identity);
+  if (shown.length === 2 && !main.isLocal && strip[0]?.isLocal) {
+    return { kind: 'speaker', main, strip: [], floatingSelf: strip[0] };
+  }
+  return { kind: 'speaker', main, strip, floatingSelf: null };
 }
 
 export interface GridFit {
@@ -89,6 +105,22 @@ export function fitGrid(count: number, width: number, height: number, aspect = 1
   }
   return best;
 }
+
+/**
+ * How many grid tiles the space holds before the rest fold into one "+N" tile (Google Meet picks the
+ * tile count from the space): the largest count whose tiles stay at least `minTileWidth` wide, at
+ * least 1, at most `MAX_GRID_TILES`.
+ */
+export function maxGridTiles(width: number, height: number, minTileWidth = 160, gap = 8): number {
+  if (width <= 0 || height <= 0) return MAX_GRID_TILES;
+  let best = 1;
+  for (let n = 1; n <= MAX_GRID_TILES; n += 1) {
+    if (fitGrid(n, width, height, 16 / 9, gap).tileWidth >= minTileWidth) best = n;
+  }
+  return best;
+}
+
+export const MAX_GRID_TILES = 49;
 
 /** The largest `aspect` rectangle inside `width` x `height`. */
 export function fitRect(width: number, height: number, aspect: number): { width: number; height: number } {
