@@ -198,12 +198,12 @@ export const SpeakerLayout: React.FC<{
                 aria-label="Minimize my view"
                 onClick={onMinimizeSelf}
                 className={cn(
-                  'absolute top-1 right-1 z-30 inline-flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white outline-none backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring',
+                  'absolute top-1 right-1 z-30 inline-flex h-6 w-6 items-center justify-center rounded-md bg-black/60 text-white outline-none backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring',
                   'opacity-100 sm:opacity-0 sm:group-hover/self:opacity-100 sm:focus-visible:opacity-100',
                   PRESS
                 )}
               >
-                <Minimize2 aria-hidden="true" className="h-4 w-4" />
+                <Minimize2 aria-hidden="true" className="h-3.5 w-3.5" />
               </button>
             </div>
           )}

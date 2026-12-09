@@ -63,7 +63,9 @@ export const StageTile: React.FC<StageTileProps> = ({
   const youSuffix = participant.isLocal ? ' (You)' : '';
   const isSelfView = variant === 'self';
   const latestReaction = reactions.filter((r) => r.identity === participant.identity).at(-1);
-  const showMenu = !compact && (onTogglePin !== undefined || (participant.isLocal && onHideSelf !== undefined));
+  // The floating self view has its own minimize button, and pinning yourself there makes no sense.
+  const showMenu =
+    !compact && !isSelfView && (onTogglePin !== undefined || (participant.isLocal && onHideSelf !== undefined));
 
   return (
     <div
