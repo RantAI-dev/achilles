@@ -77,6 +77,19 @@ describe('home placement', () => {
     expect(at(resolveLayout(list, H, true), 'due')).toEqual([6, 0]);
   });
 
+  test('on a phone every widget takes the full row, one under the other', () => {
+    const list: PlacedWidget[] = [
+      { id: 'upnext', size: 's' },
+      { id: 'due', size: 's' },
+    ];
+    const boxes = resolveLayout(list, H, 'phone');
+    expect(boxes.map((b) => [b.x, b.w])).toEqual([
+      [0, 12],
+      [0, 12],
+    ]);
+    expect(at(boxes, 'due')[1]).toBeGreaterThanOrEqual(H.upnext);
+  });
+
   test('tidy up keeps the reading order and drops the positions', () => {
     const list: PlacedWidget[] = [
       { id: 'due', size: 's', x: 0, y: 80 },
