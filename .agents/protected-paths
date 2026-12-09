@@ -145,3 +145,9 @@
 ^apps/web/src/modules/meetings/stage/__tests__/stageLayout\.test\.ts$
 ^apps/web/src/modules/meetings/__tests__/listedMeetings\.test\.ts$
 ^apps/web/src/components/ui/__tests__/menu\.dom\.test\.tsx$
+
+# Room media acceptance tests and the sniff fixture both languages read, written by the lead before the
+# build (the contract suite and the migration are under tests/contract/ and migrations/).
+^apps/web/src/lib/__tests__/fixtures/media-sniff-cases\.json$
+^apps/web/src/lib/__tests__/mediaSniff\.test\.ts$
+^crates/achilles-blobs/tests/sniff_fixture\.rs$
