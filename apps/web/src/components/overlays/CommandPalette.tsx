@@ -21,6 +21,7 @@ import { useOpenChatDm } from '../../modules/chat/useOpenChatDm';
 import { useMeetingsList } from '../../api/queries/useMeetings';
 import { setActiveMeetingId } from '../../modules/meetings/state/meetingsNav';
 import { formatMeetingStatusLabel } from '../../modules/meetings/state/statusLabel';
+import { isListedMeeting } from '../../modules/meetings/state/listedMeetings';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import {
@@ -157,7 +158,7 @@ export const CommandPalette: React.FC = () => {
     [calEvents, primaryIanaTz]
   );
 
-  const visibleMeetings = meetings;
+  const visibleMeetings = meetings.filter(isListedMeeting);
 
   const canCreateAgent = useMemo(
     () => getAllowedAgentVisibilities(currentUser, teams).length > 0,
