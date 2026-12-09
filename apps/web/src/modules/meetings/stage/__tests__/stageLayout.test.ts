@@ -103,20 +103,20 @@ describe('computeStageLayout', () => {
     expect(ids(alone.tiles)).toEqual(['me']);
   });
 
-  it('speaker view puts the speaking remote in the main area and the rest in the strip', () => {
+  it('speaker view puts the active speaker in the main area and the rest in the strip', () => {
     const layout = computeStageLayout({
-      participants: [me, ana, { ...budi, isSpeaking: true }],
+      participants: [me, ana, budi],
       view: speaker,
-      lastSpeakerIdentity: 'ana',
+      lastSpeakerIdentity: 'budi',
     });
     if (layout.kind !== 'speaker') throw new Error(layout.kind);
     expect(layout.main.identity).toBe('budi');
     expect(ids(layout.strip)).toEqual(['me', 'ana']);
   });
 
-  it('speaker view keeps the last speaker when nobody speaks, and ignores the local user speaking', () => {
+  it('a short sound from someone else does not move the main tile', () => {
     const layout = computeStageLayout({
-      participants: [{ ...me, isSpeaking: true }, ana, budi],
+      participants: [{ ...me, isSpeaking: true }, { ...ana, isSpeaking: true }, budi],
       view: speaker,
       lastSpeakerIdentity: 'budi',
     });

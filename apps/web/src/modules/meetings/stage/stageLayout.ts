@@ -37,7 +37,10 @@ export type StageLayout =
 export interface StageLayoutInput {
   participants: MediaParticipantState[];
   view: StageViewState;
-  /** The last remote identity that spoke, so the main tile does not flap between speakers. */
+  /**
+   * The remote identity that last spoke long enough to take the main area (useActiveSpeaker
+   * debounces it), so the main tile does not flap on a short sound from someone else.
+   */
   lastSpeakerIdentity: string | null;
 }
 
@@ -64,7 +67,6 @@ export function computeStageLayout({ participants, view, lastSpeakerIdentity }: 
 
   const main =
     shown.find((p) => p.identity === view.pinnedIdentity) ??
-    shown.find((p) => !p.isLocal && p.isSpeaking) ??
     shown.find((p) => p.identity === lastSpeakerIdentity) ??
     shown.find((p) => !p.isLocal) ??
     shown[0];
