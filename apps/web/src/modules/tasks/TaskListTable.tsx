@@ -1,0 +1,189 @@
+import React, { useState } from 'react';
+import { User } from 'lucide-react';
+import { CompleteCheck } from '../../components/ui/CompleteCheck';
+import { DataTable, type DataColumn } from '../../components/ui/data-table';
+import { Tooltip } from '../../components/ui/tooltip';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+import { cn } from '../../lib/cn';
+import { formatTaskDueDate, isTaskOverdue } from '../../lib/taskDates';
+import type { TaskItem, TaskProject, UserProfile } from '../../types/achilles';
+import { useElementWidth } from '../../lib/useElementWidth';
+import { PriorityIcon, PriorityLabel, PRIORITY_RANK, PRIORITY_TEXT, STATUS_ORDER, STATUS_TEXT, STATUS_TONE_CLASS, StatusBadge, StatusIcon } from './taskVisuals';
+
+export interface TaskListTableProps {
+  tasks: TaskItem[];
+  projects: TaskProject[];
+  getUser: (id: string) => UserProfile;
+  selectedId: string | null;
+  onOpen: (id: string) => void;
+  onToggle: (id: string) => void;
+  /** Shown when there are no rows. */
+  empty: React.ReactNode;
+  /** Hide the project column inside a single project, where every row has the same one. */
+  showProject?: boolean;
+}
+
+/** Status as its icon alone, in the tone colour, with the word in a tooltip. */
+const StatusDot: React.FC<{ status: TaskItem['status'] }> = ({ status }) => (
+  <Tooltip content={STATUS_TEXT[status]}>
+    <span aria-label={STATUS_TEXT[status]} className={cn(STATUS_TONE_CLASS[status], 'inline-flex text-[var(--ce-bar)]')}>
+      <StatusIcon status={status} className="h-[15px] w-[15px]" />
+    </span>
+  </Tooltip>
+);
+
+/** The title opens the task; its full text shows in a tooltip only when the cell cuts it off. */
+const TitleButton: React.FC<{ task: TaskItem; onOpen: (id: string) => void }> = ({ task, onOpen }) => {
+  const [cut, setCut] = useState(false);
+  return (
+    <Tooltip content={task.title} disabled={!cut} side="bottom" align="start">
+      <button
+        type="button"
+        onPointerEnter={(e) => setCut(e.currentTarget.scrollWidth > e.currentTarget.clientWidth)}
+        onFocus={(e) => setCut(e.currentTarget.scrollWidth > e.currentTarget.clientWidth)}
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen(task.id);
+        }}
+        className={cn(
+          'block min-w-0 max-w-full truncate text-left text-sm outline-none cursor-pointer focus-visible:underline',
+          task.completed ? 'text-fg-3 line-through decoration-border' : 'text-foreground'
+        )}
+      >
+        {task.title}
+      </button>
+    </Tooltip>
+  );
+};
+
+/** Tasks as one-line rows on the shared table: Key · Title · Project · Status · Priority · Assignee · Due. */
+export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true }) => {
+  const [box, width] = useElementWidth<HTMLDivElement>();
+  // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
+  // and move the words to a tooltip, so the title keeps room to be read.
+  const tight = width > 0 && width < 880;
+  const projectOf = (t: TaskItem) => (t.projectId ? projects.find((p) => p.id === t.projectId) : undefined);
+
+  const columns: DataColumn<TaskItem>[] = [
+    {
+      id: 'done',
+      header: 'Done',
+      hideHeader: true,
+      width: 40,
+      className: 'pl-2 pr-0',
+      cell: (t) => <CompleteCheck checked={t.completed} label={t.title} onToggle={() => onToggle(t.id)} />,
+    },
+    {
+      id: 'key',
+      header: 'Key',
+      width: 80,
+      sortValue: (t) => t.key ?? '',
+      className: 'text-[13px] tabular-nums text-fg-3',
+      cell: (t) => t.key ?? '—',
+    },
+    {
+      id: 'title',
+      header: 'Title',
+      sortValue: (t) => t.title.toLowerCase(),
+      cell: (t) => <TitleButton task={t} onOpen={onOpen} />,
+    },
+    ...(showProject
+      ? [
+          {
+            id: 'project',
+            header: 'Project',
+            width: 148,
+            sortValue: (t: TaskItem) => projectOf(t)?.name ?? '~',
+            cell: (t: TaskItem) => {
+              const p = projectOf(t);
+              if (!p) return <span className="text-[13px] text-fg-3">—</span>;
+              return (
+                <span className="flex min-w-0 items-center gap-2 text-[13px] text-fg-2">
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: p.color }} />
+                  <span className="truncate">{p.name}</span>
+                </span>
+              );
+            },
+          } satisfies DataColumn<TaskItem>,
+        ]
+      : []),
+    {
+      id: 'status',
+      header: 'Status',
+      width: tight ? 44 : 120,
+      iconHeader: tight ? <StatusIcon status="in_progress" className="h-[13px] w-[13px]" /> : undefined,
+      sortValue: (t) => STATUS_ORDER.indexOf(t.status),
+      cell: (t) => (tight ? <StatusDot status={t.status} /> : <StatusBadge status={t.status} />),
+    },
+    {
+      id: 'priority',
+      header: 'Priority',
+      width: tight ? 40 : 96,
+      iconHeader: tight ? <PriorityIcon priority="high" className="h-[13px] w-[13px]" /> : undefined,
+      sortValue: (t) => PRIORITY_RANK[t.priority],
+      cell: (t) =>
+        tight ? (
+          <Tooltip content={`${PRIORITY_TEXT[t.priority]} priority`}>
+            <span className="inline-flex text-fg-2" aria-label={`${PRIORITY_TEXT[t.priority]} priority`}>
+              <PriorityIcon priority={t.priority} />
+            </span>
+          </Tooltip>
+        ) : (
+          <PriorityLabel priority={t.priority} />
+        ),
+    },
+    {
+      id: 'assignee',
+      header: 'Assignee',
+      width: tight ? 44 : 152,
+      iconHeader: tight ? <User className="h-3.5 w-3.5" /> : undefined,
+      sortValue: (t) => getUser(t.assigneeId).name,
+      cell: (t) => {
+        const user = getUser(t.assigneeId);
+        if (tight)
+          return (
+            <Tooltip content={user.name}>
+              <span aria-label={user.name} className="inline-flex">
+                <UserAvatar user={user} size="xs" />
+              </span>
+            </Tooltip>
+          );
+        return (
+          <span className="flex min-w-0 items-center gap-2 text-[13px] text-fg-2">
+            <UserAvatar user={user} size="xs" />
+            <span className="truncate">{user.name}</span>
+          </span>
+        );
+      },
+    },
+    {
+      id: 'due',
+      header: 'Due',
+      width: 88,
+      // Undated tasks sort last.
+      sortValue: (t) => t.dueDate || '9999',
+      cell: (t) => {
+        const late = isTaskOverdue(t.dueDate, t.completed, t.status);
+        return (
+          <span className={cn('text-[13px] tabular-nums', late ? 'cal-tone-red font-medium text-[var(--ce-text)]' : t.dueDate ? 'text-fg-2' : 'text-fg-3')}>
+            {t.dueDate ? formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status }) : '—'}
+          </span>
+        );
+      },
+    },
+  ];
+
+  return (
+    <div ref={box}>
+      <DataTable
+      ariaLabel="Tasks"
+      rows={tasks}
+      columns={columns}
+      rowKey={(t) => t.id}
+      selectedKey={selectedId}
+      onRowClick={(t) => onOpen(t.id)}
+        empty={empty}
+      />
+    </div>
+  );
+};
