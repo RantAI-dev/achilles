@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MediaParticipantState, MediaSession } from '../../../../api/media/mediaSession';
 import { StageView, type StageViewProps } from '../StageView';
-import { fitGrid, galleryPositions, maxGridTiles, type StageViewState } from '../stageLayout';
+import { fitGrid, floatingSelfWidth, galleryPositions, maxGridTiles, type StageViewState } from '../stageLayout';
 import { useStageViewState } from '../useStageViewState';
 import { ANA, BUDI, CITRA, ME, fakeMedia, person, snapshotOf, userOf } from './stageFixtures';
 
@@ -109,6 +109,20 @@ describe('StageView layouts', () => {
     expect(root().getAttribute('data-layout')).toBe('speaker');
     expect(screen.getByRole('img', { name: 'Ana Putri mic on' })).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Alex Rahman mic on' })).toBeTruthy();
+  });
+
+  it('sizes the floating self view from the main tile and leaves room for the main name pill', () => {
+    render(<Harness participants={[ME, ANA]} size={{ width: 320, height: 180 }} compact />);
+    const mainWidth = parseFloat(slot('main')[0].parentElement!.style.width);
+    const selfWrapper = slot('self')[0].parentElement as HTMLElement;
+    const selfWidth = floatingSelfWidth(mainWidth);
+    expect(parseFloat(selfWrapper.style.width)).toBeCloseTo(selfWidth, 5);
+    expect(selfWidth).toBeGreaterThanOrEqual(72);
+
+    const pill = screen.getByText('Ana Putri').closest('div') as HTMLElement;
+    const reserved = /calc\(100% - (\d+(?:\.\d+)?)px\)/.exec(pill.style.maxWidth);
+    expect(reserved).not.toBeNull();
+    expect(parseFloat(reserved![1])).toBeGreaterThanOrEqual(selfWidth + 8);
   });
 
   it('forces the speaker layout when compact, whatever the mode', () => {

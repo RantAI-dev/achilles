@@ -4,7 +4,16 @@ import type { MediaParticipantState } from '../../../api/media/mediaSession';
 import { cn } from '../../../lib/cn';
 import { ScreenShareView } from './ScreenShareView';
 import type { StageTileVariant } from './StageTile';
-import { STRIP_MAX_TILES, fitGrid, fitRect, galleryPositions, maxGridTiles, stripPlacement, type GridFit } from './stageLayout';
+import {
+  STRIP_MAX_TILES,
+  fitGrid,
+  fitRect,
+  floatingSelfWidth,
+  galleryPositions,
+  maxGridTiles,
+  stripPlacement,
+  type GridFit,
+} from './stageLayout';
 import type { MediaSession } from '../../../api/media/mediaSession';
 
 /** The gap between tiles and between the main area and the strip, in px (Tailwind gap-2). */
@@ -13,8 +22,15 @@ const ASPECT = 16 / 9;
 const PRESS =
   'transition-[transform,background-color,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
 
-/** Renders one person's tile. StageView supplies it, so the layouts stay free of view state. */
-export type TileRenderer = (participant: MediaParticipantState, variant: StageTileVariant) => React.ReactNode;
+/**
+ * Renders one person's tile. StageView supplies it, so the layouts stay free of view state.
+ * `labelReserveRight` keeps the name pill clear of the floating self view on the main tile.
+ */
+export type TileRenderer = (
+  participant: MediaParticipantState,
+  variant: StageTileVariant,
+  options?: { labelReserveRight?: number }
+) => React.ReactNode;
 
 function clamp(value: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, value));
@@ -164,14 +180,18 @@ export const SpeakerLayout: React.FC<{
   const mainHeight = split.placement === 'right' ? height : height - split.stripHeight - GAP;
   const mainFit = fitRect(Math.max(0, mainWidth), Math.max(0, mainHeight), ASPECT);
   const stripTile = stripTileSize(split.placement, split.stripWidth, split.stripHeight);
+  const selfWidth = floatingSelf ? floatingSelfWidth(mainFit.width) : 0;
   return (
     <div className={cn('flex h-full w-full', split.placement === 'right' ? 'flex-row' : 'flex-col')} style={{ gap: GAP }}>
       <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center">
         <div className="relative shrink-0" style={{ width: mainFit.width, height: mainFit.height }}>
-          {renderTile(main, 'main')}
+          {renderTile(main, 'main', floatingSelf ? { labelReserveRight: selfWidth + 8 } : undefined)}
           {/* Over the main tile's corner (Google Meet), so it never drifts into the bar below. */}
           {floatingSelf && (
-            <div className="group/self absolute right-2 bottom-2 z-20 aspect-video w-24 overflow-hidden rounded-xl shadow-lg sm:w-40">
+            <div
+              className="group/self absolute right-2 bottom-2 z-20 overflow-hidden rounded-xl shadow-lg"
+              style={{ width: selfWidth, height: (selfWidth * 9) / 16 }}
+            >
               {renderTile(floatingSelf, 'self')}
               <button
                 type="button"

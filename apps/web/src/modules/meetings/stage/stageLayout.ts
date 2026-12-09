@@ -152,6 +152,11 @@ export function fitRect(width: number, height: number, aspect: number): { width:
   return { width: w, height: w / aspect };
 }
 
+/** The floating self view is a quarter of the main tile, between 72 and 176 px wide. */
+export function floatingSelfWidth(mainWidth: number): number {
+  return Math.min(176, Math.max(72, Math.round(mainWidth * 0.25)));
+}
+
 /** The filmstrip goes to the right of the main area on wide stages, else below it. */
 export function stripPlacement(width: number, height: number): 'right' | 'bottom' {
   return height > 0 && width / height > 1.4 ? 'right' : 'bottom';

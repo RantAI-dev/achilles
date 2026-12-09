@@ -59,7 +59,7 @@ export const StageView: React.FC<StageViewProps> = ({
     });
   }
 
-  const renderTile: TileRenderer = (participant, variant: StageTileVariant) => (
+  const renderTile: TileRenderer = (participant, variant: StageTileVariant, options) => (
     <StageTile
       key={participant.identity}
       participant={participant}
@@ -70,6 +70,7 @@ export const StageView: React.FC<StageViewProps> = ({
       variant={variant}
       pinned={view.pinnedIdentity === participant.identity}
       compact={compact}
+      labelReserveRight={options?.labelReserveRight}
       onTogglePin={
         compact
           ? undefined
