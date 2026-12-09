@@ -7,6 +7,7 @@ import { cn } from '../../lib/cn';
 import type { ApprovalRequest, UserProfile } from '../../types/achilles';
 import { HomeCard, HomeEmpty, ROW_BASE } from './homeUi';
 import type { InboxItem } from './useHomeInbox';
+import { HomeInboxPeek } from './HomeInboxPeek';
 
 type Filter = 'all' | 'mentions' | 'approvals';
 
@@ -25,6 +26,16 @@ const sub = 'text-[12.5px] text-fg-3 truncate';
 
 export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser, onOpenApproval, onDecide }) => {
   const [filter, setFilter] = useState<Filter>('all');
+  const [peekId, setPeekId] = useState<string | null>(null);
+  // Chat read state comes back from the server a moment later; show it as read right away.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  const peek = items.find((i) => i.id === peekId) ?? null;
+  const openPeek = (i: InboxItem) => {
+    setPeekId(i.id);
+    if (i.unread) i.setRead(true);
+    setSeen((prev) => new Set(prev).add(i.id));
+  };
+  const isUnread = (i: InboxItem) => i.unread && !(i.app === 'Chat' && seen.has(i.id));
 
   const shownApprovals = filter === 'mentions' ? [] : filter === 'all' ? approvals.slice(0, MAX_ROWS) : approvals;
   const rest = filter === 'approvals' ? [] : filter === 'mentions' ? items.filter((i) => i.kind !== 'mail') : items;
@@ -84,7 +95,7 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
           <button
             key={i.id}
             type="button"
-            onClick={i.open}
+            onClick={() => openPeek(i)}
             className={cn(ROW_BASE, 'w-[calc(100%+1rem)] min-h-[60px] cursor-pointer py-2.5 pr-3 text-left outline-none focus-visible:bg-hover')}
           >
             {i.user ? (
@@ -93,15 +104,19 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold text-fg-2">{i.initials}</span>
             )}
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                {i.unread && <span aria-label="Unread" className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />}
-                <span className="truncate">{i.title}</span>
+              {/* Unread reads bold, read reads regular and quieter, as in Gmail. */}
+              <div className={cn('truncate text-sm', isUnread(i) ? 'font-semibold text-foreground' : 'font-normal text-fg-2')}>
+                {isUnread(i) && <span className="sr-only">Unread: </span>}
+                {i.title}
               </div>
               <div className={sub}>
-                <span className="font-medium text-fg-2">{i.sender} ·</span> {i.where}
+                <span className={cn(isUnread(i) ? 'font-semibold text-foreground' : 'font-medium text-fg-2')}>
+                  {`${i.sender} ·`}
+                </span>{' '}
+                {i.where}
               </div>
             </div>
-            <span className="shrink-0 text-xs tabular-nums text-fg-3">{i.when}</span>
+            <span className={cn('shrink-0 text-xs tabular-nums', isUnread(i) ? 'font-semibold text-foreground' : 'text-fg-3')}>{i.when}</span>
           </button>
         ))}
         {empty && (
@@ -110,6 +125,7 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
           </HomeEmpty>
         )}
       </div>
+      <HomeInboxPeek item={peek} onClose={() => setPeekId(null)} />
     </HomeCard>
   );
 };
