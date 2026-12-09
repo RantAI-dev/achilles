@@ -22,6 +22,8 @@ export interface StageTileProps {
   onHideSelf?: () => void;
   /** The floating call window: no tile menu, small avatar. */
   compact?: boolean;
+  /** Pixels on the right the name pill must leave free, for the floating self view. */
+  labelReserveRight?: number;
 }
 
 const PRESS =
@@ -47,6 +49,7 @@ export const StageTile: React.FC<StageTileProps> = ({
   onTogglePin,
   onHideSelf,
   compact = false,
+  labelReserveRight,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -91,6 +94,7 @@ export const StageTile: React.FC<StageTileProps> = ({
           'absolute z-10 flex items-center gap-1.5 rounded-md bg-black/60 text-xs text-white backdrop-blur-sm',
           isSelfView ? 'bottom-1 left-1 max-w-[calc(100%-0.5rem)] px-1.5 py-0.5' : 'bottom-2 left-2 max-w-[calc(100%-1rem)] px-2 py-1'
         )}
+        style={labelReserveRight === undefined ? undefined : { maxWidth: `calc(100% - ${16 + labelReserveRight}px)` }}
       >
         {participant.micOn ? (
           <span role="img" aria-label={`${name} mic on`} className="inline-flex shrink-0 text-white/80">
