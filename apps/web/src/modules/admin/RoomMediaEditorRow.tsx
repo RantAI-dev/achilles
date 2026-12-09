@@ -32,7 +32,7 @@ export function RoomMediaEditorRow(props: RoomMediaEditorRowProps) {
   const canSetCover = item.kind === 'image' && !item.isCover;
 
   return (
-    <li className="space-y-2 rounded-md border border-border bg-background p-2">
+    <li data-media-id={item.id} className="space-y-2 rounded-md border border-border bg-background p-2">
       <div className="flex items-center gap-3">
         <RoomMediaEditorThumb roomId={props.roomId} roomName={props.roomName} item={item} position={position} total={total} />
         <div className="min-w-0 flex-1">

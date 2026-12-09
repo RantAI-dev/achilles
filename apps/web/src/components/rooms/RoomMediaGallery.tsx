@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Images } from 'lucide-react';
 import { Drawer } from 'vaul';
 import type { RoomMedia } from '../../api/clients/roomMedia';
@@ -97,19 +97,27 @@ function GalleryBody({ room, items, status, initialIndex }: GalleryBodyProps) {
     if (settled && nearest !== current && nearest >= 0 && nearest < count) setRequested(nearest);
   };
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  // The arrow keys work wherever focus is in the open gallery, including on its close button.
+  useEffect(() => {
     if (count < 2) return;
-    if (event.key === 'ArrowLeft' && current > 0) {
-      event.preventDefault();
-      setRequested(current - 1);
-    } else if (event.key === 'ArrowRight' && current < count - 1) {
-      event.preventDefault();
-      setRequested(current + 1);
-    }
-  };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (event.key === 'ArrowLeft' && current > 0) {
+        event.preventDefault();
+        setRequested(current - 1);
+      } else if (event.key === 'ArrowRight' && current < count - 1) {
+        event.preventDefault();
+        setRequested(current + 1);
+      }
+    };
+    document.addEventListener('keydown', handleKey, true);
+    return () => document.removeEventListener('keydown', handleKey, true);
+  }, [current, count]);
 
   return (
-    <div onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
       {status === 'loading' && (
         <div role="status" aria-label="Loading photos and videos" className="h-64 animate-pulse rounded-md bg-muted" />
       )}
