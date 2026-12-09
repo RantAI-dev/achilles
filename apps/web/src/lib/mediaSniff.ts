@@ -34,8 +34,8 @@ export function detectMediaType(bytes: Uint8Array): string | null {
   if (prefix.length >= 12 && asciiAt(prefix, 0, 4) === 'RIFF' && asciiAt(prefix, 8, 4) === 'WEBP') {
     return 'image/webp';
   }
-  if (prefix.length >= MP4_MIN_BYTES && asciiAt(prefix, 4, 4) === 'ftyp' && MP4_BRANDS.has(asciiAt(prefix, 8, 4))) {
-    return 'video/mp4';
+  if (prefix.length >= 8 && asciiAt(prefix, 4, 4) === 'ftyp') {
+    return prefix.length >= MP4_MIN_BYTES && MP4_BRANDS.has(asciiAt(prefix, 8, 4)) ? 'video/mp4' : null;
   }
   if (startsWith(prefix, 0, [0x1a, 0x45, 0xdf, 0xa3]) && containsAscii(prefix, WEBM_DOCTYPE)) {
     return 'video/webm';

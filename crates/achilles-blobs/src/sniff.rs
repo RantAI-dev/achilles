@@ -45,3 +45,17 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .windows(needle.len())
         .any(|window| window == needle)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::detect;
+
+    #[test]
+    fn ftyp_with_a_disallowed_brand_never_falls_through_to_webm() {
+        let mut bytes = [0u8; 64];
+        bytes[0..4].copy_from_slice(&[0x1A, 0x45, 0xDF, 0xA3]);
+        bytes[4..8].copy_from_slice(b"ftyp");
+        bytes[8..12].copy_from_slice(b"webm");
+        assert_eq!(detect(&bytes), None);
+    }
+}
