@@ -5,6 +5,8 @@ import { useIdleControls } from '../useIdleControls';
 
 afterEach(() => {
   cleanup();
+  // Input modality is page-wide state; end every test as if the last input was a key.
+  fireEvent.keyDown(document.body, { key: 'Shift' });
 });
 
 const IDLE_MS = 50;
@@ -78,5 +80,27 @@ describe('useIdleControls', () => {
 
     layout.setAttribute('aria-expanded', 'false');
     await waitFor(() => expect(isVisible()).toBe(false));
+  });
+
+  it('hides while a control keeps focus from a mouse click (the fullscreen button after entering fullscreen)', async () => {
+    render(<Harness />);
+    const mute = screen.getByRole('button', { name: 'Mute' });
+    act(() => {
+      fireEvent.pointerDown(mute);
+      mute.focus();
+    });
+    await waitFor(() => expect(isVisible()).toBe(false));
+  });
+
+  it('stays visible while a control has focus from the keyboard', async () => {
+    render(<Harness />);
+    const mute = screen.getByRole('button', { name: 'Mute' });
+    act(() => {
+      fireEvent.pointerDown(mute);
+      fireEvent.keyDown(mute, { key: 'Tab' });
+      mute.focus();
+    });
+    await quiet(IDLE_MS * 3);
+    expect(isVisible()).toBe(true);
   });
 });
