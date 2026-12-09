@@ -55,6 +55,7 @@ import { CopilotMessageList } from '../../components/overlays/CopilotMessageList
 import { cn } from '../../lib/cn';
 import { getDynamicGreeting } from '../../lib/schedule';
 import { useMeetingsList } from '../../api/queries/useMeetings';
+import { isListedMeeting } from '../meetings/state/listedMeetings';
 import {
   canManageProject,
   canViewAgent,
@@ -285,7 +286,7 @@ export const HomeModule: React.FC = () => {
 
   const { data: meetingsList = [] } = useMeetingsList({ enabled: canAccess('meetings') });
   const liveMeeting = useMemo(
-    () => meetingsList.find((m) => m.status === 'live'),
+    () => meetingsList.find((m) => m.status === 'live' && isListedMeeting(m)),
     [meetingsList]
   );
 
