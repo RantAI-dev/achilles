@@ -1,6 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Popover } from '@base-ui/react/popover';
-import NumberFlow from '@number-flow/react';
 import {
   AlertCircle,
   AlertOctagon,
@@ -18,7 +16,6 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  Filter,
   Flag,
   GitBranch,
   Inbox,
@@ -32,7 +29,6 @@ import {
   Plus,
   Send,
   Settings,
-  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -42,7 +38,11 @@ import { useAchilles } from '../../store/AchillesContext';
 import { DatePicker } from '../../components/ui/date-picker';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
-import { SearchInput } from '../../components/ui/SearchInput';
+import { ExpandingSearch } from '../../components/ui/ExpandingSearch';
+import { MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../components/ui/menu';
+import { PageHeader, PageMoreMenu } from '../../components/layout/PageHeader';
+import { TaskFilterMenu } from './TaskFilterMenu';
+import { TaskListTable } from './TaskListTable';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { Tooltip } from '../../components/ui/tooltip';
@@ -55,7 +55,6 @@ import {
 import {
   WORKSPACE_TODAY_ISO,
   addDaysIso,
-  compareByDueDate,
   computeTimelineWindow,
   formatDateRange,
   formatTaskDueDate,
@@ -67,53 +66,12 @@ import type {
   TaskIssueType,
   TaskItem,
   TaskPriority,
-  TaskSourceType,
   TaskSprint,
   TaskStatus,
 } from '../../types/achilles';
 
 type ProjectViewTab = 'board' | 'backlog' | 'list' | 'timeline';
 type MyViewTab = 'list' | 'board';
-type TaskSortOption = 'default' | 'due_date' | 'priority';
-
-const SORT_SELECT_OPTIONS: SelectOption<TaskSortOption>[] = [
-  { value: 'default', label: 'Sort: Default' },
-  { value: 'due_date', label: 'Sort: Due Date' },
-  { value: 'priority', label: 'Sort: Priority' },
-];
-
-const PRIORITY_RANK: Record<TaskPriority, number> = {
-  urgent: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-};
-
-const SOURCE_OPTIONS: { id: TaskSourceType | 'all'; label: string }[] = [
-  { id: 'all', label: 'All sources' },
-  { id: 'personal', label: 'Personal' },
-  { id: 'chat', label: 'Chat' },
-  { id: 'meetings', label: 'Meetings' },
-  { id: 'docs', label: 'Docs' },
-  { id: 'base', label: 'Base' },
-  { id: 'mail', label: 'Mail' },
-];
-
-const ISSUE_TYPE_FILTER_OPTIONS: { id: TaskIssueType | 'all'; label: string }[] = [
-  { id: 'all', label: 'All types' },
-  { id: 'epic', label: 'Epic' },
-  { id: 'story', label: 'Story' },
-  { id: 'task', label: 'Task' },
-  { id: 'bug', label: 'Bug' },
-];
-
-const PRIORITY_FILTER_OPTIONS: { id: TaskPriority | 'all'; label: string }[] = [
-  { id: 'all', label: 'All priorities' },
-  { id: 'urgent', label: 'Urgent' },
-  { id: 'high', label: 'High' },
-  { id: 'medium', label: 'Medium' },
-  { id: 'low', label: 'Low' },
-];
 
 const STATUS_SELECT_OPTIONS: SelectOption<TaskStatus>[] = [
   { value: 'triage', label: 'In Triage' },
@@ -376,7 +334,6 @@ export const TasksModule: React.FC = () => {
   const [issueTypeFilter, setIssueTypeFilter] = useState<TaskIssueType | 'all'>('all');
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | 'all'>('all');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<TaskSortOption>('default');
 
   const [quickTitle, setQuickTitle] = useState('');
   const [collapsedEpics, setCollapsedEpics] = useState<Record<string, boolean>>({});
@@ -466,13 +423,6 @@ export const TasksModule: React.FC = () => {
     [activeProject, currentUser, teams]
   );
 
-  const activeProjectTeam = useMemo(
-    () =>
-      activeProject?.ownerTeamId
-        ? teams.find((t) => t.id === activeProject.ownerTeamId) ?? null
-        : null,
-    [teams, activeProject]
-  );
 
   const projectOwnerTeamOptions = useMemo<SelectOption[]>(
     () => [
@@ -677,40 +627,7 @@ export const TasksModule: React.FC = () => {
     myView,
   ]);
 
-  const sortedTasks = useMemo(() => {
-    if (sortBy === 'default') return filteredTasks;
-    const copy = [...filteredTasks];
-    if (sortBy === 'due_date') {
-      copy.sort((a, b) => {
-        const cmp = compareByDueDate(a, b);
-        if (cmp !== 0) return cmp;
-        return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
-      });
-      return copy;
-    }
-    copy.sort((a, b) => {
-      const pCmp = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
-      if (pCmp !== 0) return pCmp;
-      return compareByDueDate(a, b);
-    });
-    return copy;
-  }, [filteredTasks, sortBy]);
-
   // Project scope metrics & slices
-  const projectOpenIssuesCount = useMemo(
-    () =>
-      tasks.filter(
-        (t) =>
-          resolvedActiveProjectId &&
-          t.projectId === resolvedActiveProjectId &&
-          t.issueType !== 'epic' &&
-          t.status !== 'triage' &&
-          t.status !== 'declined' &&
-          !t.completed
-      ).length,
-    [tasks, resolvedActiveProjectId]
-  );
-
   const activeSprintIssues = useMemo(() => {
     if (!activeSprint) return [];
     return filteredTasks.filter(
@@ -766,15 +683,6 @@ export const TasksModule: React.FC = () => {
       (t) => t.projectId === selectedTask.projectId && t.issueType === 'epic' && t.id !== selectedTask.id
     );
   }, [tasks, selectedTask]);
-
-  const activeFilterCount = [
-    tasksSourceFilter !== 'all',
-    issueTypeFilter !== 'all',
-    priorityFilter !== 'all',
-    assigneeFilter !== 'all',
-  ].filter(Boolean).length;
-
-  const hasActiveFilter = activeFilterCount > 0;
 
   const filterLabelMap: Record<string, string> = {
     today: 'Today',
@@ -1073,180 +981,6 @@ export const TasksModule: React.FC = () => {
     );
   };
 
-  const renderDenseListTable = (items: TaskItem[]) => (
-    <div className="rounded-lg border border-border bg-card overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="border-b border-border bg-muted/40 text-xs font-medium text-muted-foreground">
-              <th className="py-2.5 pl-4 pr-2 min-w-[116px] whitespace-nowrap">Key</th>
-              <th className="py-2.5 px-2 w-12 text-center">Type</th>
-              <th className="py-2.5 px-3">Title &amp; Epic</th>
-              <th className="py-2.5 px-2 w-36">Status</th>
-              <th className="py-2.5 px-2 w-24">Priority</th>
-              <th className="py-2.5 px-2 w-16 text-right">Pts</th>
-              <th className="py-2.5 px-2 w-32">Assignee</th>
-              <th className="py-2.5 pl-2 pr-4 w-40 text-right">Due / Source</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/70">
-            {items.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                  {taskScope === 'my' && scopedProject ? (
-                    <div className="inline-flex flex-col items-center gap-2">
-                      <span>No tasks in {scopedProject.name} match this view.</span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveProjectScope(null)}
-                        className="inline-flex items-center rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer"
-                      >
-                        Show all projects
-                      </button>
-                    </div>
-                  ) : (
-                    'No issues match this view. Create one above or adjust your filters.'
-                  )}
-                </td>
-              </tr>
-            ) : (
-              items.map((task) => {
-                const assignee = getUserById(task.assigneeId);
-                const parentEpic = task.epicId ? epicsById.get(task.epicId) : undefined;
-                const project = task.projectId
-                  ? projects.find((p) => p.id === task.projectId)
-                  : undefined;
-                const isSelected = selectedTaskId === task.id;
-                return (
-                  <tr
-                    key={task.id}
-                    onClick={() => setSelectedTaskId(task.id)}
-                    className={`cursor-pointer transition-colors duration-150 ${
-                      isSelected ? 'bg-primary/[0.06]' : 'hover:bg-muted/35'
-                    }`}
-                  >
-                    <td className="py-2.5 pl-4 pr-2 align-middle whitespace-nowrap">
-                      <div className="flex items-center gap-2">
-                        <Tooltip content={task.completed ? 'Mark incomplete' : 'Mark complete'}>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleTask(task.id);
-                            }}
-                            aria-label={task.completed ? 'Mark incomplete' : 'Mark complete'}
-                            className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.92] ${
-                              task.completed
-                                ? 'border-primary bg-primary text-primary-foreground'
-                                : 'border-border bg-background hover:border-primary/60'
-                            }`}
-                          >
-                            {task.completed && <Check className="h-3 w-3" />}
-                          </button>
-                        </Tooltip>
-                        <span className="text-xs font-mono text-muted-foreground tabular-nums whitespace-nowrap">
-                          {task.key ?? '—'}
-                        </span>
-                      </div>
-                    </td>
-
-                    <td className="py-2.5 px-2 align-middle text-center">
-                      <Tooltip content={(task.issueType ?? 'task').toUpperCase()}>
-                        <span className="inline-flex items-center justify-center">
-                          <IssueTypeIcon type={task.issueType} className="h-4 w-4" />
-                        </span>
-                      </Tooltip>
-                    </td>
-
-                    <td className="py-2.5 px-3 align-middle min-w-[240px]">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-sm font-medium ${
-                            task.completed ? 'line-through text-muted-foreground' : 'text-foreground'
-                          }`}
-                        >
-                          {task.title}
-                        </span>
-                        {parentEpic && (
-                          <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                            <Layers className="h-3 w-3 shrink-0" />
-                            {parentEpic.key}
-                          </span>
-                        )}
-                        {taskScope === 'my' && project && (
-                          <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: project.color }}
-                            />
-                            {project.key}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    <td
-                      className="py-2.5 px-2 align-middle"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Select
-                        size="sm"
-                        value={task.status}
-                        onValueChange={(next) => updateTask(task.id, { status: next })}
-                        options={STATUS_SELECT_OPTIONS}
-                        aria-label="Issue status"
-                        className="w-32"
-                      />
-                    </td>
-
-                    <td className="py-2.5 px-2 align-middle">
-                      <PriorityIndicator priority={task.priority} showLabel />
-                    </td>
-
-                    <td className="py-2.5 px-2 align-middle text-right">
-                      {task.storyPoints !== undefined ? (
-                        <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
-                          {task.storyPoints}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-muted-foreground/50">—</span>
-                      )}
-                    </td>
-
-                    <td className="py-2.5 px-2 align-middle">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <UserAvatar user={assignee} size="xs" />
-                        <span className="text-sm text-foreground/85 truncate">
-                          {assignee.name.split(' ')[0]}
-                        </span>
-                      </div>
-                    </td>
-
-                    <td className="py-2.5 pl-2 pr-4 align-middle text-right">
-                      <div className="flex flex-col items-end gap-0.5">
-                        <TaskDueBadge
-                          dueDate={task.dueDate}
-                          completed={task.completed}
-                          status={task.status}
-                          compact
-                        />
-                        {task.sourceModule !== 'tasks' && (
-                          <div className="text-[11px] text-muted-foreground/75 truncate max-w-[140px]">
-                            {task.sourceLabel}
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-
   // Sprint Backlog Groups
   const renderBacklogSection = (
     title: string,
@@ -1437,295 +1171,114 @@ export const TasksModule: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
-      {/* Header (flush h-14) */}
-      <div className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {taskScope === 'project' && activeProject ? (
-            <>
-              <span
-                className="h-2.5 w-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: activeProject.color }}
-              />
-              <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 text-xs font-mono font-semibold text-foreground shrink-0">
-                {activeProject.key}
-              </span>
-              <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-                {activeProject.name}
-              </h1>
-              <span className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
-                <NumberFlow value={projectOpenIssuesCount} />
-              </span>
-              {teams.length > 0 && canManageActiveProject ? (
-                <Tooltip
-                  content={
-                    activeProjectTeam
-                      ? `Owned by ${activeProjectTeam.name} · Cross-functional project`
-                      : 'Cross-functional project (no owner team)'
-                  }
-                >
-                  <div className="hidden xl:block shrink-0">
-                    <Select
-                      size="sm"
-                      value={activeProject.ownerTeamId ?? '__none__'}
-                      onValueChange={(next) =>
-                        updateProject(activeProject.id, {
-                          ownerTeamId: next === '__none__' ? undefined : next,
-                        })
-                      }
-                      options={projectOwnerTeamOptions}
-                      aria-label="Project owner team"
-                      className="w-auto min-w-[132px] max-w-[180px]"
-                      renderValue={() => (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground truncate">
-                          <Users className="h-3 w-3 shrink-0" />
-                          <span className="truncate">
-                            {activeProjectTeam ? activeProjectTeam.name : 'Cross-functional'}
-                          </span>
-                        </span>
-                      )}
-                    />
-                  </div>
-                </Tooltip>
-              ) : activeProjectTeam && !isGuest ? (
-                <span className="hidden xl:inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground shrink-0">
-                  <Users className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{activeProjectTeam.name}</span>
-                </span>
-              ) : null}
-              {canManageActiveProject && (
-                <Tooltip content="Edit project">
-                  <button
-                    type="button"
-                    onClick={() => openEditProjectDialog(activeProject.id)}
-                    aria-label={`Edit ${activeProject.name}`}
-                    className="h-7 w-7 rounded-md border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent inline-flex items-center justify-center transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0"
-                  >
-                    <Settings className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
-              )}
-            </>
-          ) : taskScope === 'triage' ? (
-            <>
-              <Inbox className="h-4.5 w-4.5 text-amber-500 shrink-0" />
-              <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-                Triage
-              </h1>
-              <span className="inline-flex items-center rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-xs font-mono tabular-nums text-amber-700 dark:text-amber-300 shrink-0">
-                <NumberFlow value={allTriageIssues.length} /> pending
-              </span>
-            </>
-          ) : taskScope === 'reported' ? (
-            <>
-              <Flag className="h-4.5 w-4.5 text-primary shrink-0" />
-              <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-                Reported by Me
-              </h1>
-              <span className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
-                <NumberFlow value={reportedByMeIssues.length} />
-              </span>
-            </>
-          ) : (
-            <>
-              <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-                My Tasks · {filterLabelMap[tasksFilter] ?? 'Today'}
-              </h1>
-              <span className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
-                <NumberFlow value={filteredTasks.length} />
-              </span>
-            </>
-          )}
-        </div>
-
-        {/* Right: Search -> Sort -> Filter -> View Switcher -> Actions */}
-        <div className="flex items-center gap-2 shrink-0">
-          <SearchInput
-            value={searchQuery}
-            onChange={setSearchQuery}
-            placeholder="Search key, title..."
-            className="hidden sm:block w-44"
+      <PageHeader
+        title={
+          taskScope === 'project' && activeProject
+            ? activeProject.name
+            : taskScope === 'triage'
+              ? 'Triage'
+              : taskScope === 'reported'
+                ? 'Reported by me'
+                : `My tasks · ${filterLabelMap[tasksFilter] ?? 'Today'}`
+        }
+        count={
+          taskScope === 'triage'
+              ? allTriageIssues.length
+              : taskScope === 'reported'
+                ? reportedByMeIssues.length
+                : filteredTasks.length
+        }
+        leading={
+          taskScope === 'project' && activeProject ? (
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: activeProject.color }} />
+          ) : undefined
+        }
+      >
+        <ExpandingSearch value={searchQuery} onChange={setSearchQuery} label="Search tasks" />
+        {(taskScope === 'project' || taskScope === 'my') && (
+          <TaskFilterMenu
+            value={{ source: tasksSourceFilter, type: issueTypeFilter, priority: priorityFilter, assignee: assigneeFilter }}
+            onChange={(next) => {
+              if (next.source) setTasksSourceFilter(next.source);
+              if (next.type) setIssueTypeFilter(next.type);
+              if (next.priority) setPriorityFilter(next.priority);
+              if (next.assignee) setAssigneeFilter(next.assignee);
+            }}
+            assigneeOptions={assigneeOptions}
           />
-
-          {(currentTabIsList || taskScope === 'my') && (
-            <Select
-              size="md"
-              value={sortBy}
-              onValueChange={setSortBy}
-              options={SORT_SELECT_OPTIONS}
-              aria-label="Sort issues"
-              className="w-36"
-            />
-          )}
-
-          {(taskScope === 'project' || taskScope === 'my') && (
-            <Popover.Root>
-              <Popover.Trigger
-                className={`inline-flex items-center gap-1.5 h-9 rounded-md border px-3 text-sm font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97] ${
-                  hasActiveFilter
-                    ? 'border-primary/40 bg-primary/10 text-primary'
-                    : 'border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent/60'
-                }`}
-              >
-                <Filter className="h-4 w-4" />
-                <span className="hidden md:inline">Filter</span>
-                {hasActiveFilter && (
-                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-primary/15 text-primary text-[11px] font-mono font-semibold tabular-nums">
-                    {activeFilterCount}
-                  </span>
-                )}
-              </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Positioner sideOffset={6} align="end" className="z-50">
-                  <Popover.Popup className="w-80 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 space-y-3.5 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-foreground">Filter Issues</span>
-                      {hasActiveFilter && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTasksSourceFilter('all');
-                            setIssueTypeFilter('all');
-                            setPriorityFilter('all');
-                            setAssigneeFilter('all');
-                          }}
-                          className="text-xs text-primary hover:underline cursor-pointer"
-                        >
-                          Reset all
-                        </button>
-                      )}
-                    </div>
-
-                    <div>
-                      <p className="text-xs font-medium text-muted-foreground mb-1.5">Issue Type</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {ISSUE_TYPE_FILTER_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setIssueTypeFilter(opt.id)}
-                            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-                              issueTypeFilter === opt.id
-                                ? 'bg-primary text-primary-foreground'
-                                : 'bg-muted/60 text-muted-foreground hover:text-foreground'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <p className="text-xs font-medium text-muted-foreground mb-1.5">Priority</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {PRIORITY_FILTER_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setPriorityFilter(opt.id)}
-                            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-                              priorityFilter === opt.id
-                                ? 'bg-primary text-primary-foreground'
-                                : 'bg-muted/60 text-muted-foreground hover:text-foreground'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <p className="text-xs font-medium text-muted-foreground mb-1.5">Assignee</p>
-                      <Select
-                        size="sm"
-                        value={assigneeFilter}
-                        onValueChange={setAssigneeFilter}
-                        options={[
-                          { value: 'all', label: 'All assignees' },
-                          ...assigneeOptions,
-                        ]}
-                        aria-label="Filter by assignee"
-                        className="w-full"
-                      />
-                    </div>
-
-                    <div>
-                      <p className="text-xs font-medium text-muted-foreground mb-1.5">Source</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {SOURCE_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setTasksSourceFilter(opt.id)}
-                            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-                              tasksSourceFilter === opt.id
-                                ? 'bg-primary text-primary-foreground'
-                                : 'bg-muted/60 text-muted-foreground hover:text-foreground'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </Popover.Popup>
-                </Popover.Positioner>
-              </Popover.Portal>
-            </Popover.Root>
-          )}
-
-          {taskScope === 'project' ? (
-            <SegmentedControl<ProjectViewTab>
-              size="md"
-              value={projectView}
-              onValueChange={setProjectView}
-              ariaLabel="Project view"
-              className="hidden lg:inline-flex"
-              options={[
-                { value: 'board', label: 'Board', icon: <Kanban className="h-3.5 w-3.5" /> },
-                { value: 'backlog', label: 'Backlog', icon: <Layers className="h-3.5 w-3.5" /> },
-                { value: 'list', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
-                { value: 'timeline', label: 'Timeline', icon: <GitBranch className="h-3.5 w-3.5" /> },
-              ]}
-            />
-          ) : taskScope === 'my' ? (
-            <SegmentedControl<MyViewTab>
-              size="md"
-              value={myView}
-              onValueChange={setMyView}
-              ariaLabel="My tasks view"
-              options={[
-                { value: 'list', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
-                { value: 'board', label: 'Board', icon: <Kanban className="h-3.5 w-3.5" /> },
-              ]}
-            />
-          ) : null}
-
-          {taskScope === 'project' && resolvedActiveProjectId && (
-            <Button
-              variant="outline"
-              size="md"
-              onClick={() => openReportIssueDialog(resolvedActiveProjectId)}
-            >
-              <Bug className="h-3.5 w-3.5 text-rose-500" />
-              <span className="hidden md:inline">Report Issue</span>
-            </Button>
-          )}
-
-          {taskScope === 'triage' || taskScope === 'reported' ? (
-            <Button size="md" onClick={() => openReportIssueDialog()}>
-              <Plus className="h-4 w-4" />
-              <span>Report Issue</span>
-            </Button>
-          ) : (
-            <Button size="md" onClick={openCreateIssueDialog} className="shrink-0">
-              <Plus className="h-4 w-4" />
-              <span>New Issue</span>
-            </Button>
-          )}
-        </div>
-      </div>
+        )}
+        {taskScope === 'project' ? (
+          <SegmentedControl<ProjectViewTab>
+            size="sm"
+            value={projectView}
+            onValueChange={setProjectView}
+            ariaLabel="Project view"
+            className="hidden lg:inline-flex"
+            options={[
+              { value: 'board', label: 'Board', icon: <Kanban className="h-3.5 w-3.5" /> },
+              { value: 'backlog', label: 'Backlog', icon: <Layers className="h-3.5 w-3.5" /> },
+              { value: 'list', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
+              { value: 'timeline', label: 'Timeline', icon: <GitBranch className="h-3.5 w-3.5" /> },
+            ]}
+          />
+        ) : taskScope === 'my' ? (
+          <SegmentedControl<MyViewTab>
+            size="sm"
+            value={myView}
+            onValueChange={setMyView}
+            ariaLabel="My tasks view"
+            options={[
+              { value: 'list', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
+              { value: 'board', label: 'Board', icon: <Kanban className="h-3.5 w-3.5" /> },
+            ]}
+          />
+        ) : null}
+        {taskScope === 'project' && activeProject && (
+          <PageMoreMenu>
+            <MenuItem onClick={() => openReportIssueDialog(resolvedActiveProjectId)}>
+              <Bug className="h-4 w-4 text-muted-foreground" />
+              Report an issue
+            </MenuItem>
+            {canManageActiveProject && (
+              <MenuItem onClick={() => openEditProjectDialog(activeProject.id)}>
+                <Settings className="h-4 w-4 text-muted-foreground" />
+                Edit project
+              </MenuItem>
+            )}
+            {canManageActiveProject && teams.length > 0 && (
+              <>
+                <MenuSeparator />
+                <MenuGroup>
+                  <MenuLabel>Owner team</MenuLabel>
+                  <MenuRadioGroup
+                    value={activeProject.ownerTeamId ?? '__none__'}
+                    onValueChange={(next: string) =>
+                      updateProject(activeProject.id, { ownerTeamId: next === '__none__' ? undefined : next })
+                    }
+                  >
+                    {projectOwnerTeamOptions.map((o) => (
+                      <MenuRadioItem key={o.value} value={o.value}>
+                        {o.value === '__none__' ? 'Cross-functional' : teams.find((t) => t.id === o.value)?.name ?? o.label}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuGroup>
+              </>
+            )}
+          </PageMoreMenu>
+        )}
+        {taskScope === 'triage' || taskScope === 'reported' ? (
+          <Button size="sm" onClick={() => openReportIssueDialog()} className="h-8 text-[13px]">
+            <Plus className="h-4 w-4" />
+            Report issue
+          </Button>
+        ) : (
+          <Button size="sm" onClick={openCreateIssueDialog} className="h-8 text-[13px]">
+            <Plus className="h-4 w-4" />
+            New task
+          </Button>
+        )}
+      </PageHeader>
 
       {/* Triage Project Filter Strip */}
       {taskScope === 'triage' && (
@@ -2567,7 +2120,7 @@ export const TasksModule: React.FC = () => {
           {taskScope === 'my' && currentTabIsBoard && (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
               {BOARD_COLUMNS.map((col) => {
-                const colTasks = sortedTasks.filter((t) =>
+                const colTasks = filteredTasks.filter((t) =>
                   col.id === 'todo'
                     ? t.status === 'todo' || t.status === 'backlog'
                     : t.status === col.id
@@ -2707,11 +2260,32 @@ export const TasksModule: React.FC = () => {
           {/* LIST VIEW (My Tasks List OR Project List) */}
           {currentTabIsList && (
             <>
+              <TaskListTable
+                tasks={filteredTasks}
+                projects={projects}
+                getUser={getUserById}
+                selectedId={selectedTaskId}
+                onOpen={setSelectedTaskId}
+                onToggle={toggleTask}
+                showProject={taskScope !== 'project'}
+                empty={
+                  taskScope === 'my' && scopedProject ? (
+                    <span className="inline-flex flex-col items-center gap-2">
+                      <span>No tasks in {scopedProject.name} match this view.</span>
+                      <Button variant="ghost" size="sm" onClick={() => setActiveProjectScope(null)}>
+                        Show all projects
+                      </Button>
+                    </span>
+                  ) : (
+                    'No tasks match this view.'
+                  )
+                }
+              />
               <form
                 onSubmit={handleQuickAdd}
-                className="h-10 flex items-center gap-2.5 rounded-lg border border-border bg-card px-3.5 focus-within:border-primary/60 transition-colors"
+                className="flex h-11 items-center gap-2 rounded-md px-2.5 text-fg-3 transition-colors duration-150 hover:bg-hover focus-within:bg-hover"
               >
-                <Plus className="h-4 w-4 text-muted-foreground shrink-0" />
+                <Plus className="h-4 w-4 shrink-0" />
                 <input
                   type="text"
                   value={quickTitle}
@@ -2723,7 +2297,8 @@ export const TasksModule: React.FC = () => {
                         ? `Quick-add a task to ${scopedProject.name}...`
                         : 'Add a task...'
                   }
-                  className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  aria-label="Add a task"
+                  className="flex-1 bg-transparent text-sm text-foreground placeholder:text-fg-3 focus:outline-none"
                 />
                 {quickTitle.trim() && (
                   <Button type="submit" size="sm">
@@ -2731,8 +2306,6 @@ export const TasksModule: React.FC = () => {
                   </Button>
                 )}
               </form>
-
-              {renderDenseListTable(sortedTasks)}
             </>
           )}
 
