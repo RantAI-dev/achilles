@@ -250,7 +250,7 @@ export const MeetingsModule: React.FC = () => {
         onNewMeeting={() => setCreateDialogOpen(true)}
       />
 
-      <div ref={attachStageBox} className="flex-1 min-h-0 flex overflow-hidden">
+      <div ref={attachStageBox} data-stage-box="" className="flex-1 min-h-0 flex overflow-hidden">
         <PortalContainerContext.Provider value={stageBox}>
           <div className="flex-1 min-h-0 min-w-0 flex flex-col p-3 md:p-4">
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-lg border border-border bg-zinc-950">
