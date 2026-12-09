@@ -24,7 +24,7 @@ export const LayoutMenu: React.FC<LayoutMenuProps> = ({ view, onViewChange, onPi
   <MenuRoot>
     <MenuTrigger aria-label="Layout" className={controlButtonClass({ label: true })}>
       <LayoutGrid aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
-      <span className="sr-only sm:not-sr-only">Layout</span>
+      <span className="sr-only @6xl:not-sr-only">Layout</span>
     </MenuTrigger>
     <MenuContent aria-label="Layout options" side="top" align="center">
       <MenuRadioGroup
