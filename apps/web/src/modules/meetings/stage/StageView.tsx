@@ -118,7 +118,7 @@ export const StageView: React.FC<StageViewProps> = ({
           renderTile={renderTile}
           showSelfPill={showSelfPill && layout.floatingSelf === null}
           onShowSelf={() => onViewChange({ ...view, hideSelf: false })}
-          onMinimizeSelf={() => onViewChange({ ...view, hideSelf: true })}
+          onMinimizeSelf={compact ? undefined : () => onViewChange({ ...view, hideSelf: true })}
         />
       )}
       {layout.kind === 'screen' && (

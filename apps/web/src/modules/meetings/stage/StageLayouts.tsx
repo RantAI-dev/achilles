@@ -226,7 +226,8 @@ export const SpeakerLayout: React.FC<{
   renderTile: TileRenderer;
   showSelfPill: boolean;
   onShowSelf: () => void;
-  onMinimizeSelf: () => void;
+  /** Omit for the floating call window, whose self tile is too small for a button. */
+  onMinimizeSelf?: () => void;
 }> = ({ width, height, main, strip, floatingSelf, renderTile, showSelfPill, onShowSelf, onMinimizeSelf }) => {
   const stage = splitStage(width, height, stripSlotCount(strip.length));
   const mainFit = fitRect(Math.max(0, stage.mainWidth), Math.max(0, stage.mainHeight), ASPECT);
@@ -243,18 +244,20 @@ export const SpeakerLayout: React.FC<{
               style={{ width: selfWidth, height: (selfWidth * 9) / 16 }}
             >
               {renderTile(floatingSelf, 'self')}
-              <button
-                type="button"
-                aria-label="Minimize my view"
-                onClick={onMinimizeSelf}
-                className={cn(
-                  'absolute top-1 right-1 z-30 inline-flex h-6 w-6 items-center justify-center rounded-md bg-black/60 text-white outline-none backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring',
-                  'opacity-100 sm:opacity-0 sm:group-hover/self:opacity-100 sm:focus-visible:opacity-100',
-                  PRESS
-                )}
-              >
-                <Minimize2 aria-hidden="true" className="h-3.5 w-3.5" />
-              </button>
+              {onMinimizeSelf && (
+                <button
+                  type="button"
+                  aria-label="Minimize my view"
+                  onClick={onMinimizeSelf}
+                  className={cn(
+                    'absolute top-1 right-1 z-30 inline-flex h-6 w-6 items-center justify-center rounded-md bg-black/60 text-white outline-none backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring',
+                    'opacity-100 sm:opacity-0 sm:group-hover/self:opacity-100 sm:focus-visible:opacity-100',
+                    PRESS
+                  )}
+                >
+                  <Minimize2 aria-hidden="true" className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           )}
         </div>
