@@ -15,10 +15,13 @@ import type { StageMode, StageViewState } from './stage/stageLayout';
 import type { FullscreenControl } from './stage/useFullscreen';
 
 export interface MeetingBarMoreProps {
-  /** Omit when the user cannot share (not connected, or already sharing: the stage card stops it). */
+  /** Omit when the user cannot share. While sharing, pass it with `sharing` so the item stops the share. */
   onShare?: () => void;
-  handRaised: boolean;
-  onRaiseHand: () => void;
+  /** Labels the share item "Stop sharing". */
+  sharing?: boolean;
+  /** Omit to hide the Raise hand item (calls have no hand). */
+  handRaised?: boolean;
+  onRaiseHand?: () => void;
   onReact: (reaction: MeetingReaction) => void;
   view?: StageViewState;
   onViewChange?: (next: StageViewState) => void;
@@ -32,7 +35,8 @@ export interface MeetingBarMoreProps {
  */
 export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
   onShare,
-  handRaised,
+  sharing = false,
+  handRaised = false,
   onRaiseHand,
   onReact,
   view,
@@ -48,13 +52,15 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
       {onShare && (
         <MenuItem onClick={onShare}>
           <MonitorUp aria-hidden="true" className="h-4 w-4" />
-          Share screen
+          {sharing ? 'Stop sharing' : 'Share screen'}
         </MenuItem>
       )}
-      <MenuItem onClick={onRaiseHand}>
-        <Hand aria-hidden="true" className="h-4 w-4" />
-        {handRaised ? 'Lower hand' : 'Raise hand'}
-      </MenuItem>
+      {onRaiseHand && (
+        <MenuItem onClick={onRaiseHand}>
+          <Hand aria-hidden="true" className="h-4 w-4" />
+          {handRaised ? 'Lower hand' : 'Raise hand'}
+        </MenuItem>
+      )}
       <div className="flex items-center gap-1 px-1 py-1.5">
         {MEETING_REACTIONS.map((emoji) => (
           <MenuItem
