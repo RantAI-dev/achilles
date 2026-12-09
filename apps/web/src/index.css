@@ -73,10 +73,8 @@
   --fg-3: #8a8a8a;
   --panel-ring: rgb(17 17 17 / 0.06);
   --card-lift: 0 0 #0000;
-  /* Calendar event blocks: pastel fill, thick left bar, deep shade for the title. */
-  --ev-bg: #fdf3e3;
-  --ev-bar: #d98a1c;
-  --ev-text: #7a4a00;
+  /* Today's date in calendars (Notion Calendar red). */
+  --cal-today: #e5534b;
   --ok: #0c7d4d;
   --tip: #161616;
   --tip-foreground: #f4f4f4;
@@ -131,9 +129,7 @@
   --fg-2: #a3a3a3;
   --fg-3: #7a7a7a;
   --panel-ring: #262626;
-  --ev-bg: rgb(217 138 28 / 0.14);
-  --ev-bar: #d98a1c;
-  --ev-text: #f0b867;
+  --cal-today: #e5534b;
   --ok: #3dbb82;
   --tip: #f1f1f1;
   --tip-foreground: #141414;
@@ -174,9 +170,6 @@
   --color-fg-2: var(--fg-2);
   --color-fg-3: var(--fg-3);
   --color-panel-ring: var(--panel-ring);
-  --color-ev-bg: var(--ev-bg);
-  --color-ev-bar: var(--ev-bar);
-  --color-ev-text: var(--ev-text);
   --color-ok: var(--ok);
   --color-tip: var(--tip);
   --color-tip-foreground: var(--tip-foreground);
@@ -469,14 +462,6 @@ input[type='number']::-webkit-outer-spin-button {
   font-family: var(--font-sans);
 }
 
-/* Toasts sit bottom right (components/layout/toasterPlacement.ts), lifted above the tallest
-   mounted composer: `--composer-height` comes from useComposerHeight, and the 32px gap clears the
-   composer's own bottom margin. Pages without a composer get 32px. The extra attribute keeps this
-   above sonner's own (runtime-injected) bottom rule at any stylesheet order. */
-[data-sonner-toaster][data-y-position='bottom'][data-x-position] {
-  bottom: calc(var(--composer-height, 0px) + 32px);
-}
-
 /* A quiet toast: the app's popover surface, a soft wide shadow, and colour only on the icon, not
    the blue-tinted card of sonner's rich colours. The close button sits on the right corner and
    shows on hover or keyboard focus. */
@@ -534,4 +519,22 @@ input[type='number']::-webkit-outer-spin-button {
 [data-sonner-toaster] [data-sonner-toast][data-styled='true']:hover [data-close-button],
 [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button]:focus-visible {
   opacity: 1;
+}
+
+/* Calendar event tones (Notion Calendar palette). See lib/calendarTone.ts. */
+.cal-tone-blue { --ce-bar: #4a9ee0; --ce-bg-light: #e1f0fb; --ce-text-light: #1d68a6; }
+.cal-tone-orange { --ce-bar: #ec8a47; --ce-bg-light: #fce6d4; --ce-text-light: #a24e18; }
+.cal-tone-purple { --ce-bar: #a66bdb; --ce-bg-light: #f3e5fb; --ce-text-light: #833cbb; }
+.cal-tone-yellow { --ce-bar: #e5b43d; --ce-bg-light: #fbefca; --ce-text-light: #7b5a0d; }
+.cal-tone-red { --ce-bar: #e35d50; --ce-bg-light: #fbe1de; --ce-text-light: #ab382d; }
+.cal-tone-green { --ce-bar: #5fb06c; --ce-bg-light: #ddf0df; --ce-text-light: #2b7738; }
+.cal-tone-gray { --ce-bar: #a1a19d; --ce-bg-light: #eeeeec; --ce-text-light: #56564f; }
+[class*='cal-tone-'] {
+  --ce-bg: var(--ce-bg-light);
+  --ce-text: var(--ce-text-light);
+  --ce-bg-hover: color-mix(in oklab, var(--ce-bg) 86%, var(--ce-bar));
+}
+.dark [class*='cal-tone-'] {
+  --ce-bg: color-mix(in oklab, var(--ce-bar) 24%, var(--card));
+  --ce-text: color-mix(in oklab, var(--ce-bar) 52%, #ffffff);
 }

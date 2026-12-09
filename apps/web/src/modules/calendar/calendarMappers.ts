@@ -154,6 +154,11 @@ function resolveColor(raw: string, layer: CalendarLayer): CalendarEventColor {
   return LAYER_COLOR_MAP[layer];
 }
 
+/** The colour an event is drawn with: its own, or its layer's. */
+export function eventColorOf(event: Pick<EventResponse, 'color' | 'layer'>): CalendarEventColor {
+  return resolveColor(event.color, resolveLayer(event.layer));
+}
+
 /** Projects a wire `EventResponse` into the view model in `viewerTimeZone`. */
 export function mapEventResponseToView(event: EventResponse, viewerTimeZone: string): CalendarViewEvent {
   const layer = resolveLayer(event.layer);

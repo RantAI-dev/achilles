@@ -3,6 +3,7 @@ import { useCalendarEvents, type CalendarWindow } from '../../api/queries/useCal
 import { addDays, getTimezoneIana, getTodayIso } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
+import { eventColorOf, type CalendarEventColor } from '../calendar/calendarMappers';
 
 export interface ScheduleEvent {
   id: string;
@@ -13,6 +14,7 @@ export interface ScheduleEvent {
   dateLabel: string;
   /** Organizer and place, for the second line. */
   detail: string;
+  color: CalendarEventColor;
 }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -53,6 +55,7 @@ export function useHomeSchedule(userId: string) {
         range: e.isAllDay ? 'All day' : `${start.slice(11, 16)}–${end.slice(11, 16)}`,
         dateLabel: formatDay(new Date(`${start.slice(0, 10)}T00:00:00Z`), false),
         detail: [e.organizerDisplayName, e.location || (e.conference ? 'Video call' : 'Meeting')].filter(Boolean).join(' · '),
+        color: eventColorOf(e),
       };
     };
     const mine = (list: Raw[]) =>
@@ -60,6 +63,6 @@ export function useHomeSchedule(userId: string) {
         .filter((e) => !e.cancelledAt && e.attendees.some((a) => a.userId === userId))
         .sort((a, b) => a.startAt.localeCompare(b.startAt))
         .map(map);
-    return { today: mine(todayRaw), next: mine(aheadRaw)[0] ?? null, todayLabel: formatDay(new Date(`${today}T00:00:00Z`), true) };
+    return { today: mine(todayRaw), next: mine(aheadRaw)[0] ?? null, todayLabel: formatDay(new Date(`${today}T00:00:00Z`), true), todayShort: formatDay(new Date(`${today}T00:00:00Z`), false) };
   }, [todayRaw, aheadRaw, tz, userId, today]);
 }

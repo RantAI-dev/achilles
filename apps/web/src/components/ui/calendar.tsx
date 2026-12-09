@@ -57,22 +57,27 @@ export function Calendar({
       const isOutside = Boolean(modifiers.outside);
       const isDisabled = Boolean(modifiers.disabled);
 
-      const stateClass = isSelected
-        ? 'bg-primary text-primary-foreground font-semibold hover:bg-primary/90 shadow-2xs'
-        : isToday
-          ? 'bg-primary/12 text-primary font-semibold ring-1 ring-inset ring-primary/40 hover:bg-primary/20'
+      // Notion Calendar style: today is a red square; in the compact sidebar
+      // calendar the picked day and its week are a quiet grey, not navy.
+      const stateClass = isToday
+        ? 'bg-[var(--cal-today)] text-white font-semibold hover:bg-[var(--cal-today)]'
+        : isSelected
+          ? compact
+            ? 'bg-accent text-foreground font-semibold hover:bg-accent'
+            : 'bg-primary text-primary-foreground font-semibold hover:bg-primary/90 shadow-2xs'
           : cn(
-              isWeekActive && 'bg-primary/[0.06]',
+              isWeekActive && 'bg-hover',
               isOutside || isNonWorking ? 'text-muted-foreground/55' : 'text-foreground',
               'hover:bg-accent hover:text-foreground'
             );
+      const onSolid = isToday || (isSelected && !compact);
 
       const button = (
         <button
           {...btnProps}
           type="button"
           className={cn(
-            'relative inline-flex items-center justify-center rounded-full font-normal tabular-nums select-none cursor-pointer',
+            'relative inline-flex items-center justify-center rounded-[6px] font-normal tabular-nums select-none cursor-pointer',
             'transition-[transform,background-color,color,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95]',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
             isDisabled && 'opacity-35 pointer-events-none',
@@ -91,8 +96,8 @@ export function Calendar({
                 <span
                   className={cn(
                     'h-1 w-1 rounded-full',
-                    isSelected
-                      ? 'bg-primary-foreground'
+                    onSolid
+                      ? 'bg-white'
                       : holiday.kind === 'public'
                         ? 'bg-rose-500'
                         : 'bg-amber-500'
@@ -103,7 +108,7 @@ export function Calendar({
                 <span
                   className={cn(
                     'h-1 w-1 rounded-full',
-                    isSelected ? 'bg-primary-foreground/90' : 'bg-primary'
+                    onSolid ? 'bg-white/90' : 'bg-primary'
                   )}
                 />
               )}
@@ -124,7 +129,7 @@ export function Calendar({
 
       return button;
     },
-    [holidayByDate, eventDates, dimNonWorkingDays, workingDays, activeWeekSet, cellSizeClass]
+    [holidayByDate, eventDates, dimNonWorkingDays, workingDays, activeWeekSet, cellSizeClass, compact]
   );
 
   return (

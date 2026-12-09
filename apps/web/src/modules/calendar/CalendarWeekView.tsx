@@ -16,6 +16,7 @@ import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
 import { TimezoneHeaderCell } from './CalendarHeader';
 import { COLOR_STYLES, CalendarTimelineItems } from './CalendarTimelineItems';
+import { TODAY_BADGE } from '../../lib/calendarTone';
 import {
   eventOccursOnDate,
   type CalendarBusyBlock,
@@ -121,7 +122,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                 <div className="flex items-center justify-between gap-1">
                   <span
                     className={`text-[11px] font-medium ${
-                      isToday ? 'text-primary' : 'text-muted-foreground'
+                      isToday ? 'text-foreground' : 'text-muted-foreground'
                     }`}
                   >
                     {weekdayShort}
@@ -134,11 +135,11 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   {isToday ? (
                     <>
                       {showMonthPrefix && (
-                        <span className="text-sm font-medium text-primary tabular-nums">
+                        <span className="text-sm font-medium text-foreground tabular-nums">
                           {monthShort}
                         </span>
                       )}
-                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground text-sm font-semibold tabular-nums shadow-2xs">
+                      <span className={`inline-flex h-6 min-w-6 items-center justify-center px-1 text-sm font-semibold tabular-nums ${TODAY_BADGE}`}>
                         {dayNumber}
                       </span>
                     </>
@@ -153,8 +154,8 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                     title={holiday.name}
                     className={`mt-1 truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                       holiday.kind === 'public'
-                        ? 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                        : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                        ? 'cal-tone-red border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
+                        : 'cal-tone-yellow border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
                     }`}
                   >
                     {holiday.name}
@@ -191,7 +192,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                         onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}
                       >
                         <Popover.Trigger
-                          className={`w-full truncate rounded border px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${COLOR_STYLES[ev.color]}`}
+                          className={`w-full truncate rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${COLOR_STYLES[ev.color]}`}
                         >
                           <SeriesMark row={ev} />
                           {ev.title}

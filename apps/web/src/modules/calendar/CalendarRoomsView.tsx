@@ -10,7 +10,7 @@ import { Button } from '../../components/ui/button';
 import { clampEventSlot, formatHour, formatShortDate } from '../../lib/schedule';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
-import { COLOR_BAR, COLOR_STYLES } from './CalendarTimelineItems';
+import { COLOR_STYLES } from './CalendarTimelineItems';
 import type { CalendarRoomBooking, CalendarViewEvent } from './calendarMappers';
 import { RoomEventPopoverBody } from './EventPopoverContent';
 
@@ -372,10 +372,10 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                                 left: `calc(${leftPct}% + 4px)`,
                                 width: `calc(${widthPct}% - 8px)`,
                               }}
-                              className={`absolute top-2 bottom-2 z-10 rounded-md border pl-3 pr-2.5 py-1.5 text-left flex flex-col justify-between overflow-hidden transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] cursor-pointer ${COLOR_STYLES.amber}`}
+                              className={`absolute top-2 bottom-2 z-10 rounded-[5px] pl-2.5 pr-2 py-1.5 text-left flex flex-col justify-between overflow-hidden transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] cursor-pointer ${COLOR_STYLES.amber}`}
                             >
                               <span
-                                className={`absolute left-1 top-1.5 bottom-1.5 w-0.5 rounded-full ${COLOR_BAR.amber}`}
+                                className="absolute inset-y-0 left-0 w-[3px] bg-[var(--ce-bar)]"
                               />
                               <div className="flex items-center gap-1 min-w-0">
                                 <span className="text-xs font-semibold truncate">

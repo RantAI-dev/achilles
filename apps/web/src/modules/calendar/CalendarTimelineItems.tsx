@@ -7,23 +7,12 @@ import { achillesConferenceOf } from '../../api/queries/useCalendar';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { clampEventSlot, formatHour } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
-import type { CalendarBusyBlock, CalendarEventColor, CalendarViewEvent } from './calendarMappers';
+import type { CalendarBusyBlock, CalendarViewEvent } from './calendarMappers';
 import { BusyPopoverBody, EventPopoverBody } from './EventPopoverContent';
 import { SeriesMark } from './SeriesMark';
+import { COLOR_BAR, COLOR_STYLES, TONE_BLOCK, TONE_BLOCK_ON, toneClass } from '../../lib/calendarTone';
 
-export const COLOR_STYLES: Record<CalendarEventColor, string> = {
-  blue: 'bg-primary/[0.08] border-primary/25 text-foreground hover:border-primary/45',
-  emerald: 'bg-emerald-500/[0.08] border-emerald-500/25 text-foreground hover:border-emerald-500/45',
-  amber: 'bg-amber-500/[0.08] border-amber-500/25 text-foreground hover:border-amber-500/45',
-  sky: 'bg-sky-500/[0.08] border-sky-500/25 text-foreground hover:border-sky-500/45',
-};
-
-export const COLOR_BAR: Record<CalendarEventColor, string> = {
-  blue: 'bg-primary',
-  emerald: 'bg-emerald-500',
-  amber: 'bg-amber-500',
-  sky: 'bg-sky-500',
-};
+export { COLOR_BAR, COLOR_STYLES };
 
 const HOUR_HEIGHT = 72;
 
@@ -156,27 +145,23 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                 width: widthStyle,
               }}
               onClick={(e) => e.stopPropagation()}
-              className={`absolute z-10 rounded-md border pl-3 pr-2.5 text-left transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] overflow-hidden cursor-pointer ${
+              className={`absolute z-10 rounded-[5px] pl-2.5 pr-2 text-left transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] overflow-hidden cursor-pointer ${
                 isShortCard ? 'py-0.5' : isDayView && !isMultiHourDay ? 'py-1' : 'py-1.5'
               } ${
                 isBusyOnly
-                  ? 'border-border bg-muted/65 text-muted-foreground hover:border-foreground/30'
-                  : COLOR_STYLES[ev!.color]
+                  ? `${toneClass('gray')} ${isOpen ? TONE_BLOCK_ON : TONE_BLOCK}`
+                  : isOpen
+                    ? `${COLOR_BAR[ev!.color]} ${TONE_BLOCK_ON}`
+                    : COLOR_STYLES[ev!.color]
               }`}
             >
-              <span
-                className={`absolute left-1 ${
-                  isShortCard ? 'top-1 bottom-1' : 'top-1.5 bottom-1.5'
-                } w-0.5 rounded-full ${
-                  isBusyOnly ? 'bg-muted-foreground/45' : COLOR_BAR[ev!.color]
-                }`}
-              />
+              <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[var(--ce-bar)]" />
 
               {isDayView ? (
                 isShortCard ? (
                   <div className="h-full flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className="text-[11px] font-mono text-muted-foreground shrink-0 tabular-nums leading-none">
+                      <span className="text-[11px] opacity-75 shrink-0 tabular-nums leading-none">
                         {formatHour(clampedSlot.startHour)} –{' '}
                         {formatHour(clampedSlot.startHour + clampedSlot.durationHours)}
                       </span>
@@ -186,14 +171,14 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                       </span>
                     </div>
                     {ev && (
-                      <div className="flex items-center gap-1.5 shrink-0 text-[11px] text-muted-foreground">
+                      <div className="flex items-center gap-1.5 shrink-0 text-[11px] opacity-75">
                         {room && (
-                          <span className="inline-flex items-center gap-1 rounded border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground max-w-[200px] leading-none">
-                            <Building2 className="h-2.5 w-2.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                          <span className="inline-flex items-center gap-1 rounded bg-current/10 px-1.5 py-0.5 text-[10px] font-medium max-w-[200px] leading-none">
+                            <Building2 className="h-2.5 w-2.5 shrink-0" />
                             <span className="truncate">{room.name}</span>
                           </span>
                         )}
-                        {hasConference && <Video className="h-3 w-3 text-primary shrink-0" />}
+                        {hasConference && <Video className="h-3 w-3 shrink-0" />}
                       </div>
                     )}
                   </div>
@@ -202,18 +187,18 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                     <div className="flex items-start justify-between gap-3 min-w-0">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[11px] font-mono text-muted-foreground tabular-nums leading-none">
+                          <span className="text-[11px] opacity-75 tabular-nums leading-none">
                             {formatHour(clampedSlot.startHour)} –{' '}
                             {formatHour(clampedSlot.startHour + clampedSlot.durationHours)}
                           </span>
                           {ev && hasConference && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary leading-none">
+                            <span className="inline-flex items-center gap-0.5 rounded bg-current/10 px-1.5 py-0.5 text-[10px] font-medium leading-none">
                               <Video className="h-2.5 w-2.5" />
                               Video
                             </span>
                           )}
                           {ev && ev.agendaDocId && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground leading-none">
+                            <span className="inline-flex items-center gap-0.5 rounded bg-current/10 px-1.5 py-0.5 text-[10px] font-medium leading-none">
                               <FileText className="h-2.5 w-2.5" />
                               Agenda
                             </span>
@@ -227,8 +212,8 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                         </div>
                       </div>
                       {ev && room && (
-                        <span className="inline-flex items-center gap-1 rounded border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-foreground shrink-0">
-                          <Building2 className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span className="inline-flex items-center gap-1 rounded bg-current/10 px-2 py-0.5 text-[11px] font-medium shrink-0">
+                          <Building2 className="h-3 w-3 shrink-0" />
                           <span className="truncate max-w-[280px]">
                             {room.name} · {room.floor}
                           </span>
@@ -236,20 +221,20 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground min-w-0">
+                    <div className="flex items-center justify-between gap-3 text-xs opacity-75 min-w-0">
                       <span className="inline-flex items-center gap-1.5 truncate min-w-0">
                         {isBusyOnly ? (
                           <span>Free/Busy only · Availability shared</span>
                         ) : room ? (
                           <>
-                            <Building2 className="h-3 w-3 text-muted-foreground shrink-0" />
+                            <Building2 className="h-3 w-3 opacity-75 shrink-0" />
                             <span className="truncate">
                               {ev!.location || `${room.name} · ${room.floor}`}
                             </span>
                           </>
                         ) : (
                           <>
-                            <MapPin className="h-3 w-3 text-muted-foreground shrink-0" />
+                            <MapPin className="h-3 w-3 opacity-75 shrink-0" />
                             <span className="truncate">{ev!.location || 'Scheduled'}</span>
                           </>
                         )}
@@ -275,12 +260,12 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                   <div className="h-full flex items-center justify-between gap-4 min-w-0 py-1">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-[11px] font-mono text-muted-foreground tabular-nums leading-none shrink-0">
+                        <span className="text-[11px] opacity-75 tabular-nums leading-none shrink-0">
                           {formatHour(clampedSlot.startHour)} –{' '}
                           {formatHour(clampedSlot.startHour + clampedSlot.durationHours)}
                         </span>
                         {ev && hasConference && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary leading-none shrink-0">
+                          <span className="inline-flex items-center gap-0.5 rounded bg-current/10 px-1.5 py-0.5 text-[10px] font-medium leading-none shrink-0">
                             <Video className="h-2.5 w-2.5" />
                             Video
                           </span>
@@ -292,7 +277,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                           <span className="truncate">{titleNode}</span>
                         </span>
                         {ev && !room && ev.location && (
-                          <span className="text-xs text-muted-foreground truncate leading-snug hidden sm:inline">
+                          <span className="text-xs opacity-75 truncate leading-snug hidden sm:inline">
                             · {ev.location}
                           </span>
                         )}
@@ -306,7 +291,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                     {isBusyOnly && <Lock className="h-3 w-3 shrink-0 opacity-75" />}
                     <span className="truncate">{titleNode}</span>
                   </span>
-                  <span className="text-[11px] font-mono text-muted-foreground shrink-0 tabular-nums leading-none">
+                  <span className="text-[11px] opacity-75 shrink-0 tabular-nums leading-none">
                     {formatHour(clampedSlot.startHour)}
                   </span>
                 </div>
@@ -319,12 +304,12 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                         <span className="truncate">{titleNode}</span>
                       </span>
                     </div>
-                    <div className="flex items-center gap-1 mt-0.5 text-[11px] text-muted-foreground truncate tabular-nums leading-tight">
+                    <div className="flex items-center gap-1 mt-0.5 text-[11px] opacity-75 truncate tabular-nums leading-tight">
                       <span className="shrink-0">{formatHour(clampedSlot.startHour)}</span>
                       {ev && room ? (
-                        <span className="inline-flex items-center gap-1 truncate text-foreground/80">
+                        <span className="inline-flex items-center gap-1 truncate ">
                           <span>·</span>
-                          <Building2 className="h-2.5 w-2.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <Building2 className="h-2.5 w-2.5 shrink-0" />
                           <span className="truncate">{room.name}</span>
                         </span>
                       ) : (
