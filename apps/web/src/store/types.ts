@@ -407,8 +407,6 @@ export interface AchillesContextValue {
   // Copilot
   copilotSessions: CopilotSession[];
   activeCopilotSessionId: string;
-  copilotDockPosition: 'bottom' | 'right';
-  setCopilotDockPosition: (pos: 'bottom' | 'right') => void;
   copilotScope: CopilotScope;
   setCopilotScope: (scope: CopilotScope) => void;
   copilotFocusTick: number;

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { ArrowUp, History, Lock, Sparkles, SquarePen, Trash2 } from 'lucide-react';
+import { ArrowUp, History, Lock, Sparkles, SquarePen, Trash2, X } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { canViewAsset, canViewCopilotSession, canViewProject } from '../../lib/permissions';
@@ -304,6 +304,10 @@ export const CopilotDrawer: React.FC = () => {
               <SquarePen className="h-4 w-4" />
             </button>
           </Tooltip>
+          {/* On a phone the panel is a sheet with no divider to click, so it needs its own close. */}
+          <button type="button" onClick={() => setCopilotOpen(false)} aria-label="Close Copilot" className={`${iconBtnClass} md:hidden`}>
+            <X className="h-4 w-4" />
+          </button>
         </div>
       </div>
 
