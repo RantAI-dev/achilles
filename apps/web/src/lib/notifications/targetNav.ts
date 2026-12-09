@@ -1,6 +1,7 @@
 import type { NotificationView } from '../../components/notifications/types';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { chatNav } from '../../modules/chat/state/chatNav';
+import { setActiveMeetingId } from '../../modules/meetings/state/meetingsNav';
 import type { ModuleId } from '../../types/achilles';
 
 const DIRECT_TARGET_MODULES: Readonly<Record<string, ModuleId>> = {
@@ -61,6 +62,12 @@ export function openNotificationTarget(
     if (n.kind === 'chat_thread_reply') {
       chatNav.setOpenThread(n.target.id);
     }
+    return true;
+  }
+  if (n.target.type === 'meeting') {
+    // The meetings list may not hold the id yet (only the first page is cached), so the active id is set first.
+    setActiveMeetingId(n.target.id);
+    navigateToEntity('meetings');
     return true;
   }
   if (n.target.type === 'calendar_event') {

@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
+  addParticipants,
   admitParticipant,
   createMeeting,
   denyParticipant,
@@ -100,6 +101,21 @@ export function usePatchMeeting() {
     {
       mutationFn: ({ id, patch }: { id: string; patch: PatchMeetingRequest }) =>
         patchMeeting(transport, id, patch),
+      onSuccess: (data, vars) => invalidate(vars.id, data),
+    },
+    queryClient
+  );
+}
+
+export function useAddMeetingParticipants() {
+  const transport = useFeatureTransport('meetings.host');
+  const queryClient = useMeetingQueryClient();
+  const invalidate = useInvalidateMeeting();
+
+  return useMutation(
+    {
+      mutationFn: ({ id, userIds }: { id: string; userIds: string[] }) =>
+        addParticipants(transport, id, userIds),
       onSuccess: (data, vars) => invalidate(vars.id, data),
     },
     queryClient

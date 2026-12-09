@@ -29,6 +29,8 @@ export interface MeetingControlBarProps {
   onViewChange?: (next: StageViewState) => void;
   /** Adds "Picture in picture" to the layout menu. */
   onPictureInPicture?: () => void;
+  /** Adds the More menu's Add people item; omitted for calls. */
+  onAddPeople?: () => void;
   isHost?: boolean;
   host?: MeetingHostActions;
   /** The open side panel. The Participants and Notes buttons show only when onPanelChange is given. */
@@ -54,6 +56,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   view,
   onViewChange,
   onPictureInPicture,
+  onAddPeople,
   isHost = false,
   host,
   panel = null,
@@ -257,6 +260,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             onShare={shareAction}
             handRaised={handRaised}
             onRaiseHand={() => void handleToggleHand()}
+            onAddPeople={onAddPeople}
             onReact={(reaction) => void handleReact(reaction)}
             view={view}
             onViewChange={onViewChange}

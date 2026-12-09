@@ -22,6 +22,7 @@ import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { mobilePaneClasses } from './mobilePanes';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
+import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
 import { TopBar } from './TopBar';
 import { TOASTER_PLACEMENT } from './toasterPlacement';
 import { useNotificationActors } from './useNotificationActors';
@@ -143,6 +144,7 @@ export const AchillesShell: React.FC = () => {
         onOpenNotification={openNotification}
         getActiveConversationId={getActiveConversationId}
       >
+        <MeetingRosterSync />
         <CallsProvider>
           {/* Rail and top bar sit on the tinted canvas; work sits on inset panels (direction C). */}
           <div className="h-screen w-screen overflow-hidden flex bg-canvas text-foreground">

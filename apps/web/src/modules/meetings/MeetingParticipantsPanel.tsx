@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Mic, MicOff, UserMinus, X } from 'lucide-react';
+import { Check, Mic, MicOff, UserMinus, UserPlus, X } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
@@ -16,6 +16,10 @@ interface MeetingParticipantsPanelProps {
   onDeny: (userId: string) => void;
   onMute: (userId: string) => void;
   onRemove: (userId: string) => void;
+  /** Opens the add-people picker. Omitted means the panel offers no add action. */
+  onAddPeople?: () => void;
+  /** Opens the linked calendar event, for a calendar-linked meeting. */
+  onOpenCalendarEvent?: () => void;
 }
 
 export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> = ({
@@ -28,7 +32,13 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   onDeny,
   onMute,
   onRemove,
+  onAddPeople,
+  onOpenCalendarEvent,
 }) => {
+  // A calendar-linked meeting takes its roster from the event, so a direct add would be lost on the next save.
+  const canAddHere = isHost && meeting.status !== 'ended' && meeting.kind !== 'call';
+  const showAddButton = canAddHere && meeting.calendarEventId === null && Boolean(onAddPeople);
+  const showCalendarHint = canAddHere && meeting.calendarEventId !== null;
   const waitingParticipants = meeting.participants.filter(
     (p) => p.admissionState === 'waiting'
   );
@@ -96,6 +106,24 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           Participants ({rosterParticipants.length})
         </h3>
+        {showAddButton && (
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={isBusy} onClick={onAddPeople}>
+              <UserPlus className="h-3.5 w-3.5" />
+              <span>Add people</span>
+            </Button>
+          </div>
+        )}
+        {showCalendarHint && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 p-2.5">
+            <p className="text-xs text-muted-foreground">Add people from the calendar event</p>
+            {onOpenCalendarEvent && (
+              <Button type="button" variant="ghost" size="sm" onClick={onOpenCalendarEvent}>
+                <span>Open event</span>
+              </Button>
+            )}
+          </div>
+        )}
         <div className="space-y-2">
           {rosterParticipants.map((p) => {
             const user = getUserById(p.userId);

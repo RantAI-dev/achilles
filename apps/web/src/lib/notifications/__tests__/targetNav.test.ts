@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test';
 import type { NotificationView } from '../../../components/notifications/types';
 import { chatNav } from '../../../modules/chat/state/chatNav';
+import { getMeetingsNavSnapshot, setActiveMeetingId } from '../../../modules/meetings/state/meetingsNav';
 import { openNotificationTarget, shouldToastNotification } from '../targetNav';
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
@@ -113,5 +114,41 @@ describe('openNotificationTarget', () => {
     expect(navigate).toHaveBeenCalledWith('chat', 'conv-7');
 
     chatNav.setOpenThread(null);
+  });
+});
+
+describe('openNotificationTarget for a meeting invite', () => {
+  it('sets the active meeting id, then opens the meetings module without an id', () => {
+    setActiveMeetingId(null);
+    const calls: unknown[][] = [];
+    const navigate = (module: string, entityId?: string) => {
+      calls.push([module, entityId, getMeetingsNavSnapshot().activeMeetingId]);
+    };
+
+    const invite = makeNotification({
+      kind: 'meeting_invited',
+      source: 'calls',
+      target: { type: 'meeting', id: 'm-42', parentId: null },
+    });
+    expect(openNotificationTarget(invite, navigate)).toBe(true);
+    // The id is already set when the module opens, so the list does not need the id in its first page.
+    expect(calls).toEqual([['meetings', undefined, 'm-42']]);
+    expect(getMeetingsNavSnapshot().activeMeetingId).toBe('m-42');
+    setActiveMeetingId(null);
+  });
+
+  it('opens nothing for a restricted invite and leaves the active meeting alone', () => {
+    setActiveMeetingId('m-7');
+    const navigate = mock(() => {});
+    const restricted = makeNotification({
+      kind: 'meeting_invited',
+      source: 'calls',
+      isRestricted: true,
+      target: null,
+    });
+    expect(openNotificationTarget(restricted, navigate)).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(getMeetingsNavSnapshot().activeMeetingId).toBe('m-7');
+    setActiveMeetingId(null);
   });
 });

@@ -164,3 +164,28 @@ describe('describeNotification', () => {
     });
   });
 });
+
+describe('describeNotification for a meeting invite', () => {
+  it('reads as "{name} invited you to a meeting" with the title as the body', () => {
+    const invite = {
+      id: 'n-1',
+      recipientId: 'u-1',
+      kind: 'meeting_invited',
+      source: 'calls',
+      actorId: 'u-2',
+      target: { type: 'meeting', id: 'm-1', parentId: null },
+      preview: 'Budget sign-off',
+      count: 1,
+      isRead: false,
+      readAt: null,
+      isSilent: false,
+      isRestricted: false,
+      occurredAt: '2026-12-09T10:00:00.000Z',
+      createdAt: '2026-12-09T10:00:00.000Z',
+    } as NotificationView;
+    expect(describeNotification(invite, { id: 'u-2', name: 'Jordan Lee' } as ActorView)).toEqual({
+      title: 'Jordan Lee invited you to a meeting',
+      body: 'Budget sign-off',
+    });
+  });
+});
