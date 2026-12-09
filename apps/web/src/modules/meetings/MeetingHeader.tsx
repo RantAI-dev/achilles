@@ -1,7 +1,8 @@
 import React from 'react';
-import { Plus } from 'lucide-react';
+import { ArrowLeft, Plus } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { Button } from '../../components/ui/button';
+import { setActiveMeetingId } from './state/meetingsNav';
 import { formatMeetingStatusLabel } from './state/statusLabel';
 
 interface MeetingHeaderProps {
@@ -23,6 +24,16 @@ export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate
   return (
     <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
       <div className="flex items-center gap-3 min-w-0">
+        {/* Below md the list and the page take turns, so this returns to the list. */}
+        <Button
+          variant="ghost"
+          size="iconSm"
+          aria-label="Back to meetings"
+          onClick={() => setActiveMeetingId(null)}
+          className="md:hidden shrink-0"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Button>
         <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
           {meeting.title}
         </h1>
