@@ -4,6 +4,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from '../../component
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { Button } from '../../components/ui/button';
 import type { InboxItem } from './useHomeInbox';
+import { toneClass, toneForSeed } from '../../lib/calendarTone';
 
 interface Props {
   item: InboxItem | null;
@@ -22,7 +23,9 @@ export const HomeInboxPeek: React.FC<Props> = ({ item, onClose }) => (
           {item.user ? (
             <UserAvatar user={item.user} size="sm" className="[&>div]:h-9 [&>div]:w-9 [&>div]:text-xs" />
           ) : (
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold text-fg-2">
+            <span
+              className={`grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[color-mix(in_oklab,var(--ce-bar)_30%,#fff)] text-xs font-semibold text-[var(--ce-text)] ${toneClass(toneForSeed(item.sender))}`}
+            >
               {item.initials}
             </span>
           )}

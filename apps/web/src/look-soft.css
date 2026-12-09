@@ -90,11 +90,11 @@
    initials (UserAvatar reads --av-fill and --av-text), so faces stay recognisable without loud
    dots of colour across lists. */
 :root[data-look='soft'] .user-avatar {
-  --av-fill: color-mix(in oklab, var(--av) 26%, #ffffff);
-  --av-text: color-mix(in oklab, var(--av) 62%, #000000);
+  /* Bright Notion Calendar pastels: the tone class on the avatar sets --ce-bar and --ce-text. */
+  --av-fill: color-mix(in oklab, var(--ce-bar) 30%, #ffffff);
+  --av-text: var(--ce-text);
 }
 
 :root[data-look='soft'].dark .user-avatar {
-  --av-fill: color-mix(in oklab, var(--av) 30%, oklch(0.218 0.008 223.9));
-  --av-text: color-mix(in oklab, var(--av) 55%, #ffffff);
+  --av-fill: color-mix(in oklab, var(--ce-bar) 34%, var(--card));
 }

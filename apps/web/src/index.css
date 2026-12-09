@@ -59,7 +59,10 @@
   --brand-soft: #eeeeed;
   --brand-soft-2: #e5e5e4;
   /* Unread counts and the bell dot are a notice, so they use red, not the brand. */
-  --badge: #d92d20;
+  --badge: #e5534b;
+  --logo-ring: #5cb6f9;
+  --logo-face: transparent;
+  --logo-eye: #050a30;
   --badge-foreground: #ffffff;
   /* The AI (Copilot, agents) is the one coloured voice in the chrome. */
   --ai: #7a5af8;
@@ -74,7 +77,7 @@
   --panel-ring: rgb(17 17 17 / 0.06);
   --card-lift: 0 0 #0000;
   /* Today's date in calendars (Notion Calendar red). */
-  --cal-today: #e5534b;
+  --cal-today: var(--badge);
   --ok: #0c7d4d;
   --tip: #161616;
   --tip-foreground: #f4f4f4;
@@ -118,7 +121,10 @@
   --brand-text: #ededed;
   --brand-soft: rgb(255 255 255 / 0.08);
   --brand-soft-2: rgb(255 255 255 / 0.13);
-  --badge: #e5484d;
+  --badge: #e5534b;
+  --logo-ring: #ffffff;
+  --logo-face: transparent;
+  --logo-eye: #ffffff;
   --badge-foreground: #ffffff;
   --ai: #a48cff;
   --ai-soft: color-mix(in oklab, #a48cff 16%, transparent);
@@ -129,7 +135,7 @@
   --fg-2: #a3a3a3;
   --fg-3: #7a7a7a;
   --panel-ring: #262626;
-  --cal-today: #e5534b;
+  --cal-today: var(--badge);
   --ok: #3dbb82;
   --tip: #f1f1f1;
   --tip-foreground: #141414;
@@ -526,7 +532,7 @@ input[type='number']::-webkit-outer-spin-button {
 .cal-tone-orange { --ce-bar: #ec8a47; --ce-bg-light: #fce6d4; --ce-text-light: #a24e18; }
 .cal-tone-purple { --ce-bar: #a66bdb; --ce-bg-light: #f3e5fb; --ce-text-light: #833cbb; }
 .cal-tone-yellow { --ce-bar: #e5b43d; --ce-bg-light: #fbefca; --ce-text-light: #7b5a0d; }
-.cal-tone-red { --ce-bar: #e35d50; --ce-bg-light: #fbe1de; --ce-text-light: #ab382d; }
+.cal-tone-red { --ce-bar: #e5534b; --ce-bg-light: #fbe1de; --ce-text-light: #ab382d; }
 .cal-tone-green { --ce-bar: #5fb06c; --ce-bg-light: #ddf0df; --ce-text-light: #2b7738; }
 .cal-tone-gray { --ce-bar: #a1a19d; --ce-bg-light: #eeeeec; --ce-text-light: #56564f; }
 [class*='cal-tone-'] {
