@@ -11,7 +11,7 @@ mod validation;
 pub use error::BlobError;
 pub use service::{
     Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadTarget, NewBlob,
-    UploadTarget, final_key, staging_key,
+    OwnedBlob, UploadTarget, final_key, staging_key,
 };
 pub use store::{BoxFuture, ObjectStore, S3ObjectStore, StoreError, VerifiedObject};
 pub use validation::content_disposition;
