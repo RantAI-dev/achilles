@@ -1,0 +1,36 @@
+name: lane
+
+# Nobody reads the diff, so a script decides who must say yes. The auto lane merges on green. The
+# owner lane needs the `owner-approved` label, given after reading the evidence in the pull request,
+# not the code. A required check of its own, beside ci-required: a label event reruns only this.
+# No paths filter and no job-level if: a skipped required check counts as passed.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lane-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lane:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Merge lane
+        env:
+          BASE: origin/${{ github.base_ref }}
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'owner-approved') }}
+        run: |
+          if ! scripts/merge-lane.sh "$BASE"; then
+            [ "$APPROVED" = true ] || {
+              echo "Owner lane: a code owner adds the owner-approved label after reading the plan and the evidence."
+              exit 1
+            }
+          fi
