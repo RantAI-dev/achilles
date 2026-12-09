@@ -4,7 +4,7 @@ import type { MediaParticipantState } from '../../../api/media/mediaSession';
 import { cn } from '../../../lib/cn';
 import { ScreenShareView } from './ScreenShareView';
 import type { StageTileVariant } from './StageTile';
-import { STRIP_MAX_TILES, fitGrid, fitRect, maxGridTiles, stripPlacement, type GridFit } from './stageLayout';
+import { STRIP_MAX_TILES, fitGrid, fitRect, galleryPositions, maxGridTiles, stripPlacement, type GridFit } from './stageLayout';
 import type { MediaSession } from '../../../api/media/mediaSession';
 
 /** The gap between tiles and between the main area and the strip, in px (Tailwind gap-2). */
@@ -41,31 +41,38 @@ export const GalleryLayout: React.FC<{
   const shown = tiles.slice(0, shape.shownCount);
   const fit: GridFit = shape.fit;
   const exact = fit.tileWidth > 0;
+  const slotCount = shown.length + (shape.more > 0 ? 1 : 0);
+  const positions = exact ? galleryPositions(slotCount, fit, GAP) : [];
+  const boxWidth = fit.cols * fit.tileWidth + GAP * (fit.cols - 1);
+  const boxHeight = fit.rows * fit.tileHeight + GAP * (fit.rows - 1);
+  // Before the first measurement the box has no size, so the grid lets the browser place the tiles.
+  const cellStyle = (index: number): React.CSSProperties | undefined =>
+    exact
+      ? {
+          position: 'absolute',
+          left: positions[index].left,
+          top: positions[index].top,
+          width: fit.tileWidth,
+          height: fit.tileHeight,
+        }
+      : undefined;
   return (
     <div className="flex h-full w-full items-center justify-center">
       <div
-        className="grid gap-2"
+        className={exact ? 'relative' : 'grid gap-2'}
         style={
           exact
-            ? {
-                width: fit.cols * fit.tileWidth + GAP * (fit.cols - 1),
-                height: fit.rows * fit.tileHeight + GAP * (fit.rows - 1),
-                gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))`,
-              }
+            ? { width: boxWidth, height: boxHeight }
             : { width: '100%', height: '100%', gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))` }
         }
       >
-        {shown.map((p) => (
-          <div
-            key={p.identity}
-            className="min-h-0 min-w-0"
-            style={exact ? { width: fit.tileWidth, height: fit.tileHeight } : undefined}
-          >
+        {shown.map((p, index) => (
+          <div key={p.identity} className="min-h-0 min-w-0" style={cellStyle(index)}>
             {renderTile(p, 'grid')}
           </div>
         ))}
         {shape.more > 0 && (
-          <div className="min-h-0 min-w-0" style={exact ? { width: fit.tileWidth, height: fit.tileHeight } : undefined}>
+          <div className="min-h-0 min-w-0" style={cellStyle(shown.length)}>
             <button
               type="button"
               aria-label={`${shape.more} more people`}
