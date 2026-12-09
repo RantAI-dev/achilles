@@ -9,6 +9,7 @@ import type { StageViewState } from '../meetings/stage/stageLayout';
 import { usePictureInPicture } from '../meetings/stage/usePictureInPicture';
 import { CallDeviceButtons, CallHangUp, type CallBarState } from './CallControls';
 import { nextCorner, snapCorner, type CallCorner } from './state/callView';
+import { useCallWindowBottomInset } from './state/callWindowInset';
 
 const CORNER_CLASS: Record<CallCorner, string> = {
   tl: 'top-4 left-4',
@@ -16,6 +17,9 @@ const CORNER_CLASS: Record<CallCorner, string> = {
   bl: 'bottom-4 left-4',
   br: 'bottom-4 right-4',
 };
+
+/** Below this the reserved strip is only the window's own margin, so the corner stays as it is. */
+const BOTTOM_LIFT_MIN_PX = 16;
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -60,6 +64,9 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
   // Where the card was before a snap or a key move. The next layout pass glides from there.
   const flipFrom = useRef<DOMRect | null>(null);
   usePictureInPicture(cardRef, true);
+  const bottomInset = useCallWindowBottomInset();
+  // A bottom window moves up over the strip the page reserves (the meeting control bar).
+  const liftsAboveStrip = (corner === 'bl' || corner === 'br') && bottomInset > BOTTOM_LIFT_MIN_PX;
 
   useLayoutEffect(() => {
     const from = flipFrom.current;
@@ -114,7 +121,10 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
     <section
       ref={cardRef}
       aria-label="Call window"
-      style={offset ? { transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` } : undefined}
+      style={{
+        ...(offset ? { transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` } : {}),
+        ...(liftsAboveStrip ? { bottom: bottomInset } : {}),
+      }}
       className={cn(
         'fixed z-40 flex w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl bg-zinc-950 text-white shadow-2xl ring-1 ring-white/10',
         'transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
