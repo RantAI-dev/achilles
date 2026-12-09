@@ -8,7 +8,7 @@ import { randomUuid } from '../lib/randomUuid';
 
 export type RingStopReason = 'answered' | 'declined' | 'cancelled' | 'missed' | 'revoked' | 'ended';
 
-function publishTo(store: DemoStore, orgId: string, userId: string, type: string, data: unknown): void {
+export function publishTo(store: DemoStore, orgId: string, userId: string, type: string, data: unknown): void {
   store.eventBus.publishToUser(orgId, userId, {
     id: randomUuid(),
     type,

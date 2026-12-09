@@ -1,5 +1,6 @@
 import type { RequestContext } from './auth';
 import { handleLiveKitWebhook } from './livekitWebhook';
+import { handleAddParticipants } from './meetingsInvite';
 import { handleCreateMeeting, handleGetMeeting, handleJoinMeeting, handleListMeetings } from './meetings';
 import {
   handleAdmitParticipant,
@@ -18,6 +19,7 @@ export const MEETING_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler 
   ['/v1/meetings', true, { GET: handleListMeetings, POST: [handleCreateMeeting, 'json'] }],
   ['/v1/meetings/:id', true, { GET: handleGetMeeting, PATCH: [handleUpdateMeetingSettings, 'json'] }],
   ['/v1/meetings/:id/join', true, { POST: handleJoinMeeting }],
+  ['/v1/meetings/:id/participants', true, { POST: [handleAddParticipants, 'json'] }],
   ['/v1/meetings/:id/participants/:userId/admit', true, { POST: handleAdmitParticipant }],
   ['/v1/meetings/:id/participants/:userId/deny', true, { POST: handleDenyParticipant }],
   ['/v1/meetings/:id/participants/:userId/kick', true, { POST: handleKickParticipant }],
