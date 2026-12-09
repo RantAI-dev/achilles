@@ -12,6 +12,8 @@ export interface ScheduleEvent {
   range: string;
   /** "Mon 14 Dec". */
   dateLabel: string;
+  /** The start day in the user's timezone, "2026-12-14". */
+  date: string;
   /** Organizer and place, for the second line. */
   detail: string;
   color: CalendarEventColor;
@@ -62,6 +64,7 @@ export function useHomeSchedule(userId: string) {
         title: e.title,
         range: e.isAllDay ? 'All day' : `${start.slice(11, 16)}–${end.slice(11, 16)}`,
         dateLabel: formatDay(new Date(`${start.slice(0, 10)}T00:00:00Z`), false),
+        date: start.slice(0, 10),
         detail: [e.organizerDisplayName, e.location || (e.conference ? 'Video call' : 'Meeting')].filter(Boolean).join(' · '),
         color: eventColorOf(e),
         startAt: e.startAt,
@@ -71,12 +74,13 @@ export function useHomeSchedule(userId: string) {
         meetingId: achillesConferenceOf(e.conference)?.meetingId ?? null,
       };
     };
-    const mine = (list: Raw[]) =>
+    const mine = (list: Raw[]): ScheduleEvent[] =>
       list
         .filter((e) => !e.cancelledAt && e.attendees.some((a) => a.userId === userId))
         .sort((a, b) => a.startAt.localeCompare(b.startAt))
         .map(map);
     const ahead = mine(aheadRaw);
-    return { today: mine(todayRaw), next: ahead[0] ?? null, upcoming: ahead.slice(0, 5), todayLabel: formatDay(new Date(`${today}T00:00:00Z`), true), todayShort: formatDay(new Date(`${today}T00:00:00Z`), false) };
+    const todays = mine(todayRaw);
+    return { today: todays, next: ahead[0] ?? null, upcoming: ahead.slice(0, 5), all: [...todays, ...ahead], todayIso: today, todayLabel: formatDay(new Date(`${today}T00:00:00Z`), true), todayShort: formatDay(new Date(`${today}T00:00:00Z`), false) };
   }, [todayRaw, aheadRaw, tz, userId, today]);
 }

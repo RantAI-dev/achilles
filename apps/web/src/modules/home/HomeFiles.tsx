@@ -54,16 +54,25 @@ interface HomeFilesProps {
   getUser: (id: string) => UserProfile;
   onOpen: (id: string) => void;
   onAll: () => void;
+  /** Cards per row; the widget sets it from its size. Without it the row follows the width. */
+  columns?: 2 | 3 | 4;
 }
 
-export const HomeFiles: React.FC<HomeFilesProps> = ({ assets, getUser, onOpen, onAll }) => (
+const COLUMNS = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' } as const;
+
+export const HomeFiles: React.FC<HomeFilesProps> = ({ assets, getUser, onOpen, onAll, columns }) => (
   <HomeCard title="Recent files" icon={Clock3} action={<HomeLink onClick={onAll}>All files</HomeLink>}>
     {assets.length === 0 ? (
       <HomeEmpty>No files yet.</HomeEmpty>
     ) : (
       <div className="@container/files">
-        <div className="grid grid-cols-2 gap-x-4 gap-y-3 @[560px]/files:grid-cols-4 @[560px]/files:gap-4">
-          {assets.map((a) => {
+        <div
+          className={cn(
+            'grid grid-cols-2 gap-x-4 gap-y-3',
+            columns ? [COLUMNS[columns], 'gap-4 @max-[420px]/files:grid-cols-2'] : '@[560px]/files:grid-cols-4 @[560px]/files:gap-4'
+          )}
+        >
+          {(columns ? assets.slice(0, columns) : assets).map((a) => {
             const meta = ASSET_META[a.type];
             return (
               <button

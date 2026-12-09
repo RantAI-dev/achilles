@@ -17,7 +17,8 @@ export const HomeCard: React.FC<{
       {Icon && <Icon className="h-3.5 w-3.5 text-fg-3" />}
       <h2 className="text-[13px] font-medium text-fg-2">{title}</h2>
       <div className="flex-1" />
-      {action}
+      {/* Marked so Home's edit mode can hide links and filters without moving the heading. */}
+      {action && <div data-home-action className="flex items-center">{action}</div>}
     </div>
     {children}
   </section>
