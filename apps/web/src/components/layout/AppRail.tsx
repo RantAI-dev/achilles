@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { PanelLeft } from 'lucide-react';
+import { AchillesLogo } from '../ui/AchillesLogo';
 import { MotionConfig, Reorder } from 'motion/react';
 import { useConversations } from '../../modules/chat/state/useChat';
 import { useAchilles } from '../../store/AchillesContext';
@@ -110,9 +111,9 @@ export const AppRail: React.FC = () => {
             >
               <span
                 aria-hidden="true"
-                className="absolute inset-0 grid place-items-center rounded-[9px] bg-brand text-brand-foreground text-[15px] font-bold leading-none tracking-[-0.02em] shadow-[inset_0_-2px_0_rgb(0_0_0/0.16)] transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:opacity-0 group-hover:scale-90 group-focus-visible:opacity-0 motion-reduce:transition-none"
+                className="absolute inset-0 grid place-items-center transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:opacity-0 group-hover:scale-90 group-focus-visible:opacity-0 motion-reduce:transition-none"
               >
-                A
+                <AchillesLogo className="w-7" />
               </span>
               <span
                 aria-hidden="true"
@@ -123,14 +124,14 @@ export const AppRail: React.FC = () => {
             </button>
           </Tooltip>
         ) : (
-          <Tooltip content="Achilles" side="right" sideOffset={4}>
+          <Tooltip content="RantAI Achilles" side="right" sideOffset={4}>
             <button
               type="button"
               onClick={goHome}
               aria-label="Achilles Home"
-              className="h-8 w-8 grid place-items-center rounded-[9px] bg-brand text-brand-foreground text-[15px] font-bold leading-none tracking-[-0.02em] shadow-[inset_0_-2px_0_rgb(0_0_0/0.16)] transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:-translate-y-px active:scale-95 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+              className="h-8 w-8 grid place-items-center rounded-[9px] transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:-translate-y-px active:scale-95 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
             >
-              A
+              <AchillesLogo className="w-7" />
             </button>
           </Tooltip>
         )}

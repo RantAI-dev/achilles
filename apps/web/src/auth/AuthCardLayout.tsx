@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '../lib/cn';
+import { AchillesLogo } from '../components/ui/AchillesLogo';
 
 export function AuthCardLayout({
   title,
@@ -14,10 +15,8 @@ export function AuthCardLayout({
     <div className="min-h-screen w-full flex flex-col items-center justify-center bg-background text-foreground px-4 py-8">
       <div className="w-full max-w-[360px] space-y-6">
         <div className="flex items-center justify-center gap-2">
-          <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-xs font-bold tracking-tight">
-            A
-          </span>
-          <span className="text-base font-semibold tracking-tight text-foreground">Achilles</span>
+          <AchillesLogo className="w-8" />
+          <span className="text-base font-semibold tracking-tight text-foreground">RantAI Achilles</span>
         </div>
 
         <div className="rounded-xl border border-border bg-card text-card-foreground shadow-sm p-6 space-y-5">
