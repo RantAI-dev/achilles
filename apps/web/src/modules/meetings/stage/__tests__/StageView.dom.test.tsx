@@ -210,6 +210,30 @@ describe('StageView controls', () => {
     expect(used).toBeLessThanOrEqual(562 - 16 + 0.001);
   });
 
+  it('centres the filmstrip track when the self view is hidden (class only: centring is a style)', () => {
+    const cases: Array<{ size: { width: number; height: number }; centring: string }> = [
+      { size: { width: 800, height: 500 }, centring: 'my-auto' },
+      { size: { width: 500, height: 700 }, centring: 'mx-auto' },
+    ];
+    for (const { size, centring } of cases) {
+      const { unmount } = render(
+        <Harness
+          participants={[ME, ANA, BUDI]}
+          size={size}
+          initial={{ mode: 'speaker', pinnedIdentity: 'ana', hideSelf: true }}
+        />
+      );
+      const filmstrip = root().querySelector('[data-slot="filmstrip"]') as HTMLElement;
+      expect(filmstrip).not.toBeNull();
+      const track = filmstrip.querySelector('[data-slot="filmstrip-track"]') as HTMLElement;
+      expect(track).not.toBeNull();
+      expect(track.children).toHaveLength(1);
+      expect(track.querySelector('[data-slot="strip"]')).not.toBeNull();
+      expect(track.className).toContain(centring);
+      unmount();
+    }
+  });
+
   it('shows the local presenter a card with Stop sharing, never their own screen', () => {
     const media = fakeMedia([{ ...ME, screenSharing: true }, ANA]);
     render(<Harness participants={[{ ...ME, screenSharing: true }, ANA]} session={media.session} />);

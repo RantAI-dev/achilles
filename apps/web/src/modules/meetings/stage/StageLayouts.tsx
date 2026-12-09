@@ -141,19 +141,28 @@ export const Filmstrip: React.FC<{
       )}
       style={{ width: right ? tileWidth : undefined, height: right ? undefined : tileHeight }}
     >
-      {shown.map((p) => (
-        <div key={p.identity} className="shrink-0" style={{ width: tileWidth, height: tileHeight }}>
-          {renderTile(p, 'strip')}
-        </div>
-      ))}
-      {more > 0 && (
-        <div
-          className="flex shrink-0 items-center justify-center rounded-xl bg-zinc-800 text-sm font-semibold text-white"
-          style={{ width: tileWidth, height: tileHeight }}
-        >
-          +{more}
-        </div>
-      )}
+      {/*
+       * Auto margins centre the tiles when they fit, and fall to 0 when they overflow, so scrolling
+       * still starts at the first tile (justify-center would put the first tiles out of reach).
+       */}
+      <div
+        data-slot="filmstrip-track"
+        className={cn('flex gap-2', right ? 'h-max my-auto flex-col' : 'w-max mx-auto flex-row')}
+      >
+        {shown.map((p) => (
+          <div key={p.identity} className="shrink-0" style={{ width: tileWidth, height: tileHeight }}>
+            {renderTile(p, 'strip')}
+          </div>
+        ))}
+        {more > 0 && (
+          <div
+            className="flex shrink-0 items-center justify-center rounded-xl bg-zinc-800 text-sm font-semibold text-white"
+            style={{ width: tileWidth, height: tileHeight }}
+          >
+            +{more}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
