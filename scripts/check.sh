@@ -5,8 +5,9 @@
 #   scripts/check.sh                  every part (CI on main, nightly, and before a release)
 #   scripts/check.sh --changed        only the parts the files changed since the merge base can affect
 #   scripts/check.sh --staged         fast format and lint for staged files (pre-commit)
-#   scripts/check.sh --plan [--changed]   print the parts that would run, as a JSON list (CI matrix)
+#   scripts/check.sh --plan [--changed]   print the parts that would run, as a JSON list (CI)
 #   scripts/check.sh --part NAME      run one part; "repo" is the checks for the whole repository
+#   CHECK_LOG_DIR=DIR scripts/check.sh   also keep each part's whole log as DIR/<part>.log
 #
 # Passing steps print one line. A failing step prints the tail of its output, because an agent
 # reads every line this script prints.
@@ -52,9 +53,9 @@ web_fast() { (cd apps/web && bun run sync-docs && bun run typecheck); }
 rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$'
 rust_full() {
   [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
-  # Compiling runs under nice, so it yields the CPU to the contract phase's PostgreSQL tests beside
-  # it, some of which time things; it once starved the web unit tests too, which now run after the
-  # parallel group. The tests themselves run at normal priority.
+  # Compiling runs under nice, so it yields the CPU to the other parts beside it; it once starved
+  # the web unit tests, which now run after the parallel group. The contract part waits for this
+  # one (contract_after below). The tests themselves run at normal priority.
   cargo fmt --all --check && nice -n 10 cargo clippy --workspace --all-targets -- -D warnings \
     && nice -n 10 cargo test --workspace --no-run && cargo test --workspace
 }
@@ -78,6 +79,11 @@ contract_fast() { echo "check: contract skipped (staged mode)"; }
 # tests create and drop databases.
 contract_early() { scripts/contract.sh --phase rust; }
 contract_late() { scripts/contract.sh --phase suite; }
+# A part may name another in <name>_after: in the parallel group it starts when that part's first
+# half has finished, pass or fail, instead of beside it. The PostgreSQL tests in contract_early time
+# things, so rust_full's tests must not run beside them. Both compile into one target directory,
+# whose lock makes cargo run one at a time anyway, so this costs little wall clock.
+contract_after=rust
 
 # deploy/ holds the staging stack, its shell tests and the local S3 setup. Its tests run against fake
 # docker, git and curl, so they need no daemon. Compose files are only parsed, with placeholder values
@@ -140,6 +146,10 @@ for part in "${PARTS[@]}"; do  # a part with a missing piece would be skipped wi
   var="${part}_paths"
   [ -n "${!var:-}" ] && declare -F "${part}_full" >/dev/null && declare -F "${part}_fast" >/dev/null \
     || { echo "check: part $part needs ${part}_paths, ${part}_full and ${part}_fast in the CONFIGURE block" >&2; exit 2; }
+  var="${part}_after"
+  if [ -n "${!var:-}" ] && [[ " ${PARTS[*]} " != *" ${!var} "* ]]; then
+    echo "check: ${part}_after names ${!var}, which is not a part" >&2; exit 2
+  fi
 done
 if [ -n "$only" ] && [ "$only" != repo ] && [[ " ${PARTS[*]} " != *" $only "* ]]; then
   echo "check: no part named $only (parts: ${PARTS[*]} repo)" >&2; exit 2
@@ -224,10 +234,22 @@ if [ "${CHECK_PARALLEL:-1}" = 0 ]; then
     run_step "$part" "$fn"
   done
 else
-  for part in "${selected[@]}"; do
+  # Runs a part's first half, then every selected part whose <name>_after names it.
+  run_chain() {
+    local part="$1" fn next var
     if split_part "$part"; then fn="${part}_early"
     else fn="${part}_full"; [ "$mode" = staged ] && fn="${part}_fast"; fi
-    run_step "$part" "$fn" &
+    run_step "$part" "$fn"
+    for next in "${selected[@]}"; do
+      var="${next}_after"
+      if [ "${!var:-}" = "$part" ]; then run_chain "$next"; fi
+    done
+  }
+  for part in "${selected[@]}"; do
+    var="${part}_after"
+    # A part that waits on a selected part runs in that part's chain, not on its own.
+    if [ -n "${!var:-}" ] && [[ " ${selected[*]} " == *" ${!var} "* ]]; then continue; fi
+    run_chain "$part" &
   done
   wait
   for part in "${selected[@]}"; do
@@ -243,6 +265,10 @@ ran=(); failed=()
 for part in "${selected[@]}"; do
   secs="$(cat "$work/$part.secs" 2>/dev/null || echo "?")"
   rc="$(cat "$work/$part.rc" 2>/dev/null || echo missing)"
+  # CI uploads these as artifacts: the whole log of each part, not only the tail printed below.
+  if [ -n "${CHECK_LOG_DIR:-}" ]; then
+    mkdir -p "$CHECK_LOG_DIR" && cp "$work/$part.log" "$CHECK_LOG_DIR/$part.log" 2>/dev/null
+  fi
   if [ "$rc" = 0 ]; then
     if grep -Eq "^check: ${part} skipped" "$work/$part.log"; then
       cat "$work/$part.log"; continue  # a skipped part did nothing, so it stays out of the PASS line
