@@ -8,22 +8,9 @@ type S = components['schemas'];
 
 export type DownloadBlobResponse = S['DownloadBlobResponse'];
 
-// Declared by hand until schema.gen.ts carries the room media schemas. Replace each with
-// components['schemas'][...] once the regenerated file lands.
-
-/** One photo or video of a room; the cover is the first image in position order. */
-export interface RoomMedia {
-  id: string;
-  roomId: string;
-  blobId: string;
-  kind: 'image' | 'video';
-  contentType: string;
-  sizeBytes: number;
-  position: number;
-  isCover: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
+/** One photo or video of a room; the cover is the first image in position order. The server sends
+ * `kind` as a plain string; it is only ever `image` or `video`. */
+export type RoomMedia = Omit<S['RoomMediaResponse'], 'kind'> & { kind: 'image' | 'video' };
 
 export type RoomMediaPage = PageResponse<RoomMedia>;
 
