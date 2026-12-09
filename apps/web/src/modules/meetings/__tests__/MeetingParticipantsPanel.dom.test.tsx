@@ -91,3 +91,26 @@ describe('MeetingParticipantsPanel add people', () => {
     expect(screen.queryByText('Add people from the calendar event')).toBeNull();
   });
 });
+
+describe('MeetingParticipantsPanel roster status', () => {
+  it('reads a host who has not joined as "Not joined", and other rows as "Invited" until connected', () => {
+    panel(
+      meeting({
+        participants: [
+          { userId: ALEX_ID, role: 'host', admissionState: 'admitted', isConnected: false },
+          { userId: JORDAN_ID, role: 'participant', admissionState: 'admitted', isConnected: false },
+        ],
+      }),
+      { isHost: true, onAddPeople: () => {} }
+    );
+    expect(screen.getByText('Not joined')).toBeTruthy();
+    expect(screen.getByText('Invited')).toBeTruthy();
+    expect(screen.queryByText('Connected')).toBeNull();
+  });
+
+  it('reads a connected row as "Connected", whatever the role', () => {
+    panel(meeting(), { isHost: true, onAddPeople: () => {} });
+    expect(screen.getByText('Connected')).toBeTruthy();
+    expect(screen.queryByText('Not joined')).toBeNull();
+  });
+});
