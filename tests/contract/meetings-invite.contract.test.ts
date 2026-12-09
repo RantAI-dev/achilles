@@ -31,7 +31,7 @@ function rosterFrames(frames: Frame[], meetingId: string): Frame[] {
   });
 }
 
-function invitedNotes(list: { kind: string; target: { type: string; id: string } | null }[], meetingId: string) {
+function invitedNotes<T extends { kind: string; target: { type: string; id: string } | null }>(list: T[], meetingId: string): T[] {
   return list.filter((n) => n.kind === "meeting_invited" && n.target?.id === meetingId);
 }
 
@@ -138,8 +138,10 @@ describeContract("meetings.host", (target) => {
     const before = await unreadCount(target(), org.admin);
     await added(target(), org.member, m.id, [org.admin.userId, org.guest.userId]);
 
+    let adminNoteId = "";
     for (const who of [org.admin, org.guest]) {
       const list = await waitForNotifications(target(), who, (l) => invitedNotes(l, m.id).length === 1);
+      if (who === org.admin) adminNoteId = invitedNotes(list, m.id)[0].id;
       expect(invitedNotes(list, m.id)[0]).toMatchObject({
         source: "calls",
         actorId: org.member.userId,
@@ -154,9 +156,10 @@ describeContract("meetings.host", (target) => {
 
     await join(target(), org.member, m.id);
     await kick(target(), org.member, m.id, org.admin.userId);
-    const afterKick = invitedNotes(await listAllNotifications(target(), org.admin), m.id);
+    // A restricted row hides its target, so it is found by id.
+    const afterKick = (await listAllNotifications(target(), org.admin)).filter((n) => n.id === adminNoteId);
     expect(afterKick).toHaveLength(1);
-    expect(afterKick[0]).toMatchObject({ isRestricted: true });
+    expect(afterKick[0]).toMatchObject({ isRestricted: true, target: null });
   });
 
   test("a kicked person added again is let back in and notified again", async () => {
@@ -187,8 +190,9 @@ describeContract("meetings.host", (target) => {
       }
       await added(target(), org.member, m.id, [org.owner.userId]);
       await Bun.sleep(target().name === "server" ? 1500 : 50);
-      expect(rosterFrames(peerSocket.frames, m.id)).toHaveLength(1);
-      expect(rosterFrames(inviteeSocket.frames, m.id)).toHaveLength(1);
+      // next() removed the one frame each socket got, so a no-op add leaves none behind.
+      expect(rosterFrames(peerSocket.frames, m.id)).toHaveLength(0);
+      expect(rosterFrames(inviteeSocket.frames, m.id)).toHaveLength(0);
       expect(rosterFrames(hostSocket.frames, m.id)).toHaveLength(0);
     } finally {
       hostSocket.close();
