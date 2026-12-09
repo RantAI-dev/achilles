@@ -267,7 +267,8 @@ impl ObjectStore for S3ObjectStore {
                         total =
                             total.saturating_add(u64::try_from(slice.len()).unwrap_or(u64::MAX));
                         let want = SNIFF_PREFIX_BYTES.saturating_sub(prefix.len());
-                        prefix.extend_from_slice(&slice[..want.min(slice.len())]);
+                        let take = want.min(slice.len());
+                        prefix.extend_from_slice(slice.get(..take).unwrap_or_default());
                     }
                     if total >= stop_at {
                         break;
@@ -467,7 +468,7 @@ mod tests {
         let response = format!("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{body}");
         let ep = serve_once(Box::leak(response.into_boxed_str()).as_bytes()).await;
         let verified = test_store(ep).read_verified("k", 1000).await.unwrap();
-        assert_eq!(verified.prefix, body.as_bytes()[..64]);
+        assert_eq!(verified.prefix, body.as_bytes().get(..64).unwrap());
 
         // Declared Content-Length 20 but server closes after 5 bytes -> mid-stream read error.
         let truncated_ep = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nhello").await;
