@@ -202,6 +202,24 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeTruthy();
   });
 
+  // The docs viewer has no module menu, so the rail shows the logo. With Home hidden, the logo
+  // leaves the docs and opens the first visible module (Tasks), not the module the docs were opened from.
+  it('the logo opens the first visible module when Home is hidden', async () => {
+    function OpenDocsFromContacts() {
+      const { setActiveModule, openDocsSection } = useAchilles();
+      useEffect(() => {
+        setActiveModule('contacts');
+        openDocsSection('architecture');
+      }, [setActiveModule, openDocsSection]);
+      return null;
+    }
+    mountShell({ path: '/contacts', config: API_ONLY, features: ['tasks', 'contacts', 'docs'], children: <OpenDocsFromContacts /> });
+    expect(await screen.findByLabelText('Achilles Home')).toBeTruthy();
+    await userEvent.click(screen.getByLabelText('Achilles Home'));
+    const rail = screen.getByRole('navigation', { name: 'Primary navigation' });
+    await waitFor(() => expect(within(rail).getByRole('button', { name: 'Tasks' }).getAttribute('aria-current')).toBe('page'));
+  });
+
   it('turns the mark into the module-menu toggle inside a module', async () => {
     mountShell({ path: '/contacts', config: API_ONLY, features: ['tasks', 'contacts'] });
     const rail = screen.getByRole('navigation', { name: 'Primary navigation' });
