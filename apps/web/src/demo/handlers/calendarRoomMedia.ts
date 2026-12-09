@@ -162,15 +162,23 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
-  if (room.archivedAt !== null) {
-    return errorResponse('conflict', ctx.requestId, { message: 'Archived rooms cannot take new photos or videos.' });
-  }
-
   // The uploader only: an admin cannot publish another member's chat attachment to the org.
+  // The server checks this in the handler before the service's archived, limit, type, size,
+  // duplicate order, so an archived room with another user's blob answers 404 in both.
   const blob = ctx.store.chat.blobs.get(blobId);
   if (!blob || blob.orgId !== auth.caller.orgId || blob.ownerUserId !== auth.caller.userId) {
     return errorResponse('not_found', ctx.requestId);
   }
+
+  if (room.archivedAt !== null) {
+    return errorResponse('conflict', ctx.requestId, { message: 'Archived rooms cannot take new photos or videos.' });
+  }
+
+  const current = mediaItemsForRoom(ctx.store.calendar, room.id);
+  if (current.length >= MAX_ROOM_MEDIA) {
+    return errorResponse('room_media_limit_reached', ctx.requestId);
+  }
+
   // The type comes from the bytes, and the stored object is served with the declared type, so both must agree.
   const detected = blob.detectedType;
   const kind = detected === null ? null : roomMediaKindOf(detected);
@@ -182,12 +190,8 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
     return errorResponse('payload_too_large', ctx.requestId);
   }
 
-  const current = mediaItemsForRoom(ctx.store.calendar, room.id);
   if (current.some((i) => i.blobId === blobId)) {
     return errorResponse('conflict', ctx.requestId, { message: 'That photo or video is already in this room.' });
-  }
-  if (current.length >= MAX_ROOM_MEDIA) {
-    return errorResponse('room_media_limit_reached', ctx.requestId);
   }
 
   const now = ctx.store.nowIso();
