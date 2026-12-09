@@ -1,0 +1,161 @@
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { GripVertical, Maximize2 } from 'lucide-react';
+import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
+import type { UserProfile } from '../../types/achilles';
+import { cn } from '../../lib/cn';
+import { StageView } from '../meetings/stage/StageView';
+import { ControlButton } from '../meetings/stage/controls/ControlButton';
+import type { StageViewState } from '../meetings/stage/stageLayout';
+import { usePictureInPicture } from '../meetings/stage/usePictureInPicture';
+import { CallDeviceButtons, CallHangUp, type CallBarState } from './CallControls';
+import { nextCorner, snapCorner, type CallCorner } from './state/callView';
+
+const CORNER_CLASS: Record<CallCorner, string> = {
+  tl: 'top-4 left-4',
+  tr: 'top-4 right-4',
+  bl: 'bottom-4 left-4',
+  br: 'bottom-4 right-4',
+};
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false;
+}
+
+export interface CallFloatingWindowProps {
+  title: string;
+  /** The call timer, already formatted. */
+  elapsed: string;
+  corner: CallCorner;
+  snapshot: MediaSessionSnapshot;
+  userOf: (userId: string) => UserProfile;
+  stage: StageViewState;
+  onStageChange: (next: StageViewState) => void;
+  bar: CallBarState;
+  onCorner: (corner: CallCorner) => void;
+  onExpand: () => void;
+}
+
+/**
+ * The small call window (Google Meet's and Lark's mini window). The handle drags it; on release
+ * it snaps to the nearest corner and glides there. Arrow keys on the handle move it to the
+ * neighbouring corner.
+ */
+export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
+  title,
+  elapsed,
+  corner,
+  snapshot,
+  userOf,
+  stage,
+  onStageChange,
+  bar,
+  onCorner,
+  onExpand,
+}) => {
+  const cardRef = useRef<HTMLElement | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
+  // Where the card was before a snap or a key move. The next layout pass glides from there.
+  const flipFrom = useRef<DOMRect | null>(null);
+  usePictureInPicture(cardRef, true);
+
+  useLayoutEffect(() => {
+    const from = flipFrom.current;
+    flipFrom.current = null;
+    const card = cardRef.current;
+    if (!from || !card || prefersReducedMotion()) return;
+    const to = card.getBoundingClientRect();
+    const dx = from.left - to.left;
+    const dy = from.top - to.top;
+    if (dx === 0 && dy === 0) return;
+    card.style.transition = 'none';
+    card.style.transform = `translate(${dx}px, ${dy}px)`;
+    void card.offsetWidth;
+    card.style.transition = '';
+    card.style.transform = '';
+  });
+
+  // Ends a drag. A release snaps to the corner nearest the pointer; a cancel keeps the corner.
+  const endDrag = (e: React.PointerEvent<HTMLButtonElement>, snap: boolean) => {
+    const current = drag.current;
+    if (!current || current.pointerId !== e.pointerId) return;
+    drag.current = null;
+    flipFrom.current = cardRef.current?.getBoundingClientRect() ?? null;
+    setOffset(null);
+    if (snap) onCorner(snapCorner(e.clientX, e.clientY, window.innerWidth, window.innerHeight));
+  };
+
+  const handleProps = {
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      setOffset({ x: 0, y: 0 });
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => {
+      const current = drag.current;
+      if (!current || current.pointerId !== e.pointerId) return;
+      setOffset({ x: e.clientX - current.x, y: e.clientY - current.y });
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => endDrag(e, true),
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => endDrag(e, false),
+    onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => {
+      const next = nextCorner(corner, e.key);
+      if (next === corner) return;
+      e.preventDefault();
+      flipFrom.current = cardRef.current?.getBoundingClientRect() ?? null;
+      onCorner(next);
+    },
+  };
+
+  return (
+    <section
+      ref={cardRef}
+      aria-label="Call window"
+      style={offset ? { transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` } : undefined}
+      className={cn(
+        'fixed z-40 flex w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl bg-zinc-950 text-white shadow-2xl ring-1 ring-white/10',
+        'transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+        offset && 'select-none transition-none',
+        CORNER_CLASS[corner]
+      )}
+    >
+      <header className="flex items-center gap-2 px-3 pb-1.5 pt-2.5">
+        <ControlButton
+          icon={GripVertical}
+          aria-label="Move call window"
+          className="h-8 w-8 touch-none cursor-grab active:cursor-grabbing"
+          {...handleProps}
+        />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium">{title}</p>
+          <p className="tabular-nums text-xs text-zinc-400">{elapsed}</p>
+        </div>
+        <ControlButton icon={Maximize2} aria-label="Expand call" className="h-8 w-8" onClick={onExpand} />
+      </header>
+      <div className="relative aspect-video w-full">
+        <div className="absolute inset-0">
+          <StageView
+            snapshot={snapshot}
+            session={bar.media}
+            userOf={userOf}
+            view={stage}
+            onViewChange={onStageChange}
+            compact
+          />
+        </div>
+      </div>
+      {bar.notice && (
+        <p role="status" className="px-3 pt-2 text-xs text-zinc-300">
+          {bar.notice}
+        </p>
+      )}
+      <footer className="flex items-center justify-between gap-2 px-3 pb-3 pt-2.5">
+        <CallDeviceButtons bar={bar} compact />
+        <CallHangUp onHangUp={bar.onHangUp} />
+      </footer>
+    </section>
+  );
+};
