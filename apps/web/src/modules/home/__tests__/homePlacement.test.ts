@@ -58,6 +58,14 @@ describe('home placement', () => {
     expect(at(down, 'due')).toEqual([0, 90]);
   });
 
+  test('focus leaves the scene open above the composer and lines its three widgets up below it', () => {
+    const boxes = resolveLayout(TEMPLATES.focus.widgets, { ...H, approvals: 30 }, false);
+    expect(at(boxes, 'composer')).toEqual([0, 32]);
+    expect(at(boxes, 'approvals')).toEqual([0, 52]);
+    expect(at(boxes, 'upnext')).toEqual([4, 52]);
+    expect(at(boxes, 'due')).toEqual([8, 52]);
+  });
+
   test('a widget just added goes below everything, not into a gap', () => {
     const list: PlacedWidget[] = [{ id: 'composer', size: 'l', x: 4, y: 0 }, { id: 'minical', size: 's' }];
     expect(at(resolveLayout(list, H, false), 'minical')).toEqual([0, 20]);

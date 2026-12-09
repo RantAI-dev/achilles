@@ -34,16 +34,16 @@ function dropBelow(box: Box, placed: Box[]): Box {
   return box;
 }
 
-/** The highest spot (then the leftmost) where a box fits without overlapping. */
-function firstFit(box: Box, placed: Box[]): Box {
-  const ys = [...new Set([0, ...placed.map((p) => p.y + p.h)])].sort((a, b) => a - b);
+/** The highest spot (then the leftmost) at or below `floor` where a box fits without overlapping. */
+function firstFit(box: Box, placed: Box[], floor = 0): Box {
+  const ys = [...new Set([floor, ...placed.map((p) => p.y + p.h)])].filter((y) => y >= floor).sort((a, b) => a - b);
   for (const y of ys) {
     for (let x = 0; x + box.w <= GRID_COLS; x++) {
       const at = { ...box, x, y };
       if (!placed.some((p) => overlaps(at, p))) return at;
     }
   }
-  return { ...box, x: 0, y: Math.max(0, ...placed.map((p) => p.y + p.h)) };
+  return { ...box, x: 0, y: Math.max(floor, ...placed.map((p) => p.y + p.h)) };
 }
 
 /**
@@ -51,8 +51,8 @@ function firstFit(box: Box, placed: Box[]): Box {
  * A widget being moved (`moving`) always sits exactly where it is put, so it stays under the
  * pointer. Only widgets it actually covers make room: one that starts above it moves up to just
  * above it when there is space there (so two widgets swap), anything else moves down below it.
- * Widgets with no position fill the first gap that fits when none are placed yet (a template), and
- * otherwise go below everything, so a widget just added never lands in a gap left on purpose.
+ * Widgets with no position fill the first gap that fits, side by side. When some widgets are placed
+ * they only fill below all of them, so a widget just added never lands in a gap left on purpose.
  */
 export function resolveLayout(
   list: PlacedWidget[],
@@ -82,9 +82,7 @@ export function resolveLayout(
     placed.push(dropBelow(b, placed));
   }
   const auto = list.filter((w) => w.id !== moving?.id && w.y === undefined);
-  for (const w of auto) {
-    const b = box(w);
-    placed.push(placed.length && (positioned.length || held) ? { ...b, y: Math.max(...placed.map((p) => p.y + p.h)) } : firstFit(b, placed));
-  }
+  const floor = Math.max(0, ...placed.map((p) => p.y + p.h));
+  for (const w of auto) placed.push(firstFit(box(w), placed, floor));
   return placed;
 }
