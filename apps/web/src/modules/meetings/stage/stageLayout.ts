@@ -109,6 +109,27 @@ export function fitGrid(count: number, width: number, height: number, aspect = 1
 }
 
 /**
+ * Where each gallery tile sits in a box `fit.cols` tiles wide. Rows fill left to right, and each row
+ * is centred in the box, so a partial last row sits in the middle (Zoom, Google Meet).
+ */
+export function galleryPositions(count: number, fit: GridFit, gap: number): { left: number; top: number }[] {
+  const boxWidth = fit.cols * fit.tileWidth + gap * (fit.cols - 1);
+  const positions: { left: number; top: number }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const row = Math.floor(i / fit.cols);
+    const rowStart = row * fit.cols;
+    const inRow = Math.min(fit.cols, count - rowStart);
+    const rowWidth = inRow * fit.tileWidth + gap * (inRow - 1);
+    const col = i - rowStart;
+    positions.push({
+      left: (boxWidth - rowWidth) / 2 + col * (fit.tileWidth + gap),
+      top: row * (fit.tileHeight + gap),
+    });
+  }
+  return positions;
+}
+
+/**
  * How many grid tiles the space holds before the rest fold into one "+N" tile (Google Meet picks the
  * tile count from the space): the largest count whose tiles stay at least `minTileWidth` wide, at
  * least 1, at most `MAX_GRID_TILES`.

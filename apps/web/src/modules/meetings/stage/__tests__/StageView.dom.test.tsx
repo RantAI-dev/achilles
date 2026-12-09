@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MediaParticipantState, MediaSession } from '../../../../api/media/mediaSession';
 import { StageView, type StageViewProps } from '../StageView';
-import { fitGrid, maxGridTiles, type StageViewState } from '../stageLayout';
+import { fitGrid, galleryPositions, maxGridTiles, type StageViewState } from '../stageLayout';
 import { useStageViewState } from '../useStageViewState';
 import { ANA, BUDI, CITRA, ME, fakeMedia, person, snapshotOf, userOf } from './stageFixtures';
 
@@ -49,6 +49,20 @@ describe('StageView layouts', () => {
     expect(root().getAttribute('data-mode')).toBe('auto');
     expect(root().getAttribute('data-cols')).toBe(String(fitGrid(3, 784, 484).cols));
     expect(slot('grid')).toHaveLength(3);
+  });
+
+  it('centres the partial last row of a three-person gallery', () => {
+    render(<Harness participants={[ME, ANA, BUDI]} />);
+    const fit = fitGrid(3, 784, 484);
+    expect(fit.cols).toBe(2);
+    const expected = galleryPositions(3, fit, 8);
+    const wrappers = slot('grid').length === 3 ? Array.from(slot('grid')).map((t) => t.parentElement as HTMLElement) : [];
+    expect(wrappers).toHaveLength(3);
+    expect(wrappers[0].style.position).toBe('absolute');
+    expect(parseFloat(wrappers[0].style.left)).toBe(0);
+    // Two tiles fill row one; the third sits alone in row two, centred.
+    expect(parseFloat(wrappers[2].style.left)).toBeCloseTo(expected[2].left, 5);
+    expect(expected[2].left).toBeGreaterThan(0);
   });
 
   it('shows speaker view with the first remote large and the others in the strip', () => {
