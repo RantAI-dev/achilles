@@ -7,6 +7,7 @@ pub mod date;
 pub mod events;
 pub mod holidays;
 pub mod reminders;
+pub mod room_media;
 pub mod rooms;
 pub mod settings;
 
@@ -18,5 +19,6 @@ pub use events::{
     RsvpResponse, SetRsvp, UpdateEvent,
 };
 pub use holidays::{CreateHoliday, Holiday, HolidayService, ListHolidaysQuery, UpdateHoliday};
+pub use room_media::{MediaKind, MediaPageRequest, RoomMedia, RoomMediaPage, RoomMediaService};
 pub use rooms::{CreateRoom, MeetingRoom, RoomService, UpdateRoom};
 pub use settings::{CalendarSettings, SettingsService, UpdateCalendarSettings};
