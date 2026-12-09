@@ -7,6 +7,7 @@
     clippy::panic,
     reason = "tests"
 )]
+#![allow(clippy::indexing_slicing, reason = "tests")]
 
 use achilles_blobs::sniff::{SNIFF_PREFIX_BYTES, detect};
 use serde_json::Value;
