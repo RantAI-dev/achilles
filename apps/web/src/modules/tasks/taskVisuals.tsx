@@ -1,6 +1,7 @@
 import React from 'react';
+import { Bookmark, Bug, CheckSquare, Layers } from 'lucide-react';
 import { cn } from '../../lib/cn';
-import type { TaskPriority, TaskStatus } from '../../types/achilles';
+import type { TaskIssueType, TaskPriority, TaskStatus } from '../../types/achilles';
 
 /** Status labels in sentence case, as the table and the board show them. */
 export const STATUS_TEXT: Record<TaskStatus, string> = {
@@ -99,3 +100,22 @@ export const PriorityLabel: React.FC<{ priority: TaskPriority }> = ({ priority }
     {PRIORITY_TEXT[priority]}
   </span>
 );
+
+export const TYPE_TEXT: Record<TaskIssueType, string> = { epic: 'Epic', story: 'Story', task: 'Task', bug: 'Bug' };
+
+const TYPE_ICON: Record<TaskIssueType, { Icon: React.FC<{ className?: string }>; tone: string }> = {
+  epic: { Icon: Layers, tone: 'cal-tone-purple' },
+  story: { Icon: Bookmark, tone: 'cal-tone-green' },
+  task: { Icon: CheckSquare, tone: 'cal-tone-blue' },
+  bug: { Icon: Bug, tone: 'cal-tone-red' },
+};
+
+/** The issue type's icon in its accent colour. */
+export const TypeIcon: React.FC<{ type?: TaskIssueType; className?: string }> = ({ type = 'task', className = 'h-3.5 w-3.5' }) => {
+  const { Icon, tone } = TYPE_ICON[type];
+  return (
+    <span className={cn(tone, 'inline-flex shrink-0 text-[var(--ce-bar)]')} aria-hidden="true">
+      <Icon className={className} />
+    </span>
+  );
+};
