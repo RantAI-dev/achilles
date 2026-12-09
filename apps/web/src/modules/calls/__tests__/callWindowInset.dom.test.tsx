@@ -83,4 +83,18 @@ describe('call window inset store', () => {
     );
     expect(insetText()).toBe('0');
   });
+
+  it('reserves nothing while the element is hidden, as the phone list hides the page', () => {
+    // A display: none element measures as an empty box at the top of the page.
+    HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} } as DOMRect;
+    };
+    render(
+      <>
+        <Reader />
+        <Reserver active />
+      </>
+    );
+    expect(insetText()).toBe('0');
+  });
 });
