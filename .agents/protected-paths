@@ -144,3 +144,4 @@
 # W3-23 acceptance tests, written by the lead before the build.
 ^apps/web/src/modules/meetings/stage/__tests__/stageLayout\.test\.ts$
 ^apps/web/src/modules/meetings/__tests__/listedMeetings\.test\.ts$
+^apps/web/src/components/ui/__tests__/menu\.dom\.test\.tsx$
