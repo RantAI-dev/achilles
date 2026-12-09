@@ -16,9 +16,13 @@ export interface Box extends Spot {
   h: number;
 }
 
-/** Columns a size spans. On a narrow Home a third becomes a half and the rest the full row. */
-export function colsFor(size: WidgetSize, narrow: boolean): number {
+/** How tight the grid is: `true` under the tablet breakpoint, `'phone'` when every widget needs the full row. */
+export type Narrow = boolean | 'phone';
+
+/** Columns a size spans. On a narrow Home a third becomes a half and the rest the full row; on a phone all are full. */
+export function colsFor(size: WidgetSize, narrow: Narrow): number {
   if (!narrow) return SIZE_COLS[size];
+  if (narrow === 'phone') return 12;
   return size === 's' ? 6 : size === 'm' || size === 'l' ? 12 : 12;
 }
 
@@ -57,7 +61,7 @@ function firstFit(box: Box, placed: Box[], floor = 0): Box {
 export function resolveLayout(
   list: PlacedWidget[],
   heights: Partial<Record<WidgetId, number>>,
-  narrow: boolean,
+  narrow: Narrow,
   moving?: { id: WidgetId } & Spot
 ): Box[] {
   const box = (w: PlacedWidget, at?: Spot): Box => {

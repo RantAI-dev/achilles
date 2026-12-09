@@ -1,16 +1,15 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { WIDGETS, type PlacedWidget, type WidgetId, type WidgetSize } from './homeLayout';
-import { GRID_COLS, resolveLayout, type Box, type Spot } from './homePlacement';
+import { GRID_COLS, resolveLayout, type Box, type Narrow, type Spot } from './homePlacement';
 import { HomeWidgetToolbar } from './HomeWidgetToolbar';
 
 const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
 /** Grid rows are 4 px; a widget spans as many as it is tall. Its pb-8 is the space under it. */
 const ROW = 4;
-/** Matches gap-x-10. */
-const COL_GAP = 40;
 /** Under this width a third becomes a half and the rest the full row. */
 const NARROW = 860;
+const PHONE = 480;
 /** One Up/Down key press with nothing in the way moves this many rows. */
 const KEY_STEP = 10;
 /** A dragged widget's top snaps to every this many rows. */
@@ -58,7 +57,7 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
   const drag = useRef<Drag | null>(null);
   const justDragged = useRef(false);
   const [heights, setHeights] = useState<Partial<Record<WidgetId, number>>>({});
-  const [narrow, setNarrow] = useState(false);
+  const [narrow, setNarrow] = useState<Narrow>(false);
   /** While dragging: the layout pinned at drag start, and the spot the pointer is over. */
   const [frozen, setFrozen] = useState<PlacedWidget[] | null>(null);
   const [target, setTarget] = useState<({ id: WidgetId } & Spot) | null>(null);
@@ -99,7 +98,7 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
   useEffect(() => {
     const ro = new ResizeObserver(() => {
       const grid = gridRef.current;
-      if (grid) setNarrow(grid.clientWidth < NARROW);
+      if (grid) setNarrow(grid.clientWidth < PHONE ? 'phone' : grid.clientWidth < NARROW);
       live.current.measure();
     });
     if (gridRef.current) ro.observe(gridRef.current);
@@ -147,9 +146,11 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
 
   /** The grid cell under the dragged widget's top-left corner. */
   const spotUnderPointer = (d: Drag, w: number): Spot | null => {
-    const grid = gridRef.current?.getBoundingClientRect();
-    if (!grid) return null;
-    const pitch = (grid.width + COL_GAP) / GRID_COLS;
+    const el = gridRef.current;
+    if (!el) return null;
+    const grid = el.getBoundingClientRect();
+    // The column gap narrows on a phone, so it is read from the grid rather than assumed.
+    const pitch = (grid.width + (parseFloat(getComputedStyle(el).columnGap) || 0)) / GRID_COLS;
     const x = Math.round((d.x - d.grabX - grid.left) / pitch);
     // Steps of 32 px, so the widgets below do not twitch with every pixel the pointer moves.
     const y = Math.round((d.y - d.grabY - grid.top) / (ROW * Y_SNAP)) * Y_SNAP;
@@ -282,7 +283,7 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
         }
       }}
       style={{ minHeight: (bottom + (frozen ? 60 : 0)) * ROW }}
-      className="relative isolate grid auto-rows-[4px] grid-cols-12 gap-x-10"
+      className="relative isolate grid auto-rows-[4px] grid-cols-12 gap-x-3 sm:gap-x-10"
     >
       {ghost && (
         <div aria-hidden="true" className="pointer-events-none relative" style={area(ghost)}>

@@ -34,12 +34,12 @@ export const HomeSummary: React.FC<{
     },
   ];
   return (
-    <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:flex-nowrap sm:gap-x-1.5 sm:overflow-hidden">
       <span className="shrink-0">{todayLabel}</span>
-      <span aria-hidden="true">·</span>
+      <span aria-hidden="true" className="hidden sm:inline">·</span>
       {facts.map(({ key, icon: Icon, tone, count, label, onOpen: open }, i) => (
         <React.Fragment key={key}>
-          {i > 0 && <span aria-hidden="true">·</span>}
+          {i > 0 && <span aria-hidden="true" className="hidden sm:inline">·</span>}
           <button
             type="button"
             onClick={open}
