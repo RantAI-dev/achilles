@@ -3,8 +3,8 @@
    Same structure as Mono, on shadcn's "Mist" base colour (owner, 2026-12-09, preset b7DMx6b7w):
    cool grey-blue neutrals with a faint hint of blue, flat cards with a hairline ring (no drop
    shadow) and a 0.625rem radius. Primary stays RantAI navy in light mode; colour still comes from
-   content and the AI. Turned on by `data-look="soft"` on <html> (see lib/look.ts); `?look=classic`
-   compares. */
+   content and the AI. Always on: `data-look="soft"` is set on <html> in index.html
+   (the earlier `?look=classic` switch was removed; owner, 2026-12-09: "no turning back"). */
 :root[data-look='soft'] {
   --radius: 0.625rem;
 
