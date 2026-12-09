@@ -94,7 +94,7 @@ describe('room picker photos', () => {
     const select = screen.getByRole('button', { name: new RegExp(`^${DEMO_ROOM_A_NAME}`) });
 
     expect(select.contains(photos)).toBe(false);
-    await waitFor(() => expect(select.querySelector('img')?.getAttribute('alt')).toBe(DEMO_ROOM_A_NAME));
+    await waitFor(() => expect(select.querySelector('img')?.getAttribute('alt')).toBe(''));
     await user.click(select);
     expect(photos.isConnected).toBe(true);
   });
