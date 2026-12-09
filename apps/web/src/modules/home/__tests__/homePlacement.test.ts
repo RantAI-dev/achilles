@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { TEMPLATES, tidyLayout, type PlacedWidget } from '../homeLayout';
-import { resolveLayout } from '../homePlacement';
+import { DEFAULT_LAYOUT, placeWidgets, TEMPLATES, tidyLayout, type PlacedWidget } from '../homeLayout';
+import { resolveLayout, spotsToSave } from '../homePlacement';
 
 const H = { files: 50, inbox: 100, upnext: 40, due: 30, composer: 20, minical: 40, agents: 30 };
 const at = (boxes: ReturnType<typeof resolveLayout>, id: string) => {
@@ -99,5 +99,28 @@ describe('home placement', () => {
       { id: 'composer', size: 'l' },
       { id: 'due', size: 's' },
     ]);
+  });
+
+  test('a move on a narrow Home stores only the moved widget, so the desktop arrangement survives', () => {
+    const wide = resolveLayout(DEFAULT_LAYOUT, H, false);
+    // A side panel narrows Home; the composer is nudged down one step.
+    const pinnedNarrow = placeWidgets(DEFAULT_LAYOUT, new Map(resolveLayout(DEFAULT_LAYOUT, H, true).map((b) => [b.id, { x: b.x, y: b.y }])));
+    const drawn = resolveLayout(pinnedNarrow, H, true, { id: 'composer', x: 0, y: at(wide, 'composer')[1] + 10 });
+    const saved = placeWidgets(DEFAULT_LAYOUT, spotsToSave(DEFAULT_LAYOUT, drawn, 'composer', H, true));
+    // Back on a wide screen every other widget is where it was.
+    const after = resolveLayout(saved, H, false);
+    for (const id of ['files', 'inbox', 'upnext', 'due']) expect(at(after, id)).toEqual(at(wide, id));
+    expect(at(after, 'composer')).toEqual([0, at(wide, 'composer')[1] + 10]);
+  });
+
+  test('a narrow column is clamped back into 12 columns for the moved widget', () => {
+    const list: PlacedWidget[] = [{ id: 'composer', size: 'l', x: 0, y: 0 }];
+    const drawn = resolveLayout(list, H, true, { id: 'composer', x: 6, y: 0 });
+    expect(spotsToSave(list, drawn, 'composer', H, true).get('composer')).toEqual({ x: 0, y: 0 });
+  });
+
+  test('a move on a wide Home stores every drawn spot', () => {
+    const drawn = resolveLayout(DEFAULT_LAYOUT, H, false);
+    expect(spotsToSave(DEFAULT_LAYOUT, drawn, 'due', H, false).size).toBe(drawn.length);
   });
 });

@@ -90,3 +90,24 @@ export function resolveLayout(
   for (const w of auto) placed.push(firstFit(box(w), placed, floor));
   return placed;
 }
+
+/**
+ * The spots to store after a widget is moved. On a wide Home that is where every widget now sits.
+ * On a narrow one (a small window, or a side panel open) widths are remapped and columns clamped,
+ * so storing every drawn spot would overwrite the desktop arrangement. There only the moved widget
+ * is stored, clamped back into 12 columns, and every other widget keeps its wide-screen spot.
+ */
+export function spotsToSave(
+  layout: PlacedWidget[],
+  drawn: Box[],
+  movedId: WidgetId,
+  heights: Partial<Record<WidgetId, number>>,
+  narrow: Narrow
+): Map<WidgetId, Spot> {
+  if (!narrow) return new Map(drawn.map((b) => [b.id, { x: b.x, y: b.y }]));
+  const at = new Map(resolveLayout(layout, heights, false).map((b) => [b.id, { x: b.x, y: b.y }]));
+  const moved = drawn.find((b) => b.id === movedId);
+  const widget = layout.find((w) => w.id === movedId);
+  if (moved && widget) at.set(movedId, { x: Math.min(moved.x, GRID_COLS - SIZE_COLS[widget.size]), y: moved.y });
+  return at;
+}

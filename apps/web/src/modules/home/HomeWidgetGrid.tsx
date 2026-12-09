@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { WIDGETS, type PlacedWidget, type WidgetId, type WidgetSize } from './homeLayout';
-import { GRID_COLS, resolveLayout, type Box, type Narrow, type Spot } from './homePlacement';
+import { GRID_COLS, resolveLayout, spotsToSave, type Box, type Narrow, type Spot } from './homePlacement';
 import { HomeWidgetToolbar } from './HomeWidgetToolbar';
 
 const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
@@ -28,7 +28,7 @@ interface HomeWidgetGridProps {
   layout: PlacedWidget[];
   editing: boolean;
   renderWidget: (w: PlacedWidget) => React.ReactNode;
-  /** Stores where every widget now sits, after a drag or a keyboard move. */
+  /** Stores where widgets now sit, after a drag or a keyboard move (only the moved one while Home is narrow). */
   onPlace: (at: Map<WidgetId, Spot>) => void;
   onResize: (id: WidgetId, size: WidgetSize) => void;
   onRemove: (id: WidgetId) => void;
@@ -77,6 +77,10 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
   onPlaceRef.current = onPlace;
   const pinnedRef = useRef(() => pinned(layout, boxes));
   pinnedRef.current = () => pinned(layout, boxes);
+  /** What to store once `id` has been moved and the grid is drawn as `drawn`. */
+  const toSave = (drawn: Box[], id: WidgetId) => spotsToSave(layout, drawn, id, heights, narrow);
+  const toSaveRef = useRef(toSave);
+  toSaveRef.current = toSave;
 
   /** Reads each widget's height; true when one changed, so the layout is drawn again first. */
   const measure = () => {
@@ -219,7 +223,7 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
       // The click that ends a drag is not a click on what is under it.
       justDragged.current = true;
       setTimeout(() => (justDragged.current = false), 0);
-      onPlaceRef.current(spotsOf(boxesRef.current));
+      onPlaceRef.current(toSaveRef.current(boxesRef.current, d.id));
       setFrozen(null);
       setTarget(null);
       const el = nodes.current.get(d.id);
@@ -265,7 +269,7 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
     if (spot.x === box.x && spot.y === box.y) return;
     snapshot();
     const next = resolveLayout(pinned(layout, boxes), heights, narrow, { id, ...spot });
-    onPlace(spotsOf(next));
+    onPlace(toSave(next, id));
     const at = next.find((b) => b.id === id)!;
     setAnnounce(`${WIDGETS[id].name}: column ${at.x + 1}, ${at.y === 0 ? 'top row' : `${Math.round((at.y * ROW) / 10) * 10} px from the top`}`);
   };
