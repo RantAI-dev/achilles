@@ -3,6 +3,7 @@ import { Plus, Video } from 'lucide-react';
 import { Tooltip } from '../ui/tooltip';
 import { useAccess } from '../../api/AccessProvider';
 import { useMeetingsList } from '../../api/queries/useMeetings';
+import { isListedMeeting } from '../../modules/meetings/state/listedMeetings';
 import {
   setActiveMeetingId,
   setCreateDialogOpen,
@@ -15,7 +16,9 @@ export const MeetingsSidebarSection: React.FC = () => {
   const { currentUser } = useAchilles();
   const { canAccess } = useAccess();
   const { activeMeetingId } = useMeetingsNav();
-  const { data: meetings = [] } = useMeetingsList({ enabled: canAccess('meetings') });
+  const { data: allMeetings = [] } = useMeetingsList({ enabled: canAccess('meetings') });
+  // Calls are kept out of Rooms & Schedule (docs/calendar-meetings.md); an opened call still renders.
+  const meetings = allMeetings.filter(isListedMeeting);
   const isGuest = currentUser.orgRole === 'guest';
 
   const resolvedActiveId =
