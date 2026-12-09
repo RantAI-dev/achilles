@@ -29,6 +29,9 @@ mod reminders;
 #[path = "postgres/rsvp.rs"]
 mod rsvp;
 
+#[path = "postgres/room_media.rs"]
+mod room_media;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,

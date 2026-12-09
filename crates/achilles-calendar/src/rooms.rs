@@ -16,6 +16,18 @@ pub const MAX_EQUIPMENT_ITEMS: usize = 20;
 pub const MAX_EQUIPMENT_ITEM_LEN: usize = 60;
 pub const MAX_ROOM_NOTES_LEN: usize = 500;
 pub const DEFAULT_ROOM_COLOR: &str = "blue";
+/// The room columns every read and write returns. Cover and count come from the room's media, so
+/// a read never needs a second query.
+const ROOM_COLUMNS: &str = "id, name, floor, capacity, equipment, color, approval_required, notes, \
+    to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
+    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+    (SELECT m.id FROM meeting_room_media m \
+       WHERE m.org_id = meeting_rooms.org_id AND m.room_id = meeting_rooms.id AND m.kind = 'image' \
+       ORDER BY m.position, m.id LIMIT 1) AS cover_media_id, \
+    (SELECT count(*)::integer FROM meeting_room_media m \
+       WHERE m.org_id = meeting_rooms.org_id AND m.room_id = meeting_rooms.id) AS media_count";
+
 const UQ_ROOM_ACTIVE_NAME: &str = "uq_meeting_rooms_org_id_lower_name";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +43,9 @@ pub struct MeetingRoom {
     pub archived_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The image with the lowest position, or `None` when the room has no image.
+    pub cover_media_id: Option<Uuid>,
+    pub media_count: i32,
 }
 
 #[derive(Clone, Debug)]
@@ -111,18 +126,15 @@ impl RoomService {
         page: PageRequest,
     ) -> Result<Page<MeetingRoom>, ContactsError> {
         caller.require_not_guest()?;
-        let rows: Vec<RoomRow> = sqlx::query_as(
-            "SELECT id, name, floor, capacity, equipment, color, approval_required, notes, \
-                    to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
-                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
+        let rows: Vec<RoomRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {ROOM_COLUMNS} \
              FROM meeting_rooms \
              WHERE org_id = $1 \
                AND ($2::bool OR archived_at IS NULL) \
                AND ($3::uuid IS NULL OR id > $3::uuid) \
              ORDER BY id ASC \
-             LIMIT $4",
-        )
+             LIMIT $4"
+        )))
         .bind(caller.org_id)
         .bind(include_archived)
         .bind(page.after)
@@ -137,14 +149,11 @@ impl RoomService {
     /// Reads one meeting room (archived or active) in the caller's org. Guests are rejected.
     pub async fn get(&self, caller: &Caller, room_id: Uuid) -> Result<MeetingRoom, ContactsError> {
         caller.require_not_guest()?;
-        let row: Option<RoomRow> = sqlx::query_as(
-            "SELECT id, name, floor, capacity, equipment, color, approval_required, notes, \
-                    to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
-                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
+        let row: Option<RoomRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {ROOM_COLUMNS} \
              FROM meeting_rooms \
-             WHERE org_id = $1 AND id = $2",
-        )
+             WHERE org_id = $1 AND id = $2"
+        )))
         .bind(caller.org_id)
         .bind(room_id)
         .fetch_optional(&self.pool)
@@ -175,15 +184,12 @@ impl RoomService {
         let mut tx = self.pool.begin().await?;
         caller.recheck(&mut tx).await?;
 
-        let row: RoomRow = sqlx::query_as(
+        let row: RoomRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "INSERT INTO meeting_rooms \
                 (id, org_id, name, floor, capacity, equipment, color, approval_required, notes) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-             RETURNING id, name, floor, capacity, equipment, color, approval_required, notes, \
-                       to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
-                       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at",
-        )
+             RETURNING {ROOM_COLUMNS}"
+        )))
         .bind(id)
         .bind(caller.org_id)
         .bind(&valid.name)
@@ -285,16 +291,13 @@ impl RoomService {
             None => existing.notes,
         };
 
-        let updated: RoomRow = sqlx::query_as(
+        let updated: RoomRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "UPDATE meeting_rooms \
              SET name = $3, floor = $4, capacity = $5, equipment = $6, color = $7, \
                  approval_required = $8, notes = $9, updated_at = now() \
              WHERE org_id = $1 AND id = $2 \
-             RETURNING id, name, floor, capacity, equipment, color, approval_required, notes, \
-                       to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
-                       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at",
-        )
+             RETURNING {ROOM_COLUMNS}"
+        )))
         .bind(caller.org_id)
         .bind(room_id)
         .bind(&next_name)
@@ -343,15 +346,12 @@ impl RoomService {
             return Ok(existing.into_domain());
         }
 
-        let updated: RoomRow = sqlx::query_as(
+        let updated: RoomRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "UPDATE meeting_rooms \
              SET archived_at = now(), updated_at = now() \
              WHERE org_id = $1 AND id = $2 \
-             RETURNING id, name, floor, capacity, equipment, color, approval_required, notes, \
-                       to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
-                       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at",
-        )
+             RETURNING {ROOM_COLUMNS}"
+        )))
         .bind(caller.org_id)
         .bind(room_id)
         .fetch_one(&mut *tx)
@@ -392,15 +392,12 @@ impl RoomService {
             return Ok(existing.into_domain());
         }
 
-        let updated: RoomRow = sqlx::query_as(
+        let updated: RoomRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "UPDATE meeting_rooms \
              SET archived_at = NULL, updated_at = now() \
              WHERE org_id = $1 AND id = $2 \
-             RETURNING id, name, floor, capacity, equipment, color, approval_required, notes, \
-                       to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
-                       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at",
-        )
+             RETURNING {ROOM_COLUMNS}"
+        )))
         .bind(caller.org_id)
         .bind(room_id)
         .fetch_one(&mut *tx)
@@ -683,20 +680,17 @@ fn validate_room_notes(raw: &str, errors: &mut Vec<FieldError>) -> Option<String
     }
 }
 
-async fn lock_room(
+pub(crate) async fn lock_room(
     tx: &mut PgConnection,
     org_id: Uuid,
     room_id: Uuid,
 ) -> Result<Option<RoomRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, name, floor, capacity, equipment, color, approval_required, notes, \
-                to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS archived_at, \
-                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {ROOM_COLUMNS} \
          FROM meeting_rooms \
          WHERE org_id = $1 AND id = $2 \
-         FOR UPDATE",
-    )
+         FOR UPDATE"
+    )))
     .bind(org_id)
     .bind(room_id)
     .fetch_optional(tx)
@@ -713,7 +707,7 @@ fn map_room_db_error(err: sqlx::Error) -> ContactsError {
 }
 
 #[derive(sqlx::FromRow)]
-struct RoomRow {
+pub(crate) struct RoomRow {
     id: Uuid,
     name: String,
     floor: String,
@@ -722,9 +716,11 @@ struct RoomRow {
     color: String,
     approval_required: bool,
     notes: String,
-    archived_at: Option<String>,
+    pub(crate) archived_at: Option<String>,
     created_at: String,
     updated_at: String,
+    cover_media_id: Option<Uuid>,
+    media_count: i32,
 }
 
 impl RoomRow {
@@ -741,6 +737,8 @@ impl RoomRow {
             archived_at: self.archived_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
+            cover_media_id: self.cover_media_id,
+            media_count: self.media_count,
         }
     }
 }

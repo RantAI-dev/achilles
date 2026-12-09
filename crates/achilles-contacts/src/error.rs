@@ -27,6 +27,15 @@ pub enum ContactsError {
     /// Target user is not awaiting invite acceptance.
     #[error("invite not pending")]
     InviteNotPending,
+    /// The file's type is not one this route accepts.
+    #[error("unsupported media type")]
+    UnsupportedMediaType,
+    /// The file is larger than the limit for its kind.
+    #[error("payload too large")]
+    PayloadTooLarge,
+    /// The room already holds the maximum number of photos and videos.
+    #[error("room media limit reached")]
+    RoomMediaLimitReached,
     /// One entry per bad field.
     #[error("invalid input")]
     Invalid(Vec<FieldError>),
@@ -69,6 +78,9 @@ impl From<ContactsError> for ApiError {
                 Self::new(ErrorCode::Conflict).with_message(message)
             }
             ContactsError::InviteNotPending => Self::new(ErrorCode::InviteNotPending),
+            ContactsError::UnsupportedMediaType => Self::new(ErrorCode::UnsupportedMediaType),
+            ContactsError::PayloadTooLarge => Self::new(ErrorCode::PayloadTooLarge),
+            ContactsError::RoomMediaLimitReached => Self::new(ErrorCode::RoomMediaLimitReached),
             ContactsError::Invalid(errors) => Self::invalid(errors),
             ContactsError::Auth(err) => Self::from(err),
             ContactsError::Perm(err) => Self::from(err),
