@@ -106,7 +106,7 @@ export const RoomMediaEditor: React.FC<RoomMediaEditorProps> = ({ room }) => {
         </p>
       )}
       {media.isError && (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="status" className="text-xs text-destructive">
           The photos and videos could not be loaded.
         </p>
       )}
