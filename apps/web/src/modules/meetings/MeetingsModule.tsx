@@ -22,6 +22,7 @@ import { MeetingHeader } from './MeetingHeader';
 import type { MeetingHostActions } from './HostMenu';
 import { MeetingNotesPanel } from './MeetingNotesPanel';
 import { MeetingParticipantsPanel } from './MeetingParticipantsPanel';
+import { AddPeopleDialog } from './AddPeopleDialog';
 import { MeetingSidePanel, MeetingSidePanelDrawer, defaultMeetingPanel, type MeetingPanel } from './MeetingSidePanel';
 import { MeetingStage } from './MeetingStage';
 import { NewMeetingDialog } from './NewMeetingDialog';
@@ -31,6 +32,7 @@ import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { useMeetingSession } from './state/useMeetingSession';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { StageAudio } from './stage/StageAudio';
 import { useReserveCallWindowBottom } from '../calls/state/callWindowInset';
 import { useFullscreen } from './stage/useFullscreen';
@@ -47,6 +49,7 @@ export const MeetingsModule: React.FC = () => {
     getUserById,
     openWorkspaceAsset,
     showToast,
+    navigateToEntity,
   } = useAchilles();
   const { canAccess } = useAccess();
   const { activeMeetingId, createDialogOpen } = useMeetingsNav();
@@ -94,6 +97,7 @@ export const MeetingsModule: React.FC = () => {
   // wider, none below. A choice the user makes stays until the meeting changes the default.
   const wide = useMediaQuery('(min-width: 1024px)');
   const [panelChoice, setPanelChoice] = useState<MeetingPanel | null | undefined>(undefined);
+  const [addPeopleOpen, setAddPeopleOpen] = useState(false);
   const panel = panelChoice !== undefined ? panelChoice : defaultMeetingPanel(wide, Boolean(notes));
   const stageView = useStageViewState();
 
@@ -150,6 +154,14 @@ export const MeetingsModule: React.FC = () => {
       </div>
     );
   }
+
+  // Add people is the host's, on a meeting that is live or waiting and not tied to a calendar event or a call.
+  const canAddPeople = isHost && meeting.status !== 'ended' && meeting.kind !== 'call' && meeting.calendarEventId === null;
+  const openCalendarEvent = () => {
+    if (!meeting.calendarEventId) return;
+    useCalendarUiStore.getState().focusCalendarEvent(meeting.calendarEventId, null);
+    navigateToEntity('calendar');
+  };
 
   const linkedAssetId = eventAgendaId ?? notes?.linkedAssetId;
   const linkedAsset = linkedAssetId ? assets.find((a) => a.id === linkedAssetId) : undefined;
@@ -225,6 +237,8 @@ export const MeetingsModule: React.FC = () => {
           'Could not remove this participant.'
         )
       }
+      onAddPeople={canAddPeople ? () => setAddPeopleOpen(true) : undefined}
+      onOpenCalendarEvent={meeting.calendarEventId ? openCalendarEvent : undefined}
     />
   );
 
@@ -277,6 +291,7 @@ export const MeetingsModule: React.FC = () => {
                   view={stageView.view}
                   onViewChange={stageView.setView}
                   onPictureInPicture={pip.supported ? () => void pip.enter() : undefined}
+                  onAddPeople={canAddPeople ? () => setAddPeopleOpen(true) : undefined}
                   isHost={isHost}
                   host={hostActions}
                   panel={panel}
@@ -299,6 +314,9 @@ export const MeetingsModule: React.FC = () => {
         open={createDialogOpen && canCreate}
         onOpenChange={setCreateDialogOpen}
       />
+      {canAddPeople && (
+        <AddPeopleDialog meeting={meeting} open={addPeopleOpen} onOpenChange={setAddPeopleOpen} />
+      )}
     </div>
   );
 };

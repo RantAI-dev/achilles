@@ -29,4 +29,19 @@ describe('MeetingBarMore', () => {
     expect(stopped).toBe(1);
     expect(!!screen.queryByRole('menuitem', { name: 'Share screen' })).toBe(false);
   });
+
+  it('shows Add people, and calls it, only when the handler is given', async () => {
+    let added = 0;
+    render(<MeetingBarMore onAddPeople={() => (added += 1)} onReact={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Add people' }));
+    expect(added).toBe(1);
+  });
+
+  it('has no Add people item without the handler, as in a call', async () => {
+    render(<MeetingBarMore onShare={() => {}} onReact={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Share screen' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Add people' })).toBeNull();
+  });
 });

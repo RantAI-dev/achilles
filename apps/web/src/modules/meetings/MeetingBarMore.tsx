@@ -1,5 +1,5 @@
 import React from 'react';
-import { Hand, Maximize2, Minimize2, MonitorUp, MoreHorizontal } from 'lucide-react';
+import { Hand, Maximize2, Minimize2, MonitorUp, MoreHorizontal, UserPlus } from 'lucide-react';
 import { MEETING_REACTIONS, type MeetingReaction } from '../../api/media/mediaSession';
 import {
   MenuContent,
@@ -22,6 +22,8 @@ export interface MeetingBarMoreProps {
   /** Omit to hide the Raise hand item (calls have no hand). */
   handRaised?: boolean;
   onRaiseHand?: () => void;
+  /** Omit to hide the Add people item (calls add people by ringing, not here). */
+  onAddPeople?: () => void;
   onReact: (reaction: MeetingReaction) => void;
   view?: StageViewState;
   onViewChange?: (next: StageViewState) => void;
@@ -38,6 +40,7 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
   sharing = false,
   handRaised = false,
   onRaiseHand,
+  onAddPeople,
   onReact,
   view,
   onViewChange,
@@ -59,6 +62,12 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
         <MenuItem onClick={onRaiseHand}>
           <Hand aria-hidden="true" className="h-4 w-4" />
           {handRaised ? 'Lower hand' : 'Raise hand'}
+        </MenuItem>
+      )}
+      {onAddPeople && (
+        <MenuItem onClick={onAddPeople}>
+          <UserPlus aria-hidden="true" className="h-4 w-4" />
+          Add people
         </MenuItem>
       )}
       <div className="flex items-center gap-1 px-1 py-1.5">

@@ -8,6 +8,10 @@ export type MeetingParticipant = components['schemas']['MeetingParticipantRespon
 export type CreateMeetingRequest = components['schemas']['CreateMeetingRequest'];
 export type PatchMeetingRequest = components['schemas']['PatchMeetingRequest'];
 export type JoinMeetingResponse = components['schemas']['JoinMeetingResponseSchema'];
+/** Hand-typed until the server's OpenAPI document carries the add route (POST /v1/meetings/{id}/participants). */
+export interface AddParticipantsRequest {
+  userIds: string[];
+}
 
 const base = (id: string) => `/v1/meetings/${encodeURIComponent(id)}`;
 const participantPath = (id: string, userId: string, action: string) =>
@@ -32,6 +36,12 @@ export function patchMeeting(t: Transport, id: string, body: PatchMeetingRequest
 /** Mints a 60 s LiveKit token; call it right before connecting, never ahead of time. */
 export function joinMeeting(t: Transport, id: string): Promise<JoinMeetingResponse> {
   return t.request<JoinMeetingResponse>({ method: 'POST', path: `${base(id)}/join`, body: {} });
+}
+
+/** Adds active org members to a meeting the caller hosts; answers the detail, as admit does. */
+export function addParticipants(t: Transport, id: string, userIds: string[]): Promise<MeetingDetail> {
+  const body: AddParticipantsRequest = { userIds };
+  return t.request<MeetingDetail>({ method: 'POST', path: `${base(id)}/participants`, body });
 }
 
 export function admitParticipant(t: Transport, id: string, userId: string): Promise<MeetingDetail> {

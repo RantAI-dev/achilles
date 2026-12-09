@@ -1,0 +1,93 @@
+import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { MeetingDetail } from '../../../api/clients/meetings';
+import type { UserProfile } from '../../../types/achilles';
+import usersFixture from '../../../demo/fixtures/users.json';
+import { MeetingParticipantsPanel } from '../MeetingParticipantsPanel';
+
+afterEach(cleanup);
+
+const ALEX_ID = usersFixture[0].id;
+const JORDAN_ID = usersFixture[1].id;
+const getUserById = (id: string) => usersFixture.find((u) => u.id === id) as unknown as UserProfile;
+
+function meeting(over: Partial<MeetingDetail> = {}): MeetingDetail {
+  return {
+    id: 'm-1',
+    kind: 'instant',
+    status: 'live',
+    title: 'Roadmap review',
+    hostId: ALEX_ID,
+    calendarEventId: null,
+    conversationId: null,
+    isLobbyEnabled: false,
+    isLocked: false,
+    startedAt: null,
+    endedAt: null,
+    endReason: null,
+    createdAt: '2026-12-09T09:00:00.000Z',
+    updatedAt: '2026-12-09T09:00:00.000Z',
+    participants: [
+      { userId: ALEX_ID, role: 'host', admissionState: 'admitted', isConnected: true },
+      { userId: JORDAN_ID, role: 'participant', admissionState: 'admitted', isConnected: false },
+    ],
+    ...over,
+  } as MeetingDetail;
+}
+
+function panel(m: MeetingDetail, props: { isHost: boolean; onAddPeople?: () => void; onOpenCalendarEvent?: () => void }) {
+  return render(
+    <MeetingParticipantsPanel
+      meeting={m}
+      isHost={props.isHost}
+      isBusy={false}
+      snapshot={null}
+      getUserById={getUserById}
+      onAdmit={() => {}}
+      onDeny={() => {}}
+      onMute={() => {}}
+      onRemove={() => {}}
+      onAddPeople={props.onAddPeople}
+      onOpenCalendarEvent={props.onOpenCalendarEvent}
+    />
+  );
+}
+
+describe('MeetingParticipantsPanel add people', () => {
+  it('shows Add people to the host of a live instant meeting, and calls it', () => {
+    const onAddPeople = mock(() => {});
+    panel(meeting(), { isHost: true, onAddPeople });
+    fireEvent.click(screen.getByRole('button', { name: 'Add people' }));
+    expect(onAddPeople).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no Add people button to a participant who is not the host', () => {
+    panel(meeting(), { isHost: false, onAddPeople: () => {} });
+    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+  });
+
+  it('hides Add people for an ended meeting, a call and a meeting with no add handler', () => {
+    panel(meeting({ status: 'ended' }), { isHost: true, onAddPeople: () => {} });
+    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+    cleanup();
+    panel(meeting({ kind: 'call' }), { isHost: true, onAddPeople: () => {} });
+    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+    cleanup();
+    panel(meeting(), { isHost: true });
+    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+  });
+
+  it('swaps the button for a calendar hint on a calendar-linked meeting, and opens the event', () => {
+    const onOpenCalendarEvent = mock(() => {});
+    panel(meeting({ calendarEventId: 'ev-1' }), { isHost: true, onAddPeople: () => {}, onOpenCalendarEvent });
+    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+    expect(screen.getByText('Add people from the calendar event')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open event' }));
+    expect(onOpenCalendarEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no calendar hint to a participant who is not the host', () => {
+    panel(meeting({ calendarEventId: 'ev-1' }), { isHost: false, onAddPeople: () => {} });
+    expect(screen.queryByText('Add people from the calendar event')).toBeNull();
+  });
+});
