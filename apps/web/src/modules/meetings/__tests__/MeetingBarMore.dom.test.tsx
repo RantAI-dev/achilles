@@ -10,7 +10,7 @@ describe('MeetingBarMore', () => {
     render(<MeetingBarMore onShare={() => {}} onReact={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: 'More' }));
     expect(await screen.findByRole('menuitem', { name: 'Share screen' })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'Raise hand' })).toBeNull();
+    expect(!!screen.queryByRole('menuitem', { name: 'Raise hand' })).toBe(false);
   });
 
   it('shows Raise hand, and toggles it, when a raise-hand handler is given', async () => {
@@ -27,6 +27,6 @@ describe('MeetingBarMore', () => {
     await userEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop sharing' }));
     expect(stopped).toBe(1);
-    expect(screen.queryByRole('menuitem', { name: 'Share screen' })).toBeNull();
+    expect(!!screen.queryByRole('menuitem', { name: 'Share screen' })).toBe(false);
   });
 });
