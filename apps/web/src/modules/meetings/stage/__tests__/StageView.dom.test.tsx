@@ -111,6 +111,12 @@ describe('StageView layouts', () => {
     expect(screen.getByRole('img', { name: 'Alex Rahman mic on' })).toBeTruthy();
   });
 
+  it('gives the floating self view no minimize button in the compact window, where the tile is too small for it', () => {
+    render(<Harness participants={[ME, ANA]} size={{ width: 320, height: 180 }} compact />);
+    expect(slot('self')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Minimize my view' })).toBeNull();
+  });
+
   it('sizes the floating self view from the main tile and leaves room for the main name pill', () => {
     render(<Harness participants={[ME, ANA]} size={{ width: 320, height: 180 }} compact />);
     const mainWidth = parseFloat(slot('main')[0].parentElement!.style.width);
