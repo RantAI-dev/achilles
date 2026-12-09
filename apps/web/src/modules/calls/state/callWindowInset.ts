@@ -57,8 +57,13 @@ export function useReserveCallWindowBottom(ref: RefObject<HTMLElement | null>, a
     const measure = () => {
       const element = ref.current;
       if (!element) return;
-      const top = element.getBoundingClientRect().top;
-      setCallWindowReservation(key, Math.max(0, window.innerHeight - top) + GAP_PX);
+      const rect = element.getBoundingClientRect();
+      // Hidden (display: none, as the phone list hides the page) measures as an empty box at the top.
+      if (rect.width === 0 && rect.height === 0) {
+        setCallWindowReservation(key, null);
+        return;
+      }
+      setCallWindowReservation(key, Math.max(0, window.innerHeight - rect.top) + GAP_PX);
     };
     measure();
 
