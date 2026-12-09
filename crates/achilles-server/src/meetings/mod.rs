@@ -1,6 +1,7 @@
 //! Meetings HTTP endpoints (`/v1/meetings*`) and LiveKit webhook (`/internal/webhooks/livekit`).
 
 mod handlers;
+mod invite;
 mod types;
 pub(crate) mod webhook;
 
