@@ -5,9 +5,8 @@
 export const SNIFF_PREFIX_BYTES = 64;
 
 const MP4_BRANDS = new Set(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'dash', 'M4V ']);
-// The ftyp box header is size, "ftyp", major brand and minor version: 16 bytes. A shorter prefix is
-// not enough to know the box is whole.
-const MP4_MIN_BYTES = 16;
+// Box size, "ftyp" and the major brand: the bytes the rule reads, the same as the Rust copy.
+const MP4_MIN_BYTES = 12;
 const WEBM_DOCTYPE = 'webm';
 
 function startsWith(bytes: Uint8Array, at: number, signature: readonly number[]): boolean {
