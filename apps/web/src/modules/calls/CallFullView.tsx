@@ -1,0 +1,136 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Maximize, Minimize, Minimize2, MonitorUp } from 'lucide-react';
+import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
+import type { UserProfile } from '../../types/achilles';
+import { cn } from '../../lib/cn';
+import { PortalContainerContext } from '../../components/ui/portalContainer';
+import { StageView } from '../meetings/stage/StageView';
+import { ControlButton } from '../meetings/stage/controls/ControlButton';
+import { LayoutMenu } from '../meetings/stage/controls/LayoutMenu';
+import { ReactionPicker } from '../meetings/stage/controls/ReactionPicker';
+import type { StageViewState } from '../meetings/stage/stageLayout';
+import { useFullscreen } from '../meetings/stage/useFullscreen';
+import { useIdleControls } from '../meetings/stage/useIdleControls';
+import { usePictureInPicture } from '../meetings/stage/usePictureInPicture';
+import { CallDeviceButtons, CallHangUp, type CallBarState } from './CallControls';
+
+export interface CallFullViewProps {
+  title: string;
+  /** The call timer, already formatted. */
+  elapsed: string;
+  snapshot: MediaSessionSnapshot;
+  userOf: (userId: string) => UserProfile;
+  stage: StageViewState;
+  onStageChange: (next: StageViewState) => void;
+  bar: CallBarState;
+  onMinimize: () => void;
+  /** `host` fills the module area; `body` fills the window (narrow screens, or no module area). */
+  placement: 'host' | 'body';
+  /** An incoming or waiting ring. A new ring leaves browser fullscreen so the ring card shows. */
+  ringing: boolean;
+}
+
+/**
+ * The expanded call view: the stage fills the module area (or the window), with the title and
+ * the timer as an overlay at the top and the bar at the bottom. Both fade after a few idle
+ * seconds. Browser fullscreen covers this whole element, so its menus portal inside it.
+ */
+export const CallFullView: React.FC<CallFullViewProps> = ({
+  title,
+  elapsed,
+  snapshot,
+  userOf,
+  stage,
+  onStageChange,
+  bar,
+  onMinimize,
+  placement,
+  ringing,
+}) => {
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const setRootElement = useCallback((element: HTMLElement | null) => {
+    rootRef.current = element;
+    setRoot(element);
+  }, []);
+  const fullscreen = useFullscreen(rootRef);
+  const pip = usePictureInPicture(rootRef, true);
+  const visible = useIdleControls(rootRef, { enabled: true });
+
+  const wasRinging = useRef(ringing);
+  const { isFullscreen, exit } = fullscreen;
+  useEffect(() => {
+    const newRing = ringing && !wasRinging.current;
+    wasRinging.current = ringing;
+    if (newRing && isFullscreen) void exit();
+  }, [ringing, isFullscreen, exit]);
+
+  const fade = cn('transition-opacity duration-200 motion-reduce:transition-none', visible ? 'opacity-100' : 'pointer-events-none opacity-0');
+
+  return (
+    <PortalContainerContext.Provider value={root}>
+      <section
+        ref={setRootElement}
+        aria-label="Call"
+        className={cn(
+          'flex flex-col overflow-hidden bg-zinc-950 text-white',
+          placement === 'host' ? 'pointer-events-auto absolute inset-0' : 'fixed inset-0 z-40'
+        )}
+      >
+        <div className="absolute inset-0">
+          <StageView
+            snapshot={snapshot}
+            session={bar.media}
+            userOf={userOf}
+            view={stage}
+            onViewChange={onStageChange}
+          />
+        </div>
+
+        <header
+          data-controls
+          className={cn('absolute inset-x-0 top-0 z-10 flex items-center gap-3 bg-gradient-to-b from-black/70 to-transparent px-4 pb-8 pt-3', fade)}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{title}</p>
+            <p className="tabular-nums text-xs text-zinc-300">{elapsed}</p>
+          </div>
+          {fullscreen.supported && (
+            <ControlButton
+              icon={fullscreen.isFullscreen ? Minimize : Maximize}
+              aria-label={fullscreen.isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+              onClick={() => void fullscreen.toggle()}
+            />
+          )}
+          <ControlButton icon={Minimize2} aria-label="Minimize call" onClick={onMinimize} />
+        </header>
+
+        <footer
+          data-controls
+          className={cn('absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center justify-center gap-2 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-8', fade)}
+        >
+          {bar.notice && (
+            <p role="status" className="w-full text-center text-xs text-zinc-200">
+              {bar.notice}
+            </p>
+          )}
+          <CallDeviceButtons bar={bar} />
+          <ControlButton
+            icon={MonitorUp}
+            label="Share"
+            aria-label={bar.sharing ? 'Stop sharing' : 'Share screen'}
+            active={bar.sharing}
+            onClick={bar.onToggleShare}
+          />
+          <ReactionPicker onReact={bar.onReact} />
+          <LayoutMenu
+            view={stage}
+            onViewChange={onStageChange}
+            onPictureInPicture={pip.supported ? () => void pip.enter() : undefined}
+          />
+          <CallHangUp onHangUp={bar.onHangUp} />
+        </footer>
+      </section>
+    </PortalContainerContext.Provider>
+  );
+};

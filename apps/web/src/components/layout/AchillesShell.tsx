@@ -1,6 +1,7 @@
-import React, { Suspense, lazy, useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Toaster } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
+import { CallStageHostContext } from '../../modules/calls/CallStageHostContext';
 import { CallLayer } from '../../modules/calls/CallLayer';
 import { CallsProvider } from '../../modules/calls/CallsProvider';
 import { useChatNav } from '../../modules/chat/state/chatNav';
@@ -115,6 +116,8 @@ export const AchillesShell: React.FC = () => {
       : 'max-md:flex-1 max-md:w-auto'
     : undefined;
   const chatMainHiddenClass = isChatModule && !activeConversationId ? 'max-md:hidden' : '';
+  // The expanded call view portals into this element (see CallStageHostContext).
+  const [callStageHost, setCallStageHost] = useState<HTMLDivElement | null>(null);
 
   return (
     <ChatSyncProvider selfUserId={currentUser.id}>
@@ -152,6 +155,7 @@ export const AchillesShell: React.FC = () => {
                         </Suspense>
                       )}
                     </main>
+                    <div ref={setCallStageHost} data-call-stage-host className="pointer-events-none absolute inset-0 z-30" />
                     {canCopilot && <CopilotDrawer dockLayer="bottom" />}
                   </div>
                 </>
@@ -169,7 +173,9 @@ export const AchillesShell: React.FC = () => {
     
             {canSearch && <CommandPalette />}
             <ProfileCardHost />
-            <CallLayer />
+            <CallStageHostContext.Provider value={callStageHost}>
+              <CallLayer />
+            </CallStageHostContext.Provider>
             {canWorkspace && <GuestShareModal />}
             {canWorkspace && <BaseTemplateModal />}
             {canTasks && <ProjectDialog />}

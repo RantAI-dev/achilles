@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useReducer } from 'react';
 import { useAchilles } from '../../store/AchillesContext';
 import { CallDock } from './CallDock';
 import { CallOverlay } from './CallOverlay';
@@ -6,6 +6,7 @@ import { overlayViewOf, titleOfCall } from './callOverlayView';
 import { useCallPeople } from './useCallPeople';
 import { useCalls } from './callsContext';
 import { startRingTone } from './ringTone';
+import { INITIAL_CALL_VIEW, callViewReducer } from './state/callView';
 
 /** Mounted once in the shell, outside <main>, so a ring or a call survives module navigation. */
 export function CallLayer() {
@@ -13,13 +14,21 @@ export function CallLayer() {
   const { currentUser } = useAchilles();
   const people = useCallPeople();
   const { state } = calls;
-  const view = overlayViewOf({
+  const callView = overlayViewOf({
     state,
     userId: currentUser.id,
     nameOf: people.nameOf,
     groupNameOf: people.groupNameOf,
   });
-  const loudRing = view?.kind === 'incoming' && !view.silent;
+  const loudRing = callView?.kind === 'incoming' && !callView.silent;
+  const ringing = callView?.kind === 'incoming' || callView?.kind === 'waiting';
+
+  // Expanded or floating, and the corner. Held here, which never unmounts, so a module change keeps it.
+  const [viewState, dispatchView] = useReducer(callViewReducer, INITIAL_CALL_VIEW);
+  const callId = state.call?.id ?? null;
+  useEffect(() => {
+    dispatchView({ type: 'reset' });
+  }, [callId]);
 
   useEffect(() => {
     if (!loudRing) return;
@@ -33,7 +42,7 @@ export function CallLayer() {
   return (
     <>
       <CallOverlay
-        view={view}
+        view={callView}
         userOf={people.userOf}
         actions={{
           accept: (callId, opts) => void calls.accept(callId, opts),
@@ -56,6 +65,9 @@ export function CallLayer() {
           onRejoin={calls.rejoin}
           onHangUp={calls.leave}
           onRefresh={calls.refresh}
+          view={viewState}
+          onViewChange={dispatchView}
+          ringing={ringing}
         />
       )}
     </>

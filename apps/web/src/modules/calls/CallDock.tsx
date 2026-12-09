@@ -1,14 +1,24 @@
 import { useEffect, useRef } from 'react';
-import { Mic, MicOff, PhoneOff, Video, VideoOff } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { PhoneOff } from 'lucide-react';
 import type { CallSnapshot } from '../../api/clients/calls';
+import type { MeetingReaction } from '../../api/media/mediaSession';
 import { useMeetingDetail } from '../../api/queries/useMeetings';
 import { Button } from '../../components/ui/button';
-import { useAchilles } from '../../store/AchillesContext';
-import { ParticipantTile } from '../meetings/ParticipantTile';
-import { useCallPeople } from './useCallPeople';
+import { useMediaQuery } from '../../lib/useMediaQuery';
+import { StageAudio } from '../meetings/stage/StageAudio';
+import { DEVICE_CHANGE_FAILED } from '../meetings/stage/controls/DeviceToggleButton';
+import { useStageViewState } from '../meetings/stage/useStageViewState';
 import { useMeetingSession } from '../meetings/state/useMeetingSession';
+import { CallFloatingWindow } from './CallFloatingWindow';
+import { CallFullView } from './CallFullView';
+import { useInlineError, type CallBarState } from './CallControls';
+import { useCallStageHost } from './CallStageHostContext';
 import { formatCallDuration } from './callLabels';
+import { useCallPeople } from './useCallPeople';
+import type { UserProfile } from '../../types/achilles';
 import { useNow } from './useNow';
+import { INITIAL_CALL_VIEW, type CallViewAction, type CallViewState } from './state/callView';
 
 export interface CallDockProps {
   call: CallSnapshot;
@@ -28,16 +38,37 @@ export interface CallDockProps {
   onHangUp: (callId: string) => Promise<void> | void;
   /** The media session ended by itself: the active list is fetched again. */
   onRefresh: () => void;
+  /** Floating or expanded, and the floating corner. CallLayer holds it. Without it: floating, bottom right. */
+  view?: CallViewState;
+  onViewChange?: (action: CallViewAction) => void;
+  /** An incoming or waiting ring is on screen. */
+  ringing?: boolean;
 }
+
+const noop = () => {};
 
 /**
  * The call's media dock. It uses the meetings module's session and tiles unchanged, so there is no
  * second media layer. It joins the media only for a call this tab owns, or when the user presses Rejoin.
+ * The session and the audio stay here, above the portals, so changing the view never drops the media.
  */
 export function CallDock(props: CallDockProps) {
-  const { call, phase, userId, title, owned, audioOnly, rejoinNonce, onMediaConnected, onRejoin, onHangUp, onRefresh } =
-    props;
-  const { showToast } = useAchilles();
+  const {
+    call,
+    phase,
+    userId,
+    title,
+    owned,
+    audioOnly,
+    rejoinNonce,
+    onMediaConnected,
+    onRejoin,
+    onHangUp,
+    onRefresh,
+    view = INITIAL_CALL_VIEW,
+    onViewChange = noop,
+    ringing = false,
+  } = props;
   const people = useCallPeople();
   const detail = useMeetingDetail(call.meetingId);
   const session = useMeetingSession(detail.data, userId);
@@ -46,6 +77,10 @@ export function CallDock(props: CallDockProps) {
   const handledNonce = useRef<number | null>(null);
   const wasConnected = useRef(false);
   const now = useNow();
+  const stage = useStageViewState();
+  const inline = useInlineError();
+  const moduleArea = useCallStageHost();
+  const wide = useMediaQuery('(min-width: 768px)');
 
   // R2 and R6: the owning tab joins once per call, when the meeting detail has loaded.
   const joinSession = session.join;
@@ -81,7 +116,8 @@ export function CallDock(props: CallDockProps) {
   };
 
   const snapshot = session.snapshot;
-  if (sessionPhase !== 'connected' || !snapshot) {
+  const media = session.session;
+  if (sessionPhase !== 'connected' || !snapshot || !media) {
     const waiting = phase === 'connecting' || sessionPhase === 'joining' || sessionPhase === 'waiting';
     return (
       <section aria-label="Call" className="fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
@@ -108,59 +144,68 @@ export function CallDock(props: CallDockProps) {
   const micOn = local?.micOn ?? false;
   const camOn = local?.cameraOn ?? false;
   const answeredMs = call.answeredAt ? now - Date.parse(call.answeredAt) : 0;
-  const toggle = (fn: 'setMicrophone' | 'setCamera', on: boolean) => {
-    session.session?.[fn](on).catch(() => showToast('Could not change the device', undefined, 'info'));
+  const attempt = (run: () => Promise<void>) => {
+    run().catch(() => inline.report(DEVICE_CHANGE_FAILED));
+  };
+  const bar: CallBarState = {
+    media,
+    videoCall: call.mediaKind === 'video',
+    micOn,
+    camOn,
+    sharing: local?.screenSharing ?? false,
+    notice: inline.message ?? session.errorMessage,
+    onError: inline.report,
+    onToggleMic: () => attempt(() => media.setMicrophone(!micOn)),
+    onToggleCamera: () => attempt(() => media.setCamera(!camOn)),
+    onToggleShare: () => attempt(() => media.setScreenShare(!(local?.screenSharing ?? false))),
+    onReact: (reaction: MeetingReaction) => attempt(() => media.sendReaction(reaction)),
+    onHangUp: () => void hangUp(),
   };
 
+  // A participant with no profile (outside the org, not yet cached) is not shown, as before.
+  const shownParticipants = snapshot.participants.filter((p) => people.userOf(p.userId) !== null);
+  const shown = { ...snapshot, participants: shownParticipants };
+  const profileOf = (userId: string): UserProfile => people.userOf(userId) as UserProfile;
+
+  const elapsed = formatCallDuration(answeredMs);
+  const expanded = view.mode === 'expanded';
+  const body = typeof document === 'undefined' ? null : document.body;
+  // Wide screens show the expanded view in the module area; narrow ones and the docs viewer use the window.
+  const inModuleArea = expanded && wide && moduleArea !== null;
+  const target = inModuleArea ? moduleArea : body;
+
+  const content = expanded ? (
+    <CallFullView
+      title={title}
+      elapsed={elapsed}
+      snapshot={shown}
+      userOf={profileOf}
+      stage={stage.view}
+      onStageChange={stage.setView}
+      bar={bar}
+      onMinimize={() => onViewChange({ type: 'minimize' })}
+      placement={inModuleArea ? 'host' : 'body'}
+      ringing={ringing}
+    />
+  ) : (
+    <CallFloatingWindow
+      title={title}
+      elapsed={elapsed}
+      corner={view.corner}
+      snapshot={shown}
+      userOf={profileOf}
+      stage={stage.view}
+      onStageChange={stage.setView}
+      bar={bar}
+      onCorner={(corner) => onViewChange({ type: 'corner', corner })}
+      onExpand={() => onViewChange({ type: 'expand' })}
+    />
+  );
+
   return (
-    <section aria-label="Call dock" className="fixed bottom-4 right-4 z-40 flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col rounded-2xl border border-border bg-card text-card-foreground shadow-xl">
-      <header className="flex items-center justify-between gap-2 px-4 py-2.5">
-        <span className="truncate text-sm font-semibold">{title}</span>
-        <span className="tabular-nums text-xs text-muted-foreground">{formatCallDuration(answeredMs)}</span>
-      </header>
-      <div className="grid grid-cols-2 gap-2 px-3 pb-3">
-        {snapshot.participants.map((p) => {
-          const user = people.userOf(p.userId);
-          if (!user) return null;
-          return (
-            <ParticipantTile
-              key={p.identity}
-              participant={p}
-              user={user}
-              session={session.session}
-              reactions={snapshot.reactions.filter((r) => r.userId === p.userId)}
-              isHostParticipant={false}
-            />
-          );
-        })}
-      </div>
-      {session.errorMessage && <p className="px-4 pb-2 text-xs text-muted-foreground">{session.errorMessage}</p>}
-      <footer className="flex items-center justify-between gap-2 border-t border-border px-3 py-2.5">
-        <div className="flex items-center gap-2">
-          <Button
-            variant={micOn ? 'outline' : 'secondary'}
-            size="iconSm"
-            aria-label={micOn ? 'Mute microphone' : 'Unmute microphone'}
-            onClick={() => toggle('setMicrophone', !micOn)}
-          >
-            {micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
-          </Button>
-          {call.mediaKind === 'video' && (
-            <Button
-              variant={camOn ? 'outline' : 'secondary'}
-              size="iconSm"
-              aria-label={camOn ? 'Turn camera off' : 'Turn camera on'}
-              onClick={() => toggle('setCamera', !camOn)}
-            >
-              {camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
-            </Button>
-          )}
-        </div>
-        <Button variant="destructive" size="sm" aria-label="Hang up" onClick={() => void hangUp()}>
-          <PhoneOff className="h-3.5 w-3.5" />
-          Hang up
-        </Button>
-      </footer>
-    </section>
+    <>
+      <StageAudio session={media} />
+      {target && createPortal(content, target)}
+    </>
   );
 }
