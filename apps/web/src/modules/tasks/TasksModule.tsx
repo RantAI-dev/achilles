@@ -1179,7 +1179,7 @@ export const TasksModule: React.FC = () => {
               ? 'Triage'
               : taskScope === 'reported'
                 ? 'Reported by me'
-                : `My tasks · ${filterLabelMap[tasksFilter] ?? 'Today'}`
+                : filterLabelMap[tasksFilter] ?? 'Today'
         }
         count={
           taskScope === 'triage'
