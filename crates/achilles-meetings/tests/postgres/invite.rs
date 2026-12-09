@@ -35,6 +35,11 @@ impl Fixture {
         Self { db, org, host, svc }
     }
 
+    /// Drops this test's database, as every other PostgreSQL test file does.
+    async fn finish(self) {
+        self.db.finish().await;
+    }
+
     fn host_c(&self) -> achilles_meetings::Caller {
         caller(self.org, self.host, OrgRole::Member)
     }
@@ -171,6 +176,7 @@ async fn add_writes_roster_audit_and_outbox_rows_for_a_new_member() {
     .await
     .unwrap();
     assert_eq!(metadata["userIds"], serde_json::json!([bob.to_string()]));
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -180,6 +186,7 @@ async fn lobby_on_makes_a_new_invitee_pending() {
     let m = f.meeting(&[], true).await;
     let after = f.add(m.meeting.id, &[bob]).await.unwrap();
     assert_eq!(state_of(&after, bob), AdmissionState::Pending);
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -221,6 +228,7 @@ async fn cap_counts_rejected_rows_and_refuses_the_whole_request() {
     let back = f.add(mid, &[people[0]]).await.unwrap();
     assert_eq!(state_of(&back, people[0]), AdmissionState::Admitted);
     assert_eq!(f.roster_rows(mid).await, 100);
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -269,6 +277,7 @@ async fn calls_calendar_linked_and_ended_meetings_are_refused() {
         f.add(ended, &[bob]).await.unwrap_err(),
         MeetingError::MeetingEnded
     ));
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -302,6 +311,7 @@ async fn adding_someone_already_on_the_roster_writes_nothing() {
         .await
         .unwrap();
     assert_eq!(total_audit_after, total_audit);
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -343,6 +353,7 @@ async fn kicked_person_is_reinvited_on_their_old_row_and_tuple() {
         .unwrap();
     let again = f.add(lobby.meeting.id, &[bob]).await.unwrap();
     assert_eq!(state_of(&again, bob), AdmissionState::Pending);
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -395,6 +406,7 @@ async fn roster_frames_go_to_every_visible_participant_but_the_host() {
         to_peer, 1,
         "the kicked person keeps only the frame from before the kick"
     );
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -429,6 +441,7 @@ async fn non_host_is_forbidden_and_an_outsider_is_not_found() {
         .await
         .unwrap_err();
     assert!(matches!(err, MeetingError::NotFound));
+    f.finish().await;
 }
 
 #[tokio::test]
@@ -447,4 +460,5 @@ async fn other_org_and_inactive_users_refuse_at_their_index_and_add_nobody() {
     assert_eq!(errors[0].code, "not_found");
     assert_eq!(f.roster_rows(m.meeting.id).await, 1);
     assert_eq!(f.audit_rows(m.meeting.id).await, 0);
+    f.finish().await;
 }

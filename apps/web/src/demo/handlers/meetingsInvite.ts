@@ -41,13 +41,11 @@ function parseUserIds(raw: unknown, callerId: string): ParsedUserIds {
   if (raw.length === 0) {
     return { ok: false, errors: [fieldError('/userIds', 'required', 'At least one person is required.')] };
   }
-  if (raw.length > MAX_ADDED_IDS) {
-    return {
-      ok: false,
-      errors: [fieldError('/userIds', 'too_many_items', 'At most 99 people may be added at once.')],
-    };
-  }
   const errors: FieldError[] = [];
+  // Like the server, the length error does not stop the item checks: both doors list every bad item.
+  if (raw.length > MAX_ADDED_IDS) {
+    errors.push(fieldError('/userIds', 'too_many_items', 'At most 99 people may be added at once.'));
+  }
   const seen = new Set<string>();
   const invitees: InviteeId[] = [];
   raw.forEach((item, index) => {

@@ -125,4 +125,21 @@ describe('demo POST /v1/meetings/{id}/participants', () => {
     expect(reinvite).toHaveLength(1);
     expect(isTargetVisible(store, reinvite[0], invitee.orgId, invitee.userId)).toBe(true);
   });
+
+  it('more than 99 ids still lists every bad item, as the server does', async () => {
+    const { call, person } = setup();
+    const host = await person();
+    const created = await call(host, 'POST', '/v1/meetings', { kind: 'instant', title: 'Vendor shortlist', participantIds: [] });
+    const { id } = (await created.json()) as { id: string };
+    const ids = Array.from({ length: 100 }, () => crypto.randomUUID());
+    ids[5] = 'x';
+    const res = await call(host, 'POST', `/v1/meetings/${id}/participants`, { userIds: ids });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { code: string; errors: { field: string; code: string }[] } };
+    expect(body.error.code).toBe('invalid_request');
+    expect(body.error.errors.map((e) => [e.field, e.code])).toEqual([
+      ['/userIds', 'too_many_items'],
+      ['/userIds/5', 'invalid_uuid'],
+    ]);
+  });
 });
