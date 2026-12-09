@@ -29,7 +29,7 @@ const PRESS =
 export type TileRenderer = (
   participant: MediaParticipantState,
   variant: StageTileVariant,
-  options?: { labelReserveRight?: number }
+  options?: { labelReserveRight?: number; tileHeight?: number }
 ) => React.ReactNode;
 
 function clamp(value: number, lo: number, hi: number): number {
@@ -151,7 +151,7 @@ export const Filmstrip: React.FC<{
       >
         {shown.map((p) => (
           <div key={p.identity} className="shrink-0" style={{ width: tileWidth, height: tileHeight }}>
-            {renderTile(p, 'strip')}
+            {renderTile(p, 'strip', { tileHeight })}
           </div>
         ))}
         {more > 0 && (
@@ -185,7 +185,8 @@ export function stripSlotCount(people: number): number {
  * A 16:9 tile for each of `count` slots in a `stripWidth` x `stripHeight` box. Tiles start at the
  * box's full size and shrink to fit it. Bottom: the tiles share the width. Right: they share the
  * height. Past the minimum they stop shrinking, and the strip scrolls. `compact` (the floating
- * window) lowers the minimum so every slot fits the box, and the strip scrolls only past that.
+ * window) first tries the non-compact size and keeps it whenever every slot fits the box, and only
+ * then shrinks toward the compact floor so the slots fit, scrolling past that.
  */
 export function stripTileSize(
   placement: 'right' | 'bottom',
@@ -196,6 +197,14 @@ export function stripTileSize(
 ): { tileWidth: number; tileHeight: number } {
   const n = Math.max(1, count);
   const minWidth = compact ? COMPACT_MIN_STRIP_TILE_WIDTH : MIN_STRIP_TILE_WIDTH;
+  if (compact) {
+    const plain = stripTileSize(placement, stripWidth, stripHeight, count);
+    const fits =
+      placement === 'right'
+        ? n * plain.tileHeight + GAP * (n - 1) <= stripHeight + 0.001
+        : n * plain.tileWidth + GAP * (n - 1) <= stripWidth + 0.001;
+    if (fits) return plain;
+  }
   if (placement === 'right') {
     const tileHeight = Math.max(
       (minWidth * 9) / 16,

@@ -24,6 +24,8 @@ export interface StageTileProps {
   compact?: boolean;
   /** Pixels on the right the name pill must leave free, for the floating self view. */
   labelReserveRight?: number;
+  /** The tile's height in px, as the layout sized it; below 72 px the hand badge shows only its icon. */
+  tileHeight?: number;
 }
 
 const PRESS =
@@ -50,6 +52,7 @@ export const StageTile: React.FC<StageTileProps> = ({
   onHideSelf,
   compact = false,
   labelReserveRight,
+  tileHeight,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -119,15 +122,23 @@ export const StageTile: React.FC<StageTileProps> = ({
 
       {(participant.handRaised || latestReaction) && (
         <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5">
-          {participant.handRaised && (
-            <span
-              aria-label={`${name} raised hand`}
-              className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-200"
-            >
-              <Hand aria-hidden="true" className="h-3 w-3" />
-              <span>Hand raised</span>
-            </span>
-          )}
+          {participant.handRaised &&
+            (variant === 'strip' && tileHeight !== undefined && tileHeight < 72 ? (
+              <span
+                aria-label="Hand raised"
+                className="inline-flex items-center rounded-full border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-xs font-medium text-amber-200"
+              >
+                <Hand aria-hidden="true" className="h-3 w-3" />
+              </span>
+            ) : (
+              <span
+                aria-label={`${name} raised hand`}
+                className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-200"
+              >
+                <Hand aria-hidden="true" className="h-3 w-3" />
+                <span>Hand raised</span>
+              </span>
+            ))}
           {latestReaction && (
             <span
               aria-label={`${name} reacted ${latestReaction.reaction}`}
