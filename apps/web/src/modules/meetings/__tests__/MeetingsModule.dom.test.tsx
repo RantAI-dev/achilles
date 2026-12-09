@@ -424,9 +424,13 @@ describe('MeetingsModule on the demo door', () => {
     expect(screen.queryByRole('button', { name: 'Turn on lobby' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Mute everyone' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'End meeting for all' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Host controls' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+
+    // Jordan is not the host: no Host controls after join either.
+    expect(screen.queryByRole('button', { name: 'Host controls' })).toBeNull();
 
     // Host mutes Jordan -> Jordan sees "The host muted your microphone".
     await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/mute`);
@@ -445,7 +449,8 @@ describe('MeetingsModule on the demo door', () => {
     setActiveMeetingId(created.id);
     mountMeetings(demo, ALEX_ID);
     expect(await screen.findByRole('heading', { name: 'Standup Room' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'End meeting for all' }));
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'End meeting for all' }));
 
     await waitFor(() => {
       expect(screen.getAllByText('Ended · Ended by host').length).toBeGreaterThanOrEqual(1);
@@ -464,7 +469,8 @@ describe('MeetingsModule on the demo door', () => {
     expect(await screen.findByRole('heading', { name: 'Closing Sync' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'End meeting for all' }));
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'End meeting for all' }));
     expect(await screen.findByRole('heading', { name: 'This meeting has ended' })).toBeTruthy();
   }, 15000);
 
@@ -893,30 +899,35 @@ describe('Meetings plan scenarios', () => {
     await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Lock meeting' }));
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Lock meeting' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLocked).toBe(true);
     }, POLL_WAIT);
-    await user.click(await screen.findByRole('button', { name: 'Unlock meeting' }));
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Unlock meeting' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLocked).toBe(false);
     }, POLL_WAIT);
 
-    await user.click(screen.getByRole('button', { name: 'Turn on lobby' }));
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Turn on lobby' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLobbyEnabled).toBe(true);
     }, POLL_WAIT);
-    await user.click(await screen.findByRole('button', { name: 'Turn off lobby' }));
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Turn off lobby' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLobbyEnabled).toBe(false);
     }, POLL_WAIT);
 
     // Mute-all mutes the only remote invitee on the host's stage.
-    await user.click(screen.getByRole('button', { name: 'Mute everyone' }));
+    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Mute everyone' }));
     expect(await screen.findByLabelText(`${JORDAN_NAME} muted`)).toBeTruthy();
 
     // With Jordan's mic off, the panel offers no Mute for him (it only shows

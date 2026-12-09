@@ -1,0 +1,101 @@
+import React from 'react';
+import { Hand, Maximize2, Minimize2, MonitorUp, MoreHorizontal } from 'lucide-react';
+import { MEETING_REACTIONS, type MeetingReaction } from '../../api/media/mediaSession';
+import {
+  MenuContent,
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRoot,
+  MenuSeparator,
+  MenuTrigger,
+} from '../../components/ui/menu';
+import { controlButtonClass } from './stage/controls/ControlButton';
+import type { StageMode, StageViewState } from './stage/stageLayout';
+import type { FullscreenControl } from './stage/useFullscreen';
+
+export interface MeetingBarMoreProps {
+  /** Omit when the user cannot share (not connected, or already sharing: the stage card stops it). */
+  onShare?: () => void;
+  handRaised: boolean;
+  onRaiseHand: () => void;
+  onReact: (reaction: MeetingReaction) => void;
+  view?: StageViewState;
+  onViewChange?: (next: StageViewState) => void;
+  onPictureInPicture?: () => void;
+  fullscreen?: FullscreenControl;
+}
+
+/**
+ * Below 640 px the centre zone keeps mic, camera and Leave; everything else lives in this menu.
+ * The six reactions sit inline, one row, as menu items named by the emoji.
+ */
+export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
+  onShare,
+  handRaised,
+  onRaiseHand,
+  onReact,
+  view,
+  onViewChange,
+  onPictureInPicture,
+  fullscreen,
+}) => (
+  <MenuRoot>
+    <MenuTrigger aria-label="More" className={controlButtonClass()}>
+      <MoreHorizontal aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
+    </MenuTrigger>
+    <MenuContent aria-label="More options" side="top" align="end">
+      {onShare && (
+        <MenuItem onClick={onShare}>
+          <MonitorUp aria-hidden="true" className="h-4 w-4" />
+          Share screen
+        </MenuItem>
+      )}
+      <MenuItem onClick={onRaiseHand}>
+        <Hand aria-hidden="true" className="h-4 w-4" />
+        {handRaised ? 'Lower hand' : 'Raise hand'}
+      </MenuItem>
+      <div className="flex items-center gap-1 px-1 py-1.5">
+        {MEETING_REACTIONS.map((emoji) => (
+          <MenuItem
+            key={emoji}
+            aria-label={emoji}
+            onClick={() => onReact(emoji)}
+            className="h-9 w-9 justify-center p-0 text-lg"
+          >
+            {emoji}
+          </MenuItem>
+        ))}
+      </div>
+      {view && onViewChange && (
+        <>
+          <MenuSeparator />
+          <MenuRadioGroup
+            value={view.mode}
+            onValueChange={(value) => onViewChange({ ...view, mode: value as StageMode })}
+          >
+            <MenuRadioItem value="auto">Auto layout</MenuRadioItem>
+            <MenuRadioItem value="speaker">Speaker view</MenuRadioItem>
+            <MenuRadioItem value="gallery">Gallery view</MenuRadioItem>
+          </MenuRadioGroup>
+          <MenuItem onClick={() => onViewChange({ ...view, hideSelf: !view.hideSelf })}>
+            {view.hideSelf ? 'Show my view' : 'Hide my view'}
+          </MenuItem>
+        </>
+      )}
+      {onPictureInPicture && (
+        <MenuItem onClick={onPictureInPicture}>Picture in picture</MenuItem>
+      )}
+      {fullscreen?.supported && (
+        <MenuItem onClick={() => void fullscreen.toggle()}>
+          {fullscreen.isFullscreen ? (
+            <Minimize2 aria-hidden="true" className="h-4 w-4" />
+          ) : (
+            <Maximize2 aria-hidden="true" className="h-4 w-4" />
+          )}
+          {fullscreen.isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+        </MenuItem>
+      )}
+    </MenuContent>
+  </MenuRoot>
+);

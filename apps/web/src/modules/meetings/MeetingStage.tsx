@@ -4,9 +4,10 @@ import type { MeetingDetail } from '../../api/clients/meetings';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile, WorkspaceAsset } from '../../types/achilles';
 import { MeetingWaitingView } from './MeetingWaitingView';
-import { ParticipantTile } from './ParticipantTile';
 import { formatMeetingStatusLabel } from './state/statusLabel';
 import type { MeetingSessionState } from './state/useMeetingSession';
+import { StageView } from './stage/StageView';
+import type { StageViewState } from './stage/stageLayout';
 
 interface MeetingStageProps {
   meeting: MeetingDetail;
@@ -15,8 +16,28 @@ interface MeetingStageProps {
   canViewLinkedAsset: boolean;
   onOpenAsset: (id: string) => void;
   getUserById: (id: string) => UserProfile;
+  view: StageViewState;
+  onViewChange: (next: StageViewState) => void;
 }
 
+const CO_VIEW_CLASS =
+  'rounded-lg border border-white/15 hover:border-primary/70 bg-white/[0.04] hover:bg-white/[0.07] p-4 flex flex-col items-center justify-center text-center transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer';
+
+function CoViewButton({ asset, onOpen, className }: { asset: WorkspaceAsset; onOpen: (id: string) => void; className?: string }) {
+  return (
+    <button type="button" onClick={() => onOpen(asset.id)} className={`${CO_VIEW_CLASS} ${className ?? ''}`}>
+      <MonitorUp className="h-5 w-5 text-primary mb-2" />
+      <p className="text-sm font-semibold text-zinc-200">Co-Viewing Active Doc</p>
+      <p className="text-xs text-zinc-400 mt-0.5 line-clamp-1">Open {asset.title} →</p>
+    </button>
+  );
+}
+
+/**
+ * The stage area of the meeting page. Connected, it is the StageView (layouts, tiles, screen
+ * share). Waiting, declined, locked, removed and ended show their views; before join it shows the
+ * invited people as a preview.
+ */
 export const MeetingStage: React.FC<MeetingStageProps> = ({
   meeting,
   sessionState,
@@ -24,8 +45,11 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
   canViewLinkedAsset,
   onOpenAsset,
   getUserById,
+  view,
+  onViewChange,
 }) => {
   const { phase, session, snapshot, resetPhase } = sessionState;
+  const coViewAsset = canViewLinkedAsset && linkedAsset ? linkedAsset : null;
 
   if (
     phase === 'waiting' ||
@@ -35,53 +59,41 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
     phase === 'removed' ||
     phase === 'ended'
   ) {
-    return <MeetingWaitingView phase={phase} onBack={resetPhase} />;
+    return (
+      <div className="h-full min-h-0 overflow-y-auto p-4">
+        <MeetingWaitingView phase={phase} onBack={resetPhase} />
+      </div>
+    );
   }
 
   if (phase === 'connected' && snapshot) {
+    const local = snapshot.participants.find((p) => p.isLocal);
     return (
-      <div className="flex-1 flex flex-col gap-3 min-h-0">
+      <div className="relative h-full min-h-0">
         {snapshot.mutedByHost && (
           <div
             role="status"
-            className="rounded-md border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-200"
+            className="absolute left-1/2 top-3 z-20 -translate-x-1/2 whitespace-nowrap rounded-md border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-200"
           >
             The host muted your microphone
           </div>
         )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 flex-1">
-          {snapshot.participants.map((p) => {
-            const user = getUserById(p.userId);
-            const participantReactions = snapshot.reactions.filter(
-              (r) => r.identity === p.identity
-            );
-            return (
-              <ParticipantTile
-                key={p.identity}
-                participant={p}
-                user={user}
-                session={session}
-                reactions={participantReactions}
-                isHostParticipant={p.userId === meeting.hostId}
-              />
-            );
-          })}
-
-          {canViewLinkedAsset && linkedAsset && (
-            <button
-              type="button"
-              onClick={() => onOpenAsset(linkedAsset.id)}
-              className="rounded-lg border border-white/15 hover:border-primary/70 bg-white/[0.04] hover:bg-white/[0.07] p-4 flex flex-col items-center justify-center text-center transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
-            >
-              <MonitorUp className="h-5 w-5 text-primary mb-2" />
-              <p className="text-sm font-semibold text-zinc-200">Co-Viewing Active Doc</p>
-              <p className="text-xs text-zinc-400 mt-0.5 line-clamp-1">
-                Open {linkedAsset.title} →
-              </p>
-            </button>
-          )}
-        </div>
+        <StageView
+          snapshot={snapshot}
+          session={session}
+          userOf={getUserById}
+          view={view}
+          onViewChange={onViewChange}
+          hostUserId={meeting.hostId}
+        />
+        {local?.screenSharing && (
+          <span className="absolute left-3 top-3 z-10 rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white">
+            Sharing screen
+          </span>
+        )}
+        {coViewAsset && (
+          <CoViewButton asset={coViewAsset} onOpen={onOpenAsset} className="absolute right-3 top-3 z-10 max-w-xs" />
+        )}
       </div>
     );
   }
@@ -89,11 +101,13 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
   // A meeting whose detail already says ended opens on the ended view, not the pre-join preview.
   if (meeting.status === 'ended') {
     return (
-      <MeetingWaitingView
-        phase="ended"
-        onBack={resetPhase}
-        endReasonLabel={formatMeetingStatusLabel(meeting)}
-      />
+      <div className="h-full min-h-0 overflow-y-auto p-4">
+        <MeetingWaitingView
+          phase="ended"
+          onBack={resetPhase}
+          endReasonLabel={formatMeetingStatusLabel(meeting)}
+        />
+      </div>
     );
   }
 
@@ -101,52 +115,42 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
   const invited = meeting.participants.filter((p) => p.admissionState !== 'rejected');
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 flex-1">
-      {invited.map((p) => {
-        const user = getUserById(p.userId);
-        const badge =
-          p.isConnected
-            ? 'In room'
-            : p.userId === meeting.hostId
-              ? 'Host'
-              : p.admissionState === 'waiting'
-                ? 'In lobby'
-                : 'Invited';
-        return (
-          <div
-            key={p.userId}
-            className="relative rounded-lg bg-zinc-900/90 border border-white/10 flex flex-col items-center justify-center p-4 min-h-[160px]"
-          >
-            <UserAvatar user={user} size="lg" />
-            <p className="mt-2.5 text-sm font-semibold text-zinc-100">{user.name}</p>
-            <p className="text-xs text-zinc-400">{user.role}</p>
-            <span className="absolute bottom-2.5 left-2.5 rounded border border-white/10 bg-zinc-950/80 px-2 py-0.5 text-xs text-zinc-300">
-              {badge}
-            </span>
+    <div className="h-full min-h-0 overflow-y-auto p-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {invited.map((p) => {
+          const user = getUserById(p.userId);
+          const badge =
+            p.isConnected
+              ? 'In room'
+              : p.userId === meeting.hostId
+                ? 'Host'
+                : p.admissionState === 'waiting'
+                  ? 'In lobby'
+                  : 'Invited';
+          return (
+            <div
+              key={p.userId}
+              className="relative rounded-lg bg-zinc-900/90 border border-white/10 flex flex-col items-center justify-center p-4 min-h-[160px]"
+            >
+              <UserAvatar user={user} size="lg" />
+              <p className="mt-2.5 text-sm font-semibold text-zinc-100">{user.name}</p>
+              <p className="text-xs text-zinc-400">{user.role}</p>
+              <span className="absolute bottom-2.5 left-2.5 rounded border border-white/10 bg-zinc-950/80 px-2 py-0.5 text-xs text-zinc-300">
+                {badge}
+              </span>
+            </div>
+          );
+        })}
+
+        {invited.length === 0 && (
+          <div className="col-span-full flex flex-col items-center justify-center text-zinc-400 gap-2 py-8">
+            <Users className="h-6 w-6" />
+            <p className="text-xs">No participants in this room yet.</p>
           </div>
-        );
-      })}
+        )}
 
-      {invited.length === 0 && (
-        <div className="col-span-full flex flex-col items-center justify-center text-zinc-400 gap-2 py-8">
-          <Users className="h-6 w-6" />
-          <p className="text-xs">No participants in this room yet.</p>
-        </div>
-      )}
-
-      {canViewLinkedAsset && linkedAsset && (
-        <button
-          type="button"
-          onClick={() => onOpenAsset(linkedAsset.id)}
-          className="rounded-lg border border-white/15 hover:border-primary/70 bg-white/[0.04] hover:bg-white/[0.07] p-4 flex flex-col items-center justify-center text-center transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer"
-        >
-          <MonitorUp className="h-5 w-5 text-primary mb-2" />
-          <p className="text-sm font-semibold text-zinc-200">Co-Viewing Active Doc</p>
-          <p className="text-xs text-zinc-400 mt-0.5 line-clamp-1">
-            Open {linkedAsset.title} →
-          </p>
-        </button>
-      )}
+        {coViewAsset && <CoViewButton asset={coViewAsset} onOpen={onOpenAsset} />}
+      </div>
     </div>
   );
 };

@@ -120,7 +120,9 @@ describe('MeetingsModule and the calendar', () => {
     await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
 
     expect(await screen.findByRole('heading', { name: 'Weekly product sync' })).toBeTruthy();
-    expect(await screen.findByRole('button', { name: 'Turn off lobby' })).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'Host controls' }));
+    expect(await screen.findByRole('menuitem', { name: 'Turn off lobby' })).toBeTruthy();
+    await user.keyboard('{Escape}');
     expect(screen.queryByText('Meeting created, calendar event not added')).toBeNull();
   });
 

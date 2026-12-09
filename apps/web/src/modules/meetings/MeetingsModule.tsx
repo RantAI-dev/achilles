@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Video } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import {
@@ -13,19 +13,29 @@ import {
   usePatchMeeting,
 } from '../../api/queries/useMeetings';
 import { Button } from '../../components/ui/button';
+import { PortalContainerContext } from '../../components/ui/portalContainer';
 import { canViewAsset } from '../../lib/permissions';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
 import { MeetingControlBar } from './MeetingControlBar';
 import { MeetingHeader } from './MeetingHeader';
+import type { MeetingHostActions } from './HostMenu';
 import { MeetingNotesPanel } from './MeetingNotesPanel';
 import { MeetingParticipantsPanel } from './MeetingParticipantsPanel';
+import { MeetingSidePanel, MeetingSidePanelDrawer, defaultMeetingPanel, type MeetingPanel } from './MeetingSidePanel';
 import { MeetingStage } from './MeetingStage';
 import { NewMeetingDialog } from './NewMeetingDialog';
 import { useMeetingAgendaDocId } from './state/meetingAgenda';
 import { useMeetingNotes } from './state/meetingNotes';
+import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { useMeetingSession } from './state/useMeetingSession';
+import { StageAudio } from './stage/StageAudio';
+import { useFullscreen } from './stage/useFullscreen';
+import { useIdleControls } from './stage/useIdleControls';
+import { usePictureInPicture } from './stage/usePictureInPicture';
+import { useStageViewState } from './stage/useStageViewState';
 
 export const MeetingsModule: React.FC = () => {
   const {
@@ -42,9 +52,11 @@ export const MeetingsModule: React.FC = () => {
   const isGuest = currentUser.orgRole === 'guest';
   const canCreate = !isGuest && canAccess('meetings');
 
-  const { data: meetings = [] } = useMeetingsList({ enabled: canAccess('meetings') });
+  const { data: allMeetings = [] } = useMeetingsList({ enabled: canAccess('meetings') });
+  // The default pick is a room or schedule item; a call opened by id still resolves below.
+  const listedMeetings = allMeetings.filter(isListedMeeting);
   const resolvedId =
-    meetings.find((m) => m.id === activeMeetingId)?.id ?? meetings[0]?.id ?? null;
+    allMeetings.find((m) => m.id === activeMeetingId)?.id ?? listedMeetings[0]?.id ?? null;
 
   // Poll detail on a 3s/5s cadence depending on waiting state or host lobby/live state.
   // First fetch without polling; once detail + session state are known, pollMs adjusts.
@@ -76,6 +88,26 @@ export const MeetingsModule: React.FC = () => {
       showToast('Meeting error', sessionState.errorMessage, 'info');
     }
   }, [sessionState.errorMessage, showToast]);
+
+  // The side panel: Participants (or Notes when the meeting has notes) by default at 1024 px and
+  // wider, none below. A choice the user makes stays until the meeting changes the default.
+  const wide = useMediaQuery('(min-width: 1024px)');
+  const [panelChoice, setPanelChoice] = useState<MeetingPanel | null | undefined>(undefined);
+  const panel = panelChoice !== undefined ? panelChoice : defaultMeetingPanel(wide, Boolean(notes));
+  const stageView = useStageViewState();
+
+  // The fullscreen element is the stage area (the stage, the bar and the side panel). It provides
+  // PortalContainerContext with itself, so menus and the sheet show in fullscreen.
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageBox, setStageBox] = useState<HTMLDivElement | null>(null);
+  const attachStageBox = useCallback((el: HTMLDivElement | null) => {
+    stageRef.current = el;
+    setStageBox(el);
+  }, []);
+  const fullscreen = useFullscreen(stageRef);
+  const controlsVisible = useIdleControls(stageRef, { enabled: fullscreen.isFullscreen });
+  const connected = sessionState.phase === 'connected';
+  const pip = usePictureInPicture(stageRef, connected);
 
   const runHostAction = async (fn: () => Promise<unknown>, fallbackMessage: string) => {
     try {
@@ -130,105 +162,131 @@ export const MeetingsModule: React.FC = () => {
     muteAllParticipants.isPending ||
     endMeeting.isPending;
 
+  const hostActions: MeetingHostActions = {
+    isBusy: isHostBusy,
+    onToggleLock: () =>
+      void runHostAction(
+        () => patchMeeting.mutateAsync({ id: meeting.id, patch: { isLocked: !meeting.isLocked } }),
+        'Could not update the meeting lock setting.'
+      ),
+    onToggleLobby: () =>
+      void runHostAction(
+        () =>
+          patchMeeting.mutateAsync({
+            id: meeting.id,
+            patch: { isLobbyEnabled: !meeting.isLobbyEnabled },
+          }),
+        'Could not update the lobby setting.'
+      ),
+    onMuteAll: () =>
+      void runHostAction(
+        () => muteAllParticipants.mutateAsync(meeting.id),
+        'Could not mute everyone.'
+      ),
+    onEndForAll: () =>
+      void runHostAction(
+        () => endMeeting.mutateAsync(meeting.id),
+        'Could not end this meeting.'
+      ),
+  };
+
+  const participantsNode = (
+    <MeetingParticipantsPanel
+      meeting={meeting}
+      isHost={isHost}
+      isBusy={isHostBusy}
+      snapshot={sessionState.snapshot}
+      getUserById={getUserById}
+      onAdmit={(userId) =>
+        void runHostAction(
+          () => admitParticipant.mutateAsync({ id: meeting.id, userId }),
+          'Could not admit this participant.'
+        )
+      }
+      onDeny={(userId) =>
+        void runHostAction(
+          () => denyParticipant.mutateAsync({ id: meeting.id, userId }),
+          'Could not deny this participant.'
+        )
+      }
+      onMute={(userId) =>
+        void runHostAction(
+          () => muteParticipant.mutateAsync({ id: meeting.id, userId }),
+          'Could not mute this participant.'
+        )
+      }
+      onRemove={(userId) =>
+        void runHostAction(
+          () => kickParticipant.mutateAsync({ id: meeting.id, userId }),
+          'Could not remove this participant.'
+        )
+      }
+    />
+  );
+
+  const notesNode = notes ? (
+    <MeetingNotesPanel
+      meetingId={meeting.id}
+      meetingTitle={meeting.title}
+      isIdle={meeting.status === 'idle'}
+      notes={notes}
+      isGuest={isGuest}
+      getUserById={getUserById}
+    />
+  ) : null;
+
+  const sidePanelProps = {
+    panel: panel ?? 'participants',
+    onClose: () => setPanelChoice(null),
+    participants: participantsNode,
+    notes: notesNode,
+  };
+
   return (
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
       <MeetingHeader
         meeting={meeting}
-        isHost={isHost}
         canCreate={canCreate}
-        isPatchPending={patchMeeting.isPending}
         onNewMeeting={() => setCreateDialogOpen(true)}
-        onToggleLock={() =>
-          void runHostAction(
-            () => patchMeeting.mutateAsync({ id: meeting.id, patch: { isLocked: !meeting.isLocked } }),
-            'Could not update the meeting lock setting.'
-          )
-        }
-        onToggleLobby={() =>
-          void runHostAction(
-            () =>
-              patchMeeting.mutateAsync({
-                id: meeting.id,
-                patch: { isLobbyEnabled: !meeting.isLobbyEnabled },
-              }),
-            'Could not update the lobby setting.'
-          )
-        }
       />
 
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-        <div className="flex-1 flex flex-col min-w-0 p-5 pb-24 overflow-y-auto">
-          <div className="flex-1 min-h-[300px] rounded-lg bg-zinc-950 border border-border p-4 flex flex-col justify-between">
-            <MeetingStage
-              meeting={meeting}
-              sessionState={sessionState}
-              linkedAsset={linkedAsset}
-              canViewLinkedAsset={canViewLinkedAsset}
-              onOpenAsset={openWorkspaceAsset}
-              getUserById={getUserById}
-            />
-            <MeetingControlBar meeting={meeting} sessionState={sessionState} />
-          </div>
-        </div>
-
-        <div className="w-full lg:w-[410px] shrink-0 border-t lg:border-t-0 lg:border-l border-border bg-card flex flex-col min-h-0 overflow-hidden">
-          <div className="p-4 border-b border-border overflow-y-auto max-h-[50%]">
-            <MeetingParticipantsPanel
-              meeting={meeting}
-              isHost={isHost}
-              isBusy={isHostBusy}
-              snapshot={sessionState.snapshot}
-              getUserById={getUserById}
-              onAdmit={(userId) =>
-                void runHostAction(
-                  () => admitParticipant.mutateAsync({ id: meeting.id, userId }),
-                  'Could not admit this participant.'
-                )
-              }
-              onDeny={(userId) =>
-                void runHostAction(
-                  () => denyParticipant.mutateAsync({ id: meeting.id, userId }),
-                  'Could not deny this participant.'
-                )
-              }
-              onMute={(userId) =>
-                void runHostAction(
-                  () => muteParticipant.mutateAsync({ id: meeting.id, userId }),
-                  'Could not mute this participant.'
-                )
-              }
-              onRemove={(userId) =>
-                void runHostAction(
-                  () => kickParticipant.mutateAsync({ id: meeting.id, userId }),
-                  'Could not remove this participant.'
-                )
-              }
-              onMuteAll={() =>
-                void runHostAction(
-                  () => muteAllParticipants.mutateAsync(meeting.id),
-                  'Could not mute everyone.'
-                )
-              }
-              onEndForAll={() =>
-                void runHostAction(
-                  () => endMeeting.mutateAsync(meeting.id),
-                  'Could not end this meeting.'
-                )
-              }
-            />
+      <div ref={attachStageBox} className="flex-1 min-h-0 flex overflow-hidden">
+        <PortalContainerContext.Provider value={stageBox}>
+          <div className="flex-1 min-h-0 min-w-0 flex flex-col p-3 md:p-4">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-lg border border-border bg-zinc-950">
+              <div className="flex-1 min-h-0 relative">
+                <MeetingStage
+                  meeting={meeting}
+                  sessionState={sessionState}
+                  linkedAsset={linkedAsset}
+                  canViewLinkedAsset={canViewLinkedAsset}
+                  onOpenAsset={openWorkspaceAsset}
+                  getUserById={getUserById}
+                  view={stageView.view}
+                  onViewChange={stageView.setView}
+                />
+              </div>
+              <MeetingControlBar
+                meeting={meeting}
+                sessionState={sessionState}
+                view={stageView.view}
+                onViewChange={stageView.setView}
+                onPictureInPicture={pip.supported ? () => void pip.enter() : undefined}
+                isHost={isHost}
+                host={hostActions}
+                panel={panel}
+                onPanelChange={setPanelChoice}
+                notesAvailable={Boolean(notes)}
+                fullscreen={fullscreen}
+                controlsVisible={controlsVisible}
+              />
+            </div>
           </div>
 
-          {notes && (
-            <MeetingNotesPanel
-              meetingId={meeting.id}
-              meetingTitle={meeting.title}
-              isIdle={meeting.status === 'idle'}
-              notes={notes}
-              isGuest={isGuest}
-              getUserById={getUserById}
-            />
-          )}
-        </div>
+          {panel && wide && <MeetingSidePanel {...sidePanelProps} />}
+          {panel && !wide && <MeetingSidePanelDrawer {...sidePanelProps} />}
+          <StageAudio session={sessionState.session} />
+        </PortalContainerContext.Provider>
       </div>
 
       <NewMeetingDialog
