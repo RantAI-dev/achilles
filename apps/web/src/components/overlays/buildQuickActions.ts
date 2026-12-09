@@ -4,12 +4,20 @@ import {
   Calendar,
   CheckCircle2,
   CheckSquare,
+  ClipboardList,
+  Database,
+  FileSpreadsheet,
+  FileText,
   Mail,
+  MessageSquarePlus,
+  Presentation,
+  UsersRound,
   Video,
 } from 'lucide-react';
 import type { FeatureKey } from '../../api/access';
+import { chatNav } from '../../modules/chat/state/chatNav';
 import { setCreateDialogOpen as setMeetingCreateDialogOpen } from '../../modules/meetings/state/meetingsNav';
-import type { ModuleId } from '../../types/achilles';
+import type { ModuleId, WorkspaceAssetType } from '../../types/achilles';
 
 export interface QuickAction {
   id: string;
@@ -31,7 +39,16 @@ interface BuildQuickActionsArgs {
   setCreateApprovalModalOpen: (open: boolean) => void;
   setAgentDialogOpen: (open: boolean) => void;
   openComposeMail: () => void;
+  createWorkspaceAsset: (type: WorkspaceAssetType) => void;
+  openBaseTemplateModal: () => void;
 }
+
+const WORKSPACE_CREATES: { type: WorkspaceAssetType; label: string; keywords: string; Icon: QuickAction['Icon']; iconClass: string }[] = [
+  { type: 'doc', label: 'New Document', keywords: 'doc document page write', Icon: FileText, iconClass: 'text-sky-600 dark:text-sky-400' },
+  { type: 'sheet', label: 'New Spreadsheet', keywords: 'sheet spreadsheet table numbers', Icon: FileSpreadsheet, iconClass: 'text-emerald-600 dark:text-emerald-400' },
+  { type: 'slide', label: 'New Presentation', keywords: 'slide deck presentation', Icon: Presentation, iconClass: 'text-amber-600 dark:text-amber-400' },
+  { type: 'form', label: 'New Form', keywords: 'form survey questionnaire', Icon: ClipboardList, iconClass: 'text-rose-600 dark:text-rose-400' },
+];
 
 export function buildQuickActions({
   canAccess,
@@ -43,6 +60,8 @@ export function buildQuickActions({
   setCreateApprovalModalOpen,
   setAgentDialogOpen,
   openComposeMail,
+  createWorkspaceAsset,
+  openBaseTemplateModal,
 }: BuildQuickActionsArgs): QuickAction[] {
   return [
     ...(canAccess('tasks')
@@ -121,6 +140,57 @@ export function buildQuickActions({
             run: () => {
               setActiveModule('agents');
               setAgentDialogOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(canAccess('workspace')
+      ? [
+          ...WORKSPACE_CREATES.map(({ type, ...rest }) => ({
+            id: `new-${type}`,
+            hint: 'Workspace',
+            ...rest,
+            run: () => createWorkspaceAsset(type),
+          })),
+          {
+            id: 'new-base',
+            label: 'New Base',
+            hint: 'Workspace',
+            keywords: 'base database records app',
+            Icon: Database,
+            iconClass: 'text-foreground/75',
+            run: () => openBaseTemplateModal(),
+          },
+        ]
+      : []),
+    ...(!isGuest && canAccess('chat')
+      ? [
+          {
+            id: 'new-group',
+            label: 'New Group Chat',
+            hint: 'Chat',
+            keywords: 'group chat channel conversation',
+            Icon: UsersRound,
+            iconClass: 'text-sky-600 dark:text-sky-400',
+            run: () => {
+              setActiveModule('chat');
+              chatNav.openGroupDialog([]);
+            },
+          },
+        ]
+      : []),
+    ...(canAccess('chat')
+      ? [
+          {
+            id: 'new-dm',
+            label: 'New Direct Message',
+            hint: 'Chat',
+            keywords: 'direct message dm chat',
+            Icon: MessageSquarePlus,
+            iconClass: 'text-emerald-600 dark:text-emerald-400',
+            run: () => {
+              setActiveModule('chat');
+              chatNav.openDmDialog();
             },
           },
         ]

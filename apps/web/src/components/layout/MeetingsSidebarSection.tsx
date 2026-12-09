@@ -26,13 +26,13 @@ export const MeetingsSidebarSection: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-        <h2 className="text-base font-semibold text-foreground">Meetings</h2>
+      <div className="h-14 px-4 flex items-center justify-between shrink-0">
+        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Meetings</h2>
         <span className="text-xs text-muted-foreground">Video Rooms</span>
       </div>
 
-      <div className="flex-1 p-3 pb-20 overflow-y-auto">
-        <div className="px-3 mb-1.5 flex items-center justify-between">
+      <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+        <div className="px-2 pt-2 mb-1.5 flex items-center justify-between">
           <p className="text-xs font-medium text-muted-foreground">Rooms &amp; Schedule</p>
           {!isGuest && (
             <Tooltip content="New Meeting">
@@ -58,7 +58,7 @@ export const MeetingsSidebarSection: React.FC = () => {
                 onClick={() => setActiveMeetingId(m.id)}
                 className={`w-full text-left rounded-lg border p-3 transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                   active
-                    ? 'border-primary/40 bg-primary/10'
+                    ? 'border-transparent bg-brand-soft'
                     : 'border-border bg-background/60 hover:bg-sidebar-accent'
                 }`}
               >

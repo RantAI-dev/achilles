@@ -58,11 +58,19 @@ describe('overlay feature gates', () => {
   });
 
   it('hides CopilotDrawer when copilot is hidden', () => {
-    const view = mountWithAccess(['tasks'], <CopilotDrawer dockLayer="bottom" />);
+    const OpenCopilot = () => {
+      const { setCopilotOpen } = useAchilles();
+      useEffect(() => {
+        setCopilotOpen(true);
+      }, [setCopilotOpen]);
+      return <CopilotDrawer />;
+    };
+
+    const view = mountWithAccess(['tasks'], <OpenCopilot />);
     expect(screen.queryByPlaceholderText(/Ask Copilot/)).toBeNull();
     view.unmount();
 
-    mountWithAccess(['tasks', 'copilot'], <CopilotDrawer dockLayer="bottom" />);
+    mountWithAccess(['tasks', 'copilot'], <OpenCopilot />);
     expect(screen.getByPlaceholderText(/Ask Copilot/)).toBeTruthy();
   });
 

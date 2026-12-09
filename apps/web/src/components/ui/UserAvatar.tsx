@@ -16,6 +16,23 @@ export const STATUS_LABELS: Record<PresenceStatus, string> = {
   ooo: 'Out of Office',
 };
 
+/** Initials colour for a solid avatar fill: a deep shade of the same hue on bright fills,
+ *  white on deep ones, whichever reads better (WCAG contrast). */
+function initialsColor(hex: string): string | undefined {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return undefined;
+  const n = parseInt(m[1], 16);
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  const onWhite = 1.05 / (lum + 0.05);
+  // The deep shade sits near 2% luminance, so compare against that.
+  const onDeep = (lum + 0.05) / 0.07;
+  return onDeep > onWhite ? `color-mix(in oklab, ${hex} 28%, #000)` : undefined;
+}
+
 interface UserAvatarProps {
   user: UserProfile;
   size?: 'xs' | 'sm' | 'md' | 'lg';
@@ -47,9 +64,18 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
         className={cn(
           dims,
           !isHex && user.avatarColor,
-          'inline-flex items-center justify-center rounded-full font-semibold text-white tracking-tight select-none'
+          'user-avatar inline-flex items-center justify-center rounded-full font-semibold text-white tracking-tight select-none'
         )}
-        style={isHex ? { backgroundColor: user.avatarColor } : undefined}
+        style={
+          isHex
+            ? ({
+                '--av': user.avatarColor,
+                '--av-ink': initialsColor(user.avatarColor) ?? '#ffffff',
+                backgroundColor: 'var(--av-fill, var(--av))',
+                color: 'var(--av-text, var(--av-ink))',
+              } as React.CSSProperties)
+            : undefined
+        }
         title={`${user.name} · ${user.role}`}
       >
         {user.initials}

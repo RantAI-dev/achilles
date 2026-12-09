@@ -43,18 +43,20 @@ export const Tooltip: React.FC<TooltipProps> = ({
   disabled = false,
   className,
 }) => {
-  if (disabled || !content) {
+  if (!content) {
     return children;
   }
 
+  // Disabling keeps the same tree: swapping in the bare child would remount it, and a menu that
+  // uses this child as its anchor (profile, Apps) would then open at the top-left corner.
   return (
-    <BaseTooltip.Root>
+    <BaseTooltip.Root disabled={disabled}>
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side={side} align={align} sideOffset={sideOffset} className="z-50">
           <BaseTooltip.Popup
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md border border-border bg-popover px-2 py-1 text-xs font-medium text-popover-foreground shadow-md select-none pointer-events-none',
+              'inline-flex items-center gap-2 rounded-md bg-tip px-2 py-[5px] text-xs leading-4 font-medium text-tip-foreground select-none pointer-events-none',
               'origin-[var(--transform-origin)] transition-[transform,opacity] duration-[125ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
               'data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.97]',
               'data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.97]',
@@ -64,7 +66,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
           >
             <span>{content}</span>
             {shortcut && (
-              <kbd className="rounded border border-border/80 bg-muted/70 px-1 py-0.5 text-[10px] font-mono leading-none text-muted-foreground tabular-nums">
+              <kbd className="rounded bg-[rgb(127_127_127/0.22)] px-1 py-0.5 text-[11px] leading-none opacity-85">
                 {shortcut}
               </kbd>
             )}

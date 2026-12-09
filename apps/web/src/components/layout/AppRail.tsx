@@ -1,285 +1,198 @@
-import React from 'react';
-import {
-  Bot,
-  Calendar,
-  CheckCircle2,
-  CheckSquare,
-  FolderKanban,
-  Home,
-  Mail,
-  MessageSquare,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-  Shield,
-  Sun,
-  Users,
-  Video,
-} from 'lucide-react';
-import { useAccess } from '../../api/AccessProvider';
+import React, { useRef, useState } from 'react';
+import { PanelLeft } from 'lucide-react';
+import { MotionConfig, Reorder } from 'motion/react';
 import { useConversations } from '../../modules/chat/state/useChat';
-import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
 import type { ModuleId } from '../../types/achilles';
 import { Tooltip } from '../ui/tooltip';
 import { ProfileMenu } from './ProfileMenu';
-import { QuickCreateMenu } from './QuickCreateMenu';
+import { RailAppsMenu } from './RailAppsMenu';
+import { DEFAULT_RAIL_ORDER, RAIL_ITEMS, type RailItem } from './railItems';
+import { mergeShownOrder, useRailPrefs } from './railPrefs';
+import { useModuleMenu } from './useModuleMenu';
 import { useShellModules } from './useShellModules';
 
-interface NavItem {
-  id: ModuleId;
-  label: string;
-  Icon: React.FC<{ className?: string }>;
-}
+const numberFormat = new Intl.NumberFormat('en-US');
 
-const PRIMARY_ITEMS: NavItem[] = [
-  { id: 'home', label: 'Home', Icon: Home },
-  { id: 'agents', label: 'Agents', Icon: Bot },
-  { id: 'chat', label: 'Chat', Icon: MessageSquare },
-  { id: 'mail', label: 'Mail', Icon: Mail },
-  { id: 'calendar', label: 'Calendar', Icon: Calendar },
-  { id: 'meetings', label: 'Meetings', Icon: Video },
-  { id: 'workspace', label: 'Workspace', Icon: FolderKanban },
-  { id: 'tasks', label: 'Tasks', Icon: CheckSquare },
-  { id: 'approvals', label: 'Approvals', Icon: CheckCircle2 },
-  { id: 'contacts', label: 'Contacts', Icon: Users },
-];
-
-const ADMIN_ITEM: NavItem = { id: 'admin', label: 'Admin', Icon: Shield };
-
+/**
+ * Icon-only module rail on the canvas: the mark on top (also the module-menu toggle), Home, the
+ * user's apps (drag to reorder; the Apps menu or a right-click hides, shows and reorders them),
+ * Admin and the one profile entry at the bottom.
+ */
 export const AppRail: React.FC = () => {
   const {
+    appMode,
     activeModule,
     setActiveModule,
-    navExpanded: navExpandedPreference,
-    toggleNavExpanded,
-    darkMode,
-    toggleDarkMode,
-    organization,
-    setSearchOpen,
+    setAppMode,
+    setHomeInConversation,
     unreadMailCount,
-    openTasksCount,
-    pendingApprovalsCount,
+    currentUser,
   } = useAchilles();
-  // Below md the rail stays icon-only so a 390px screen keeps room for the module.
-  const isNarrow = useMediaQuery('(max-width: 767px)');
-  const navExpanded = navExpandedPreference && !isNarrow;
-  const { canAccess } = useAccess();
   const shellModules = useShellModules();
+  // The mark doubles as the module-menu toggle wherever a module menu exists; on Home it goes home.
+  const menu = useModuleMenu();
   const { data: conversations = [] } = useConversations();
   const unreadChatCount = conversations.reduce((sum, c) => sum + c.unreadCount, 0);
 
-  const canSearch = canAccess('search');
-  const visiblePrimaryItems = PRIMARY_ITEMS.filter((item) => shellModules.includes(item.id));
   const showAdmin = shellModules.includes('admin');
+  const rail = useRailPrefs(currentUser.id, DEFAULT_RAIL_ORDER.filter((id) => shellModules.includes(id)));
+  const [appsOpen, setAppsOpen] = useState(false);
+  // A drag that ends on an icon must not also open that module.
+  const draggingRef = useRef(false);
+  const railRef = useRef<HTMLElement>(null);
 
-  const getBadge = (id: ModuleId): number | undefined => {
-    if (id === 'chat' && unreadChatCount > 0) return unreadChatCount;
-    if (id === 'mail' && unreadMailCount > 0) return unreadMailCount;
-    if (id === 'tasks' && openTasksCount > 0) return openTasksCount;
-    if (id === 'approvals' && pendingApprovalsCount > 0) return pendingApprovalsCount;
-    return undefined;
+  // Only unread messages earn a rail badge; open tasks and approvals are counted in their module menu.
+  const getUnread = (id: ModuleId): number => {
+    if (id === 'chat') return unreadChatCount;
+    if (id === 'mail') return unreadMailCount;
+    return 0;
   };
 
-  const renderNavItem = ({ id, label, Icon }: NavItem) => {
-    const active = activeModule === id;
-    const badge = getBadge(id);
-    const isAlertCounter = id === 'chat' || id === 'mail';
-
-    if (navExpanded) {
-      return (
-        <button
-          key={id}
-          type="button"
-          onClick={() => setActiveModule(id)}
-          className={`h-9 w-full px-2.5 rounded-lg flex items-center gap-2.5 text-sm transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-            active
-              ? 'bg-primary/12 text-primary font-medium'
-              : 'text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground font-normal'
-          }`}
-        >
-          <Icon className="h-[18px] w-[18px] shrink-0" />
-          <span className="truncate flex-1 text-left">{label}</span>
-          {badge !== undefined && (
-            <span
-              className={`h-5 min-w-5 px-1.5 rounded-full text-[11px] tabular-nums flex items-center justify-center shrink-0 ${
-                isAlertCounter
-                  ? 'font-semibold bg-destructive text-white'
-                  : 'font-medium bg-foreground/10 text-muted-foreground'
-              }`}
-            >
-              {badge}
-            </span>
-          )}
-        </button>
-      );
+  const goHome = () => {
+    if (shellModules.length === 0) return;
+    setAppMode('prototype');
+    if (shellModules.includes('home')) {
+      setActiveModule('home');
+      setHomeInConversation(false);
+    } else {
+      setActiveModule(shellModules[0]);
     }
+  };
 
+  const renderNavItem = ({ id, label, Icon }: RailItem) => {
+    const active = appMode === 'prototype' && activeModule === id;
+    const unread = getUnread(id);
     return (
-      <Tooltip key={id} content={label} side="right">
+      <Tooltip key={id} content={label} side="right" sideOffset={4}>
         <button
           type="button"
-          onClick={() => setActiveModule(id)}
-          aria-label={label}
-          className={`relative h-10 w-10 mx-auto rounded-lg flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-            active
-              ? 'bg-primary/12 text-primary'
-              : 'text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground'
-          }`}
+          onClick={() => {
+            if (!draggingRef.current) setActiveModule(id);
+          }}
+          aria-label={unread > 0 ? `${label}, ${numberFormat.format(unread)} unread` : label}
+          aria-current={active ? 'page' : undefined}
+          className="group h-10 w-11 shrink-0 grid place-items-center rounded-xl outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Icon className="h-[19px] w-[19px] shrink-0" />
-          {badge !== undefined && (
-            <span
-              className={`absolute top-1 right-1 h-4 min-w-4 px-1 rounded-full text-[10px] font-semibold tabular-nums ring-2 ring-sidebar flex items-center justify-center ${
-                isAlertCounter
-                  ? 'bg-destructive text-white'
-                  : 'bg-foreground/15 text-foreground'
-              }`}
-            >
-              {badge}
-            </span>
-          )}
+          <span
+            className={`relative h-9 w-10 grid place-items-center rounded-[10px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] group-active:scale-[0.94] ${
+              active
+                ? 'bg-rail-on text-brand-text'
+                : 'text-fg-2 group-hover:bg-canvas-hover group-hover:text-foreground'
+            }`}
+          >
+            <Icon className="h-5 w-5" />
+            {unread > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-px left-[23px] h-4 min-w-[18px] px-[5px] grid place-items-center rounded-full bg-badge text-badge-foreground text-[10px] font-semibold leading-none tabular-nums shadow-[0_0_0_2px_var(--canvas)]"
+              >
+                {numberFormat.format(unread)}
+              </span>
+            )}
+          </span>
         </button>
       </Tooltip>
     );
   };
 
   return (
-    <aside
-      className={`${
-        navExpanded ? 'w-[220px]' : 'w-[64px]'
-      } shrink-0 border-r border-sidebar-border bg-sidebar flex flex-col justify-between select-none z-20 transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]`}
-    >
-      {/* Top Header Area */}
-      {navExpanded ? (
-        <div className="px-3 pt-3 pb-2 space-y-2.5 shrink-0">
-          <div className="flex items-center justify-between">
-            <ProfileMenu />
-            <div className="flex items-center gap-1">
-              <QuickCreateMenu navExpanded />
-              <Tooltip content="Collapse sidebar" side="right">
-                <button
-                  type="button"
-                  onClick={toggleNavExpanded}
-                  aria-label="Collapse sidebar"
-                  className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                >
-                  <PanelLeftClose className="h-[18px] w-[18px]" />
-                </button>
-              </Tooltip>
-            </div>
-          </div>
-
-          {canSearch && (
+    <aside ref={railRef} className="w-[60px] shrink-0 h-full flex flex-col items-center gap-1 pb-2 bg-canvas select-none z-20">
+      <div className="h-12 w-full shrink-0 grid place-items-center">
+        {menu.hasMenu ? (
+          <Tooltip content={menu.label} side="right" sideOffset={4}>
             <button
               type="button"
-              onClick={() => setSearchOpen(true)}
-              className="h-9 w-full rounded-lg border border-border bg-muted/50 hover:bg-muted/80 px-2.5 flex items-center gap-2 text-sm text-muted-foreground transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              onClick={menu.toggle}
+              aria-label={menu.label}
+              aria-pressed={menu.open}
+              className="group relative h-8 w-8 rounded-[9px] transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-95 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
             >
-              <Search className="h-4 w-4 shrink-0" />
-              <span className="truncate flex-1 text-left">Search</span>
-              <kbd className="inline-flex items-center rounded border border-border bg-background/80 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground shrink-0">
-                ⌘K
-              </kbd>
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 grid place-items-center rounded-[9px] bg-brand text-brand-foreground text-[15px] font-bold leading-none tracking-[-0.02em] shadow-[inset_0_-2px_0_rgb(0_0_0/0.16)] transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:opacity-0 group-hover:scale-90 group-focus-visible:opacity-0 motion-reduce:transition-none"
+              >
+                A
+              </span>
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 grid place-items-center rounded-[9px] bg-canvas-hover text-foreground opacity-0 scale-90 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100 motion-reduce:transition-none"
+              >
+                <PanelLeft className="h-4 w-4" />
+              </span>
             </button>
-          )}
-        </div>
-      ) : (
-        <div className="px-2 pt-3 pb-2 flex flex-col items-center gap-2 shrink-0">
-          <ProfileMenu />
-          <QuickCreateMenu navExpanded={false} />
-          {canSearch && (
-            <Tooltip content="Search workspace" shortcut="⌘K" side="right">
-              <button
-                type="button"
-                onClick={() => setSearchOpen(true)}
-                aria-label="Search workspace"
-                className="h-9 w-9 rounded-lg border border-border bg-muted/50 hover:bg-muted/80 inline-flex items-center justify-center text-muted-foreground hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                <Search className="h-4 w-4 shrink-0" />
-              </button>
-            </Tooltip>
-          )}
-        </div>
-      )}
-
-      {/* Middle Navigation List */}
-      <nav
-        aria-label="Primary navigation"
-        className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-1 space-y-0.5"
-      >
-        {visiblePrimaryItems.map(renderNavItem)}
-        {showAdmin && (
-          <>
-            {visiblePrimaryItems.length > 0 && (
-              <div className="my-1.5 mx-1 border-t border-sidebar-border/80" />
-            )}
-            {renderNavItem(ADMIN_ITEM)}
-          </>
-        )}
-      </nav>
-
-      {/* Bottom Workspace Footer Card */}
-      <div className="border-t border-sidebar-border px-2.5 py-2.5 shrink-0">
-        {navExpanded ? (
-          <div className="rounded-lg border border-border/80 bg-background/80 px-2.5 py-2 flex items-center justify-between gap-2 shadow-2xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="h-6 w-6 rounded-md bg-[#050a30] text-white dark:bg-primary dark:text-primary-foreground text-xs font-bold flex items-center justify-center shrink-0">
-                {organization.monogram}
-              </div>
-              <span className="text-sm font-medium text-foreground truncate">{organization.name}</span>
-            </div>
-            <Tooltip
-              content={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              side="right"
-            >
-              <button
-                type="button"
-                onClick={toggleDarkMode}
-                aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                className="h-7 w-7 rounded-md inline-flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                {darkMode ? (
-                  <Sun className="h-4 w-4 text-amber-400" />
-                ) : (
-                  <Moon className="h-4 w-4" />
-                )}
-              </button>
-            </Tooltip>
-          </div>
+          </Tooltip>
         ) : (
-          <div className="flex flex-col items-center gap-1.5">
-            <Tooltip
-              content={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              side="right"
+          <Tooltip content="Achilles" side="right" sideOffset={4}>
+            <button
+              type="button"
+              onClick={goHome}
+              aria-label="Achilles Home"
+              className="h-8 w-8 grid place-items-center rounded-[9px] bg-brand text-brand-foreground text-[15px] font-bold leading-none tracking-[-0.02em] shadow-[inset_0_-2px_0_rgb(0_0_0/0.16)] transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:-translate-y-px active:scale-95 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
             >
-              <button
-                type="button"
-                onClick={toggleDarkMode}
-                aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                {darkMode ? (
-                  <Sun className="h-[18px] w-[18px] text-amber-400" />
-                ) : (
-                  <Moon className="h-[18px] w-[18px]" />
-                )}
-              </button>
-            </Tooltip>
-            <Tooltip content="Expand sidebar" side="right">
-              <button
-                type="button"
-                onClick={toggleNavExpanded}
-                aria-label="Expand sidebar"
-                className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                <PanelLeftOpen className="h-[18px] w-[18px]" />
-              </button>
-            </Tooltip>
-          </div>
+              A
+            </button>
+          </Tooltip>
         )}
       </div>
+
+      <nav
+        aria-label="Primary navigation"
+        onContextMenu={(e) => {
+          if (rail.order.length === 0) return;
+          e.preventDefault();
+          setAppsOpen(true);
+        }}
+        className="flex-1 min-h-0 w-full flex flex-col items-center gap-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none]"
+      >
+        {shellModules.includes('home') && renderNavItem(RAIL_ITEMS.home)}
+        <MotionConfig reducedMotion="user">
+          <Reorder.Group
+            as="div"
+            axis="y"
+            values={rail.shown}
+            onReorder={(next) => rail.setOrder(mergeShownOrder(rail.order, rail.hidden, next))}
+            className="flex flex-col items-center gap-1"
+          >
+            {rail.shown.map((id) => (
+              <Reorder.Item
+                key={id}
+                as="div"
+                value={id}
+                onDragStart={() => {
+                  draggingRef.current = true;
+                }}
+                onDragEnd={() => {
+                  window.setTimeout(() => {
+                    draggingRef.current = false;
+                  }, 0);
+                }}
+                whileDrag={{ scale: 1.08, zIndex: 1 }}
+                className="relative cursor-grab active:cursor-grabbing"
+              >
+                {renderNavItem(RAIL_ITEMS[id])}
+              </Reorder.Item>
+            ))}
+          </Reorder.Group>
+        </MotionConfig>
+        {rail.order.length > 0 && (
+          <RailAppsMenu
+            open={appsOpen}
+            onOpenChange={setAppsOpen}
+            rail={rail}
+            onOpenApp={(id) => {
+              setAppMode('prototype');
+              setActiveModule(id);
+            }}
+            hiddenUnread={[...rail.hidden].some((id) => getUnread(id) > 0)}
+            anchor={railRef}
+          />
+        )}
+        <div className="flex-1 min-h-2" />
+        {showAdmin && renderNavItem(RAIL_ITEMS.admin)}
+      </nav>
+
+      <ProfileMenu />
     </aside>
   );
 };

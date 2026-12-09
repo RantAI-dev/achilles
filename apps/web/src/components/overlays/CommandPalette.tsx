@@ -71,6 +71,8 @@ export const CommandPalette: React.FC = () => {
     setCreateIssueModalOpen,
     setCreateApprovalModalOpen,
     setAgentDialogOpen,
+    createWorkspaceAsset,
+    openBaseTemplateModal,
   } = useAchilles();
   const setCalendarSelectedDate = useCalendarUiStore((s) => s.setSelectedDate);
   const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
@@ -175,6 +177,8 @@ export const CommandPalette: React.FC = () => {
     setCreateApprovalModalOpen,
     setAgentDialogOpen,
     openComposeMail,
+    createWorkspaceAsset,
+    openBaseTemplateModal,
   });
 
   const paletteContacts = useMemo<PersonItem[]>(
@@ -308,7 +312,7 @@ export const CommandPalette: React.FC = () => {
                       </p>
                     </div>
                   </div>
-                  <kbd className="text-[11px] font-mono font-semibold text-muted-foreground shrink-0">
+                  <kbd className="text-[11px] font-semibold text-muted-foreground shrink-0">
                     ⌘J
                   </kbd>
                 </Command.Item>
@@ -367,7 +371,7 @@ export const CommandPalette: React.FC = () => {
                       className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-foreground shrink-0">
+                        <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-semibold text-foreground shrink-0">
                           <span
                             className="h-1.5 w-1.5 rounded-full shrink-0"
                             style={{ backgroundColor: p.color }}
@@ -404,7 +408,7 @@ export const CommandPalette: React.FC = () => {
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <p className="text-sm font-medium text-foreground truncate">{ag.name}</p>
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground shrink-0">
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground shrink-0">
                             @{ag.handle}
                           </span>
                         </div>
@@ -446,7 +450,7 @@ export const CommandPalette: React.FC = () => {
                           {linkedProjects.slice(0, 2).map((proj) => (
                             <span
                               key={proj.id}
-                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-semibold shrink-0 ${
+                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
                                 scopedProject?.id === proj.id
                                   ? 'border-primary/35 bg-primary/10 text-primary'
                                   : 'border-border bg-muted/60 text-muted-foreground'
@@ -465,7 +469,7 @@ export const CommandPalette: React.FC = () => {
                         </p>
                       </div>
                     </div>
-                    <span className="shrink-0 text-xs font-mono text-muted-foreground tabular-nums">
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                       {a.updatedAt}
                     </span>
                   </Command.Item>
@@ -533,7 +537,7 @@ export const CommandPalette: React.FC = () => {
                       </p>
                     </div>
                   </div>
-                  <span className="shrink-0 text-xs font-mono text-muted-foreground tabular-nums">
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                     {em.timestamp}
                   </span>
                 </Command.Item>
@@ -599,7 +603,7 @@ export const CommandPalette: React.FC = () => {
                             <p className="text-sm font-medium text-foreground truncate">{t.title}</p>
                             {taskProj && (
                               <span
-                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono font-semibold shrink-0 ${
+                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
                                   scopedProject?.id === taskProj.id
                                     ? 'border-primary/35 bg-primary/10 text-primary'
                                     : 'border-border bg-muted/60 text-muted-foreground'
@@ -650,7 +654,7 @@ export const CommandPalette: React.FC = () => {
                         )}
                       </div>
                     </div>
-                    <span className="shrink-0 text-xs font-mono text-muted-foreground tabular-nums">
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                       {formatShortDate(ev.date)} · {formatHour(ev.startHour)}
                     </span>
                   </Command.Item>
@@ -730,7 +734,7 @@ export const CommandPalette: React.FC = () => {
 
           <div className="px-4 py-2.5 border-t border-border bg-muted/40 flex items-center justify-between text-xs text-muted-foreground">
             <span>↑↓ Navigate · ↵ Open · Workspace Search</span>
-            <kbd className="font-mono text-[11px]">ESC</kbd>
+            <kbd className="text-[11px]">ESC</kbd>
           </div>
         </Command>
       </DialogContent>

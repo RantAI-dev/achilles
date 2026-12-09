@@ -1,0 +1,100 @@
+/* "Soft" look (2026-12-09, owner: "lembut", with Notion and Grok as references for an app that
+   feels premium, then "yang cold gitu… biar tetap kerasa aplikasi rantai dengan warna birunya").
+   Same structure as Mono, on shadcn's "Mist" base colour (owner, 2026-12-09, preset b7DMx6b7w):
+   cool grey-blue neutrals with a faint hint of blue, flat cards with a hairline ring (no drop
+   shadow) and a 0.625rem radius. Primary stays RantAI navy in light mode; colour still comes from
+   content and the AI. Turned on by `data-look="soft"` on <html> (see lib/look.ts); `?look=classic`
+   compares. */
+:root[data-look='soft'] {
+  --radius: 0.625rem;
+
+  --foreground: oklch(0.148 0.004 228.8);
+  --card-foreground: oklch(0.148 0.004 228.8);
+  --popover-foreground: oklch(0.148 0.004 228.8);
+  --secondary: oklch(0.963 0.002 197.1);
+  --secondary-foreground: oklch(0.218 0.008 223.9);
+  --muted: oklch(0.963 0.002 197.1);
+  --muted-foreground: oklch(0.56 0.021 213.5);
+  --accent: oklch(0.963 0.002 197.1);
+  --accent-foreground: oklch(0.218 0.008 223.9);
+  --border: oklch(0.925 0.005 214.3);
+  --input: oklch(0.925 0.005 214.3);
+  --ring: oklch(0.723 0.014 214.4);
+
+  --brand-text: oklch(0.148 0.004 228.8);
+  --brand-soft: oklch(0.945 0.004 214);
+  --brand-soft-2: oklch(0.925 0.005 214.3);
+  --canvas: oklch(0.963 0.002 197.1);
+  --canvas-hover: oklch(0.218 0.008 223.9 / 0.06);
+  --rail-on: oklch(0.925 0.005 214.3);
+  --hover: oklch(0.218 0.008 223.9 / 0.045);
+  --fg-2: oklch(0.45 0.017 213.2);
+  --fg-3: oklch(0.56 0.021 213.5);
+  --panel-ring: oklch(0.218 0.008 223.9 / 0.08);
+  --tip: oklch(0.218 0.008 223.9);
+  --tip-foreground: oklch(0.987 0.002 197.1);
+
+  --sidebar: oklch(0.987 0.002 197.1);
+  --sidebar-foreground: oklch(0.148 0.004 228.8);
+  --sidebar-accent: oklch(0.963 0.002 197.1);
+  --sidebar-accent-foreground: oklch(0.218 0.008 223.9);
+  --sidebar-border: oklch(0.925 0.005 214.3);
+  --sidebar-ring: oklch(0.723 0.014 214.4);
+}
+
+:root[data-look='soft'].dark {
+  --background: oklch(0.148 0.004 228.8);
+  --foreground: oklch(0.987 0.002 197.1);
+  --card: oklch(0.218 0.008 223.9);
+  --card-foreground: oklch(0.987 0.002 197.1);
+  --popover: oklch(0.218 0.008 223.9);
+  --popover-foreground: oklch(0.987 0.002 197.1);
+  --primary: oklch(0.925 0.005 214.3);
+  --primary-foreground: oklch(0.218 0.008 223.9);
+  --secondary: oklch(0.275 0.011 216.9);
+  --secondary-foreground: oklch(0.987 0.002 197.1);
+  --muted: oklch(0.275 0.011 216.9);
+  --muted-foreground: oklch(0.723 0.014 214.4);
+  --accent: oklch(0.275 0.011 216.9);
+  --accent-foreground: oklch(0.987 0.002 197.1);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.56 0.021 213.5);
+
+  --brand: oklch(0.925 0.005 214.3);
+  --brand-foreground: oklch(0.218 0.008 223.9);
+  --brand-text: oklch(0.987 0.002 197.1);
+  --brand-soft: oklch(1 0 0 / 8%);
+  --brand-soft-2: oklch(1 0 0 / 13%);
+  --canvas: oklch(0.12 0.004 228.8);
+  --canvas-hover: oklch(1 0 0 / 7%);
+  --rail-on: oklch(1 0 0 / 10%);
+  --hover: oklch(1 0 0 / 6%);
+  --fg-2: oklch(0.723 0.014 214.4);
+  --fg-3: oklch(0.56 0.021 213.5);
+  --panel-ring: oklch(1 0 0 / 10%);
+  --card-lift: 0 0 #0000;
+  --tip: oklch(0.925 0.005 214.3);
+  --tip-foreground: oklch(0.148 0.004 228.8);
+
+  --sidebar: oklch(0.13 0.004 228.8);
+  --sidebar-foreground: oklch(0.987 0.002 197.1);
+  --sidebar-accent: oklch(0.275 0.011 216.9);
+  --sidebar-accent-foreground: oklch(0.987 0.002 197.1);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.56 0.021 213.5);
+}
+
+/* People avatars turn pastel: a light wash of the person's colour with a deep shade of it for the
+   initials (UserAvatar reads --av-fill and --av-text), so faces stay recognisable without loud
+   dots of colour across lists. */
+:root[data-look='soft'] .user-avatar {
+  --av-fill: color-mix(in oklab, var(--av) 26%, #ffffff);
+  --av-text: color-mix(in oklab, var(--av) 62%, #000000);
+}
+
+:root[data-look='soft'].dark .user-avatar {
+  --av-fill: color-mix(in oklab, var(--av) 30%, oklch(0.218 0.008 223.9));
+  --av-text: color-mix(in oklab, var(--av) 55%, #ffffff);
+}

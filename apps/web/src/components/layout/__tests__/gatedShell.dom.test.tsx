@@ -55,7 +55,8 @@ function railModules(): string[] {
   return MODULE_LABELS.filter((label) =>
     within(nav)
       .queryAllByRole('button')
-      .some((b) => (b.textContent ?? '').trim().replace(/\d+$/, '') === label || b.getAttribute('aria-label') === label)
+      // A rail item with unread messages is named "Chat, 12 unread".
+      .some((b) => (b.getAttribute('aria-label') ?? '').replace(/, [\d,]+ unread$/, '') === label)
   );
 }
 
@@ -63,9 +64,12 @@ async function openProfileMenu() {
   await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
 }
 
-async function openQuickCreate(): Promise<string[]> {
-  await userEvent.click(screen.getByLabelText('Quick create'));
-  return screen.queryAllByRole('menuitem').map((m) => (m.textContent ?? '').trim());
+// Creation lives in each page header and in the ⌘K palette's Quick Actions (the rail has no "+").
+async function openQuickActions(): Promise<string[]> {
+  await userEvent.click(screen.getByRole('button', { name: /^Search or jump to/ }));
+  const heading = await screen.findByText('Quick Actions');
+  const group = heading.closest('[cmdk-group]') as HTMLElement;
+  return within(group).queryAllByRole('option').map((o) => (o.querySelector('p')?.textContent ?? '').trim());
 }
 
 afterEach(async () => {
@@ -81,15 +85,14 @@ describe('gated shell, api mode with nothing backed', () => {
     // The Chat context sidebar.
     expect(screen.queryByRole('heading', { name: 'Messenger' })).toBeNull();
     expect(screen.queryByLabelText('New Conversation')).toBeNull();
-    expect(screen.queryByLabelText('Hide module panel')).toBeNull();
-    expect(screen.queryByLabelText('Show module panel')).toBeNull();
+    expect(screen.queryByLabelText('Hide module menu')).toBeNull();
+    expect(screen.queryByLabelText('Show module menu')).toBeNull();
     expect(screen.queryByText('Live Prototype')).toBeNull();
     expect(screen.queryByText('Requirements & Architecture')).toBeNull();
     expect(screen.queryByLabelText('Search workspace')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Search/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Copilot/ })).toBeNull();
     expect(screen.queryByLabelText('Project scope')).toBeNull();
-    expect(screen.queryByLabelText('Quick create')).toBeNull();
   });
 
   it('at /docs/architecture shows the empty state, not the docs viewer', () => {
@@ -122,9 +125,9 @@ describe('gated shell, api mode with tasks and the Admin Teams tab backed', () =
     expect(screen.queryByRole('heading', { name: /Data Loss Prevention/ })).toBeNull();
   });
 
-  it('offers only the Tasks item in Quick create', async () => {
-    mount({ path: '/tasks', config: API_ONLY, features: FEATURES });
-    expect(await openQuickCreate()).toEqual(['New Issue']);
+  it('offers only the Tasks item in the palette Quick Actions', async () => {
+    mount({ path: '/tasks', config: API_ONLY, features: [...FEATURES, 'search'] });
+    expect(await openQuickActions()).toEqual(['New Issue']);
   });
 
   it('shows a member who is not an org admin only Tasks', () => {
@@ -135,13 +138,15 @@ describe('gated shell, api mode with tasks and the Admin Teams tab backed', () =
 });
 
 describe('gated shell, demo door', () => {
-  it('shows every module, search, copilot and the mode switcher, with or without a provider', () => {
+  it('shows every module, search and copilot, and the docs viewer in the profile menu, with or without a provider', async () => {
     for (const config of [undefined, DEMO]) {
       const view = mount({ path: '/', config });
       expect(railModules()).toEqual(MODULE_LABELS);
-      expect(screen.getByText('Live Prototype')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /^Search or jump to/ })).toBeTruthy();
       expect(screen.getByRole('button', { name: /^Copilot/ })).toBeTruthy();
       expect(screen.queryByText('Nothing is available here yet.')).toBeNull();
+      await openProfileMenu();
+      expect(screen.getByRole('button', { name: 'Requirements & Architecture' })).toBeTruthy();
       view.unmount();
     }
   });
@@ -150,6 +155,7 @@ describe('gated shell, demo door', () => {
     mount({ path: '/', config: DEMO });
     await openProfileMenu();
     expect(screen.getByText('Reset Demo Data')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /Switch persona/ }));
     expect(screen.getByText(OTHER_PERSONA)).toBeTruthy();
     expect(screen.queryByText('Sign out')).toBeNull();
   });

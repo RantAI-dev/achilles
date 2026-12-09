@@ -63,19 +63,19 @@ export const ContactsSidebarSection: React.FC = () => {
           <button
             type="button"
             onClick={() => setSelectedDepartmentId(dept.id)}
-            className={`w-full h-9 flex items-center justify-between rounded-md pr-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+            className={`w-full h-8 flex items-center justify-between rounded-md pr-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
               depth >= 2 ? 'pl-8' : depth === 1 ? 'pl-5' : 'pl-3'
             } ${
               selectedDepartmentId === dept.id
-                ? 'bg-primary/10 text-primary font-semibold'
-                : 'text-foreground hover:bg-sidebar-accent'
+                ? 'bg-brand-soft text-brand-text font-medium'
+                : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
             }`}
           >
             <span className="flex items-center gap-1.5 truncate">
               <ChevronRight className="h-3.5 w-3.5 opacity-50 shrink-0" />
               <span className="truncate">{dept.name}</span>
             </span>
-            <span className="text-xs font-mono text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums">
               {peopleCountById.get(dept.id) ?? 0}
             </span>
           </button>
@@ -86,22 +86,22 @@ export const ContactsSidebarSection: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <div className="h-14 px-4 border-b border-sidebar-border flex items-center justify-between shrink-0">
-        <h2 className="text-base font-semibold text-foreground">Contacts</h2>
+      <div className="h-14 px-4 flex items-center justify-between shrink-0">
+        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Contacts</h2>
       </div>
 
-      <div className="flex-1 p-3 pb-20 overflow-y-auto">
-        <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">Directory</p>
+      <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
+        <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">Directory</p>
         <div className="space-y-0.5 mb-5">
           {directoryTabs.map(({ id, label, Icon, count }) => (
             <button
               key={id}
               type="button"
               onClick={() => setContactsTab(id)}
-              className={`w-full h-9 flex items-center justify-between gap-2 rounded-md px-3 text-sm transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
+              className={`w-full h-8 flex items-center justify-between gap-2 rounded-lg px-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
                 effectiveTab === id
-                  ? 'bg-primary/10 text-primary font-semibold'
-                  : 'text-foreground hover:bg-sidebar-accent'
+                  ? 'bg-brand-soft text-brand-text font-medium'
+                  : 'text-fg-2 font-medium hover:bg-sidebar-accent hover:text-foreground'
               }`}
             >
               <span className="flex items-center gap-2.5 min-w-0">
@@ -109,7 +109,7 @@ export const ContactsSidebarSection: React.FC = () => {
                 <span className="truncate">{label}</span>
               </span>
               {typeof count === 'number' && (
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-muted-foreground shrink-0">
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground shrink-0">
                   {count}
                 </span>
               )}
@@ -119,7 +119,7 @@ export const ContactsSidebarSection: React.FC = () => {
 
         {!isGuest && effectiveTab === 'org' && canAccess('contacts.departments') && (
           <>
-            <p className="px-3 mb-1.5 text-xs font-medium text-muted-foreground">Departments</p>
+            <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">Departments</p>
             <div className="space-y-0.5">{renderDepartments(forest, 0)}</div>
           </>
         )}

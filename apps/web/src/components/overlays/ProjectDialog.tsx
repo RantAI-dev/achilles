@@ -17,12 +17,14 @@ import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
 
 const COLOR_SWATCHES = [
-  { hex: '#2563eb', label: 'Blue' },
-  { hex: '#059669', label: 'Emerald' },
-  { hex: '#d97706', label: 'Amber' },
-  { hex: '#0f766e', label: 'Teal' },
-  { hex: '#e11d48', label: 'Rose' },
-  { hex: '#475569', label: 'Slate' },
+  { hex: '#4C8DFF', label: 'Blue' },
+  { hex: '#4FC46A', label: 'Green' },
+  { hex: '#FF8A4C', label: 'Orange' },
+  { hex: '#2FBF9E', label: 'Mint' },
+  { hex: '#F2589B', label: 'Pink' },
+  { hex: '#8B6CFF', label: 'Violet' },
+  { hex: '#F4B93A', label: 'Yellow' },
+  { hex: '#36B3E6', label: 'Sky' },
 ] as const;
 
 function suggestKeyFromName(name: string): string {
