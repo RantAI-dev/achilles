@@ -1,13 +1,13 @@
 /**
- * Where app toasts appear: bottom right at every width, lifted above the tallest mounted composer.
+ * Where app toasts appear: top left, just inside the content panel (below the 48px top bar and
+ * right of the 60px rail), at every width.
  *
- * A top-right toast sat on the page header's actions (Home's "Do not disturb" and "New"), and on
- * small screens it covered the open conversation's back button (W2-24). Bottom right on its own
- * covered the chat composer's send button (W2-21), so `index.css` lifts the toaster by the
- * composer's live height (`--composer-height`, published by `useComposerHeight`) plus a gap.
- * Pages without a composer keep the plain 16px edge offset.
+ * Top right sat on the page header's actions (Home's "Do not disturb" and "New"); bottom right
+ * floated above the composer and read as neither here nor there. The top-left corner of the panel
+ * holds only the page title, which a short-lived toast can cover without hiding an action.
  */
 export const TOASTER_PLACEMENT = {
-  position: 'bottom-right',
-  offset: 16,
+  position: 'top-left',
+  offset: { top: 60, left: 72 },
+  mobileOffset: { top: 60, left: 12, right: 12 },
 } as const;

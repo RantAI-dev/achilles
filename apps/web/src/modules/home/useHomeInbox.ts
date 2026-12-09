@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useConversations } from '../chat/state/useChat';
+import { useChatActions, useConversations } from '../chat/state/useChat';
 import { canViewEmail } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
 import type { UserProfile } from '../../types/achilles';
@@ -18,7 +18,16 @@ export interface InboxItem {
   when: string;
   sortAt: number;
   unread: boolean;
+  /** Full text for the preview dialog: the mail body, or the latest chat message. */
+  body: string;
+  /** Mail subject; chat items have none. */
+  subject: string | null;
+  /** Where "Open in …" goes, for the button label. */
+  app: 'Mail' | 'Chat';
+  /** Opens the item in its own app. */
   open: () => void;
+  /** Marks the item read (on preview) or, for mail, unread again. */
+  setRead: (read: boolean) => void;
 }
 
 const DAY = 86_400_000;
@@ -46,12 +55,13 @@ const initialsOf = (name: string) =>
     .toUpperCase();
 
 /**
- * Unread direct messages and @mentions from the chat list, and unread inbox mail from the mail
- * store, newest first. Approvals are not included; the Inbox card puts them on top.
+ * Recent direct messages and @mentions from the chat list, and inbox mail from the mail store,
+ * read and unread, newest first. Approvals are not included; the Inbox card puts them on top.
  */
 export function useHomeInbox(): InboxItem[] {
-  const { currentUser, users, emails, navigateToEntity } = useAchilles();
+  const { currentUser, users, emails, navigateToEntity, markEmailRead } = useAchilles();
   const { data: conversations = [] } = useConversations();
+  const chat = useChatActions();
 
   return useMemo(() => {
     const now = Date.now();
@@ -60,7 +70,7 @@ export function useHomeInbox(): InboxItem[] {
 
     for (const c of conversations) {
       const m = c.lastMessage;
-      if (c.unreadCount <= 0 || !m || c.archivedAt || m.senderId === currentUser.id) continue;
+      if (!m || c.archivedAt || m.senderId === currentUser.id) continue;
       const isDm = c.kind !== 'channel';
       const body = m.body.trim() || m.attachmentPreview || 'Sent an attachment';
       const mentioned = !isDm && m.body.toLowerCase().includes(`@${first}`);
@@ -76,14 +86,21 @@ export function useHomeInbox(): InboxItem[] {
         where: isDm ? 'Direct message' : (c.name ?? 'Channel'),
         when: shortTime(at, now),
         sortAt: at,
-        unread: true,
+        unread: c.unreadCount > 0,
+        body,
+        subject: null,
+        app: 'Chat',
         open: () => navigateToEntity('chat', c.id),
+        // Chat has no "mark unread"; reading the preview marks the conversation read.
+        setRead: (read) => {
+          if (read) chat.markRead(c.id);
+        },
       });
     }
 
     const myDomain = currentUser.email.split('@')[1]?.toLowerCase();
     for (const e of emails) {
-      if (!e.unread || e.folder !== 'inbox' || !canViewEmail(currentUser, e)) continue;
+      if (e.folder !== 'inbox' || !canViewEmail(currentUser, e)) continue;
       const external = myDomain !== undefined && e.fromEmail.split('@')[1]?.toLowerCase() !== myDomain;
       // Mail times are display strings: "10:28" is today, anything else counts as older.
       const clock = /^(\d{1,2}):(\d{2})$/.exec(e.timestamp);
@@ -100,11 +117,15 @@ export function useHomeInbox(): InboxItem[] {
         where: external ? 'Mail · External' : 'Mail',
         when: e.timestamp,
         sortAt,
-        unread: true,
+        unread: e.unread,
+        body: e.body || e.preview,
+        subject: e.subject,
+        app: 'Mail',
         open: () => navigateToEntity('mail', e.id),
+        setRead: (read) => markEmailRead(e.id, !read),
       });
     }
 
     return items.sort((a, b) => b.sortAt - a.sortAt);
-  }, [conversations, emails, users, currentUser, navigateToEntity]);
+  }, [conversations, emails, users, currentUser, navigateToEntity, markEmailRead, chat]);
 }
