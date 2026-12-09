@@ -298,12 +298,8 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
       {/* MAIL SIDEBAR */}
       {activeModule === 'mail' && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 flex items-center justify-between gap-2 shrink-0">
-            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground shrink-0">Mail</h2>
-            <span className="text-xs text-muted-foreground truncate" title={currentUser.email}>
-              {currentUser.email}
-            </span>
-          </div>
+          {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
+          <h2 className="sr-only">Mail</h2>
 
           <div className="flex-1 flex flex-col px-2 pb-2 overflow-y-auto scroll-fade-y">
             <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
@@ -374,14 +370,10 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
       {/* CALENDAR SIDEBAR */}
       {activeModule === 'calendar' && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 flex items-center justify-between shrink-0">
-            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Calendar</h2>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {formatShortDate(calendarSelectedDate)}
-            </span>
-          </div>
+          {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
+          <h2 className="sr-only">Calendar</h2>
 
-          <div className="flex-1 min-h-0 px-2 pb-3 overflow-y-auto scroll-fade-y space-y-4">
+          <div className="flex-1 min-h-0 px-2 pt-2 pb-3 overflow-y-auto scroll-fade-y space-y-4">
             <div className="px-0.5">
               <Calendar
                 mode="single"
@@ -689,9 +681,8 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
 
       {activeModule === 'workspace' && !activeBaseAsset && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 flex items-center justify-between shrink-0">
-            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Workspace</h2>
-          </div>
+          {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
+          <h2 className="sr-only">Workspace</h2>
 
           <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
             <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
@@ -817,9 +808,8 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
 
         return (
           <div className="flex flex-col h-full overflow-hidden">
-            <div className="h-14 px-4 flex items-center justify-between shrink-0">
-              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Tasks</h2>
-            </div>
+            {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
+            <h2 className="sr-only">Tasks</h2>
 
             <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
               <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
@@ -1058,9 +1048,8 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
         const viewableApprovals = approvals.filter((a) => canViewApproval(currentUser, a));
         return (
           <div className="flex flex-col h-full overflow-hidden">
-            <div className="h-14 px-4 flex items-center justify-between shrink-0">
-              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Approvals</h2>
-            </div>
+            {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
+            <h2 className="sr-only">Approvals</h2>
 
             <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
               <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
@@ -1167,11 +1156,10 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
       {/* AGENTS SIDEBAR */}
       {activeModule === 'agents' && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="h-14 px-4 flex items-center justify-between shrink-0">
-            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Agents</h2>
-          </div>
+          {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
+          <h2 className="sr-only">Agents</h2>
 
-          <div className="flex-1 overflow-y-auto scroll-fade-y px-2 pb-2 space-y-4">
+          <div className="flex-1 overflow-y-auto scroll-fade-y px-2 pt-1 pb-2 space-y-4">
             <div className="space-y-0.5">
               {(
                 [

@@ -26,10 +26,8 @@ export const MeetingsSidebarSection: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <div className="h-14 px-4 flex items-center justify-between shrink-0">
-        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Meetings</h2>
-        <span className="text-xs text-muted-foreground">Video Rooms</span>
-      </div>
+      {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
+      <h2 className="sr-only">Meetings</h2>
 
       <div className="flex-1 px-2 pb-2 overflow-y-auto scroll-fade-y">
         <div className="px-2 pt-2 mb-1.5 flex items-center justify-between">

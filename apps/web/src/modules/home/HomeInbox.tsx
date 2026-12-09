@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { Check, Inbox as InboxIcon } from 'lucide-react';
+import { Inbox as InboxIcon } from 'lucide-react';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/cn';
 import type { ApprovalRequest, UserProfile } from '../../types/achilles';
 import { HomeCard, HomeEmpty, ROW_BASE } from './homeUi';
 import type { InboxItem } from './useHomeInbox';
+import { toneClass, toneForSeed } from '../../lib/calendarTone';
 import { HomeInboxPeek } from './HomeInboxPeek';
+import { ApprovalQuickActions } from '../approvals/ApprovalQuickActions';
 
 type Filter = 'all' | 'mentions' | 'approvals';
 
@@ -79,15 +80,11 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
                     <span className="font-medium text-fg-2">Approval</span> · {a.code}
                   </div>
                 </button>
-                <div className="flex shrink-0 gap-1">
-                  <Button variant="secondary" size="sm" className="h-7 bg-brand-soft px-2.5 text-brand-text hover:bg-brand-soft-2" onClick={() => onDecide(a.id, 'approved')}>
-                    <Check className="h-3.5 w-3.5" />
-                    Approve
-                  </Button>
-                  <Button variant="ghost" size="sm" className="h-7 px-2.5" onClick={() => onDecide(a.id, 'rejected')}>
-                    Reject
-                  </Button>
-                </div>
+                <ApprovalQuickActions
+                  title={a.title}
+                  onApprove={() => onDecide(a.id, 'approved')}
+                  onReject={() => onDecide(a.id, 'rejected')}
+                />
               </div>
             );
           })}
@@ -101,7 +98,7 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
             {i.user ? (
               <UserAvatar user={i.user} size="sm" className="[&>div]:h-8 [&>div]:w-8 [&>div]:text-xs" />
             ) : (
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold text-fg-2">{i.initials}</span>
+              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[color-mix(in_oklab,var(--ce-bar)_30%,#fff)] text-xs font-semibold text-[var(--ce-text)] ${toneClass(toneForSeed(i.sender))}`}>{i.initials}</span>
             )}
             <div className="min-w-0 flex-1">
               {/* Unread reads bold, read reads regular and quieter, as in Gmail. */}

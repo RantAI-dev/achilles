@@ -57,49 +57,50 @@ export const ChatSidebarSection: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <div className="h-14 px-4 flex items-center justify-between shrink-0">
-        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Messenger</h2>
-        <Menu.Root>
-          <Tooltip content="New Conversation">
-            <Menu.Trigger
-              aria-label="New Conversation"
-              className={buttonVariants({ variant: 'outline', size: 'iconSm' })}
-            >
-              <Plus className="h-4 w-4" />
-            </Menu.Trigger>
-          </Tooltip>
-          <Menu.Portal>
-            <Menu.Positioner sideOffset={6} align="end" className="z-50">
-              <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                {currentUser.orgRole !== 'guest' && (
-                  <Menu.Item
-                    onClick={() => chatNav.openGroupDialog([])}
-                    className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                  >
-                    <UsersRound className="h-4 w-4 text-primary" />
-                    <span>New Group Chat</span>
-                  </Menu.Item>
-                )}
-                <Menu.Item
-                  onClick={() => chatNav.openDmDialog()}
-                  className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
-                >
-                  <MessageSquarePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>New Direct Message</span>
-                </Menu.Item>
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>
-      </div>
+      <h2 className="sr-only">Messenger</h2>
 
       <div className="p-3 pb-2.5 border-b border-sidebar-border space-y-2.5 shrink-0">
-        <SearchInput
-          size="sm"
-          value={chatSearch}
-          onChange={setChatSearch}
-          placeholder="Search conversations..."
-        />
+        <div className="flex items-center gap-2">
+          <SearchInput
+            size="sm"
+            className="flex-1"
+            value={chatSearch}
+            onChange={setChatSearch}
+            placeholder="Search conversations..."
+          />
+          <Menu.Root>
+            <Tooltip content="New Conversation">
+              <Menu.Trigger
+                aria-label="New Conversation"
+                className={buttonVariants({ variant: 'outline', size: 'iconSm' })}
+              >
+                <Plus className="h-4 w-4" />
+              </Menu.Trigger>
+            </Tooltip>
+            <Menu.Portal>
+              <Menu.Positioner sideOffset={6} align="end" className="z-50">
+                <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                  {currentUser.orgRole !== 'guest' && (
+                    <Menu.Item
+                      onClick={() => chatNav.openGroupDialog([])}
+                      className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                    >
+                      <UsersRound className="h-4 w-4 text-primary" />
+                      <span>New Group Chat</span>
+                    </Menu.Item>
+                  )}
+                  <Menu.Item
+                    onClick={() => chatNav.openDmDialog()}
+                    className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent"
+                  >
+                    <MessageSquarePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>New Direct Message</span>
+                  </Menu.Item>
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
+        </div>
 
         <SegmentedControl<ChatFilter>
           size="sm"

@@ -43,3 +43,37 @@ export const COLOR_BAR: Record<EventColor, string> = {
 
 /** Today's date marker: a red rounded square with a white number. */
 export const TODAY_BADGE = 'rounded-[6px] bg-[var(--cal-today)] text-white';
+
+const BRIGHT: CalendarTone[] = ['blue', 'orange', 'purple', 'yellow', 'red', 'green'];
+
+/** A steady bright tone for a name or id, for things with no colour of their own. */
+export function toneForSeed(seed: string): CalendarTone {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) | 0;
+  return BRIGHT[Math.abs(h) % BRIGHT.length];
+}
+
+/**
+ * The tone nearest a hex colour's hue, so a person's avatar keeps their colour in the Notion
+ * palette. Greys and near-greys have no hue to keep, so they get a bright tone from `seed`.
+ */
+export function toneForColor(color: string, seed: string): CalendarTone {
+  const m = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!m) return toneForSeed(seed);
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) / 2;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (s < 0.35) return toneForSeed(seed);
+  let hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hue = (hue * 60 + 360) % 360;
+  if (hue < 15 || hue >= 330) return 'red';
+  if (hue < 42) return 'orange';
+  if (hue < 70) return 'yellow';
+  if (hue < 175) return 'green';
+  if (hue < 250) return 'blue';
+  return 'purple';
+}

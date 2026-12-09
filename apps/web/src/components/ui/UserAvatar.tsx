@@ -1,6 +1,7 @@
 import React from 'react';
 import type { PresenceStatus, UserProfile } from '../../types/achilles';
 import { cn } from '../../lib/cn';
+import { toneClass, toneForColor } from '../../lib/calendarTone';
 
 const STATUS_DOT: Record<PresenceStatus, string> = {
   available: 'bg-emerald-500',
@@ -64,6 +65,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
         className={cn(
           dims,
           !isHex && user.avatarColor,
+          isHex && toneClass(toneForColor(user.avatarColor, user.id)),
           'user-avatar inline-flex items-center justify-center rounded-full font-semibold text-white tracking-tight select-none'
         )}
         style={
