@@ -22,7 +22,7 @@ export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate
         : 'border-border bg-muted/40 text-muted-foreground';
 
   return (
-    <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+    <header className="h-14 px-3 sm:px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
       <div className="flex items-center gap-3 min-w-0">
         {/* Below md the list and the page take turns, so this returns to the list. */}
         <Button
@@ -44,10 +44,11 @@ export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate
         </span>
       </div>
 
+      {/* On a phone the title needs the room, so New Meeting keeps only its icon there. */}
       {canCreate && (
-        <Button variant="default" size="md" onClick={onNewMeeting} className="shrink-0">
+        <Button variant="default" size="md" onClick={onNewMeeting} className="shrink-0 max-sm:px-2.5">
           <Plus className="h-4 w-4" />
-          <span>New Meeting</span>
+          <span className="max-sm:sr-only">New Meeting</span>
         </Button>
       )}
     </header>
