@@ -4,6 +4,7 @@
 mod error;
 mod service;
 pub mod sigv4;
+pub mod sniff;
 mod store;
 mod validation;
 
