@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { GAP, stripTileSize } from '../StageLayouts';
+import { GAP, splitStage, stripTileSize } from '../StageLayouts';
 
 const ASPECT = 16 / 9;
 const MIN_TILE_WIDTH = 112;
@@ -70,5 +70,31 @@ describe('stripTileSize', () => {
   it('keeps the full-size floor when not compact', () => {
     const size = stripTileSize('right', 96, 153, 3);
     expect(size.tileHeight).toBeCloseTo((MIN_TILE_WIDTH * 9) / 16, 5);
+  });
+
+  it('compact: keeps the non-compact 112 px tiles for two slots in the 300 x 169 floating window', () => {
+    // The stage inside the padding is 284 x 153; the right strip box is 96 px wide.
+    const size = stripTileSize('right', 96, 153, 2, true);
+    expect(size.tileWidth).toBeCloseTo(MIN_TILE_WIDTH, 5);
+    expect(size.tileHeight).toBeCloseTo((MIN_TILE_WIDTH * 9) / 16, 5);
+    expect(2 * size.tileHeight + GAP).toBeLessThanOrEqual(153 + 0.001);
+    const stage = splitStage(284, 153, 2, true);
+    expect(stage.tile.tileWidth).toBeCloseTo(MIN_TILE_WIDTH, 5);
+    expect(stage.mainWidth).toBe(284 - MIN_TILE_WIDTH - GAP);
+  });
+
+  it('compact: keeps the non-compact bottom tiles when they fit', () => {
+    const compact = stripTileSize('bottom', 800, 140, 2, true);
+    const plain = stripTileSize('bottom', 800, 140, 2);
+    expect(compact.tileWidth).toBeCloseTo(plain.tileWidth, 5);
+    expect(compact.tileHeight).toBeCloseTo(plain.tileHeight, 5);
+  });
+
+  it('compact: shrinks three slots with a screen share to fit the height', () => {
+    const size = stripTileSize('right', 96, 153, 3, true);
+    expect(size.tileHeight).toBeCloseTo((153 - GAP * 2) / 3, 5);
+    expect(size.tileWidth).toBeCloseTo(((153 - GAP * 2) / 3) * ASPECT, 5);
+    expect(size.tileWidth).toBeLessThan(MIN_TILE_WIDTH);
+    expect(3 * size.tileHeight + GAP * 2).toBeLessThanOrEqual(153 + 0.001);
   });
 });

@@ -284,4 +284,32 @@ describe('StageView compact filmstrip', () => {
     expect(heights.reduce((sum, h) => sum + h, 0) + gaps).toBeLessThanOrEqual(stageHeight + 0.001);
     for (const h of heights) expect(h).toBeGreaterThanOrEqual(36);
   });
+
+  it('keeps 112 px strip tiles for two people in the 300 x 169 window', () => {
+    render(<Harness participants={[ME, ANA, BUDI]} compact size={{ width: 300, height: 169 }} />);
+    const wrappers = Array.from(slot('strip')).map((t) => t.parentElement as HTMLElement);
+    expect(wrappers).toHaveLength(2);
+    for (const wrapper of wrappers) {
+      expect(parseFloat(wrapper.style.width)).toBeCloseTo(112, 5);
+      expect(parseFloat(wrapper.style.height)).toBeCloseTo(63, 5);
+    }
+  });
+
+  it('shows only the hand icon in the badge on a strip tile shorter than 72 px, off the name pill', () => {
+    render(
+      <Harness participants={[ME, ANA, { ...BUDI, handRaised: true }]} compact size={{ width: 300, height: 169 }} />
+    );
+    const stripTile = Array.from(slot('strip')).find((t) => t.getAttribute('data-participant-id') === BUDI.userId);
+    expect(stripTile).toBeTruthy();
+    expect(parseFloat((stripTile!.parentElement as HTMLElement).style.height)).toBeLessThan(72);
+
+    const badge = screen.getByLabelText('Hand raised');
+    expect(badge.textContent?.trim()).toBe('');
+    const corner = badge.closest('div') as HTMLElement;
+    expect(corner.className).toContain('top-2');
+    expect(corner.className).toContain('right-2');
+
+    // The name pill stays visible in the bottom left.
+    expect(screen.getByText('Budi Santoso')).toBeTruthy();
+  });
 });
