@@ -1,5 +1,6 @@
 import React from 'react';
 import { ASSET_META } from '../../components/ui/AssetBadge';
+import { Clock3 } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import type { UserProfile, WorkspaceAsset, WorkspaceAssetType } from '../../types/achilles';
 import { HomeCard, HomeEmpty, HomeLink } from './homeUi';
@@ -56,12 +57,12 @@ interface HomeFilesProps {
 }
 
 export const HomeFiles: React.FC<HomeFilesProps> = ({ assets, getUser, onOpen, onAll }) => (
-  <HomeCard title="Recent files" action={<HomeLink onClick={onAll}>All files</HomeLink>}>
+  <HomeCard title="Recent files" icon={Clock3} action={<HomeLink onClick={onAll}>All files</HomeLink>}>
     {assets.length === 0 ? (
       <HomeEmpty>No files yet.</HomeEmpty>
     ) : (
       <div className="@container/files">
-        <div className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 pb-4 @[560px]/files:grid-cols-4 @[560px]/files:gap-3">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 @[560px]/files:grid-cols-4 @[560px]/files:gap-4">
           {assets.map((a) => {
             const meta = ASSET_META[a.type];
             return (
@@ -71,7 +72,7 @@ export const HomeFiles: React.FC<HomeFilesProps> = ({ assets, getUser, onOpen, o
                 onClick={() => onOpen(a.id)}
                 className="group/file min-w-0 rounded-xl text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <div className="relative h-[92px] overflow-hidden rounded-xl bg-muted transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover/file:-translate-y-0.5 group-hover/file:shadow-[0_10px_24px_-14px_rgb(16_24_64/0.28)] group-active/file:scale-[0.98] motion-reduce:transition-none">
+                <div className="relative h-[108px] overflow-hidden rounded-xl bg-muted transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover/file:-translate-y-0.5 group-hover/file:shadow-[0_10px_24px_-14px_rgb(16_24_64/0.28)] group-active/file:scale-[0.98] motion-reduce:transition-none">
                   <Preview type={a.type} />
                 </div>
                 <div className="mt-2 flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground">

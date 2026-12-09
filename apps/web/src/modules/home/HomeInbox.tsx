@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, Inbox as InboxIcon } from 'lucide-react';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { Button } from '../../components/ui/button';
@@ -34,13 +34,14 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
   return (
     <HomeCard
       title="Inbox"
+      icon={InboxIcon}
       action={
         <SegmentedControl<Filter>
           size="sm"
           value={filter}
           onValueChange={setFilter}
           ariaLabel="Filter inbox"
-          className="h-7 rounded-full border-0 bg-muted [&_button]:rounded-full"
+          className="h-7 border-0 bg-muted"
           options={[
             { value: 'all', label: 'All' },
             { value: 'mentions', label: 'Mentions' },
@@ -68,11 +69,11 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
                   </div>
                 </button>
                 <div className="flex shrink-0 gap-1">
-                  <Button variant="secondary" size="sm" className="h-7 rounded-full bg-brand-soft px-3 text-brand-text hover:bg-brand-soft-2" onClick={() => onDecide(a.id, 'approved')}>
+                  <Button variant="secondary" size="sm" className="h-7 bg-brand-soft px-2.5 text-brand-text hover:bg-brand-soft-2" onClick={() => onDecide(a.id, 'approved')}>
                     <Check className="h-3.5 w-3.5" />
                     Approve
                   </Button>
-                  <Button variant="ghost" size="sm" className="h-7 rounded-full px-3" onClick={() => onDecide(a.id, 'rejected')}>
+                  <Button variant="ghost" size="sm" className="h-7 px-2.5" onClick={() => onDecide(a.id, 'rejected')}>
                     Reject
                   </Button>
                 </div>
@@ -84,7 +85,7 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
             key={i.id}
             type="button"
             onClick={i.open}
-            className={cn(ROW_BASE, 'w-[calc(100%-1rem)] min-h-[60px] cursor-pointer py-2.5 pr-3 text-left outline-none focus-visible:bg-hover')}
+            className={cn(ROW_BASE, 'w-[calc(100%+1rem)] min-h-[60px] cursor-pointer py-2.5 pr-3 text-left outline-none focus-visible:bg-hover')}
           >
             {i.user ? (
               <UserAvatar user={i.user} size="sm" className="[&>div]:h-8 [&>div]:w-8 [&>div]:text-xs" />
