@@ -28,10 +28,15 @@ export function useViewableAgents() {
   return { list, selected };
 }
 
+/** The suggestion-chip look shared by the chips above the Home composer. */
+export const HOME_CHIP =
+  'h-7 shrink-0 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-muted px-3 text-[12.5px] font-medium text-fg-2 outline-none transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-brand-soft-2 hover:text-foreground active:scale-[0.97] data-[popup-open]:bg-brand-soft-2 data-[popup-open]:text-foreground cursor-pointer focus-visible:ring-2 focus-visible:ring-ring';
+
 interface HistoryMenuProps {
   align: 'start' | 'end';
-  /** icon: ghost icon button with a tooltip. card: bordered label button. ghost: label button. */
-  variant: 'icon' | 'card' | 'ghost';
+  /** icon: ghost icon button with a tooltip. card: bordered label button. ghost: label button.
+   *  chip: a suggestion chip ("Recent chats") that opens upward from above the Home composer. */
+  variant: 'icon' | 'card' | 'ghost' | 'chip';
   sessions: { id: string; title: string; updatedAt: string; messageCount: number }[];
   activeId?: string;
   emptyText: string;
@@ -40,12 +45,16 @@ interface HistoryMenuProps {
   onDelete: (id: string) => void;
 }
 
-export const HistoryMenu: React.FC<HistoryMenuProps> = ({ align, variant, sessions, activeId, emptyText, onNew, onSelect, onDelete }) => {
+export const HistoryMenu: React.FC<HistoryMenuProps> = ({ align, variant, sessions: allSessions, activeId, emptyText, onNew, onSelect, onDelete }) => {
+  // On Home the empty draft session would show up as a second "New chat" under the New chat action.
+  const sessions = variant === 'chip' ? allSessions.filter((s) => s.messageCount > 0) : allSessions;
   const trigger = (
     <Menu.Trigger
       aria-label="Conversation history"
       className={
-        variant === 'icon'
+        variant === 'chip'
+          ? HOME_CHIP
+          : variant === 'icon'
           ? 'size-8 rounded-lg text-fg-2 hover:bg-hover hover:text-foreground inline-flex items-center justify-center outline-none transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer focus-visible:ring-2 focus-visible:ring-ring'
           : variant === 'card'
             ? 'h-8 px-2.5 rounded-lg border border-border bg-card text-xs font-medium text-foreground hover:bg-accent inline-flex items-center gap-1.5 transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer'
@@ -53,14 +62,14 @@ export const HistoryMenu: React.FC<HistoryMenuProps> = ({ align, variant, sessio
       }
     >
       <History className={variant === 'icon' ? 'h-4 w-4' : 'h-3.5 w-3.5 text-muted-foreground'} />
-      {variant !== 'icon' && <span>History</span>}
+      {variant === 'chip' ? <span>Recent chats</span> : variant !== 'icon' && <span>History</span>}
     </Menu.Trigger>
   );
   return (
     <Menu.Root>
       {variant === 'icon' ? <Tooltip content="Copilot history" side="top">{trigger}</Tooltip> : trigger}
       <Menu.Portal>
-        <Menu.Positioner sideOffset={6} align={align} className="z-50">
+        <Menu.Positioner sideOffset={6} align={align} side={variant === 'chip' ? 'top' : 'bottom'} className="z-50">
           <Menu.Popup className={cn(POPUP, 'w-72')}>
             <Menu.Item
               onClick={onNew}

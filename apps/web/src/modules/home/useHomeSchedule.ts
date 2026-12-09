@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useCalendarEvents, type CalendarWindow } from '../../api/queries/useCalendar';
+import { achillesConferenceOf, useCalendarEvents, type CalendarWindow } from '../../api/queries/useCalendar';
 import { addDays, getTimezoneIana, getTodayIso } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
@@ -15,6 +15,14 @@ export interface ScheduleEvent {
   /** Organizer and place, for the second line. */
   detail: string;
   color: CalendarEventColor;
+  /** Wire instants, for working out what is live, past or next. */
+  startAt: string;
+  endAt: string;
+  isAllDay: boolean;
+  /** "10:00", the start on its own for one-line rows. */
+  startTime: string;
+  /** The Achilles meeting behind the event, when it has one, so Home can offer Join. */
+  meetingId: string | null;
 }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -33,7 +41,7 @@ function window(from: string, to: string, tz: string): CalendarWindow {
   return { fromAt: toWireInstant(f), toAt: toWireInstant(t) };
 }
 
-/** The caller's meetings today, and the next one in the following two weeks. */
+/** The caller's meetings today, and the ones in the following two weeks. */
 export function useHomeSchedule(userId: string) {
   const tz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const today = getTodayIso();
@@ -56,6 +64,11 @@ export function useHomeSchedule(userId: string) {
         dateLabel: formatDay(new Date(`${start.slice(0, 10)}T00:00:00Z`), false),
         detail: [e.organizerDisplayName, e.location || (e.conference ? 'Video call' : 'Meeting')].filter(Boolean).join(' · '),
         color: eventColorOf(e),
+        startAt: e.startAt,
+        endAt: e.endAt,
+        isAllDay: e.isAllDay,
+        startTime: e.isAllDay ? 'All day' : start.slice(11, 16),
+        meetingId: achillesConferenceOf(e.conference)?.meetingId ?? null,
       };
     };
     const mine = (list: Raw[]) =>
@@ -63,6 +76,7 @@ export function useHomeSchedule(userId: string) {
         .filter((e) => !e.cancelledAt && e.attendees.some((a) => a.userId === userId))
         .sort((a, b) => a.startAt.localeCompare(b.startAt))
         .map(map);
-    return { today: mine(todayRaw), next: mine(aheadRaw)[0] ?? null, todayLabel: formatDay(new Date(`${today}T00:00:00Z`), true), todayShort: formatDay(new Date(`${today}T00:00:00Z`), false) };
+    const ahead = mine(aheadRaw);
+    return { today: mine(todayRaw), next: ahead[0] ?? null, upcoming: ahead.slice(0, 5), todayLabel: formatDay(new Date(`${today}T00:00:00Z`), true), todayShort: formatDay(new Date(`${today}T00:00:00Z`), false) };
   }, [todayRaw, aheadRaw, tz, userId, today]);
 }
