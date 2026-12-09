@@ -6,6 +6,7 @@ import { CallLayer } from '../../modules/calls/CallLayer';
 import { CallsProvider } from '../../modules/calls/CallsProvider';
 import { useChatNav } from '../../modules/chat/state/chatNav';
 import { ChatSyncProvider } from '../../modules/chat/state/useChat';
+import { useMeetingsNav } from '../../modules/meetings/state/meetingsNav';
 import { useAchilles } from '../../store/AchillesContext';
 import { AgentDialog } from '../overlays/AgentDialog';
 import { BaseTemplateModal } from '../overlays/BaseTemplateModal';
@@ -18,6 +19,7 @@ import { WatermarkOverlay } from '../overlays/WatermarkOverlay';
 import { AppRail } from './AppRail';
 import { ContextSidebar } from './ContextSidebar';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
+import { mobilePaneClasses } from './mobilePanes';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { TopBar } from './TopBar';
 import { TOASTER_PLACEMENT } from './toasterPlacement';
@@ -109,13 +111,11 @@ export const AchillesShell: React.FC = () => {
   const canTasks = canAccess('tasks');
   const canAgents = canAccess('agents');
   const canDlp = canAccess('dlp');
-  const isChatModule = effectiveModule === 'chat';
-  const chatSidebarClass = isChatModule
-    ? activeConversationId
-      ? 'max-md:hidden'
-      : 'max-md:flex-1 max-md:w-auto'
-    : undefined;
-  const chatMainHiddenClass = isChatModule && !activeConversationId ? 'max-md:hidden' : '';
+  const { activeMeetingId } = useMeetingsNav();
+  const panes = mobilePaneClasses(effectiveModule, {
+    chatConversationOpen: Boolean(activeConversationId),
+    meetingOpen: activeMeetingId !== null,
+  });
   // The expanded call view portals into this element (see CallStageHostContext).
   const [callStageHost, setCallStageHost] = useState<HTMLDivElement | null>(null);
 
@@ -134,8 +134,8 @@ export const AchillesShell: React.FC = () => {
               {effectiveAppMode === 'prototype' ? (
                 <>
                   <AppRail />
-                  <ContextSidebar className={chatSidebarClass} />
-                  <div className={`relative flex-1 min-w-0 h-full overflow-hidden flex flex-col ${chatMainHiddenClass}`}>
+                  <ContextSidebar className={panes.sidebar} />
+                  <div className={`relative flex-1 min-w-0 h-full overflow-hidden flex flex-col ${panes.main}`}>
                     <main className="flex-1 min-w-0 h-full overflow-hidden">
                       {effectiveModule === null ? (
                         <EmptyWorkspaceState />
