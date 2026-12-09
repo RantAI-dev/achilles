@@ -3,7 +3,7 @@
 // label switches to "Creating…". happy-dom has no layout, so these tests pin the classes that give it.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -101,5 +101,29 @@ describe('NewChannelDialog layout stays still', () => {
     await user.click(create);
     await waitFor(() => expect(bodies.length).toBe(1));
     expect(bodies[0]).toEqual(expect.objectContaining({ kind: 'channel', name: 'Solo room', memberIds: [] }));
+  });
+});
+
+describe('NewChannelDialog submits once', () => {
+  it('sends one create request when the form is submitted twice before the first settles', async () => {
+    const user = userEvent.setup();
+    let creates = 0;
+    mountDialog((req) => {
+      if (req.method === 'POST' && req.path === '/v1/conversations') {
+        creates += 1;
+        return new Promise(() => {});
+      }
+      return { data: [], nextCursor: null };
+    });
+    await user.type(await screen.findByLabelText('Group Name'), 'Design review: onboarding flow');
+    const form = screen.getByRole('button', { name: 'Create Group' }).closest('form');
+    if (!form) throw new Error('no form');
+    // A double click or Enter plus a click lands both submits before React re-renders.
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await screen.findByRole('button', { name: 'Creating…' });
+    expect(creates).toBe(1);
   });
 });
