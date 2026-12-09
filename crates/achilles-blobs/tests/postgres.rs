@@ -1273,3 +1273,66 @@ async fn cancel_pending_deletes_row_tuples_audits_and_cleans_staging_best_effort
 
     f.finish().await;
 }
+
+#[tokio::test]
+async fn complete_stores_the_sniffed_type_and_get_owned_is_owner_only() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let owner = f.create_user(org_id, "member").await;
+    let colleague = f.create_user(org_id, "member").await;
+    let other_org = f.create_org("Other").await;
+    let stranger = f.create_user(other_org, "member").await;
+    let me = caller(org_id, owner, false);
+
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    let pdf = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n";
+    let created = f
+        .service
+        .create(&me, new_blob("photo.png", "image/png", png))
+        .await
+        .unwrap();
+    f.store.put(
+        &staging_key(org_id, created.blob.id),
+        png,
+        "image/png",
+        "photo.png",
+    );
+    f.service.complete(&me, created.blob.id).await.unwrap();
+
+    let owned = f.service.get_owned(&me, created.blob.id).await.unwrap();
+    assert_eq!(owned.detected_type.as_deref(), Some("image/png"));
+    assert_eq!(owned.blob.status, BlobStatus::Ready);
+
+    let fake = f
+        .service
+        .create(&me, new_blob("fake.png", "image/png", pdf))
+        .await
+        .unwrap();
+    f.store.put(
+        &staging_key(org_id, fake.blob.id),
+        pdf,
+        "image/png",
+        "fake.png",
+    );
+    f.service.complete(&me, fake.blob.id).await.unwrap();
+    let not_media = f.service.get_owned(&me, fake.blob.id).await.unwrap();
+    assert_eq!(not_media.detected_type, None);
+
+    // A colleague who did not upload the blob, and a user of another org, both get NotFound.
+    let colleague_call = caller(org_id, colleague, false);
+    assert!(matches!(
+        f.service.get_owned(&colleague_call, created.blob.id).await,
+        Err(BlobError::NotFound)
+    ));
+    let stranger_call = caller(other_org, stranger, false);
+    assert!(matches!(
+        f.service.get_owned(&stranger_call, created.blob.id).await,
+        Err(BlobError::NotFound)
+    ));
+    assert!(matches!(
+        f.service.get_owned(&me, Uuid::nil()).await,
+        Err(BlobError::NotFound)
+    ));
+
+    f.finish().await;
+}

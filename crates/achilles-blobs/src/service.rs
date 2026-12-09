@@ -8,8 +8,8 @@ use achilles_core::request_id::RequestId;
 use achilles_core::s3_config::S3Config;
 use achilles_core::time::format_epoch_ms;
 use achilles_perm::{
-    ObjectRef, ObjectType, OrgId, PermissionService, PgTupleWriter, Relation, Subject, SubjectType,
-    Tuple, TupleSubject,
+    ObjectRef, ObjectType, OrgId, PermError, PermissionService, PgTupleWriter, Relation, Subject,
+    SubjectType, Tuple, TupleSubject,
 };
 use base64ct::{Base64, Encoding};
 use serde_json::json;
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::error::BlobError;
 use crate::sigv4::{self, Credentials};
+use crate::sniff;
 use crate::store::{ObjectStore, StoreError};
 use crate::validation::{self, content_disposition};
 
@@ -124,6 +125,14 @@ pub struct UploadTarget {
 pub struct CreatedBlob {
     pub blob: Blob,
     pub upload: UploadTarget,
+}
+
+/// Metadata of a blob plus the media type its first bytes announced on complete.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedBlob {
+    pub blob: Blob,
+    /// `None` for blobs completed before detection existed and for bytes no rule recognises.
+    pub detected_type: Option<String>,
 }
 
 /// Presigned GET URL for downloading a ready blob.
@@ -341,8 +350,8 @@ impl BlobService {
             Err(_elapsed) => return Err(BlobError::Timeout),
         };
 
-        match verification {
-            VerifyOutcome::Ready => {}
+        let detected_type = match verification {
+            VerifyOutcome::Ready { detected_type } => detected_type,
             VerifyOutcome::StagingMissing => {
                 let latest = self.load_row(caller.org_id, id).await?;
                 if latest.status == BlobStatus::Ready {
@@ -359,7 +368,7 @@ impl BlobService {
                 }
                 return Err(err);
             }
-        }
+        };
 
         let mut tx = match self.pool.begin().await {
             Ok(tx) => tx,
@@ -370,7 +379,8 @@ impl BlobService {
         };
         let updated = sqlx::query(
             "UPDATE blobs \
-             SET status = 'ready', storage_key = $3, uploaded_at = now(), updated_at = now() \
+             SET status = 'ready', storage_key = $3, detected_type = $4, \
+               uploaded_at = now(), updated_at = now() \
              WHERE id = $1 AND org_id = $2 AND status = 'pending' \
              RETURNING id, filename, content_type, size, sha256, status, storage_key, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
@@ -381,6 +391,7 @@ impl BlobService {
         .bind(id)
         .bind(caller.org_id)
         .bind(&final_key)
+        .bind(detected_type)
         .fetch_optional(&mut *tx)
         .await;
 
@@ -450,6 +461,38 @@ impl BlobService {
         let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
         row.into_blob()
+    }
+
+    /// Reads blob metadata and its sniffed media type for `caller`, who must hold `owner` on the
+    /// blob. Another org, a missing blob and a blob `caller` does not own are all `NotFound`.
+    pub async fn get_owned(&self, caller: &Caller, id: Uuid) -> Result<OwnedBlob, BlobError> {
+        let org = caller.org()?;
+        let subject = caller.subject()?;
+        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
+
+        let row = self.load_row(caller.org_id, id).await?;
+        // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
+        let blob_ref = blob_object_ref(id)?;
+        achilles_perm::require(self.perm.as_ref(), org, &subject, &owner_rel, &blob_ref)
+            .await
+            .map_err(|err| match err {
+                PermError::Denied => BlobError::NotFound,
+                other => BlobError::from(other),
+            })?;
+
+        let detected_type = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT detected_type FROM blobs WHERE id = $1 AND org_id = $2",
+        )
+        .bind(id)
+        .bind(caller.org_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(BlobError::NotFound)?;
+
+        Ok(OwnedBlob {
+            blob: row.into_blob()?,
+            detected_type,
+        })
     }
 
     /// Cancels a `pending` upload owned by `caller`, deleting its row and tuples atomically and
@@ -694,7 +737,9 @@ impl BlobService {
                     && verified.content_type.as_deref() == Some(expected_content_type)
                     && verified.content_disposition.as_deref() == Some(expected_disposition);
                 if matches {
-                    VerifyOutcome::Ready
+                    VerifyOutcome::Ready {
+                        detected_type: sniff::detect(&verified.prefix),
+                    }
                 } else {
                     VerifyOutcome::Failed {
                         err: BlobError::Conflict,
@@ -732,7 +777,9 @@ impl BlobService {
 }
 
 enum VerifyOutcome {
-    Ready,
+    Ready {
+        detected_type: Option<&'static str>,
+    },
     StagingMissing,
     Failed {
         err: BlobError,
