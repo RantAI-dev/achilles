@@ -10,6 +10,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
+use super::invite;
 use super::types::{
     AdmissionStateResponse, CreateMeetingRequest, EndReasonResponse, JoinMeetingRequest,
     JoinMeetingResponseSchema, MeetingDetailResponse, MeetingKindResponse, MeetingPageResponse,
@@ -29,6 +30,7 @@ use crate::middleware::ErrorEnvelope;
         update_meeting_settings,
         join_meeting,
         admit_participant,
+        invite::add_participants,
         deny_participant,
         kick_participant,
         mute_participant,
@@ -37,6 +39,7 @@ use crate::middleware::ErrorEnvelope;
     ),
     components(schemas(
         CreateMeetingRequest,
+        invite::AddParticipantsRequest,
         PatchMeetingRequest,
         JoinMeetingRequest,
         MeetingKindResponse,
@@ -61,6 +64,10 @@ pub(super) fn router() -> Router<MeetingsState> {
             get(get_meeting).patch(update_meeting_settings),
         )
         .route("/v1/meetings/{id}/join", post(join_meeting))
+        .route(
+            "/v1/meetings/{id}/participants",
+            post(invite::add_participants),
+        )
         .route(
             "/v1/meetings/{id}/participants/{userId}/admit",
             post(admit_participant),
