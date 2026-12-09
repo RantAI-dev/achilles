@@ -1,0 +1,47 @@
+import React from 'react';
+import { ShieldCheck } from 'lucide-react';
+import type { MeetingDetail } from '../../api/clients/meetings';
+import { MenuContent, MenuItem, MenuRoot, MenuSeparator, MenuTrigger } from '../../components/ui/menu';
+import { controlButtonClass } from './stage/controls/ControlButton';
+
+export interface MeetingHostActions {
+  isBusy: boolean;
+  onToggleLock: () => void;
+  onToggleLobby: () => void;
+  onMuteAll: () => void;
+  onEndForAll: () => void;
+}
+
+/**
+ * The host menu shows for the host of a room that is not ended. A call (kind `call`) has no host
+ * menu: its record is the system message in the conversation.
+ */
+export function showsHostMenu(meeting: Pick<MeetingDetail, 'status' | 'kind'>, isHost: boolean): boolean {
+  return isHost && meeting.status !== 'ended' && meeting.kind !== 'call';
+}
+
+/** Lock, lobby, mute everyone and end, in one menu (Zoom's Security menu, Lark's host panel). */
+export const HostMenu: React.FC<{ meeting: MeetingDetail; host: MeetingHostActions }> = ({ meeting, host }) => (
+  <MenuRoot>
+    <MenuTrigger aria-label="Host controls" className={controlButtonClass()}>
+      <ShieldCheck aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
+    </MenuTrigger>
+    <MenuContent aria-label="Host controls" side="top" align="end">
+      <MenuItem disabled={host.isBusy} onClick={host.onToggleLock}>
+        {meeting.isLocked ? 'Unlock meeting' : 'Lock meeting'}
+      </MenuItem>
+      <MenuItem disabled={host.isBusy} onClick={host.onToggleLobby}>
+        {meeting.isLobbyEnabled ? 'Turn off lobby' : 'Turn on lobby'}
+      </MenuItem>
+      {meeting.status === 'live' && (
+        <MenuItem disabled={host.isBusy} onClick={host.onMuteAll}>
+          Mute everyone
+        </MenuItem>
+      )}
+      <MenuSeparator />
+      <MenuItem destructive disabled={host.isBusy} onClick={host.onEndForAll}>
+        End meeting for all
+      </MenuItem>
+    </MenuContent>
+  </MenuRoot>
+);
