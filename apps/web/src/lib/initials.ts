@@ -1,3 +1,4 @@
+// Shadow comparison: a web-only change with no effect.
 /**
  * Avatar initials for a display name: the first letters of the first two words
  * (`Samuel Robert Sidabalok` → `SR`), the first letter for a single word, and
