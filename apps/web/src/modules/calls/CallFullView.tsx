@@ -3,7 +3,9 @@ import { Maximize, Minimize, Minimize2, MonitorUp } from 'lucide-react';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
 import type { UserProfile } from '../../types/achilles';
 import { cn } from '../../lib/cn';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { PortalContainerContext } from '../../components/ui/portalContainer';
+import { MeetingBarMore } from '../meetings/MeetingBarMore';
 import { StageView } from '../meetings/stage/StageView';
 import { ControlButton } from '../meetings/stage/controls/ControlButton';
 import { LayoutMenu } from '../meetings/stage/controls/LayoutMenu';
@@ -56,6 +58,8 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
   const fullscreen = useFullscreen(rootRef);
   const pip = usePictureInPicture(rootRef, true);
   const visible = useIdleControls(rootRef, { enabled: true });
+  // Below 640 px the bar is one row: mic, camera, More and Hang up. Share, react and layout go in More.
+  const wideViewport = useMediaQuery('(min-width: 640px)');
 
   const wasRinging = useRef(ringing);
   const { isFullscreen, exit } = fullscreen;
@@ -110,30 +114,51 @@ export const CallFullView: React.FC<CallFullViewProps> = ({
         <footer
           data-controls
           className={cn(
-            '@container absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center justify-center gap-2 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-8',
+            '@container absolute inset-x-0 bottom-0 z-10 flex items-center justify-center gap-2 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-8',
+            wideViewport ? 'flex-wrap' : 'flex-nowrap',
             placement === 'host' && 'pb-17',
             fade
           )}
         >
           {bar.notice && (
-            <p role="status" className="w-full text-center text-xs text-zinc-200">
+            <p
+              role="status"
+              className={cn(
+                'text-center text-xs text-zinc-200',
+                // On a phone the one-row bar cannot hold a full-width line, so the notice floats above it.
+                wideViewport ? 'w-full' : 'absolute inset-x-3 bottom-full mb-2'
+              )}
+            >
               {bar.notice}
             </p>
           )}
           <CallDeviceButtons bar={bar} />
-          <ControlButton
-            icon={MonitorUp}
-            label="Share"
-            aria-label={bar.sharing ? 'Stop sharing' : 'Share screen'}
-            active={bar.sharing}
-            onClick={bar.onToggleShare}
-          />
-          <ReactionPicker onReact={bar.onReact} />
-          <LayoutMenu
-            view={stage}
-            onViewChange={onStageChange}
-            onPictureInPicture={pip.supported ? () => void pip.enter() : undefined}
-          />
+          {wideViewport ? (
+            <>
+              <ControlButton
+                icon={MonitorUp}
+                label="Share"
+                aria-label={bar.sharing ? 'Stop sharing' : 'Share screen'}
+                active={bar.sharing}
+                onClick={bar.onToggleShare}
+              />
+              <ReactionPicker onReact={bar.onReact} />
+              <LayoutMenu
+                view={stage}
+                onViewChange={onStageChange}
+                onPictureInPicture={pip.supported ? () => void pip.enter() : undefined}
+              />
+            </>
+          ) : (
+            <MeetingBarMore
+              onShare={bar.onToggleShare}
+              sharing={bar.sharing}
+              onReact={bar.onReact}
+              view={stage}
+              onViewChange={onStageChange}
+              onPictureInPicture={pip.supported ? () => void pip.enter() : undefined}
+            />
+          )}
           <CallHangUp onHangUp={bar.onHangUp} />
         </footer>
       </section>
