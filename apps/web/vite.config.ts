@@ -49,6 +49,8 @@ function demoBoundary(includeDemo: boolean): Plugin {
   const includeDemo = apiMode === 'demo' || hybridFlag;
     return {
     plugins: [demoBoundary(includeDemo), react(), tailwindcss()],
+    // `@/` mirrors the tsconfig path so components added by the shadcn CLI resolve.
+    resolve: { alias: { '@': path.join(root, 'src') } },
     server: {
       proxy: {
         '/v1': {
