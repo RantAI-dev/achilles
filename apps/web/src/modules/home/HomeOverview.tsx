@@ -178,44 +178,47 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   return (
     <div ref={scrollRef} className="relative h-full overflow-y-auto [scrollbar-gutter:stable]">
       <HomeBackdrop art={prefs.art} image={prefs.image} />
-      <div className="@container/home relative mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-8 pb-4 pt-6">
-        <div className="flex min-h-9 items-center gap-2 pt-1">
-          <h1 className="min-w-0 flex-1 truncate text-[22px] font-semibold tracking-[-0.02em] text-foreground">
+      <div className="@container/home relative mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-4 pb-4 pt-6 sm:px-8">
+        <div className="flex min-h-9 flex-wrap items-center gap-2 pt-1 sm:flex-nowrap">
+          <h1 className="min-w-0 flex-1 basis-full truncate text-[22px] font-semibold tracking-[-0.02em] text-foreground sm:basis-auto">
             {getDynamicGreeting()}, {firstName}
           </h1>
-          {editing ? (
-            <>
-              <button type="button" onClick={() => setGalleryOpen(true)} className={GHOST_BTN}>
-                <Plus className="h-3.5 w-3.5" />
-                Add widget
-              </button>
-              <TemplatesMenu layout={layout} onApply={(id: TemplateId) => change(TEMPLATES[id].widgets, `${TEMPLATES[id].name} template applied`)} />
-              <BackgroundMenu art={prefs.art} image={prefs.image} setArt={prefs.setArt} setImage={prefs.setImage} />
-              <Tooltip content="Close the gaps between widgets" side="bottom">
-                <button
-                  type="button"
-                  disabled={layout.every((w) => w.y === undefined)}
-                  onClick={() => change(tidyLayout(layout), 'Widgets tidied up')}
-                  className={GHOST_BTN}
-                >
-                  <ArrowUpToLine className="h-3.5 w-3.5" />
-                  Tidy up
+          {/* On a phone the greeting gets its own line and the actions wrap below it. */}
+          <div className="flex flex-wrap items-center gap-2">
+            {editing ? (
+              <>
+                <button type="button" onClick={() => setGalleryOpen(true)} className={GHOST_BTN}>
+                  <Plus className="h-3.5 w-3.5" />
+                  Add widget
                 </button>
-              </Tooltip>
-              <button type="button" onClick={() => setEditing(false)} className={PRIMARY_BTN}>
-                <Check className="h-3.5 w-3.5" />
-                Done
-              </button>
-            </>
-          ) : (
-            <>
-              <button type="button" onClick={() => setEditing(true)} className={GHOST_BTN}>
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                Customize
-              </button>
-              {headerActions}
-            </>
-          )}
+                <TemplatesMenu layout={layout} onApply={(id: TemplateId) => change(TEMPLATES[id].widgets, `${TEMPLATES[id].name} template applied`)} />
+                <BackgroundMenu art={prefs.art} image={prefs.image} setArt={prefs.setArt} setImage={prefs.setImage} />
+                <Tooltip content="Close the gaps between widgets" side="bottom">
+                  <button
+                    type="button"
+                    disabled={layout.every((w) => w.y === undefined)}
+                    onClick={() => change(tidyLayout(layout), 'Widgets tidied up')}
+                    className={GHOST_BTN}
+                  >
+                    <ArrowUpToLine className="h-3.5 w-3.5" />
+                    Tidy up
+                  </button>
+                </Tooltip>
+                <button type="button" onClick={() => setEditing(false)} className={PRIMARY_BTN}>
+                  <Check className="h-3.5 w-3.5" />
+                  Done
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={() => setEditing(true)} className={GHOST_BTN}>
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Customize
+                </button>
+                {headerActions}
+              </>
+            )}
+          </div>
         </div>
 
         <p className="mb-6 mt-1.5 flex min-h-5 items-center gap-1.5 text-[13.5px] tabular-nums text-fg-2">
