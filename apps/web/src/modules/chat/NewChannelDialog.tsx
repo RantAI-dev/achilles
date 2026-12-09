@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Search, X } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { formatMutationError } from '../../api/errors';
@@ -38,6 +38,8 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
   const [memberSearch, setMemberSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // isPending updates only after a re-render, so a second submit in the same tick still sees false.
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (open) {
@@ -98,7 +100,8 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = name.trim();
-    if (!cleaned || createChannel.isPending) return;
+    if (!cleaned || createChannel.isPending || submittingRef.current) return;
+    submittingRef.current = true;
     setErrorMsg(null);
     try {
       const conv = await createChannel.mutateAsync({
@@ -111,6 +114,8 @@ export const NewChannelDialog: React.FC<NewChannelDialogProps> = ({
       onOpenChange(false);
     } catch (err) {
       setErrorMsg(formatMutationError(err));
+    } finally {
+      submittingRef.current = false;
     }
   };
 
