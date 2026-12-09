@@ -199,6 +199,17 @@ describe('StageView controls', () => {
     expect(root().getAttribute('data-layout')).toBe('speaker');
   });
 
+  it('keeps the filmstrip of a shared screen inside a narrow stage, shrinking the tiles', () => {
+    render(
+      <Harness participants={[ME, { ...ANA, screenSharing: true }, BUDI]} size={{ width: 562, height: 660 }} />
+    );
+    expect(root().getAttribute('data-layout')).toBe('screen');
+    const tiles = Array.from(slot('strip')).map((t) => t.parentElement as HTMLElement);
+    expect(tiles).toHaveLength(3);
+    const used = tiles.reduce((sum, el) => sum + parseFloat(el.style.width), 0) + 8 * (tiles.length - 1);
+    expect(used).toBeLessThanOrEqual(562 - 16 + 0.001);
+  });
+
   it('shows the local presenter a card with Stop sharing, never their own screen', () => {
     const media = fakeMedia([{ ...ME, screenSharing: true }, ANA]);
     render(<Harness participants={[{ ...ME, screenSharing: true }, ANA]} session={media.session} />);
