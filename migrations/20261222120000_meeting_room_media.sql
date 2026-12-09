@@ -35,3 +35,5 @@ CREATE TABLE meeting_room_media (
 );
 
 CREATE INDEX idx_meeting_room_media_org_id_room_id ON meeting_room_media (org_id, room_id);
+-- Backs the blob foreign key, so deleting an org's blobs does not scan every room's media.
+CREATE INDEX idx_meeting_room_media_org_id_blob_id ON meeting_room_media (org_id, blob_id);
