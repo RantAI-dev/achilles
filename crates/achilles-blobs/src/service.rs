@@ -207,7 +207,7 @@ impl BlobService {
             "INSERT INTO blobs \
              (id, org_id, sha256, size, content_type, filename, uploaded_by, status, expires_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', now() + ($8 * interval '1 second')) \
-             RETURNING id, filename, content_type, size, sha256, status, storage_key, \
+             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
                trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
                trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
@@ -382,7 +382,7 @@ impl BlobService {
              SET status = 'ready', storage_key = $3, detected_type = $4, \
                uploaded_at = now(), updated_at = now() \
              WHERE id = $1 AND org_id = $2 AND status = 'pending' \
-             RETURNING id, filename, content_type, size, sha256, status, storage_key, \
+             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
                trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
                trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
@@ -480,15 +480,7 @@ impl BlobService {
                 other => BlobError::from(other),
             })?;
 
-        let detected_type = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT detected_type FROM blobs WHERE id = $1 AND org_id = $2",
-        )
-        .bind(id)
-        .bind(caller.org_id)
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or(BlobError::NotFound)?;
-
+        let detected_type = row.detected_type.clone();
         Ok(OwnedBlob {
             blob: row.into_blob()?,
             detected_type,
@@ -675,7 +667,7 @@ impl BlobService {
 
     async fn load_row(&self, org_id: Uuid, id: Uuid) -> Result<StoredBlob, BlobError> {
         let maybe_row = sqlx::query(
-            "SELECT id, filename, content_type, size, sha256, status, storage_key, \
+            "SELECT id, filename, content_type, size, sha256, status, storage_key, detected_type, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
                trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
                trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
@@ -795,6 +787,7 @@ struct StoredBlob {
     sha256_bytes: [u8; 32],
     status: BlobStatus,
     storage_key: Option<String>,
+    detected_type: Option<String>,
     created_at_ms: i64,
     uploaded_at_ms: Option<i64>,
     expires_at_ms: i64,
@@ -833,6 +826,7 @@ fn row_to_stored(row: &sqlx::postgres::PgRow) -> Result<StoredBlob, BlobError> {
         sha256_bytes,
         status,
         storage_key: row.try_get("storage_key")?,
+        detected_type: row.try_get("detected_type")?,
         created_at_ms: row.try_get("created_at_ms")?,
         uploaded_at_ms: row.try_get("uploaded_at_ms")?,
         expires_at_ms: row.try_get("expires_at_ms")?,
