@@ -29,6 +29,8 @@ export interface DataTableProps<T> {
   selectedKey?: string | null;
   rowClassName?: (row: T) => string | undefined;
   empty?: React.ReactNode;
+  /** Leave the header out, for a table stacked under another with the same columns. */
+  headerless?: boolean;
   className?: string;
 }
 
@@ -39,7 +41,7 @@ type Sort = { id: string; dir: 1 | -1 } | null;
  * sort on click (ascending, descending, off). Rows keep the order they were given until a column
  * is sorted, so a page's own ordering stays the default.
  */
-export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, selectedKey, rowClassName, empty, className }: DataTableProps<T>) {
+export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, selectedKey, rowClassName, empty, headerless, className }: DataTableProps<T>) {
   const [sort, setSort] = useState<Sort>(null);
 
   const sorted = useMemo(() => {
@@ -66,7 +68,7 @@ export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, sel
           <col key={c.id} style={c.width ? { width: c.width } : undefined} />
         ))}
       </colgroup>
-      <thead>
+      <thead className={headerless ? 'sr-only' : undefined}>
         <tr>
           {columns.map((c) => {
             const on = sort?.id === c.id;

@@ -101,6 +101,9 @@ export const PriorityLabel: React.FC<{ priority: TaskPriority }> = ({ priority }
   </span>
 );
 
+/** Story points with the unit in the right number: "1 pt", "3 pts". */
+export const ptsText = (n: number) => `${n} ${n === 1 ? 'pt' : 'pts'}`;
+
 export const TYPE_TEXT: Record<TaskIssueType, string> = { epic: 'Epic', story: 'Story', task: 'Task', bug: 'Bug' };
 
 const TYPE_ICON: Record<TaskIssueType, { Icon: React.FC<{ className?: string }>; tone: string }> = {

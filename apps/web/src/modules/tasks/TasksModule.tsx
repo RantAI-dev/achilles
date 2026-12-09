@@ -3,7 +3,6 @@ import {
   AlertCircle,
   AlertOctagon,
   ArrowDown,
-  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   Bookmark,
@@ -11,8 +10,6 @@ import {
   Calendar,
   CheckCircle2,
   CheckSquare,
-  ChevronDown,
-  ChevronRight,
   Clock,
   Copy,
   Flag,
@@ -22,9 +19,7 @@ import {
   Layers,
   List,
   Lock,
-  MessageSquare,
   Minus,
-  Play,
   Plus,
   Settings,
   XCircle,
@@ -41,9 +36,11 @@ import { PageHeader, PageMoreMenu } from '../../components/layout/PageHeader';
 import { TaskFilterMenu } from './TaskFilterMenu';
 import { TaskListTable } from './TaskListTable';
 import { TaskDetailPanel } from './TaskDetailPanel';
+import { TaskBoard } from './TaskBoard';
+import { SprintBar, TaskBacklog } from './TaskSprints';
+import { TaskTimeline } from './TaskTimeline';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../components/ui/select';
-import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import {
   canManageProject,
@@ -54,7 +51,6 @@ import {
   WORKSPACE_TODAY_ISO,
   addDaysIso,
   computeTimelineWindow,
-  formatDateRange,
   formatTaskDueDate,
   getTaskDateBucket,
   isTaskDueToday,
@@ -64,7 +60,6 @@ import type {
   TaskIssueType,
   TaskItem,
   TaskPriority,
-  TaskSprint,
   TaskStatus,
 } from '../../types/achilles';
 
@@ -109,13 +104,6 @@ const STORY_POINTS_OPTIONS: SelectOption[] = [
   { value: '5', label: '5 pts' },
   { value: '8', label: '8 pts' },
   { value: '13', label: '13 pts' },
-];
-
-const BOARD_COLUMNS: { id: TaskStatus; label: string; dotClass: string; next: TaskStatus; nextLabel: string }[] = [
-  { id: 'todo', label: 'To Do', dotClass: 'bg-muted-foreground/60', next: 'in_progress', nextLabel: 'Start' },
-  { id: 'in_progress', label: 'In Progress', dotClass: 'bg-primary', next: 'in_review', nextLabel: 'Review' },
-  { id: 'in_review', label: 'In Review', dotClass: 'bg-amber-500', next: 'done', nextLabel: 'Done' },
-  { id: 'done', label: 'Done', dotClass: 'bg-emerald-500', next: 'todo', nextLabel: 'Reopen' },
 ];
 
 const STATUS_BADGE_STYLES: Record<TaskStatus, string> = {
@@ -331,12 +319,8 @@ export const TasksModule: React.FC = () => {
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
 
   const [quickTitle, setQuickTitle] = useState('');
-  const [collapsedEpics, setCollapsedEpics] = useState<Record<string, boolean>>({});
 
   // Create Sprint inline form state
-  const [createSprintOpen, setCreateSprintOpen] = useState(false);
-  const [newSprintName, setNewSprintName] = useState('');
-  const [newSprintGoal, setNewSprintGoal] = useState('');
 
   // Drawer interactive inputs
 
@@ -436,6 +420,11 @@ export const TasksModule: React.FC = () => {
     () => projectSprints.find((s) => s.status === 'active') ?? null,
     [projectSprints]
   );
+
+  // Follows the project's own numbering ("Sprint 13" after "Sprint 12"), not the number of sprints.
+  const nextSprintName = `Sprint ${
+    projectSprints.reduce((max, sp) => Math.max(max, Number(/(\d+)\s*$/.exec(sp.name)?.[1] ?? 0)), projectSprints.length) + 1
+  }`;
 
   const plannedSprints = useMemo(
     () => projectSprints.filter((s) => s.status === 'planned'),
@@ -823,19 +812,6 @@ export const TasksModule: React.FC = () => {
     showToast('Issue created', `${title} added to ${proj ? proj.name : 'My Tasks'}.`, 'success');
   };
 
-  const handleCreateSprintSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resolvedActiveProjectId) return;
-    createSprint(
-      resolvedActiveProjectId,
-      newSprintName || `Sprint ${projectSprints.length + 1}`,
-      newSprintGoal
-    );
-    setNewSprintName('');
-    setNewSprintGoal('');
-    setCreateSprintOpen(false);
-  };
-
   const getSprintSelectOptions = (projectId: string): SelectOption[] => [
     { value: '__backlog__', label: 'Backlog' },
     ...sprints
@@ -862,236 +838,6 @@ export const TasksModule: React.FC = () => {
         'success'
       );
     }
-  };
-
-  const renderIssueCard = (task: TaskItem, colNext?: { next: TaskStatus; nextLabel: string }) => {
-    const assignee = getUserById(task.assigneeId);
-    const parentEpic = task.epicId ? epicsById.get(task.epicId) : undefined;
-    const isSelected = selectedTaskId === task.id;
-    const overdue = isTaskOverdue(task.dueDate, task.completed, task.status);
-    const subtasksTotal = task.subtasks?.length ?? 0;
-    const subtasksDone = task.subtasks?.filter((s) => s.done).length ?? 0;
-    const commentsCount = task.comments?.length ?? 0;
-
-    return (
-      <div
-        key={task.id}
-        onClick={() => setSelectedTaskId(task.id)}
-        className={`group rounded-lg border bg-card p-3 space-y-2.5 cursor-pointer transition-[border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-          isSelected
-            ? 'border-primary/60 bg-primary/[0.04]'
-            : overdue
-              ? 'border-red-500/30 hover:border-red-500/50'
-              : 'border-border hover:border-primary/45'
-        }`}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <IssueTypeIcon type={task.issueType} />
-            {task.key && (
-              <span className="text-xs font-mono font-medium text-muted-foreground tracking-tight tabular-nums">
-                {task.key}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {task.dueDate && (
-              <TaskDueBadge
-                dueDate={task.dueDate}
-                completed={task.completed}
-                status={task.status}
-                compact
-              />
-            )}
-            <PriorityIndicator priority={task.priority} />
-          </div>
-        </div>
-
-        <p
-          className={`text-sm font-medium leading-snug ${
-            task.completed ? 'line-through text-muted-foreground' : 'text-foreground'
-          }`}
-        >
-          {task.title}
-        </p>
-
-        {(parentEpic || (task.labels && task.labels.length > 0)) && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {parentEpic && (
-              <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300 max-w-full truncate">
-                <Layers className="h-3 w-3 shrink-0" />
-                <span className="truncate">{parentEpic.title}</span>
-              </span>
-            )}
-            {task.labels?.slice(0, 2).map((lbl) => (
-              <span
-                key={lbl}
-                className="inline-flex items-center rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
-              >
-                {lbl}
-              </span>
-            ))}
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <UserAvatar user={assignee} size="xs" />
-            {subtasksTotal > 0 && (
-              <span className="inline-flex items-center gap-1 text-xs font-mono text-muted-foreground tabular-nums">
-                <CheckSquare className="h-3 w-3" />
-                {subtasksDone}/{subtasksTotal}
-              </span>
-            )}
-            {commentsCount > 0 && (
-              <span className="inline-flex items-center gap-1 text-xs font-mono text-muted-foreground tabular-nums">
-                <MessageSquare className="h-3 w-3" />
-                {commentsCount}
-              </span>
-            )}
-            {task.storyPoints !== undefined && (
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono font-medium text-foreground/80 tabular-nums">
-                {task.storyPoints} pts
-              </span>
-            )}
-          </div>
-
-          {colNext && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                updateTask(task.id, { status: colNext.next });
-              }}
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium text-primary [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-primary/10 transition-[opacity,background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-            >
-              <span>{colNext.nextLabel}</span>
-              <ArrowRight className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  // Sprint Backlog Groups
-  const renderBacklogSection = (
-    title: string,
-    sprint: TaskSprint | null,
-    items: TaskItem[],
-    actionNode?: React.ReactNode
-  ) => {
-    const totalPts = items.reduce((sum, t) => sum + (t.storyPoints ?? 0), 0);
-    return (
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
-        <div className="px-4 py-3 border-b border-border bg-muted/30 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm font-semibold text-foreground">{title}</span>
-              {sprint?.status === 'active' && (
-                <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  Active Sprint
-                </span>
-              )}
-              {sprint?.status === 'planned' && (
-                <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  Planned
-                </span>
-              )}
-              {sprint && (
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {formatDateRange(sprint.startDate, sprint.endDate)}
-                </span>
-              )}
-              <span className="rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
-                {items.length} issues · {totalPts} pts
-              </span>
-            </div>
-            {sprint?.goal && (
-              <p className="mt-0.5 text-xs text-muted-foreground truncate">{sprint.goal}</p>
-            )}
-          </div>
-          <div className="flex items-center gap-2 shrink-0">{actionNode}</div>
-        </div>
-
-        <div className="divide-y divide-border/70">
-          {items.length === 0 ? (
-            <div className="py-7 text-center text-sm text-muted-foreground">
-              No issues in {title}. Move items here using the sprint selector on any row.
-            </div>
-          ) : (
-            items.map((task) => {
-              const assignee = getUserById(task.assigneeId);
-              const parentEpic = task.epicId ? epicsById.get(task.epicId) : undefined;
-              const isSelected = selectedTaskId === task.id;
-              return (
-                <div
-                  key={task.id}
-                  onClick={() => setSelectedTaskId(task.id)}
-                  className={`px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors duration-150 ${
-                    isSelected ? 'bg-primary/[0.06]' : 'hover:bg-muted/35'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <IssueTypeIcon type={task.issueType} />
-                    <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0 w-16">
-                      {task.key ?? '—'}
-                    </span>
-                    <span
-                      className={`text-sm font-medium truncate ${
-                        task.completed ? 'line-through text-muted-foreground' : 'text-foreground'
-                      }`}
-                    >
-                      {task.title}
-                    </span>
-                    {parentEpic && (
-                      <span className="hidden md:inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300 shrink-0">
-                        <Layers className="h-3 w-3" />
-                        {parentEpic.key}
-                      </span>
-                    )}
-                  </div>
-
-                  <div
-                    className="flex items-center gap-2.5 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {task.dueDate && (
-                      <TaskDueBadge
-                        dueDate={task.dueDate}
-                        completed={task.completed}
-                        status={task.status}
-                        compact
-                      />
-                    )}
-                    <span
-                      className={`hidden sm:inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium ${STATUS_BADGE_STYLES[task.status]}`}
-                    >
-                      {STATUS_LABELS[task.status]}
-                    </span>
-                    <PriorityIndicator priority={task.priority} />
-                    {task.storyPoints !== undefined && (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono text-muted-foreground tabular-nums w-11 text-center">
-                        {task.storyPoints}p
-                      </span>
-                    )}
-                    <UserAvatar user={assignee} size="xs" />
-                    <Select
-                      size="sm"
-                      value={task.sprintId ?? '__backlog__'}
-                      onValueChange={(next) => handleMoveToSprint(task, next)}
-                      options={getSprintSelectOptions(resolvedActiveProjectId)}
-                      aria-label="Move issue to sprint"
-                      className="w-36"
-                    />
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-    );
   };
 
   // Timeline Groups by Epics
@@ -1139,20 +885,6 @@ export const TasksModule: React.FC = () => {
     }
     return computeTimelineWindow(ranges);
   }, [projectSprints, timelineGroups]);
-
-  const timelineMonthSegments = useMemo(() => {
-    const segments: Array<{ key: string; label: string; span: number }> = [];
-    for (const d of timelineWindow.days) {
-      const label = `${d.monthShort} ${d.year}`;
-      const last = segments[segments.length - 1];
-      if (last && last.label === label) {
-        last.span += 1;
-      } else {
-        segments.push({ key: `${d.year}-${d.monthShort}`, label, span: 1 });
-      }
-    }
-    return segments;
-  }, [timelineWindow]);
 
   const currentTabIsBoard =
     (taskScope === 'project' && projectView === 'board') ||
@@ -2010,244 +1742,54 @@ export const TasksModule: React.FC = () => {
                 </div>
               )}
 
-              {/* PROJECT BOARD VIEW (Active Sprint) */}
-          {taskScope === 'project' && projectView === 'board' && (
+              {/* BOARD (project: the active sprint; my tasks: everything in view) */}
+          {currentTabIsBoard && (
             <>
-              {activeSprint ? (
-                <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <span className="text-sm font-semibold text-foreground">
-                        {activeSprint.name}
-                      </span>
-                      <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        Active Sprint
-                      </span>
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {formatDateRange(activeSprint.startDate, activeSprint.endDate)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground truncate">{activeSprint.goal}</p>
-                  </div>
-
-                  <div className="flex items-center gap-4 shrink-0">
-                    <div className="w-40 space-y-1">
-                      <div className="flex items-center justify-between text-xs tabular-nums">
-                        <span className="text-muted-foreground">Story Points</span>
-                        <span className="font-mono font-medium text-foreground">
-                          {sprintPointsStats.donePts} / {sprintPointsStats.totalPts} pts
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                        <div
-                          className="h-full bg-emerald-500 transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]"
-                          style={{ width: `${sprintPointsStats.pct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => completeSprint(activeSprint.id)}
-                    >
-                      Complete Sprint
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-lg border border-border bg-card px-4 py-3 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-foreground">No active sprint</p>
-                    <p className="text-xs text-muted-foreground">
-                      Start a planned sprint or create a new one from the Backlog tab.
-                    </p>
-                  </div>
-                  <Button size="sm" variant="outline" onClick={() => setProjectView('backlog')}>
-                    Go to Backlog
-                  </Button>
-                </div>
+              {taskScope === 'project' && (
+                <SprintBar
+                  sprint={activeSprint}
+                  stats={sprintPointsStats}
+                  onComplete={completeSprint}
+                  onOpenBacklog={() => setProjectView('backlog')}
+                />
               )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-                {BOARD_COLUMNS.map((col) => {
-                  const colTasks = activeSprintIssues.filter((t) => t.status === col.id);
-                  const colPts = colTasks.reduce((s, t) => s + (t.storyPoints ?? 0), 0);
-                  return (
-                    <div
-                      key={col.id}
-                      className="rounded-lg border border-border bg-muted/35 p-3 flex flex-col gap-2.5 min-h-[320px]"
-                    >
-                      <div className="flex items-center justify-between px-1">
-                        <div className="flex items-center gap-2">
-                          <span className={`h-2 w-2 rounded-full ${col.dotClass}`} />
-                          <span className="text-sm font-semibold text-foreground">{col.label}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                            {colPts}p
-                          </span>
-                          <span className="rounded-md border border-border bg-card px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
-                            {colTasks.length}
-                          </span>
-                        </div>
-                      </div>
-
-                      {colTasks.length === 0 ? (
-                        <div className="py-10 text-center text-xs text-muted-foreground/75">
-                          No issues
-                        </div>
-                      ) : (
-                        colTasks.map((task) =>
-                          renderIssueCard(task, { next: col.next, nextLabel: col.nextLabel })
-                        )
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <TaskBoard
+                tasks={taskScope === 'project' ? activeSprintIssues : filteredTasks}
+                getUser={getUserById}
+                epicsById={epicsById}
+                selectedId={selectedTaskId}
+                onOpen={setSelectedTaskId}
+                onMove={(id, status) => updateTask(id, { status })}
+                backlogInTodo={taskScope === 'my'}
+              />
             </>
-          )}
-
-          {/* MY TASKS BOARD VIEW */}
-          {taskScope === 'my' && currentTabIsBoard && (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-              {BOARD_COLUMNS.map((col) => {
-                const colTasks = filteredTasks.filter((t) =>
-                  col.id === 'todo'
-                    ? t.status === 'todo' || t.status === 'backlog'
-                    : t.status === col.id
-                );
-                return (
-                  <div
-                    key={col.id}
-                    className="rounded-lg border border-border bg-muted/35 p-3 flex flex-col gap-2.5 min-h-[320px]"
-                  >
-                    <div className="flex items-center justify-between px-1">
-                      <div className="flex items-center gap-2">
-                        <span className={`h-2 w-2 rounded-full ${col.dotClass}`} />
-                        <span className="text-sm font-semibold text-foreground">{col.label}</span>
-                      </div>
-                      <span className="rounded-md border border-border bg-card px-2 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
-                        {colTasks.length}
-                      </span>
-                    </div>
-
-                    {colTasks.length === 0 ? (
-                      <div className="py-10 text-center text-xs text-muted-foreground/75">
-                        Empty
-                      </div>
-                    ) : (
-                      colTasks.map((task) =>
-                        renderIssueCard(task, { next: col.next, nextLabel: col.nextLabel })
-                      )
-                    )}
-                  </div>
-                );
-              })}
-            </div>
           )}
 
           {/* PROJECT BACKLOG VIEW */}
           {taskScope === 'project' && projectView === 'backlog' && (
-            <div className="space-y-4">
-              {activeSprint &&
-                renderBacklogSection(
-                  activeSprint.name,
-                  activeSprint,
-                  filteredTasks.filter(
-                    (t) => t.sprintId === activeSprint.id && t.issueType !== 'epic'
-                  ),
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => completeSprint(activeSprint.id)}
-                  >
-                    Complete Sprint
-                  </Button>
-                )}
-
-              {plannedSprints.map((spr) =>
-                renderBacklogSection(
-                  spr.name,
-                  spr,
-                  filteredTasks.filter((t) => t.sprintId === spr.id && t.issueType !== 'epic'),
-                  <Button
-                    variant="default"
-                    size="sm"
-                    onClick={() => startSprint(spr.id)}
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    <span>Start Sprint</span>
-                  </Button>
-                )
+            <TaskBacklog
+              activeSprint={activeSprint}
+              plannedSprints={plannedSprints}
+              sprintItems={(spr) => filteredTasks.filter((t) => t.sprintId === spr.id && t.issueType !== 'epic')}
+              backlogItems={filteredTasks.filter(
+                (t) =>
+                  t.issueType !== 'epic' &&
+                  (!t.sprintId || !projectSprints.some((s) => s.id === t.sprintId && s.status !== 'completed'))
               )}
-
-              {renderBacklogSection(
-                'Backlog',
-                null,
-                filteredTasks.filter(
-                  (t) =>
-                    t.issueType !== 'epic' &&
-                    (!t.sprintId || !projectSprints.some((s) => s.id === t.sprintId && s.status !== 'completed'))
-                ),
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCreateSprintOpen((o) => !o)}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Create Sprint</span>
-                </Button>
-              )}
-
-              {createSprintOpen && (
-                <form
-                  onSubmit={handleCreateSprintSubmit}
-                  className="rounded-lg border border-border bg-card p-4 flex flex-wrap items-end gap-3"
-                >
-                  <label className="space-y-1 flex-1 min-w-[180px]">
-                    <span className="text-xs font-medium text-muted-foreground block">
-                      Sprint Name
-                    </span>
-                    <input
-                      type="text"
-                      autoFocus
-                      value={newSprintName}
-                      onChange={(e) => setNewSprintName(e.target.value)}
-                      placeholder={`Sprint ${projectSprints.length + 1}`}
-                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:border-primary"
-                    />
-                  </label>
-                  <label className="space-y-1 flex-[2] min-w-[240px]">
-                    <span className="text-xs font-medium text-muted-foreground block">
-                      Sprint Goal
-                    </span>
-                    <input
-                      type="text"
-                      value={newSprintGoal}
-                      onChange={(e) => setNewSprintGoal(e.target.value)}
-                      placeholder="What does this sprint aim to ship?"
-                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:border-primary"
-                    />
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <Button type="submit" size="sm" className="h-9">
-                      Add Sprint
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-9"
-                      onClick={() => setCreateSprintOpen(false)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                </form>
-              )}
-            </div>
+              projects={projects}
+              getUser={getUserById}
+              selectedId={selectedTaskId}
+              onOpen={setSelectedTaskId}
+              onToggle={toggleTask}
+              sprintOptions={getSprintSelectOptions(resolvedActiveProjectId)}
+              onMoveToSprint={handleMoveToSprint}
+              onStartSprint={startSprint}
+              onCompleteSprint={completeSprint}
+              onCreateSprint={(name, goal) =>
+                resolvedActiveProjectId && createSprint(resolvedActiveProjectId, name || nextSprintName, goal)
+              }
+              nextSprintName={nextSprintName}
+            />
           )}
 
           {/* LIST VIEW (My Tasks List OR Project List) */}
@@ -2304,364 +1846,13 @@ export const TasksModule: React.FC = () => {
 
           {/* PROJECT TIMELINE (ROADMAP) VIEW */}
           {taskScope === 'project' && projectView === 'timeline' && (
-            <div className="rounded-lg border border-border bg-card overflow-x-auto">
-              <div style={{ minWidth: `${Math.max(880, 280 + timelineWindow.totalDays * 28)}px` }}>
-                {/* Timeline Month + Day Ticks Header */}
-                <div className="grid grid-cols-[280px_1fr] border-b border-border bg-muted/40">
-                  <div className="px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-muted-foreground border-r border-border">
-                    <span>Epics &amp; Issues</span>
-                    <span className="font-mono text-[11px] font-normal tabular-nums">
-                      {formatDateRange(timelineWindow.startIso, timelineWindow.endIso)}
-                    </span>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex border-b border-border/70">
-                      {timelineMonthSegments.map((seg, idx) => (
-                        <div
-                          key={seg.key}
-                          style={{ width: `${(seg.span / timelineWindow.totalDays) * 100}%` }}
-                          className={`px-2.5 py-1 text-[11px] font-semibold text-foreground/85 truncate ${
-                            idx > 0 ? 'border-l border-border' : ''
-                          }`}
-                        >
-                          {seg.label}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex">
-                      {timelineWindow.days.map((d, idx) => (
-                        <div
-                          key={d.iso}
-                          style={{ width: `${100 / timelineWindow.totalDays}%` }}
-                          className={`py-1 text-center text-[10px] font-mono tabular-nums ${
-                            idx > 0
-                              ? d.isFirstOfMonth
-                                ? 'border-l border-border'
-                                : 'border-l border-border/40'
-                              : ''
-                          } ${
-                            d.isToday
-                              ? 'bg-primary/15 text-primary font-bold'
-                              : d.isWeekend
-                                ? 'bg-muted/50 text-muted-foreground/70'
-                                : 'text-muted-foreground'
-                          }`}
-                          title={d.iso}
-                        >
-                          {d.dayNum}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {timelineGroups.groups.length === 0 && timelineGroups.unlinked.length === 0 ? (
-                  <div className="py-12 text-center text-sm text-muted-foreground">
-                    No roadmap epics or issues match the active filters.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-border/70">
-                    {timelineGroups.groups.map(({ epic, children, pct, totalCount }) => {
-                      const isCollapsed = collapsedEpics[epic.id] ?? false;
-                      const epicMetrics = timelineWindow.getBarMetrics(epic.startDate, epic.dueDate);
-                      return (
-                        <React.Fragment key={epic.id}>
-                          {/* Epic Row */}
-                          <div
-                            onClick={() => setSelectedTaskId(epic.id)}
-                            className={`grid grid-cols-[280px_1fr] items-center cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                              selectedTaskId === epic.id ? 'bg-primary/[0.06]' : 'bg-muted/20 hover:bg-muted/40'
-                            }`}
-                          >
-                            <div className="px-3 py-3 border-r border-border flex items-center justify-between gap-2 min-w-0">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <Tooltip content={isCollapsed ? 'Expand epic' : 'Collapse epic'} side="top">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setCollapsedEpics((prev) => ({
-                                        ...prev,
-                                        [epic.id]: !isCollapsed,
-                                      }));
-                                    }}
-                                    aria-label={isCollapsed ? 'Expand epic' : 'Collapse epic'}
-                                    className="h-5 w-5 rounded hover:bg-accent inline-flex items-center justify-center text-muted-foreground cursor-pointer shrink-0 transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95]"
-                                  >
-                                    {isCollapsed ? (
-                                      <ChevronRight className="h-3.5 w-3.5" />
-                                    ) : (
-                                      <ChevronDown className="h-3.5 w-3.5" />
-                                    )}
-                                  </button>
-                                </Tooltip>
-                                <IssueTypeIcon type="epic" />
-                                <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                                  {epic.key}
-                                </span>
-                                <span className="text-sm font-semibold text-foreground truncate">
-                                  {epic.title}
-                                </span>
-                              </div>
-                              <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                                {pct}%
-                              </span>
-                            </div>
-
-                            <div className="relative h-11 flex items-center">
-                              {timelineWindow.days.map((d, idx) => (
-                                <div
-                                  key={d.iso}
-                                  style={{ width: `${100 / timelineWindow.totalDays}%` }}
-                                  className={`h-full ${
-                                    idx > 0
-                                      ? d.isFirstOfMonth
-                                        ? 'border-l border-border/80'
-                                        : 'border-l border-border/30'
-                                      : ''
-                                  } ${d.isWeekend ? 'bg-muted/25' : ''}`}
-                                />
-                              ))}
-                              {timelineWindow.todayPercent !== null && (
-                                <div
-                                  style={{ left: `${timelineWindow.todayPercent}%` }}
-                                  className="absolute inset-y-0 w-px bg-primary/60 pointer-events-none z-10"
-                                />
-                              )}
-                              {epicMetrics && !epicMetrics.isMilestone && (
-                                <div
-                                  style={{
-                                    left: `${epicMetrics.leftPercent}%`,
-                                    width: `${epicMetrics.widthPercent}%`,
-                                  }}
-                                  className="absolute z-20 h-6 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 flex items-center justify-between gap-2 overflow-hidden"
-                                >
-                                  <span className="text-xs font-medium text-amber-800 dark:text-amber-200 truncate">
-                                    {epic.title}
-                                  </span>
-                                  <span className="text-[11px] font-mono text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
-                                    {totalCount} issues
-                                  </span>
-                                </div>
-                              )}
-                              {epicMetrics && epicMetrics.isMilestone && (
-                                <div
-                                  style={{ left: `${epicMetrics.leftPercent}%` }}
-                                  className="absolute z-20 -translate-x-1/2 flex items-center gap-1.5"
-                                >
-                                  <span className="h-3.5 w-3.5 rotate-45 rounded-[2px] border border-amber-500 bg-amber-500/30 shrink-0" />
-                                  <span className="text-xs font-medium text-amber-700 dark:text-amber-300 whitespace-nowrap">
-                                    {epic.title}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Child Issues */}
-                          {!isCollapsed &&
-                            children.map((child) => {
-                              const childMetrics = timelineWindow.getBarMetrics(
-                                child.startDate,
-                                child.dueDate
-                              );
-                              const overdue = isTaskOverdue(
-                                child.dueDate,
-                                child.completed,
-                                child.status
-                              );
-                              const barStyle = overdue
-                                ? 'border-red-500/45 bg-red-500/15 text-red-700 dark:text-red-300'
-                                : child.status === 'done'
-                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
-                                  : child.status === 'in_review'
-                                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200'
-                                    : child.status === 'in_progress'
-                                      ? 'border-primary/40 bg-primary/15 text-primary'
-                                      : 'border-border bg-muted/70 text-foreground';
-                              return (
-                                <div
-                                  key={child.id}
-                                  onClick={() => setSelectedTaskId(child.id)}
-                                  className={`grid grid-cols-[280px_1fr] items-center cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                                    selectedTaskId === child.id
-                                      ? 'bg-primary/[0.06]'
-                                      : 'hover:bg-muted/30'
-                                  }`}
-                                >
-                                  <div className="pl-9 pr-3 py-2.5 border-r border-border flex items-center gap-2 min-w-0">
-                                    <IssueTypeIcon type={child.issueType} />
-                                    <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                                      {child.key}
-                                    </span>
-                                    <span className="text-sm text-foreground truncate">
-                                      {child.title}
-                                    </span>
-                                  </div>
-
-                                  <div className="relative h-10 flex items-center">
-                                    {timelineWindow.days.map((d, idx) => (
-                                      <div
-                                        key={d.iso}
-                                        style={{ width: `${100 / timelineWindow.totalDays}%` }}
-                                        className={`h-full ${
-                                          idx > 0
-                                            ? d.isFirstOfMonth
-                                              ? 'border-l border-border/80'
-                                              : 'border-l border-border/30'
-                                            : ''
-                                        } ${d.isWeekend ? 'bg-muted/20' : ''}`}
-                                      />
-                                    ))}
-                                    {timelineWindow.todayPercent !== null && (
-                                      <div
-                                        style={{ left: `${timelineWindow.todayPercent}%` }}
-                                        className="absolute inset-y-0 w-px bg-primary/60 pointer-events-none z-10"
-                                      />
-                                    )}
-                                    {childMetrics && !childMetrics.isMilestone && (
-                                      <div
-                                        style={{
-                                          left: `${childMetrics.leftPercent}%`,
-                                          width: `${childMetrics.widthPercent}%`,
-                                        }}
-                                        className={`absolute z-20 h-5 rounded border px-2 flex items-center gap-1.5 overflow-hidden ${barStyle}`}
-                                        title={`${child.key}: ${formatDateRange(child.startDate, child.dueDate)}`}
-                                      >
-                                        <span className="text-[11px] font-medium truncate tabular-nums">
-                                          {child.key} · {STATUS_LABELS[child.status]}
-                                        </span>
-                                      </div>
-                                    )}
-                                    {childMetrics && childMetrics.isMilestone && (
-                                      <div
-                                        style={{ left: `${childMetrics.leftPercent}%` }}
-                                        className="absolute z-20 -translate-x-1/2 flex items-center gap-1.5"
-                                        title={`Milestone ${child.key}: ${formatTaskDueDate(child.dueDate)}`}
-                                      >
-                                        <span
-                                          className={`h-3 w-3 rotate-45 rounded-[2px] border shrink-0 ${
-                                            overdue
-                                              ? 'border-red-500 bg-red-500/30'
-                                              : 'border-primary bg-primary/30'
-                                          }`}
-                                        />
-                                        <span className="text-[11px] font-medium text-foreground whitespace-nowrap rounded bg-background/90 px-1 border border-border/70 tabular-nums">
-                                          {child.key} · {formatTaskDueDate(child.dueDate)}
-                                        </span>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                        </React.Fragment>
-                      );
-                    })}
-
-                    {timelineGroups.unlinked.length > 0 && (
-                      <>
-                        <div className="grid grid-cols-[280px_1fr] bg-muted/20">
-                          <div className="px-4 py-2 text-xs font-semibold text-muted-foreground border-r border-border">
-                            Other Project Issues
-                          </div>
-                          <div className="relative flex">
-                            {timelineWindow.todayPercent !== null && (
-                              <div
-                                style={{ left: `${timelineWindow.todayPercent}%` }}
-                                className="absolute inset-y-0 w-px bg-primary/60 pointer-events-none"
-                              />
-                            )}
-                          </div>
-                        </div>
-                        {timelineGroups.unlinked.map((child) => {
-                          const childMetrics = timelineWindow.getBarMetrics(
-                            child.startDate,
-                            child.dueDate
-                          );
-                          const overdue = isTaskOverdue(
-                            child.dueDate,
-                            child.completed,
-                            child.status
-                          );
-                          const barStyle = overdue
-                            ? 'border-red-500/45 bg-red-500/15 text-red-700 dark:text-red-300'
-                            : 'border-border bg-muted/70 text-foreground';
-                          return (
-                            <div
-                              key={child.id}
-                              onClick={() => setSelectedTaskId(child.id)}
-                              className="grid grid-cols-[280px_1fr] items-center cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-muted/30"
-                            >
-                              <div className="pl-6 pr-3 py-2.5 border-r border-border flex items-center gap-2 min-w-0">
-                                <IssueTypeIcon type={child.issueType} />
-                                <span className="text-xs font-mono text-muted-foreground tabular-nums shrink-0">
-                                  {child.key}
-                                </span>
-                                <span className="text-sm text-foreground truncate">{child.title}</span>
-                              </div>
-                              <div className="relative h-10 flex items-center">
-                                {timelineWindow.days.map((d, idx) => (
-                                  <div
-                                    key={d.iso}
-                                    style={{ width: `${100 / timelineWindow.totalDays}%` }}
-                                    className={`h-full ${
-                                      idx > 0
-                                        ? d.isFirstOfMonth
-                                          ? 'border-l border-border/80'
-                                          : 'border-l border-border/30'
-                                        : ''
-                                    } ${d.isWeekend ? 'bg-muted/20' : ''}`}
-                                  />
-                                ))}
-                                {timelineWindow.todayPercent !== null && (
-                                  <div
-                                    style={{ left: `${timelineWindow.todayPercent}%` }}
-                                    className="absolute inset-y-0 w-px bg-primary/60 pointer-events-none z-10"
-                                  />
-                                )}
-                                {childMetrics && !childMetrics.isMilestone && (
-                                  <div
-                                    style={{
-                                      left: `${childMetrics.leftPercent}%`,
-                                      width: `${childMetrics.widthPercent}%`,
-                                    }}
-                                    className={`absolute z-20 h-5 rounded border px-2 flex items-center overflow-hidden ${barStyle}`}
-                                    title={`${child.key}: ${formatDateRange(child.startDate, child.dueDate)}`}
-                                  >
-                                    <span className="text-[11px] font-medium truncate">
-                                      {child.key}
-                                    </span>
-                                  </div>
-                                )}
-                                {childMetrics && childMetrics.isMilestone && (
-                                  <div
-                                    style={{ left: `${childMetrics.leftPercent}%` }}
-                                    className="absolute z-20 -translate-x-1/2 flex items-center gap-1.5"
-                                    title={`Milestone ${child.key}: ${formatTaskDueDate(child.dueDate)}`}
-                                  >
-                                    <span
-                                      className={`h-3 w-3 rotate-45 rounded-[2px] border shrink-0 ${
-                                        overdue
-                                          ? 'border-red-500 bg-red-500/30'
-                                          : 'border-primary bg-primary/30'
-                                      }`}
-                                    />
-                                    <span className="text-[11px] font-medium text-foreground whitespace-nowrap rounded bg-background/90 px-1 border border-border/70">
-                                      {child.key} · {formatTaskDueDate(child.dueDate)}
-                                    </span>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
+            <TaskTimeline
+              groups={timelineGroups.groups}
+              unlinked={timelineGroups.unlinked}
+              window={timelineWindow}
+              selectedId={selectedTaskId}
+              onOpen={setSelectedTaskId}
+            />
           )}
         </div>
 
