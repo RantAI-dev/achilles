@@ -227,22 +227,19 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                     style={{ gridTemplateColumns: `220px minmax(0, 1fr)` }}
                   >
                     <div className="sticky left-0 z-10 bg-card px-4 py-3 border-r border-border flex flex-col justify-between gap-1.5">
-                      <div className="flex items-start gap-3 min-w-0">
-                        <RoomCoverThumb room={room} size={40} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-foreground truncate">
-                              {room.name}
-                            </span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
-                                <Users className="h-3 w-3" />
-                                {room.capacity}
-                              </span>
-                              <RoomPhotosButton room={room} onOpen={() => setGalleryRoom(room)} />
-                            </div>
-                          </div>
-                          <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <div className="min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-sm font-semibold text-foreground line-clamp-2 break-words">
+                            {room.name}
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                            <Users className="h-3 w-3" />
+                            {room.capacity}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <RoomCoverThumb room={room} size={40} />
+                          <div className="min-w-0 flex-1">
                             <p className="text-xs text-muted-foreground truncate">{room.floor}</p>
                             {isTodayDuringWorkHours && (
                               <span
@@ -261,6 +258,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                               </span>
                             )}
                           </div>
+                          <RoomPhotosButton room={room} onOpen={() => setGalleryRoom(room)} />
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-1">

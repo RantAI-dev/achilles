@@ -107,10 +107,10 @@ export const EventFormRoomAndAttendees: React.FC<EventFormRoomAndAttendeesProps>
                   >
                     <span className="min-w-0 flex items-center gap-2.5">
                       <RoomCoverThumb room={room} size={40} />
-                      <span className="min-w-0 flex items-center gap-1.5">
-                        <span className="text-xs font-semibold truncate">{room.name}</span>
+                      <span className="min-w-0 flex flex-col">
+                        <span className="text-xs font-semibold line-clamp-2 break-words">{room.name}</span>
                         <span className="text-[11px] text-muted-foreground tabular-nums">
-                          · {room.floor} · {room.capacity} seats
+                          {room.floor} · {room.capacity} seats
                         </span>
                       </span>
                     </span>
