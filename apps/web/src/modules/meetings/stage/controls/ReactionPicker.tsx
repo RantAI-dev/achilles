@@ -14,7 +14,7 @@ export const ReactionPicker: React.FC<ReactionPickerProps> = ({ onReact, disable
   <MenuRoot>
     <MenuTrigger disabled={disabled} aria-label="React" className={controlButtonClass({ label: true })}>
       <Smile aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
-      <span className="sr-only sm:not-sr-only">React</span>
+      <span className="sr-only @6xl:not-sr-only">React</span>
     </MenuTrigger>
     <MenuContent aria-label="Reactions" side="top" align="center" className="min-w-0 p-1.5">
       <div className="flex items-center gap-1">

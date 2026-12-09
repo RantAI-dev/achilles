@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/button';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
 import { cn } from '../../lib/cn';
 import { useMediaQuery } from '../../lib/useMediaQuery';
+import { useElementSize } from './stage/useElementSize';
 import { useAchilles } from '../../store/AchillesContext';
 import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
 import { MeetingBarMore } from './MeetingBarMore';
@@ -63,7 +64,12 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 }) => {
   const { phase, session, snapshot, join, leave } = sessionState;
   const { showToast } = useAchilles();
-  const wide = useMediaQuery('(min-width: 640px)');
+  const wideViewport = useMediaQuery('(min-width: 640px)');
+  // The bar's own width decides, because the stage shares the row with the side panel.
+  const bar = useElementSize<HTMLDivElement>();
+  const wide = bar.size.width > 0 ? bar.size.width >= 720 : wideViewport;
+  // On a phone the right zone (participants, host menu) takes a second row instead of overflowing.
+  const narrow = bar.size.width > 0 && bar.size.width < 480;
   const [preMicOn, setPreMicOn] = useState(true);
   const [preCamOn, setPreCamOn] = useState(true);
   const [deviceError, setDeviceError] = useState<string | null>(null);
@@ -176,9 +182,11 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 
   return (
     <div
+      ref={bar.ref}
       data-controls
       className={cn(
-        'relative flex items-center justify-between gap-2 border-t border-white/10 bg-zinc-950 px-3 py-2.5',
+        narrow ? 'flex-wrap justify-center gap-y-2' : 'justify-between',
+        '@container relative flex items-center gap-2 border-t border-white/10 bg-zinc-950 px-3 py-2.5',
         'transition-opacity duration-200 motion-reduce:transition-none',
         !controlsVisible && 'pointer-events-none opacity-0'
       )}
@@ -192,7 +200,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
         </p>
       )}
 
-      <div className="flex min-w-0 flex-1 basis-0 justify-start">
+      <div className={cn('min-w-0 flex-1 basis-0 justify-start', narrow ? 'hidden' : 'flex')}>
         <MeetingBarTitle title={meeting.title} />
       </div>
 
@@ -274,7 +282,8 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
         )}
       </div>
 
-      <div className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-2">
+      {/* No min-w-0: the right zone never shrinks under its buttons, so it cannot cover Leave. */}
+      <div className={cn('flex items-center gap-2', narrow ? 'basis-full justify-center' : 'flex-1 basis-0 justify-end')}>
         {onPanelChange && (
           <button
             type="button"

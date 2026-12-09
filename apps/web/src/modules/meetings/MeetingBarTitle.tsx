@@ -14,11 +14,11 @@ function useClock(): string {
   return formatClock(now);
 }
 
-/** The left zone of the control bar: the meeting title and the clock. Hidden below md. */
+/** The left zone of the control bar: the meeting title and the clock. Hidden when the bar is narrower than 1280 px. */
 export const MeetingBarTitle: React.FC<{ title: string }> = ({ title }) => {
   const clock = useClock();
   return (
-    <div className="hidden min-w-0 items-center gap-3 md:flex">
+    <div className="hidden min-w-0 items-center gap-3 @7xl:flex">
       <span className="truncate text-sm text-zinc-300">{title}</span>
       <span className="shrink-0 text-sm tabular-nums text-zinc-300">{clock}</span>
     </div>

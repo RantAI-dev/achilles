@@ -11,7 +11,7 @@ export interface ControlButtonClassOptions {
   danger?: boolean;
   /** `start` is the toggle half of a split button, `end` its narrow chevron half. */
   joined?: 'start' | 'end' | null;
-  /** Shows the label beside the icon at 640 px and wider. */
+  /** Shows the label beside the icon when the nearest `@container` (the bar) is 1152 px or wider. */
   label?: boolean;
 }
 
@@ -54,7 +54,7 @@ export const ControlButton = React.forwardRef<HTMLButtonElement, ControlButtonPr
       {...rest}
     >
       <Icon aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
-      {label ? <span className="sr-only sm:not-sr-only">{label}</span> : null}
+      {label ? <span className="sr-only @6xl:not-sr-only">{label}</span> : null}
     </button>
   );
 });
