@@ -5,6 +5,7 @@ use super::*;
 
 impl BlobService {
     /// Stores `bytes` as a ready blob under `id`, for trusted server-side writes such as seed-dev.
+    /// The declared type must match the type the bytes announce, or the call is `invalid_request`.
     /// The bytes go to a new final key first. The row then goes in as `ready`, with the type the
     /// first bytes announce, owner and viewer tuples for `caller`, and a `blob.uploaded` audit row,
     /// all in one transaction. An existing ready blob with this id is returned without a write, and
@@ -41,6 +42,14 @@ impl BlobService {
             self.config.max_size_bytes,
         )?;
         let detected_type = sniff::detect(&bytes);
+        // The declared type must be the type the bytes announce, checked before anything is stored.
+        if detected_type != Some(validated.content_type.as_str()) {
+            return Err(BlobError::Invalid(vec![validation::field_error(
+                "/contentType",
+                "invalid_format",
+                "Must match the file contents.",
+            )]));
+        }
         let upload_ttl_secs = i64::try_from(self.config.upload_ttl.as_secs())
             .map_err(|_| BlobError::Internal("upload ttl overflow".to_owned()))?;
 

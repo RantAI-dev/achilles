@@ -120,7 +120,7 @@ pub fn content_disposition(filename: &str) -> String {
     format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{pct}")
 }
 
-fn field_error(field: &str, code: &str, message: &str) -> FieldError {
+pub(crate) fn field_error(field: &str, code: &str, message: &str) -> FieldError {
     FieldError {
         field: field.to_owned(),
         code: code.to_owned(),
