@@ -7,6 +7,8 @@ import type { UserProfile } from '../../types/achilles';
 
 export interface InboxItem {
   id: string;
+  /** Changes when the item gets new content (a chat's last message id), so "read here" resets. */
+  version: string;
   kind: 'dm' | 'mention' | 'mail';
   /** Known workspace user, when the sender is one. */
   user: UserProfile | null;
@@ -79,6 +81,7 @@ export function useHomeInbox(): InboxItem[] {
       const at = Date.parse(m.createdAt);
       items.push({
         id: `chat-${c.id}`,
+        version: m.id,
         kind: isDm ? 'dm' : 'mention',
         user: users.find((u) => u.id === m.senderId) ?? null,
         initials: initialsOf(m.senderDisplayName),
@@ -110,6 +113,7 @@ export function useHomeInbox(): InboxItem[] {
         : startOfDay(now) - DAY / 2;
       items.push({
         id: `mail-${e.id}`,
+        version: e.id,
         kind: 'mail',
         user: users.find((u) => u.email.toLowerCase() === e.fromEmail.toLowerCase()) ?? null,
         initials: initialsOf(e.fromName),

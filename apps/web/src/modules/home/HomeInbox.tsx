@@ -25,6 +25,8 @@ interface HomeInboxProps {
   compact?: boolean;
 }
 
+const seenKey = (i: InboxItem) => `${i.id}@${i.version}`;
+
 const sub = 'text-[12.5px] text-fg-3 truncate';
 
 export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser, onOpenApproval, onDecide, compact = false }) => {
@@ -32,14 +34,15 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
   const [filter, setFilter] = useState<Filter>('all');
   const [peekId, setPeekId] = useState<string | null>(null);
   // Chat read state comes back from the server a moment later; show it as read right away.
+  // Keyed by the last message, so a new message in an opened chat shows as unread again.
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
   const peek = items.find((i) => i.id === peekId) ?? null;
   const openPeek = (i: InboxItem) => {
     setPeekId(i.id);
     if (i.unread) i.setRead(true);
-    setSeen((prev) => new Set(prev).add(i.id));
+    setSeen((prev) => new Set(prev).add(seenKey(i)));
   };
-  const isUnread = (i: InboxItem) => i.unread && !(i.app === 'Chat' && seen.has(i.id));
+  const isUnread = (i: InboxItem) => i.unread && !(i.app === 'Chat' && seen.has(seenKey(i)));
 
   const shownApprovals = filter === 'mentions' ? [] : filter === 'all' ? approvals.slice(0, maxRows) : approvals;
   const rest = filter === 'approvals' ? [] : filter === 'mentions' ? items.filter((i) => i.kind !== 'mail') : items;
