@@ -586,6 +586,64 @@ describe('CalendarModule views and transport wiring', () => {
     });
   });
 
+  it('cancelling from the month popover closes it without opening the New Event form', async () => {
+    useCalendarUiStore.setState({ viewMode: 'month' });
+    let deleted = false;
+    const evMine = {
+      id: 'ev-mine',
+      title: 'My Event',
+      description: '',
+      location: '',
+      layer: 'personal',
+      color: 'emerald',
+      isAllDay: false,
+      startAt: '2026-12-07T10:00:00.000Z',
+      endAt: '2026-12-07T11:00:00.000Z',
+      startLocal: '2026-12-07T10:00:00',
+      timeZone: 'UTC',
+      durationMinutes: 60,
+      startOn: null,
+      endOn: null,
+      organizerId: ME.user.id,
+      organizerDisplayName: ME.user.displayName,
+      roomId: null,
+      teamId: null,
+      attendees: [{ userId: ME.user.id, displayName: ME.user.displayName, rsvp: 'accepted' }],
+      kind: 'event',
+      showAs: 'busy',
+      visibility: 'default',
+      conference: null,
+      agendaDocId: null,
+      cancelledAt: null,
+      createdAt: AT,
+      updatedAt: AT,
+    };
+    const { calls } = setupCalendar({
+      handlers: {
+        'GET /v1/calendar/events': () =>
+          Response.json({ data: deleted ? [] : [evMine], nextCursor: null }),
+        'DELETE /v1/calendar/events/ev-mine': () => {
+          deleted = true;
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('My Event'));
+    await user.click(await screen.findByRole('button', { name: 'Cancel Event' }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'DELETE' && c.path === '/v1/calendar/events/ev-mine')).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Cancel Event' })).toBeNull();
+    });
+    expect(screen.queryByText('My Event')).toBeNull();
+    expect(screen.queryByLabelText('Title')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Schedule Event' })).toBeNull();
+    expect(useCalendarUiStore.getState().createEventModalOpen).toBe(false);
+  });
+
   it('uses working days, hours, week start and holidays from useOrgCalendarSettings and restricts guests', async () => {
     const { calls } = setupCalendar({
       role: 'guest',
