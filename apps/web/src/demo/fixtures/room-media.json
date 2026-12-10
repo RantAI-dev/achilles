@@ -1,5 +1,5 @@
 {
-  "description": "Photos of the four seeded meeting rooms, two per room, in position order. Read by apps/web/src/demo/calendarRoomMediaStore.ts; the files load on first download. Generated pictures, not photographs. seed-dev does not read this file.",
+  "description": "Photos of the four seeded meeting rooms, two per room, in position order. Read by apps/web/src/demo/calendarRoomMediaStore.ts; the files load on first download. Generated pictures, not photographs. seed-dev reads this file and stores each photo in blob storage, then attaches it to its room.",
   "items": [
     {
       "id": "50462df5-f23f-5970-98b9-0044a184f844",
