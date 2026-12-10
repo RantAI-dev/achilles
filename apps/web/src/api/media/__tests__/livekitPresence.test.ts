@@ -174,6 +174,24 @@ describe('presence hints in livekitSession', () => {
     await session.leave();
   });
 
+  it('ignores a joined packet that claims the userId of someone already in the room', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: baseOptions.userId }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    const entries = session.getSnapshot().participants.filter((p) => p.userId === baseOptions.userId);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].isLocal).toBe(true);
+    await session.leave();
+  });
+
   it('has exactly one entry after the real ParticipantConnected arrives', async () => {
     const session = await createLiveKitAdapter().connect(baseOptions);
     const room = FakeRoom.lastInstance!;

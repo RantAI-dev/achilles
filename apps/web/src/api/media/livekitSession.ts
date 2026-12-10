@@ -152,8 +152,10 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             )
           );
         }
+        // A hint's userId is self-declared, so it never stands in for someone already in the room.
+        const knownUserIds = new Set(participants.map((p) => p.userId));
         for (const hint of presence.liveAnnounced()) {
-          if (room.remoteParticipants.has(hint.identity)) continue;
+          if (room.remoteParticipants.has(hint.identity) || knownUserIds.has(hint.userId)) continue;
           participants.push({
             identity: hint.identity,
             userId: hint.userId,
