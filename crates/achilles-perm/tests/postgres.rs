@@ -580,3 +580,56 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         "build databases left behind: {leftovers:?}"
     );
 }
+
+/// A builder whose migration fails must drop its own build database before it panics: a failed
+/// build is a bug in the migrations, not a killed process, and never leaves a `_b_` leftover.
+#[tokio::test]
+async fn a_builder_whose_migration_fails_drops_its_own_build_database() {
+    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
+    let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.clone())
+        .await
+        .expect("connect to TEST_DATABASE_URL");
+    let name = format!("achilles_tmpl_broken_{}", Uuid::now_v7().simple());
+    let files = vec![
+        (
+            "001_marker.sql".to_owned(),
+            "CREATE TABLE broken_marker (id int PRIMARY KEY);".to_owned(),
+        ),
+        (
+            "002_fail.sql".to_owned(),
+            "SELECT * FROM no_such_table_broken;".to_owned(),
+        ),
+    ];
+    // Spawned, so the builder's panic is caught and cannot skip this test's own cleanup.
+    let panicked = tokio::spawn({
+        let admin = admin.clone();
+        let options = options.clone();
+        let name = name.clone();
+        async move {
+            build_template(&admin, &options, &name, files).await;
+        }
+    })
+    .await
+    .is_err();
+    let leftovers: Vec<String> = sqlx::query_scalar("SELECT datname::text FROM pg_database")
+        .fetch_all(&admin)
+        .await
+        .expect("list the databases")
+        .into_iter()
+        .filter(|db: &String| db.starts_with(&name))
+        .collect();
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
+    )))
+    .execute(&admin)
+    .await
+    .expect("drop the synthetic template");
+    assert!(panicked, "the failed migration must fail the builder");
+    assert!(
+        leftovers.is_empty(),
+        "the failed builder left its build behind: {leftovers:?}"
+    );
+}

@@ -130,10 +130,18 @@ pub async fn build_template(
             .await
             .expect("connect to the template");
         for (file, sql) in files {
-            sqlx::raw_sql(AssertSqlSafe(sql))
-                .execute(&pool)
+            if let Err(err) = sqlx::raw_sql(AssertSqlSafe(sql)).execute(&pool).await {
+                // A failed migration panics here, so this builder drops its own build first:
+                // a failed build is a bug in the migrations, not a killed process.
+                pool.close().await;
+                sqlx::raw_sql(AssertSqlSafe(format!(
+                    "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
+                )))
+                .execute(&mut *conn)
                 .await
-                .unwrap_or_else(|err| panic!("migration {file} failed: {err}"));
+                .expect("drop the template build whose migration failed");
+                panic!("migration {file} failed: {err}");
+            }
         }
         // A rename, and every copy, fails while anyone is connected to the database. Closing the
         // pool does not wait for its backend to exit, so wait for that, and refuse new connections.
