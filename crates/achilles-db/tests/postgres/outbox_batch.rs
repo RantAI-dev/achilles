@@ -409,3 +409,75 @@ async fn a_panic_keeps_the_retries_recorded_earlier_in_the_batch() {
     }
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_row_that_always_breaks_the_batch_is_retried_and_the_rows_behind_it_go_out() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let poison = targeted(org, user, stream, 0);
+    insert(&db.pool, &poison).await;
+    let behind = targeted(org, user, stream, 1);
+    insert(&db.pool, &behind).await;
+    // Every attempt to mark the poison row published fails, and the error aborts the batch.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION refuse_publish() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'refused'; END $$; \
+         CREATE TRIGGER refuse_publish BEFORE UPDATE ON outbox_events FOR EACH ROW \
+         WHEN (NEW.status = 'published' AND OLD.id = '{}') EXECUTE FUNCTION refuse_publish();",
+        poison.id
+    )))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let fanout = RecordingFanout::default();
+
+    drain(&db.pool, &OutboxRouter::new(), &fanout).await;
+
+    assert_eq!(sent_ids(&fanout), vec![poison.id, behind.id]);
+    assert_eq!(
+        row_state(&db.pool, poison.id).await,
+        ("pending".to_owned(), 1, "targeted".to_owned(), true)
+    );
+    assert_eq!(row_state(&db.pool, behind.id).await.0, "published");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_panic_keeps_a_fail_closed_mark_made_earlier_in_the_batch() {
+    let db = TestDb::new().await;
+    let org = Uuid::now_v7();
+    let unroutable = event(
+        DeliveryMode::Aggregate,
+        "no_such_widget",
+        org,
+        None,
+        json!({}),
+    );
+    insert(&db.pool, &unroutable).await;
+    let panicking = event(
+        DeliveryMode::Aggregate,
+        "panic_widget",
+        org,
+        None,
+        json!({}),
+    );
+    insert(&db.pool, &panicking).await;
+    let router = OutboxRouter::new()
+        .register(Arc::new(PanickingHandler))
+        .unwrap();
+
+    process_outbox_batch(&db.pool, &router, &RecordingFanout::default(), 100)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        row_state(&db.pool, unroutable.id).await,
+        ("failed".to_owned(), 1, "aggregate".to_owned(), false)
+    );
+    assert_eq!(
+        row_state(&db.pool, panicking.id).await,
+        ("pending".to_owned(), 1, "aggregate".to_owned(), true)
+    );
+    db.finish().await;
+}
