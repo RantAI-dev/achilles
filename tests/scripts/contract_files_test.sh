@@ -7,6 +7,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=../../scripts/lib/contract-files.sh
 . "$here/../../scripts/lib/contract-files.sh"
+command -v bun >/dev/null 2>&1 || { echo "contract_files_test.sh: bun is not on PATH; the fake servers below need bun (CI installs it in the Setup Bun step)"; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0; passed=0
