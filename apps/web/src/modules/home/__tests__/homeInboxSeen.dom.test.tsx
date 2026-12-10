@@ -45,4 +45,12 @@ describe('Home inbox read state', () => {
     rerender(view([dm('m2', 'Second message', true)]));
     expect(screen.getByText('Unread:', { exact: false })).toBeTruthy();
   });
+
+  it('keeps the row read when a message lands while its chat is open in the peek', async () => {
+    const { rerender } = render(view([dm('m1', 'First message', true)]));
+    await userEvent.click(screen.getByRole('button', { name: /First message/ }));
+    rerender(view([dm('m2', 'Second message', true)]));
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByText('Unread:', { exact: false })).toBeNull();
+  });
 });
