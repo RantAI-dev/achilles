@@ -24,9 +24,12 @@ use crate::queries::{
     find_active_org_member, list_conversations_page, list_members_page,
 };
 use crate::roles::GroupRole;
-use crate::types::{Conversation, ConversationKind, CreateChannelInput, Member, Page};
+use crate::types::{
+    Conversation, ConversationKind, ConversationOutcome, CreateChannelInput, Member, Page,
+};
 use crate::validation::{
     MAX_ADD_MEMBERS_INPUT, MAX_CHANNEL_MEMBERS_INPUT, field_error, validate_channel_text,
+    validate_idempotency_key,
 };
 
 #[derive(Serialize)]
@@ -48,6 +51,8 @@ pub struct PreparedChannel {
     /// path, so [`create_channel_core`] re-runs the acceptance check inside the transaction
     /// (route 2).
     contact_inputs: Vec<(usize, Uuid, Uuid)>,
+    /// The validated `Idempotency-Key` of a keyed group create; `None` for every other create.
+    request_key: Option<String>,
 }
 
 impl MessageService {
@@ -123,24 +128,50 @@ impl MessageService {
         conversation_id: Uuid,
         input: CreateChannelInput,
     ) -> Result<Conversation, MessageError> {
-        let prepared = self.prepare_channel(caller, conversation_id, input).await?;
+        let prepared = self
+            .prepare_channel(caller, conversation_id, input, None)
+            .await?;
         let mut tx = self.pool.begin().await?;
-        let (conv, _) = create_channel_core(&mut tx, caller, conversation_id, prepared).await?;
+        let (outcome, _) = create_channel_core(&mut tx, caller, conversation_id, prepared).await?;
         tx.commit().await?;
         self.notify.notify_one();
-        Ok(conv)
+        keyless_created(outcome)
     }
 
-    /// Validates channel input for a seed-created channel and resolves its members against
-    /// committed data. Runs with no transaction open (decision 29): the write transaction that
-    /// consumes the result never waits on a second pool connection.
+    /// Creates a channel, or returns the first one when `idempotency_key` repeats a key this
+    /// creator already used in the org (`Existing`). A repeat writes nothing and sends nothing.
+    /// `None` creates a channel as [`Self::create_channel`] does.
+    pub async fn create_channel_with_key(
+        &self,
+        caller: &Caller,
+        input: CreateChannelInput,
+        idempotency_key: Option<&str>,
+    ) -> Result<ConversationOutcome, MessageError> {
+        let conversation_id = Uuid::now_v7();
+        let prepared = self
+            .prepare_channel(caller, conversation_id, input, idempotency_key)
+            .await?;
+        let mut tx = self.pool.begin().await?;
+        let (outcome, outbox_id) =
+            create_channel_core(&mut tx, caller, conversation_id, prepared).await?;
+        tx.commit().await?;
+        if outbox_id.is_some() {
+            self.notify.notify_one();
+        }
+        Ok(outcome)
+    }
+
+    /// Validates a seed-created channel and resolves its members against committed data. Runs
+    /// with no transaction open (decision 29): the write transaction that consumes the result
+    /// never waits on a second pool connection.
     pub async fn prepare_channel_with_id(
         &self,
         caller: &Caller,
         conversation_id: Uuid,
         input: CreateChannelInput,
     ) -> Result<PreparedChannel, MessageError> {
-        self.prepare_channel(caller, conversation_id, input).await
+        self.prepare_channel(caller, conversation_id, input, None)
+            .await
     }
 
     /// Seed-only channel write set inside the caller's transaction, from data prepared by
@@ -153,16 +184,25 @@ impl MessageService {
         conversation_id: Uuid,
         prepared: PreparedChannel,
     ) -> Result<(Conversation, Uuid), MessageError> {
-        create_channel_core(tx, caller, conversation_id, prepared).await
+        let (outcome, outbox_id) =
+            create_channel_core(tx, caller, conversation_id, prepared).await?;
+        match (outcome, outbox_id) {
+            (ConversationOutcome::Created(conv), Some(outbox_id)) => Ok((conv, outbox_id)),
+            _ => Err(MessageError::Internal(
+                "seed channel create did not insert a row".to_owned(),
+            )),
+        }
     }
 
-    /// Validates channel input: guest refusal, id, text bounds, and member resolution. An external
-    /// group resolves its members across orgs (route 2, docs/chat.md).
+    /// Validates channel input: guest refusal, id, text bounds, the optional `Idempotency-Key`,
+    /// and member resolution. An external group resolves its members across orgs (route 2,
+    /// docs/chat.md).
     async fn prepare_channel(
         &self,
         caller: &Caller,
         conversation_id: Uuid,
         input: CreateChannelInput,
+        idempotency_key: Option<&str>,
     ) -> Result<PreparedChannel, MessageError> {
         if caller.is_guest() {
             return Err(MessageError::PermissionDenied);
@@ -177,6 +217,9 @@ impl MessageService {
         let mut errors = Vec::new();
         let (name, description) =
             validate_channel_text(&input.name, &input.description, &mut errors);
+        // Optional: a create without the header keeps its old behaviour exactly.
+        let request_key =
+            idempotency_key.map(|raw| validate_idempotency_key(Some(raw), &mut errors));
 
         let members = if input.member_ids.len() > MAX_CHANNEL_MEMBERS_INPUT {
             errors.push(field_error(
@@ -245,6 +288,7 @@ impl MessageService {
             is_external: input.is_external,
             members,
             contact_inputs,
+            request_key,
         })
     }
 
@@ -460,21 +504,34 @@ impl MessageService {
     }
 }
 
+/// A keyless create always inserts, so `Existing` cannot come back from it.
+fn keyless_created(outcome: ConversationOutcome) -> Result<Conversation, MessageError> {
+    match outcome {
+        ConversationOutcome::Created(conv) => Ok(conv),
+        ConversationOutcome::Existing(_) => Err(MessageError::Internal(
+            "keyless channel create found an existing row".to_owned(),
+        )),
+    }
+}
+
 /// The channel write set on `tx` — a transaction the caller owns and commits: caller role check,
-/// conversation and counter rows, roster rows, permission tuples, the `conversation.created`
-/// outbox row, and the rendered conversation. Returns the conversation and the outbox row id.
+/// the `ON CONFLICT` insert of the conversation, counter and roster rows, permission tuples, and
+/// the `conversation.created` outbox row. A repeated `request_key` from the same creator finds the
+/// first conversation and writes nothing else (`Existing`, no outbox id). Returns the outcome and
+/// the outbox row id of a created channel.
 async fn create_channel_core(
     tx: &mut Transaction<'_, Postgres>,
     caller: &Caller,
     conversation_id: Uuid,
     prepared: PreparedChannel,
-) -> Result<(Conversation, Uuid), MessageError> {
+) -> Result<(ConversationOutcome, Option<Uuid>), MessageError> {
     let PreparedChannel {
         name,
         description,
         is_external,
         members,
         contact_inputs,
+        request_key,
     } = prepared;
     let caller_role = find_active_org_member(&mut **tx, caller.org_id, caller.user_id)
         .await?
@@ -506,10 +563,15 @@ async fn create_channel_core(
         }
     }
 
-    sqlx::query(
+    // The partial unique index on (org_id, created_by, request_key) turns a repeat into no row.
+    // Under READ COMMITTED a concurrent repeat waits for the first insert to commit, then sees
+    // no row inserted and loads the committed conversation (the same pattern as dm_key).
+    let inserted_id = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO conversations \
-         (id, org_id, kind, name, description, dm_key, created_by, is_external) \
-         VALUES ($1, $2, 'channel', $3, $4, NULL, $5, $6)",
+         (id, org_id, kind, name, description, dm_key, created_by, is_external, request_key) \
+         VALUES ($1, $2, 'channel', $3, $4, NULL, $5, $6, $7) \
+         ON CONFLICT (org_id, created_by, request_key) WHERE request_key IS NOT NULL DO NOTHING \
+         RETURNING id",
     )
     .bind(conversation_id)
     .bind(caller.org_id)
@@ -517,8 +579,28 @@ async fn create_channel_core(
     .bind(&description)
     .bind(caller.user_id)
     .bind(is_external)
-    .execute(&mut **tx)
+    .bind(request_key.as_deref())
+    .fetch_optional(&mut **tx)
     .await?;
+
+    if inserted_id.is_none() {
+        let existing_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM conversations \
+             WHERE org_id = $1 AND created_by = $2 AND request_key = $3",
+        )
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .bind(request_key.as_deref())
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| {
+            MessageError::Internal("no conversation for a request key that conflicted".to_owned())
+        })?;
+        let conv = fetch_conversation(&mut **tx, existing_id, caller.org_id, caller.user_id)
+            .await?
+            .ok_or(MessageError::NotFound)?;
+        return Ok((ConversationOutcome::Existing(conv), None));
+    }
 
     sqlx::query("INSERT INTO chat_channel_counters (conversation_id, last_seq) VALUES ($1, 0)")
         .bind(conversation_id)
@@ -603,5 +685,5 @@ async fn create_channel_core(
             MessageError::Internal("created channel not visible to creator".to_owned())
         })?;
 
-    Ok((conv, outbox_id))
+    Ok((ConversationOutcome::Created(conv), Some(outbox_id)))
 }

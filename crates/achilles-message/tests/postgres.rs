@@ -35,6 +35,9 @@ mod quote_reply;
 #[path = "postgres/calls_hooks.rs"]
 mod calls_hooks;
 
+#[path = "postgres/group_request_key.rs"]
+mod group_request_key;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};

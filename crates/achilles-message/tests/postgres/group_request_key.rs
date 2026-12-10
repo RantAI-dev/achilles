@@ -1,0 +1,177 @@
+//! Idempotent group create (W3-32) against the database: a repeated `Idempotency-Key` from the same
+//! creator returns the first channel and writes nothing new, a concurrent pair with one key makes
+//! one channel, and another creator or no key makes another. Uses the parent module's fixture.
+
+use achilles_auth::OrgRole;
+use achilles_message::{ConversationOutcome, CreateChannelInput, MessageError};
+use uuid::Uuid;
+
+use super::{Fixture, caller};
+
+fn group(name: &str) -> CreateChannelInput {
+    CreateChannelInput {
+        name: name.to_owned(),
+        description: String::new(),
+        member_ids: Vec::new(),
+        is_external: false,
+    }
+}
+
+fn id_of(outcome: &ConversationOutcome) -> Uuid {
+    match outcome {
+        ConversationOutcome::Created(conv) | ConversationOutcome::Existing(conv) => conv.id,
+    }
+}
+
+async fn rows_named(f: &Fixture, org_id: Uuid, name: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM conversations WHERE org_id = $1 AND name = $2")
+        .bind(org_id)
+        .bind(name)
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap()
+}
+
+async fn created_events(f: &Fixture, org_id: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_events WHERE org_id = $1 AND event_type = 'conversation.created'",
+    )
+    .bind(org_id)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn same_key_from_the_same_creator_returns_the_first_group() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let c = caller(org_id, alice, OrgRole::Member);
+
+    let first = f
+        .service
+        .create_channel_with_key(&c, group("Planning"), Some("retry-key-1"))
+        .await
+        .unwrap();
+    assert!(matches!(first, ConversationOutcome::Created(_)));
+    let first_id = id_of(&first);
+
+    // The retry's body is not compared: its name is ignored and the first group comes back.
+    let again = f
+        .service
+        .create_channel_with_key(&c, group("Something else"), Some("retry-key-1"))
+        .await
+        .unwrap();
+    assert!(matches!(again, ConversationOutcome::Existing(_)));
+    assert_eq!(id_of(&again), first_id);
+    match again {
+        ConversationOutcome::Existing(conv) => assert_eq!(conv.name.as_deref(), Some("Planning")),
+        ConversationOutcome::Created(_) => panic!("a repeated key created a second group"),
+    }
+
+    assert_eq!(rows_named(&f, org_id, "Planning").await, 1);
+    assert_eq!(rows_named(&f, org_id, "Something else").await, 0);
+    // The repeat writes no outbox row: one conversation.created for the one group.
+    assert_eq!(created_events(&f, org_id).await, 1);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn concurrent_requests_with_one_key_make_one_group() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let c = caller(org_id, alice, OrgRole::Member);
+
+    let mut handles = Vec::with_capacity(2);
+    for _ in 0..2 {
+        let svc = f.service.clone();
+        let who = c.clone();
+        handles.push(tokio::spawn(async move {
+            svc.create_channel_with_key(&who, group("Vendor onboarding"), Some("concurrent-key-1"))
+                .await
+        }));
+    }
+    let mut ids = Vec::with_capacity(2);
+    for handle in handles {
+        let outcome = handle.await.unwrap().unwrap();
+        ids.push(id_of(&outcome));
+    }
+
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(rows_named(&f, org_id, "Vendor onboarding").await, 1);
+    assert_eq!(created_events(&f, org_id).await, 1);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_different_creator_or_no_key_makes_another_group() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let bob = f.create_user(org_id, "member", "Bob").await;
+    let ca = caller(org_id, alice, OrgRole::Member);
+    let cb = caller(org_id, bob, OrgRole::Member);
+
+    let by_alice = f
+        .service
+        .create_channel_with_key(&ca, group("Design review"), Some("shared-key-2"))
+        .await
+        .unwrap();
+    let by_bob = f
+        .service
+        .create_channel_with_key(&cb, group("Design review"), Some("shared-key-2"))
+        .await
+        .unwrap();
+    let keyless_one = f
+        .service
+        .create_channel_with_key(&ca, group("Design review"), None)
+        .await
+        .unwrap();
+    let keyless_two = f
+        .service
+        .create_channel_with_key(&ca, group("Design review"), None)
+        .await
+        .unwrap();
+
+    assert!(matches!(by_bob, ConversationOutcome::Created(_)));
+    let ids = [
+        id_of(&by_alice),
+        id_of(&by_bob),
+        id_of(&keyless_one),
+        id_of(&keyless_two),
+    ];
+    let distinct: std::collections::HashSet<Uuid> = ids.into_iter().collect();
+    assert_eq!(distinct.len(), 4);
+    assert_eq!(rows_named(&f, org_id, "Design review").await, 4);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn malformed_key_is_a_field_error_and_writes_nothing() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let c = caller(org_id, alice, OrgRole::Member);
+
+    for bad in ["bad key!", "sys.reserved", "", &"x".repeat(129)] {
+        let err = f
+            .service
+            .create_channel_with_key(&c, group("Ops"), Some(bad))
+            .await
+            .unwrap_err();
+        match err {
+            MessageError::Invalid(errors) => {
+                assert!(
+                    errors.iter().any(|e| e.field == "Idempotency-Key"),
+                    "no Idempotency-Key field error for {bad:?}"
+                );
+            }
+            other => panic!("expected a field error for {bad:?}, got {other:?}"),
+        }
+    }
+
+    assert_eq!(rows_named(&f, org_id, "Ops").await, 0);
+    f.finish().await;
+}

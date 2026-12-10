@@ -5,7 +5,7 @@ use achilles_message::{ConversationOutcome, CreateChannelInput, MessageError};
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
@@ -85,15 +85,19 @@ pub(crate) async fn list_conversations(
     }
 }
 
-/// Creates a `channel`, or creates/fetches a `dm` or `ext_dm`.
+/// Creates a `channel`, or creates/fetches a `dm` or `ext_dm`. A `channel` may carry an
+/// `Idempotency-Key`: a repeat from the same creator returns the first channel.
 #[utoipa::path(
     post,
     path = "/v1/conversations",
+    params(
+        ("Idempotency-Key" = Option<String>, Header, description = "Optional, for kind channel only: 1-128 chars of [A-Za-z0-9._-] not starting with sys. The same key from the same creator returns the first channel. Ignored for dm and ext_dm."),
+    ),
     request_body = CreateConversationRequest,
     responses(
         (status = 200, description = "Existing DM or ext_dm returned", body = ConversationResponse),
-        (status = 201, description = "Conversation created", body = ConversationResponse),
-        (status = 400, description = "Invalid request body or fields", body = ErrorEnvelope),
+        (status = 201, description = "Conversation created, or the first channel for a repeated Idempotency-Key", body = ConversationResponse),
+        (status = 400, description = "Invalid request body, fields, or Idempotency-Key", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Caller is a guest (for channel/ext_dm) or origin disallowed", body = ErrorEnvelope),
         (status = 404, description = "DM/ext_dm target not found or ineligible", body = ErrorEnvelope),
@@ -102,6 +106,7 @@ pub(crate) async fn list_conversations(
 pub(crate) async fn create_conversation(
     State(state): State<ChatState>,
     ChatCaller(caller): ChatCaller,
+    headers: HeaderMap,
     Json(value): Json<Value>,
 ) -> Response {
     let Some(obj) = value.as_object() else {
@@ -141,8 +146,15 @@ pub(crate) async fn create_conversation(
                 member_ids: body.member_ids.unwrap_or_default(),
                 is_external,
             };
-            match state.message_service().create_channel(&caller, input).await {
-                Ok(conv) => {
+            // Same header read as the message send: a non-text value counts as absent.
+            let idempotency_key = headers.get("idempotency-key").and_then(|v| v.to_str().ok());
+            match state
+                .message_service()
+                .create_channel_with_key(&caller, input, idempotency_key)
+                .await
+            {
+                // A repeat answers 201 with the first channel, as a create does.
+                Ok(ConversationOutcome::Created(conv) | ConversationOutcome::Existing(conv)) => {
                     (StatusCode::CREATED, Json(ConversationResponse::from(conv))).into_response()
                 }
                 Err(err) => ApiError::from(err).into_response(),

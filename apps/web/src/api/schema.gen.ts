@@ -1006,7 +1006,10 @@ export interface paths {
         /** Lists the caller's conversations, newest activity first. */
         get: operations["list_conversations"];
         put?: never;
-        /** Creates a `channel`, or creates/fetches a `dm` or `ext_dm`. */
+        /**
+         * Creates a `channel`, or creates/fetches a `dm` or `ext_dm`. A `channel` may carry an
+         *     `Idempotency-Key`: a repeat from the same creator returns the first channel.
+         */
         post: operations["create_conversation"];
         delete?: never;
         options?: never;
@@ -7426,7 +7429,10 @@ export interface operations {
     create_conversation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional, for kind channel only: 1-128 chars of [A-Za-z0-9._-] not starting with sys. The same key from the same creator returns the first channel. Ignored for dm and ext_dm. */
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7445,7 +7451,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConversationResponse"];
                 };
             };
-            /** @description Conversation created */
+            /** @description Conversation created, or the first channel for a repeated Idempotency-Key */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7454,7 +7460,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConversationResponse"];
                 };
             };
-            /** @description Invalid request body or fields */
+            /** @description Invalid request body, fields, or Idempotency-Key */
             400: {
                 headers: {
                     [name: string]: unknown;
