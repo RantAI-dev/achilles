@@ -14,6 +14,7 @@ use axum::extract::FromRef;
 use axum::routing::{get, post};
 
 use crate::auth::AuthState;
+use crate::body_limit::MAX_BODY_BYTES;
 
 /// Everything the blob endpoints and `Session` extractor need.
 #[derive(Clone)]
@@ -36,9 +37,6 @@ impl FromRef<BlobState> for AuthState {
         state.auth.clone()
     }
 }
-
-/// The largest `/v1/blobs*` request body, matching `/v1/auth/*`.
-pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
 
 /// The blob routes, still carrying `BlobState`; `router.rs` supplies the state and the layers.
 pub(crate) fn router() -> Router<BlobState> {

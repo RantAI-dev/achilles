@@ -37,6 +37,7 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use crate::auth::{AuthState, Session};
+use crate::body_limit::MAX_BODY_BYTES;
 
 /// Everything the org endpoints need. The services in `achilles-contacts` are built per request
 /// from these shared handles.
@@ -181,9 +182,6 @@ impl OrgState {
         &self.live_meetings
     }
 }
-
-/// The same body limit as `/v1/auth/*`: these endpoints carry small JSON documents.
-const MAX_BODY_BYTES: usize = 16 * 1024;
 
 /// All org routes, still carrying `OrgState`; `router.rs` supplies the state and the layers.
 pub(crate) fn router() -> Router<OrgState> {
