@@ -33,7 +33,8 @@ The fixtures in `apps/web/src/demo/fixtures/` are the only dummy data. Every ent
 deterministic UUID. Door 1 serves them in the browser.
 
 `achilles-server seed-dev <path>` loads the same people, org, teams, and channels into local PostgreSQL,
-through the domain services. It runs in development only.
+through the domain services. It runs in development only. Room photos (`room-media.json`) go through
+blob storage, so the run also needs the `ACHILLES_S3_*` variables, and it refuses to start without them.
 
 Production never runs `seed-dev`, and it never copies a development database. It starts empty. The
 owner runs `achilles-server bootstrap --org <name> --owner <email>` once, then invites everyone else.
@@ -94,6 +95,9 @@ Run these commands in order:
 ```bash
 docker compose up
 achilles-server migrate
+ACHILLES_S3_ENDPOINT=http://127.0.0.1:8333 ACHILLES_S3_BUCKET=achilles-local \
+ACHILLES_S3_ACCESS_KEY_ID=achilles-local-access-key \
+ACHILLES_S3_SECRET_ACCESS_KEY=achilles-local-secret-key \
 ACHILLES_ENV=development achilles-server seed-dev apps/web/src/demo/fixtures
 (cd apps/web && VITE_API_MODE=api VITE_HYBRID_DEMO=true bun run dev)
 ```
