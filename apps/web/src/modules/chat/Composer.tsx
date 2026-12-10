@@ -348,7 +348,7 @@ export const Composer: React.FC<ComposerProps> = ({
             {attachments.map((att) => (
               <div
                 key={att.localId}
-                className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                className={`inline-flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
                   att.status === 'failed'
                     ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
                     : 'border-border bg-muted/40 text-foreground'
@@ -366,24 +366,15 @@ export const Composer: React.FC<ComposerProps> = ({
                   {formatFileSize(att.file.size)}
                 </span>
                 {att.status === 'failed' && (
-                  <>
-                    {/* The error text is the user-facing reason, e.g. the secure-context HTTPS message. */}
-                    <span
-                      className="max-w-[220px] truncate text-rose-700 dark:text-rose-300"
-                      title={att.error}
-                    >
-                      {att.error}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleRetryUpload(att.localId)}
-                      aria-label={`Retry upload ${att.file.name}`}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-rose-500/15 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      Retry
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => handleRetryUpload(att.localId)}
+                    aria-label={`Retry upload ${att.file.name}`}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-rose-500/15 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Retry
+                  </button>
                 )}
                 <button
                   type="button"
@@ -393,6 +384,10 @@ export const Composer: React.FC<ComposerProps> = ({
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
+                {att.status === 'failed' && (
+                  // Own wrapping row: touch users read the whole reason (HTTPS included) without a tooltip.
+                  <span className="w-full break-words text-rose-700 dark:text-rose-300">{att.error}</span>
+                )}
               </div>
             ))}
           </div>
