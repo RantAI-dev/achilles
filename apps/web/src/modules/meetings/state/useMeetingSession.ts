@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinMeeting, type MeetingDetail } from '../../../api/clients/meetings';
+import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
 import { formatUserFacingError, isApiError } from '../../../api/errors';
 import type {
   MediaDisconnectReason,
@@ -58,6 +59,7 @@ export function useMeetingSession(
   const transport = useFeatureTransport('meetings');
   const mediaAdapter = useMediaAdapter();
   const sessionEpoch = useSessionEpoch();
+  const queryClient = useMeetingQueryClient();
 
   const [phase, setPhase] = useState<MeetingSessionPhase>('idle');
   const [session, setSession] = useState<MediaSession | null>(null);
@@ -120,6 +122,9 @@ export function useMeetingSession(
       ) {
         return;
       }
+      // The join just moved the meeting to live on the server, and no roster frame goes to the
+      // actor: the caller's own list cache would keep saying idle until some other change.
+      void queryClient.invalidateQueries({ queryKey: meetingKeys.list(requestEpoch) });
       const nextSession = await mediaAdapter.connect({
         serverUrl: joined.serverUrl,
         token: joined.token,
@@ -156,7 +161,7 @@ export function useMeetingSession(
       const notice = joinNotice(opts, nextSession.getSnapshot().participants);
       if (notice) setErrorMessage(notice);
     },
-    [transport, mediaAdapter, currentUserId, cleanupSession]
+    [transport, mediaAdapter, currentUserId, queryClient, cleanupSession]
   );
 
   const join = useCallback(
