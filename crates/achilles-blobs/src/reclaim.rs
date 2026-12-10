@@ -1,7 +1,9 @@
 //! Deletes a blob that nothing references any more: its `blobs` row, its permission tuples and its
 //! S3 object. Scheduled as `blob.reclaim` by whoever removes the last reference, with a grace
 //! period of [`BLOB_RECLAIM_GRACE_SECS`] from that removal. Any foreign key that still points at
-//! the blob keeps it: the handler names no other table.
+//! the blob keeps it: the handler names no other table. So every foreign key to `blobs` must stay
+//! `NO ACTION` or `RESTRICT` and not deferrable; an `ON DELETE CASCADE` or `SET NULL` key would let
+//! this job delete or clear the row that uses the blob instead of keeping the blob.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +22,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::store::{ObjectStore, StoreError};
+use crate::store::ObjectStore;
 
 /// The scheduled job kind that deletes an unreferenced blob.
 pub const BLOB_RECLAIM_JOB: &str = "blob.reclaim";
@@ -179,7 +181,7 @@ impl ScheduledJobHandler for BlobReclaimHandler {
             // A failure after it leaves the row, and the retry finds the object missing: harmless.
             if let Some(key) = storage_key {
                 match tokio::time::timeout(OBJECT_DELETE_TIMEOUT, self.store.delete(&key)).await {
-                    Ok(Ok(()) | Err(StoreError::Missing)) => {}
+                    Ok(Ok(())) => {}
                     Ok(Err(err)) => {
                         return Err(JobError::Retry(format!(
                             "deleting the object failed: {err}"
