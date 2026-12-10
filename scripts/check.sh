@@ -215,11 +215,30 @@ fi
 log="$(mktemp)"; work="$(mktemp -d)"
 trap 'rm -rf "$log" "$work"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
+# One gate at a time per cargo target directory, and a target directory last used by another
+# checkout rebuilds the crates that read CARGO_MANIFEST_DIR (scripts/lib/target-dir.sh). Two gates
+# in one target directory overwrite each other's achilles-server binary while tests run it.
+gate_lock=""
+if [ "$mode" != staged ] && [ -f Cargo.toml ] && [[ " ${selected[*]} " =~ \ (rust|contract)\  ]]; then
+  # shellcheck source=scripts/lib/target-dir.sh
+  . scripts/lib/target-dir.sh
+  target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
+  mkdir -p "$target_dir"
+  if command -v flock >/dev/null 2>&1; then
+    exec {gate_lock}>"$target_dir/.achilles-gate.lock"
+    flock -n "$gate_lock" || {
+      echo "check: another gate is running with the cargo target directory $target_dir (last checkout: $(cat "$(target_dir_owner_file "$target_dir")" 2>/dev/null || echo unknown)). Give each checkout its own CARGO_TARGET_DIR, or wait for it."
+      exit 1
+    }
+  fi
+  target_dir_claim "$target_dir" "$PWD" || { echo "check: cannot write to $target_dir"; exit 1; }
+fi
 # Runs one function of a part into $work/<part>.log, appending, and adds its exit status and
 # seconds to the part's. A part whose .rc file is missing afterwards was killed, and counts as failed.
 run_step() {
   local part="$1" fn="$2" start=$SECONDS rc prev_rc prev_secs
-  "$fn" >>"$work/$part.log" 2>&1; rc=$?
+  # The steps do not inherit the gate lock, so a process one leaves behind cannot hold it.
+  if [ -n "$gate_lock" ]; then "$fn" {gate_lock}>&- >>"$work/$part.log" 2>&1; else "$fn" >>"$work/$part.log" 2>&1; fi; rc=$?
   prev_rc="$(cat "$work/$part.rc" 2>/dev/null || echo 0)"
   prev_secs="$(cat "$work/$part.secs" 2>/dev/null || echo 0)"
   echo "$((prev_secs + SECONDS - start))" >"$work/$part.secs"
@@ -320,6 +339,9 @@ if [ -z "$only" ] || [ "$only" = repo ]; then
     if scripts/ratchet.sh >"$log" 2>&1; then echo "check: ratchet ok"; else cat "$log"; failed+=("ratchet"); fi
     ran+=("ratchet")
   fi
+  # The target directory guard above: its own cases. No -f guard: a deleted test must fail the gate.
+  if bash tests/scripts/target_dir_test.sh >"$log" 2>&1; then echo "check: target ok"; else cat "$log"; failed+=("target"); fi
+  ran+=("target")
 fi
 
 if [ "${#ran[@]}" -eq 0 ]; then echo "check: nothing to run ($mode)"; exit 0; fi
