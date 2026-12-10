@@ -1970,7 +1970,10 @@ export interface components {
         /** @description Request body to attach a ready upload to a room. */
         AttachMediaRequest: {
             blobId: string;
-            /** @description A small copy of the photo, made by the browser. Null or absent means none. */
+            /**
+             * @description A small copy of the photo, made by the browser. Null or absent means none. Read as text so
+             *     a bad id is a field error on `/thumbnailBlobId`.
+             */
             thumbnailBlobId?: string | null;
         };
         /** @description Attachment metadata on a message. */
