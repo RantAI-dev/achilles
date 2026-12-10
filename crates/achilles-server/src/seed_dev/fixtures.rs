@@ -151,6 +151,8 @@ pub(super) struct ValidatedFixtures {
     pub meetings: Vec<MeetingSpec>,
     pub calendar: Option<CalendarSpec>,
     pub room_media: Vec<RoomMediaSpec>,
+    /// Photos listed in `room-media.json`, loaded or not. None load without `calendar.json`.
+    pub room_media_requested: usize,
 }
 
 #[derive(Deserialize)]
@@ -290,7 +292,11 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
         raw_calendar,
     )?;
     if let Some(raw) = raw_room_media {
-        validated.room_media = validate_room_media(dir, &raw, validated.calendar.as_ref())?;
+        validated.room_media_requested = raw.items.len();
+        // Photos belong to calendar rooms: without calendar.json none load, and the run skips them.
+        if validated.calendar.is_some() {
+            validated.room_media = validate_room_media(dir, &raw, validated.calendar.as_ref())?;
+        }
     }
     Ok(validated)
 }
@@ -426,6 +432,7 @@ fn validate_all_with_calendar(
         meetings,
         calendar,
         room_media: Vec::new(),
+        room_media_requested: 0,
     })
 }
 
