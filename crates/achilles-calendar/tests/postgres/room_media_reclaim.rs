@@ -428,3 +428,31 @@ async fn deleting_the_org_removes_its_media_blobs_and_reclaim_jobs() {
     }
     db.finish().await;
 }
+
+#[tokio::test]
+async fn removing_a_photo_with_a_thumbnail_deletes_both_blobs() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let room_id = room(&db.pool, &owner).await;
+    let (photo, photo_key) = ready_image(&db.pool, org_id, owner.user_id).await;
+    let (thumbnail, thumbnail_key) = ready_image(&db.pool, org_id, owner.user_id).await;
+    let media_id = RoomMediaService::new(db.pool.clone())
+        .add_with_thumbnail(&owner, room_id, photo, Some(thumbnail))
+        .await
+        .unwrap()
+        .id;
+    remove(&db.pool, &owner, room_id, media_id).await;
+    let store = Arc::new(RecordingStore::default());
+    let registry = registry(&store);
+
+    run(&db.pool, &registry, org_id, PAST_GRACE).await;
+
+    assert!(!blob_exists(&db.pool, photo).await);
+    assert!(!blob_exists(&db.pool, thumbnail).await);
+    let mut deleted = store.deleted_keys();
+    deleted.sort();
+    let mut expected = vec![photo_key, thumbnail_key];
+    expected.sort();
+    assert_eq!(deleted, expected);
+    db.finish().await;
+}
