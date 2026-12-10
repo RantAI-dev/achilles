@@ -12,6 +12,8 @@ import {
   stageFiles,
 } from '../state/composerDrafts';
 
+const GENERIC_UPLOAD_FALLBACK = 'Something went wrong. Try again.';
+
 const AT = '2026-12-04T08:30:00.000Z';
 
 function makeFile(name: string): File {
@@ -134,5 +136,34 @@ describe('composerDrafts store', () => {
     removeDraftAttachment('c1', failedAtt.localId);
     await new Promise((r) => setTimeout(r, 20));
     expect(deleted).toEqual(['/v1/blobs/b-race', '/v1/blobs/b-fail']);
+  });
+
+  it('records the fallback text, never raw internal text, when the upload throws a plain Error', async () => {
+    const transport: Transport = {
+      async request<T>(): Promise<T> {
+        throw new Error('livekit: ws closed 1006');
+      },
+    };
+    setDraftUploadDeps({ transport, external: (async () => new Response(null, { status: 200 })) as FetchLike });
+    stageFiles('c1', [makeFile('broken.txt')]);
+    await new Promise((r) => setTimeout(r, 20));
+    const att = getDraftSnapshot('c1').attachments[0];
+    expect(att.status).toBe('failed');
+    expect(att.error).toBe(GENERIC_UPLOAD_FALLBACK);
+    expect(att.error).not.toContain('livekit');
+  });
+
+  it('keeps the server table message for an ApiError failure', async () => {
+    const transport: Transport = {
+      async request<T>(): Promise<T> {
+        throw new ApiError({ status: 502, code: 'upstream_failed', message: 'Storage refused the upload.' });
+      },
+    };
+    setDraftUploadDeps({ transport, external: (async () => new Response(null, { status: 200 })) as FetchLike });
+    stageFiles('c1', [makeFile('refused.txt')]);
+    await new Promise((r) => setTimeout(r, 20));
+    const att = getDraftSnapshot('c1').attachments[0];
+    expect(att.status).toBe('failed');
+    expect(att.error).toBe('Storage refused the upload.');
   });
 });

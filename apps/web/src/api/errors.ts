@@ -1,3 +1,4 @@
+import { isSecureContextError } from '../lib/subtleCrypto';
 import type { ErrorCode } from './error-codes.gen';
 import type { components } from './schema.gen';
 
@@ -46,4 +47,14 @@ export function formatMutationError(err: unknown): string {
     return err.message;
   }
   return 'Something went wrong. Try again.';
+}
+
+/**
+ * The text an inline error shows to the user: an ApiError's own message (server table messages are
+ * user-facing) or the secure-context HTTPS message, otherwise `fallback` — never raw internal text
+ * from an unexpected Error, such as a LiveKit connect failure.
+ */
+export function formatUserFacingError(err: unknown, fallback: string): string {
+  if (isApiError(err) || isSecureContextError(err)) return formatMutationError(err);
+  return fallback;
 }

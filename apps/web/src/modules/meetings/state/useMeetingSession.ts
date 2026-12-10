@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinMeeting, type MeetingDetail } from '../../../api/clients/meetings';
-import { formatMutationError, isApiError } from '../../../api/errors';
+import { formatUserFacingError, isApiError } from '../../../api/errors';
 import type {
   MediaDisconnectReason,
   MediaParticipantState,
@@ -181,7 +181,7 @@ export function useMeetingSession(
           }
         }
         setPhase('idle');
-        setErrorMessage(formatMutationError(err));
+        setErrorMessage(formatUserFacingError(err, 'Could not join the meeting. Please try again.'));
       }
     },
     [meeting, connectWithJoin]
@@ -229,7 +229,7 @@ export function useMeetingSession(
             }
           }
           setPhase('idle');
-          setErrorMessage(formatMutationError(err));
+          setErrorMessage(formatUserFacingError(err, 'Could not join the meeting. Please try again.'));
         })
         .finally(() => {
           autoJoiningRef.current = false;
