@@ -2,12 +2,15 @@
 
 #[path = "apply_calendar.rs"]
 mod calendar;
+#[path = "apply_room_media.rs"]
+mod room_media;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use achilles_auth::{AuthService, ClientInfo, NoopMembershipHook, OrgRole};
+use achilles_blobs::BlobService;
 use achilles_contacts::Caller;
 use achilles_contacts::admin::{InviteUserInput, OrgAdminService};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
@@ -46,6 +49,7 @@ enum PreparedConversation {
 pub(super) async fn execute(
     pool: &PgPool,
     auth: Arc<AuthService>,
+    blobs: Option<&BlobService>,
     fixtures: &ValidatedFixtures,
     plan: &SeedPlan,
 ) -> Result<(), String> {
@@ -70,6 +74,7 @@ pub(super) async fn execute(
     apply_meetings(pool, fixtures, plan).await?;
     apply_directory(pool, fixtures, plan, &owners_by_org).await?;
     calendar::apply_calendar(pool, fixtures, plan, &owners_by_org).await?;
+    room_media::apply_room_media(pool, blobs, fixtures, plan, &owners_by_org).await?;
 
     Ok(())
 }

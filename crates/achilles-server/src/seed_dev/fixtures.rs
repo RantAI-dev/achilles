@@ -16,6 +16,8 @@ mod calendar;
 mod chat;
 #[path = "fixtures_meetings.rs"]
 mod meetings;
+#[path = "fixtures_room_media.rs"]
+mod room_media;
 #[path = "fixtures_validate.rs"]
 mod validate;
 
@@ -25,6 +27,7 @@ pub(super) use chat::{ChatMessageSpec, ConversationSpec};
 use chat::{RawChat, validate_chat};
 pub(super) use meetings::MeetingSpec;
 use meetings::{RawMeeting, validate_meetings};
+pub(super) use room_media::{RawRoomMedia, RoomMediaSpec, validate_room_media};
 use validate::{
     resolve_profile_departments, validate_contacts, validate_departments, validate_groups,
     validate_managers, validate_owner_counts, validate_profile, validate_teams,
@@ -147,6 +150,7 @@ pub(super) struct ValidatedFixtures {
     pub messages: Vec<ChatMessageSpec>,
     pub meetings: Vec<MeetingSpec>,
     pub calendar: Option<CalendarSpec>,
+    pub room_media: Vec<RoomMediaSpec>,
 }
 
 #[derive(Deserialize)]
@@ -273,7 +277,8 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
     let raw_meetings: Vec<RawMeeting> =
         read_json_optional(dir, "meetings.json")?.unwrap_or_default();
     let raw_calendar: Option<RawCalendar> = read_json_optional(dir, "calendar.json")?;
-    validate_all_with_calendar(
+    let raw_room_media: Option<RawRoomMedia> = read_json_optional(dir, "room-media.json")?;
+    let mut validated = validate_all_with_calendar(
         raw_org,
         raw_users,
         raw_teams,
@@ -283,7 +288,11 @@ pub(super) fn load(dir: &Path) -> Result<ValidatedFixtures, FixtureError> {
         raw_groups,
         raw_meetings,
         raw_calendar,
-    )
+    )?;
+    if let Some(raw) = raw_room_media {
+        validated.room_media = validate_room_media(dir, &raw, validated.calendar.as_ref())?;
+    }
+    Ok(validated)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(dir: &Path, file: &str) -> Result<T, FixtureError> {
@@ -416,6 +425,7 @@ fn validate_all_with_calendar(
         messages,
         meetings,
         calendar,
+        room_media: Vec::new(),
     })
 }
 

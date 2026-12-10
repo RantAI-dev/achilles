@@ -6,6 +6,8 @@ mod calendar;
 mod chat;
 #[path = "plan_meetings.rs"]
 mod meetings;
+#[path = "plan_room_media.rs"]
+mod room_media;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -19,6 +21,8 @@ pub(super) use chat::{ConversationAction, MessageAction};
 use chat::{check_chat_consistency, classify_conversation, classify_message};
 pub(super) use meetings::MeetingAction;
 use meetings::classify_meeting;
+pub(super) use room_media::RoomMediaAction;
+use room_media::classify_room_media;
 
 use super::fixtures::{
     ContactSpec, DepartmentSpec, GroupSpec, OrgSpec, TeamSpec, UserSpec, ValidatedFixtures,
@@ -81,6 +85,7 @@ pub(super) struct SeedPlan {
     pub messages: Vec<MessageAction>,
     pub meetings: Vec<MeetingAction>,
     pub calendar: CalendarPlan,
+    pub room_media: Vec<RoomMediaAction>,
 }
 
 impl SeedPlan {
@@ -135,6 +140,11 @@ impl SeedPlan {
                 .filter(|a| matches!(a, MeetingAction::Create))
                 .count()
             + self.calendar.created_count()
+            + self
+                .room_media
+                .iter()
+                .filter(|a| !matches!(a, RoomMediaAction::Skip))
+                .count()
     }
 
     pub(super) fn skipped_count(&self) -> usize {
@@ -188,6 +198,11 @@ impl SeedPlan {
                 .filter(|a| matches!(a, MeetingAction::Skip))
                 .count()
             + self.calendar.skipped_count()
+            + self
+                .room_media
+                .iter()
+                .filter(|a| matches!(a, RoomMediaAction::Skip))
+                .count()
     }
 
     pub(super) fn has_writes(&self) -> bool {
@@ -253,6 +268,11 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
     }
     let calendar = plan_calendar(&mut conn, fixtures.calendar.as_ref()).await?;
 
+    let mut room_media_actions = Vec::with_capacity(fixtures.room_media.len());
+    for item in &fixtures.room_media {
+        room_media_actions.push(classify_room_media(&mut conn, item).await?);
+    }
+
     Ok(SeedPlan {
         orgs: org_actions,
         users: user_actions,
@@ -265,6 +285,7 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
         messages: msg_actions,
         meetings: meeting_actions,
         calendar,
+        room_media: room_media_actions,
     })
 }
 

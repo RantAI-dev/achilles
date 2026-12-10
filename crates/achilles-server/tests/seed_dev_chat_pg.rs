@@ -9,7 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::str::FromStr;
+use std::time::Duration;
 
+use achilles_blobs::{ObjectStore, S3ObjectStore};
+use achilles_core::s3_config::S3Config;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
 use uuid::Uuid;
@@ -433,6 +436,190 @@ async fn seed_succeeds_with_a_single_pool_connection() {
     .await
     .expect("count the seeded rows");
     assert_eq!(counts, (expected_convs, expected_msgs));
+
+    pool.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+    db.finish().await;
+}
+
+/// Copies every demo fixture, room photos included, into a throwaway directory.
+fn copy_all_fixtures() -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_FIXTURES);
+    let dir =
+        std::env::temp_dir().join(format!("seed_dev_room_photos_{}", Uuid::now_v7().simple()));
+    std::fs::create_dir_all(dir.join("room-media")).expect("create the fixtures copy");
+    for entry in std::fs::read_dir(&source).expect("read the fixtures") {
+        let entry = entry.expect("fixture entry");
+        if entry.file_type().expect("file type").is_file() {
+            std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy fixture file");
+        }
+    }
+    for entry in std::fs::read_dir(source.join("room-media")).expect("read the room photos") {
+        let entry = entry.expect("photo entry");
+        std::fs::copy(entry.path(), dir.join("room-media").join(entry.file_name()))
+            .expect("copy room photo");
+    }
+    dir
+}
+
+/// The S3 variables the binary gets, from the TEST_S3_* variables scripts/contract.sh uses.
+fn test_s3_vars() -> Vec<(&'static str, String)> {
+    let var = |name: &str| {
+        std::env::var(name).unwrap_or_else(|_| {
+            panic!(
+                "{name} must be set for the room photo test; run scripts/check.sh --part contract"
+            )
+        })
+    };
+    vec![
+        ("ACHILLES_S3_ENDPOINT", var("TEST_S3_ENDPOINT")),
+        ("ACHILLES_S3_PUBLIC_ENDPOINT", var("TEST_S3_ENDPOINT")),
+        ("ACHILLES_S3_BUCKET", var("TEST_S3_BUCKET")),
+        ("ACHILLES_S3_ACCESS_KEY_ID", var("TEST_S3_ACCESS_KEY_ID")),
+        (
+            "ACHILLES_S3_SECRET_ACCESS_KEY",
+            var("TEST_S3_SECRET_ACCESS_KEY"),
+        ),
+    ]
+}
+
+fn test_s3_config() -> S3Config {
+    let vars = test_s3_vars();
+    let value = |name: &str| {
+        vars.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.clone())
+            .expect("test S3 variable")
+    };
+    S3Config {
+        endpoint: value("ACHILLES_S3_ENDPOINT"),
+        public_endpoint: value("ACHILLES_S3_PUBLIC_ENDPOINT"),
+        bucket: value("ACHILLES_S3_BUCKET"),
+        region: "us-east-1".to_owned(),
+        access_key_id: value("ACHILLES_S3_ACCESS_KEY_ID"),
+        secret_access_key: value("ACHILLES_S3_SECRET_ACCESS_KEY"),
+        timeout: Duration::from_secs(30),
+        upload_ttl: Duration::from_secs(900),
+        download_ttl: Duration::from_secs(300),
+        max_size_bytes: 26_214_400,
+    }
+}
+
+/// One `meeting_room_media` row with its blob: id, room, position, blob, status, detected type,
+/// declared type, size, sha256 (hex) and storage key.
+type RoomMediaRow = (
+    String,
+    String,
+    i32,
+    String,
+    String,
+    Option<String>,
+    String,
+    i64,
+    String,
+    String,
+);
+
+async fn room_media_rows(pool: &PgPool) -> Vec<RoomMediaRow> {
+    sqlx::query_as::<_, RoomMediaRow>(
+        "SELECT m.id::text, m.room_id::text, m.position, m.blob_id::text, b.status, \
+                b.detected_type, b.content_type, b.size, encode(b.sha256, 'hex'), \
+                COALESCE(b.storage_key, '') \
+         FROM meeting_room_media m \
+         JOIN blobs b ON b.org_id = m.org_id AND b.id = m.blob_id \
+         ORDER BY m.room_id, m.position",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read the room photos")
+}
+
+#[tokio::test]
+async fn room_photos_go_through_the_blob_store_and_a_second_run_writes_nothing() {
+    let db = TestDb::new().await;
+    let dir = copy_all_fixtures();
+    let dir_str = dir.to_str().expect("temp path").to_owned();
+    let migrate = db.run(&["migrate"]);
+    assert_eq!(migrate.status.code(), Some(0), "{}", text(&migrate.stderr));
+
+    // Without blob storage the run refuses before it writes anything.
+    let without_s3 = db.run(&["seed-dev", &dir_str]);
+    assert_eq!(
+        without_s3.status.code(),
+        Some(1),
+        "{}",
+        text(&without_s3.stderr)
+    );
+    assert!(
+        text(&without_s3.stderr).contains("ACHILLES_S3_ENDPOINT"),
+        "{}",
+        text(&without_s3.stderr)
+    );
+
+    let vars = test_s3_vars();
+    let env: Vec<(&str, &str)> = vars
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    let first = db.run_with_env(&["seed-dev", &dir_str], &env);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&db.url())
+        .await
+        .expect("connect to the test database");
+
+    let raw = std::fs::read_to_string(dir.join("room-media.json")).expect("read room-media.json");
+    let fixture: serde_json::Value = serde_json::from_str(&raw).expect("parse room-media.json");
+    let mut items: Vec<&serde_json::Value> =
+        fixture["items"].as_array().expect("items").iter().collect();
+    items.sort_by_key(|item| {
+        (
+            item["roomId"].as_str().unwrap_or_default().to_owned(),
+            item["position"].as_i64(),
+        )
+    });
+
+    let rows = room_media_rows(&pool).await;
+    assert_eq!(rows.len(), items.len(), "one row per fixture photo");
+    let store = S3ObjectStore::new(&test_s3_config()).expect("S3 client");
+    for (row, item) in rows.iter().zip(&items) {
+        let str_of = |key: &str| item[key].as_str().expect("fixture string").to_owned();
+        assert_eq!(row.0, str_of("id"));
+        assert_eq!(row.1, str_of("roomId"));
+        assert_eq!(
+            i64::from(row.2),
+            item["position"].as_i64().expect("position")
+        );
+        assert_eq!(row.3, str_of("blobId"));
+        assert_eq!(row.4, "ready", "blob {} is ready", row.3);
+        assert_eq!(row.5.as_deref(), Some(str_of("contentType").as_str()));
+        assert_eq!(row.6, str_of("contentType"));
+        assert_eq!(row.7, item["sizeBytes"].as_i64().expect("sizeBytes"));
+        assert_eq!(row.8, str_of("sha256"));
+
+        // The stored object is the fixture file: its length and digest are the fixture's.
+        let stored = store
+            .read_verified(&row.9, 1_000_000)
+            .await
+            .expect("read the stored photo");
+        assert_eq!(stored.length, u64::try_from(row.7).expect("size"));
+        assert_eq!(
+            hex::encode(stored.sha256),
+            row.8,
+            "stored bytes match the fixture sha256"
+        );
+    }
+
+    // A second run finds every row and blob in place: no new rows, and no blob re-uploaded.
+    let second = db.run_with_env(&["seed-dev", &dir_str], &env);
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    assert_eq!(
+        room_media_rows(&pool).await,
+        rows,
+        "a second run leaves the rows and blobs unchanged"
+    );
 
     pool.close().await;
     let _ = std::fs::remove_dir_all(&dir);
