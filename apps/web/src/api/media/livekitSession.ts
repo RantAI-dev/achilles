@@ -245,6 +245,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.Disconnected, (reason) => {
+        presence.clear();
         clearPresenceTimers();
         connection = 'disconnected';
         disconnectReason = mapDisconnectReason(lk, reason, leftByUser);
