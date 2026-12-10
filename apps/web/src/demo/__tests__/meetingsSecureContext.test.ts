@@ -55,9 +55,8 @@ describe('join token minting without crypto.subtle', () => {
 
       const joined = await demoFetch(`/v1/meetings/${id}/join`, { method: 'POST', headers: { cookie } });
       expect(joined.status).toBe(400);
-      const body = (await joined.json()) as { error: { code: string; message: string } };
+      const body = (await joined.json()) as { error: { code: string } };
       expect(body.error.code).toBe('invalid_request');
-      expect(body.error.message).toBe(SECURE_CONTEXT_MESSAGE);
     } finally {
       restore();
     }

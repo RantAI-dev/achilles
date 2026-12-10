@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { cancelBlob, uploadFile, type BlobResource } from '../../../api/clients/blobs';
-import { formatMutationError, isApiError } from '../../../api/errors';
+import { formatUserFacingError, isApiError } from '../../../api/errors';
 import type { FetchLike, Transport } from '../../../api/http';
 import { registerStoreReset } from '../../../store/resetRegistry';
 
@@ -131,7 +131,7 @@ function startAttachmentUpload(
           ...cur,
           attachments: cur.attachments.map((a) =>
             a.localId === localId
-              ? { ...a, status: 'failed', error: formatMutationError(err) }
+              ? { ...a, status: 'failed', error: formatUserFacingError(err, 'Something went wrong. Try again.') }
               : a
           ),
         };
