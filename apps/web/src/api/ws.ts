@@ -1,4 +1,5 @@
 import { isApiError } from './errors';
+import { createSeenEventIds } from './seenEventIds';
 
 export type WsState = 'idle' | 'connecting' | 'open' | 'closed';
 
@@ -32,6 +33,16 @@ const defaultBackoff: WsBackoff = {
   cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   random: () => Math.random(),
 };
+
+/** The outbox row id of an `event` frame, or null for frames that carry none. */
+function eventFrameId(frame: unknown): string | null {
+  if (frame === null || typeof frame !== 'object') return null;
+  const rec = frame as { type?: unknown; event?: unknown };
+  if (rec.type !== 'event') return null;
+  if (rec.event === null || typeof rec.event !== 'object') return null;
+  const id = (rec.event as { id?: unknown }).id;
+  return typeof id === 'string' ? id : null;
+}
 
 function isResyncFrame(frame: unknown): boolean {
   return (
@@ -78,6 +89,9 @@ export function createBrowserWs(options: BrowserWsOptions): WsTransport {
 
   const frameHandlers = new Set<(frame: unknown) => void>();
   const resyncHandlers = new Set<() => void>();
+  // Survives reconnects and disconnect(): after a server crash the resend arrives on the new
+  // socket, still carrying the event ids this closure already delivered.
+  const seenEventIds = createSeenEventIds();
 
   function computeBackoffDelay(retryAttempt: number): number {
     const capped = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** retryAttempt);
@@ -140,6 +154,9 @@ export function createBrowserWs(options: BrowserWsOptions): WsTransport {
       } catch {
         return;
       }
+      // At-least-once delivery: a batch resent after a crash repeats its event ids in full.
+      const eventId = eventFrameId(frame);
+      if (eventId !== null && seenEventIds.seen(eventId)) return;
       if (isResyncFrame(frame)) {
         for (const handler of [...resyncHandlers]) {
           handler();
