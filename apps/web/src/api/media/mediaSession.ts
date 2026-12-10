@@ -7,7 +7,11 @@ export const MEETING_REACTIONS = ['👍', '👏', '🎉', '❤️', '😂', '�
 export type MeetingReaction = (typeof MEETING_REACTIONS)[number];
 
 /** Data-message topics on the room; tokens carry `canPublishData` but no metadata grant. */
-export const MEDIA_TOPICS = { hand: 'achilles.hand', reaction: 'achilles.reaction' } as const;
+export const MEDIA_TOPICS = {
+  hand: 'achilles.hand',
+  reaction: 'achilles.reaction',
+  presence: 'achilles.presence',
+} as const;
 
 export type MediaConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
