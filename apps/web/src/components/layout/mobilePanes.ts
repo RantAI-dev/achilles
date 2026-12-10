@@ -14,9 +14,8 @@ export interface MobilePaneClasses {
 
 /**
  * On a phone only one pane shows at a time: the list when nothing is open, the page when something
- * is. Below `md` the page would otherwise be a sliver beside the list. The calendar instead floats
- * its menu over the page as a drawer, because the rooms column and the timeline both need the width.
- * Desktop keeps both panes.
+ * is. Below `md` the page would otherwise be a sliver beside the list. Every other module's menu
+ * opens as a bottom sheet on a phone (see phone/phoneModuleMenu.ts). Desktop keeps both panes.
  */
 export function mobilePaneClasses(
   module: ModuleId | null,
@@ -31,14 +30,6 @@ export function mobilePaneClasses(
     return meetingOpen
       ? { sidebar: 'max-md:hidden', main: '' }
       : { sidebar: 'max-md:flex-1 max-md:w-auto', main: 'max-md:hidden' };
-  }
-  if (module === 'calendar') {
-    // On a phone the menu floats over the page as a drawer, so the rooms column keeps its width;
-    // closed it is 0 wide (the shell's width var), which the same absolute position covers.
-    return {
-      sidebar: 'max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg',
-      main: '',
-    };
   }
   return { sidebar: undefined, main: '' };
 }

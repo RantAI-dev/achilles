@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../ui/tooltip';
 import { AchillesShell } from '../AchillesShell';
-import { PHONE_QUERY } from '../CalendarPhoneMenu';
+import { PHONE_QUERY } from '../../../lib/phone';
 
 const originalMatchMedia = window.matchMedia;
 
@@ -42,11 +42,11 @@ afterEach(() => {
 });
 
 describe('calendar module menu on a phone', () => {
-  it('starts closed at phone width, so the drawer does not cover the calendar', () => {
+  it('starts out of the way at phone width, so the calendar keeps the full width', () => {
     setPhone(true);
     mountShell('/calendar');
-    expect(screen.getByLabelText('Show module menu').getAttribute('aria-pressed')).toBe('false');
-    expect(screen.queryByLabelText('Close module menu')).toBeNull();
+    expect(screen.queryByLabelText(/^(Show|Hide) module menu$/)).toBeNull();
+    expect(screen.queryByText('Calendar Layers')).toBeNull();
   });
 
   it('stays open on a desktop', () => {
@@ -55,18 +55,19 @@ describe('calendar module menu on a phone', () => {
     expect(screen.getByLabelText('Hide module menu').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('opened on a phone, a tap on the scrim beside the drawer closes it', async () => {
+  it('opens in the side drawer from the menu button', async () => {
     setPhone(true);
     mountShell('/calendar');
-    await userEvent.click(screen.getByLabelText('Show module menu'));
-    await userEvent.click(screen.getByLabelText('Close module menu'));
-    expect(screen.getByLabelText('Show module menu').getAttribute('aria-pressed')).toBe('false');
+    await userEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByText('Calendar Layers')).toBeTruthy();
   });
 
-  it('leaving the calendar for chat on a phone opens the menu again, so the chat list shows', async () => {
+  it('leaving the calendar for chat on a phone shows the chat list', async () => {
     setPhone(true);
     mountShell('/calendar');
-    await userEvent.click(screen.getByRole('button', { name: /^Chat/ }));
-    expect(screen.getByLabelText('Hide module menu').getAttribute('aria-pressed')).toBe('true');
+    const tabs = screen.getByRole('navigation', { name: 'Primary navigation' });
+    await userEvent.click(within(tabs).getByRole('button', { name: /^Chat/ }));
+    expect(screen.getByPlaceholderText(/Search conversations/)).toBeTruthy();
   });
 });
