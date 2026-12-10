@@ -5,17 +5,34 @@ import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import { createAppRuntime } from '../../../api/runtime';
 import { createDemoRuntime } from '../../../demo';
+import type { TransportRequest } from '../../../api/http';
 
 /** Room A of the demo seed; it has two photos (demo/fixtures/room-media.json). */
 export const DEMO_ROOM_A_ID = 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4';
 export const DEMO_ROOM_A_NAME = 'Room A · Boardroom';
 
-/** Renders `ui` on the demo door, as the demo's owner, with the calendar settings module on. */
-export function renderOnDemo(ui: ReactNode) {
+/**
+ * Renders `ui` on the demo door, as the demo's owner, with the calendar settings module on. `onRequest`
+ * sees every JSON request the feature transports send (method, path, body), before the demo answers it.
+ */
+export function renderOnDemo(ui: ReactNode, onRequest?: (req: TransportRequest) => void) {
   const runtime = createAppRuntime(
     { mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' },
     createDemoRuntime()
   );
+  if (onRequest) {
+    const { router } = runtime;
+    const forFeature = router.forFeature.bind(router);
+    router.forFeature = (key) => {
+      const transport = forFeature(key);
+      return {
+        request: (req) => {
+          onRequest(req);
+          return transport.request(req);
+        },
+      };
+    };
+  }
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>

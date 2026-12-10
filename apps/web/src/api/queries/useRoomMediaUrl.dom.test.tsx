@@ -20,7 +20,7 @@ let seenClient: QueryClient | null = null;
 
 function Consumer() {
   seenClient = useCalendarQueryClient();
-  useRoomMediaUrl(DEMO_ROOM_A_ID, { id: COVER_ID, contentType: 'image/webp' });
+  useRoomMediaUrl(DEMO_ROOM_A_ID, COVER_ID);
   return null;
 }
 

@@ -137,7 +137,7 @@ interface RoomMediaEditorThumbProps {
 
 function RoomMediaEditorThumb({ roomId, roomName, item, position, total }: RoomMediaEditorThumbProps) {
   const isVideo = item.kind === 'video';
-  const { url } = useRoomMediaUrl(roomId, item, !isVideo);
+  const { url } = useRoomMediaUrl(roomId, item.id, !isVideo);
 
   if (isVideo) {
     return (

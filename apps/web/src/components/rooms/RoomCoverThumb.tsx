@@ -1,5 +1,5 @@
 import { Building2 } from 'lucide-react';
-import { useRoomMedia, useRoomMediaUrl } from '../../api/queries/useRoomMedia';
+import { useRoomMediaUrl } from '../../api/queries/useRoomMedia';
 import type { RoomMediaRoom } from './roomMediaRoom';
 
 interface RoomCoverThumbProps {
@@ -9,14 +9,12 @@ interface RoomCoverThumbProps {
 }
 
 /**
- * The room's cover photo as a square thumbnail. The media list is read only when the room has a
- * cover, so a room without media makes no request.
+ * The room's cover photo as a square thumbnail, downloaded as its small copy directly (no media list).
+ * A room without a cover has no media id, so it makes no request.
  */
 export function RoomCoverThumb({ room, size = 40 }: RoomCoverThumbProps) {
   const coverId = room.coverMediaId ?? null;
-  const media = useRoomMedia(coverId === null ? null : room.id);
-  const cover = coverId === null ? null : (media.data?.find((item) => item.id === coverId) ?? null);
-  const { url } = useRoomMediaUrl(room.id, cover);
+  const { url } = useRoomMediaUrl(room.id, coverId, true, 'thumbnail');
   const box = { width: size, height: size };
 
   if (url === null) {

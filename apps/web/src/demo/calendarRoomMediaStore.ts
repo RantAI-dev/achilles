@@ -21,6 +21,7 @@ export interface RoomMediaResponse {
   sizeBytes: number;
   position: number;
   isCover: boolean;
+  hasThumbnail: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -30,6 +31,8 @@ export interface RoomMediaRecord {
   orgId: string;
   roomId: string;
   blobId: string;
+  /** The small copy the browser uploaded with the photo, or null. */
+  thumbnailBlobId: string | null;
   kind: RoomMediaKind;
   contentType: string;
   sizeBytes: number;
@@ -77,6 +80,7 @@ export function toRoomMediaResponse(item: RoomMediaRecord, coverMediaId: string 
     sizeBytes: item.sizeBytes,
     position: item.position,
     isCover: item.id === coverMediaId,
+    hasThumbnail: item.thumbnailBlobId !== null,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   };
@@ -125,6 +129,7 @@ export function seedRoomMediaFixtures(store: DemoStore): void {
       orgId: room.orgId,
       roomId: item.roomId,
       blobId: item.blobId,
+      thumbnailBlobId: null,
       kind,
       contentType: item.contentType,
       sizeBytes: item.sizeBytes,
