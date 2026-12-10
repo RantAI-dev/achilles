@@ -10,6 +10,8 @@ use jiff::tz::TimeZone;
 
 pub(crate) use expand::occurrence_at_key;
 pub use expand::{expand, next_occurrence_after};
+#[cfg(test)]
+pub(crate) use expand::{period_count, reset_period_count};
 pub use parse::{parse_rule, parse_stored_rule};
 
 /// Start and duration/span of a recurring event series.

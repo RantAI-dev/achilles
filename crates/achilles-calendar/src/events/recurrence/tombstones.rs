@@ -48,13 +48,11 @@ pub(super) fn occurring_keys(
     reason = "tests"
 )]
 mod tests {
-    use std::time::Instant;
-
     use super::super::super::rrule::parse_rule;
     use super::*;
 
     #[test]
-    fn tombstone_keys_on_unbounded_daily_2000_series_are_checked_in_under_250ms() {
+    fn tombstone_keys_on_unbounded_daily_2000_series_are_checked_in_one_pass() {
         let start = SeriesStart::Timed {
             start_local: "2000-01-01T09:00:00".parse().unwrap(),
             tz: TimeZone::get("Europe/London").unwrap(),
@@ -80,16 +78,22 @@ mod tests {
             keys.push(shifted);
         }
 
-        let t0 = Instant::now();
+        super::super::super::rrule::reset_period_count();
         let found = occurring_keys(&rule, &start, &keys);
-        let elapsed = t0.elapsed();
+        let periods = super::super::super::rrule::period_count();
 
         assert_eq!(found.len(), 500);
         assert!(keys[..500].iter().all(|k| found.contains(k)));
+        // One pass over the window: at most the window's days plus a margin,
+        // not one expansion per key (505 of them).
+        let from_date = from.to_zoned(TimeZone::UTC).date();
+        let to_date = to.to_zoned(TimeZone::UTC).date();
+        let window_days: i64 = to_date
+            .since(from_date)
+            .map_or(0, |s| i64::from(s.get_days() + 1));
         assert!(
-            elapsed.as_millis() < 250,
-            "tombstone check took {:?} (>= 250 ms)",
-            elapsed
+            i64::try_from(periods).unwrap_or(i64::MAX) <= window_days + 5,
+            "tombstone check visited {periods} periods for a {window_days}-day window"
         );
     }
 }
