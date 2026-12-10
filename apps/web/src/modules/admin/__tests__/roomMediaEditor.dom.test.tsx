@@ -156,6 +156,38 @@ describe('RoomMediaEditor upload failures', () => {
     expect(alert.textContent).not.toContain('SQLSTATE');
   });
 
+  it('says why a conflict blocks the upload instead of asking to retry', async () => {
+    const user = userEvent.setup();
+    const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, failAttach('conflict', 409));
+    await screen.findByText('2 of 10');
+
+    await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement, pngFile('lobby.png'));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('This file is already in the room, or the room is archived.');
+  });
+
+  it('shows plain text when removing a photo fails', async () => {
+    const user = userEvent.setup();
+    const failRemove = (path: string, init?: RequestInit) =>
+      init?.method === 'DELETE' && path.startsWith(`/v1/calendar/rooms/${DEMO_ROOM_A_ID}/media/`)
+        ? Response.json(
+            { error: { code: 'internal', message: 'pq: delete failed (SQLSTATE 40001)', requestId: 'r2' } },
+            { status: 500 }
+          )
+        : null;
+    renderOnDemo(<RoomMediaEditor room={demoRoomA()} />, failRemove);
+    await screen.findByText('2 of 10');
+
+    await user.click(screen.getByRole('button', { name: 'Remove photo 2' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm remove photo 2' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Could not save the change. Try again.');
+    expect(alert.textContent).not.toContain('SQLSTATE');
+    expect(screen.getByText('2 of 10')).toBeTruthy();
+  });
+
   it('keeps the HTTPS message when the browser has no Web Crypto', async () => {
     const user = userEvent.setup();
     const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />);

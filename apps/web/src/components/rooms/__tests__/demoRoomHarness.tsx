@@ -11,7 +11,10 @@ import { createDemoRuntime } from '../../../demo';
 export const DEMO_ROOM_A_ID = 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4';
 export const DEMO_ROOM_A_NAME = 'Room A · Boardroom';
 
-/** Answers a demo request itself, or returns null to let the demo answer it. */
+/**
+ * Answers a demo request itself, or returns null to let the demo answer it. HTTP requests only: the
+ * demo's sockets and call peers keep the unwrapped fetch.
+ */
 export type DemoOverride = (path: string, init?: RequestInit) => Response | null;
 
 /**
