@@ -124,60 +124,16 @@ pub async fn build_template(
             .execute(&mut *conn)
             .await
             .expect("start building the template");
-        let pool = PgPoolOptions::new()
-            .max_connections(1)
-            .connect_with(options.clone().database(&building))
-            .await
-            .expect("connect to the template");
-        for (file, sql) in files {
-            if let Err(err) = sqlx::raw_sql(AssertSqlSafe(sql)).execute(&pool).await {
-                // A failed migration panics here, so this builder drops its own build first:
-                // a failed build is a bug in the migrations, not a killed process.
-                pool.close().await;
-                sqlx::raw_sql(AssertSqlSafe(format!(
-                    "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
-                )))
-                .execute(&mut *conn)
-                .await
-                .expect("drop the template build whose migration failed");
-                panic!("migration {file} failed: {err}");
-            }
-        }
-        // A rename, and every copy, fails while anyone is connected to the database. Closing the
-        // pool does not wait for its backend to exit, so wait for that, and refuse new connections.
-        pool.close().await;
-        sqlx::query(
-            "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = $1",
-        )
-        .bind(&building)
-        .execute(&mut *conn)
-        .await
-        .expect("end the template's connections");
-        sqlx::raw_sql(AssertSqlSafe(format!(
-            "ALTER DATABASE \"{building}\" ALLOW_CONNECTIONS false"
-        )))
-        .execute(&mut *conn)
-        .await
-        .expect("close the template to connections");
-        let renamed = sqlx::raw_sql(AssertSqlSafe(format!(
-            "ALTER DATABASE \"{building}\" RENAME TO \"{name}\""
-        )))
-        .execute(&mut *conn)
-        .await;
-        match renamed {
-            Ok(_) => {}
-            // Another builder on another database published `name` first; use its template.
-            Err(err)
-                if err.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P04") =>
-            {
-                sqlx::raw_sql(AssertSqlSafe(format!(
-                    "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
-                )))
-                .execute(&mut *conn)
-                .await
-                .expect("drop the template build that lost the race");
-            }
-            Err(err) => panic!("publish the template {name}: {err}"),
+        // Every failure after the CREATE DATABASE is this builder's own, and the `_b_` name is
+        // owned by nobody else, so drop the build (best effort) before panicking instead of
+        // leaving a half-built database for the next run to trip over.
+        if let Err(msg) = apply_and_publish(&mut *conn, options, name, &building, files).await {
+            let _ = sqlx::raw_sql(AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
+            )))
+            .execute(&mut *conn)
+            .await;
+            panic!("{msg}");
         }
     }
     sqlx::query("SELECT pg_advisory_unlock(hashtext('achilles_tmpl'))")
@@ -185,6 +141,66 @@ pub async fn build_template(
         .await
         .expect("release the template lock");
     name.to_owned()
+}
+
+/// Applies `files` to this builder's build database `building` and renames it to `name`. `Err`
+/// carries the panic message, and the caller drops `building` before panicking: every failure
+/// after the CREATE DATABASE must clean up this builder's own build. Losing the rename race
+/// (SQLSTATE 42P04) is success: another builder published `name`, this one drops its own build
+/// and uses the published template.
+async fn apply_and_publish(
+    conn: &mut sqlx::PgConnection,
+    options: &PgConnectOptions,
+    name: &str,
+    building: &str,
+    files: Vec<(String, String)>,
+) -> Result<(), String> {
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.clone().database(building))
+        .await
+        .map_err(|err| format!("connect to the template build: {err}"))?;
+    for (file, sql) in files {
+        if let Err(err) = sqlx::raw_sql(AssertSqlSafe(sql)).execute(&pool).await {
+            // A failed migration is a bug in the migrations, not a killed process. Close the pool
+            // first, so the caller's DROP DATABASE ... WITH (FORCE) has nothing to wait for.
+            pool.close().await;
+            return Err(format!("migration {file} failed: {err}"));
+        }
+    }
+    // A rename, and every copy, fails while anyone is connected to the database. Closing the
+    // pool does not wait for its backend to exit, so wait for that, and refuse new connections.
+    pool.close().await;
+    sqlx::query("SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = $1")
+        .bind(building)
+        .execute(&mut *conn)
+        .await
+        .map_err(|err| format!("end the template build's connections: {err}"))?;
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "ALTER DATABASE \"{building}\" ALLOW_CONNECTIONS false"
+    )))
+    .execute(&mut *conn)
+    .await
+    .map_err(|err| format!("close the template build to connections: {err}"))?;
+    let renamed = sqlx::raw_sql(AssertSqlSafe(format!(
+        "ALTER DATABASE \"{building}\" RENAME TO \"{name}\""
+    )))
+    .execute(&mut *conn)
+    .await;
+    match renamed {
+        Ok(_) => Ok(()),
+        // Another builder on another database published `name` first; use its template.
+        Err(err) if err.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P04") => {
+            sqlx::raw_sql(AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
+            )))
+            .execute(&mut *conn)
+            .await
+            .map(|_| ())
+            .map_err(|err| format!("drop the template build that lost the race: {err}"))
+        }
+        Err(err) => Err(format!("publish the template {name}: {err}")),
+    }
 }
 
 /// Every `YYYYMMDDHHMMSS_name.sql` in the repository's `migrations/`, sorted by name.
