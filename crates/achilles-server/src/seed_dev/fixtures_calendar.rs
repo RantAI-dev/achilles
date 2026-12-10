@@ -4,6 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use achilles_auth::OrgRole;
 use achilles_calendar::CreateEvent;
+use achilles_calendar::events::rrule::{SeriesStart, index_of_instance_key, parse_rule};
+use achilles_calendar::events::time::{
+    format_timestamp_ms, parse_event_date, parse_wall_clock, resolve_allowlisted_tz, resolve_timed,
+};
 use achilles_calendar::events::validate::{ValidatedEvent, validate_create_event};
 use achilles_calendar::holidays::{CreateHoliday, ValidatedHoliday, validate_create_holiday};
 use achilles_calendar::rooms::{CreateRoom, ValidatedRoom, validate_create_room};
@@ -66,6 +70,19 @@ pub(super) struct RawEvent {
     pub start_on: Option<String>,
     #[serde(default)]
     pub end_on: Option<String>,
+    #[serde(default)]
+    pub rrule: Option<String>,
+    #[serde(default)]
+    pub exceptions: Option<Vec<RawException>>,
+}
+
+/// One occurrence of a series moved to a new start. `originalStartLocal` names the occurrence.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct RawException {
+    pub original_start_local: String,
+    pub start_local: String,
+    pub title: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,6 +144,18 @@ pub(crate) struct EventSpec {
     pub organizer_id: Uuid,
     pub input: CreateEvent,
     pub validated: ValidatedEvent,
+    /// The series rule in the form the stored row keeps (`Rule::canonical`). None for a single event.
+    pub canonical_rrule: Option<String>,
+    /// The occurrences this series moves, in fixture order. Empty for a single event.
+    pub exceptions: Vec<ExceptionSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ExceptionSpec {
+    /// The occurrence it replaces, as the `instanceStart` wire instant.
+    pub instance_start: String,
+    pub start_local: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone)]
@@ -282,11 +311,12 @@ pub(super) fn validate_calendar(
             duration_minutes: ev.duration_minutes,
             start_on: ev.start_on.clone(),
             end_on: ev.end_on.clone(),
-            rrule: None,
+            rrule: ev.rrule.clone(),
             reminder_minutes: None,
         };
         let validated = validate_create_event(organizer_id, &input)
             .map_err(|err| FixtureError(format!("calendar.json /events/{idx}: {err}")))?;
+        let (canonical_rrule, exceptions) = validate_series(idx, ev, &validated)?;
 
         if organizer.role == OrgRole::Guest
             && (validated.room_id.is_some()
@@ -352,6 +382,8 @@ pub(super) fn validate_calendar(
             organizer_id,
             input,
             validated,
+            canonical_rrule,
+            exceptions,
         });
     }
 
@@ -366,6 +398,110 @@ pub(super) fn validate_calendar(
         rooms,
         events,
     })
+}
+
+/// The series start the rule expands from: the event's own start, in its zone, or its dates when all-day.
+fn series_start(validated: &ValidatedEvent) -> Result<SeriesStart, String> {
+    if validated.is_all_day {
+        let start_on = validated.start_on.as_deref().ok_or("startOn is required")?;
+        let end_on = validated.end_on.as_deref().ok_or("endOn is required")?;
+        return Ok(SeriesStart::AllDay {
+            start_on: parse_event_date(start_on).map_err(str::to_owned)?,
+            end_on: parse_event_date(end_on).map_err(str::to_owned)?,
+        });
+    }
+    let start_local = validated
+        .start_local
+        .as_deref()
+        .ok_or("startLocal is required")?;
+    let time_zone = validated
+        .time_zone
+        .as_deref()
+        .ok_or("timeZone is required")?;
+    let duration = validated
+        .duration_minutes
+        .ok_or("durationMinutes is required")?;
+    let (start_local, _) = parse_wall_clock(start_local).map_err(str::to_owned)?;
+    Ok(SeriesStart::Timed {
+        start_local,
+        tz: resolve_allowlisted_tz(time_zone).map_err(str::to_owned)?,
+        duration_minutes: i64::from(duration),
+    })
+}
+
+/// Checks an event's rule and exceptions. Returns the canonical rule and the exceptions, both empty or
+/// None for a single event. An exception must move an occurrence the rule generates.
+fn validate_series(
+    idx: usize,
+    ev: &RawEvent,
+    validated: &ValidatedEvent,
+) -> Result<(Option<String>, Vec<ExceptionSpec>), FixtureError> {
+    let raw_exceptions = ev.exceptions.as_deref().unwrap_or_default();
+    let Some(raw_rule) = ev.rrule.as_deref() else {
+        if raw_exceptions.is_empty() {
+            return Ok((None, Vec::new()));
+        }
+        return Err(FixtureError(format!(
+            "calendar.json /events/{idx}/exceptions: the event has no rrule, so it has no occurrences to move"
+        )));
+    };
+    let rule_err =
+        |message: &str| FixtureError(format!("calendar.json /events/{idx}/rrule: {message}"));
+    let start = series_start(validated).map_err(|m| rule_err(&m))?;
+    let rule = parse_rule(raw_rule, &start, validated.room_id.is_some())
+        .map_err(|e| rule_err(e.message))?;
+    let canonical = rule.canonical();
+
+    if raw_exceptions.is_empty() {
+        return Ok((Some(canonical), Vec::new()));
+    }
+    if validated.is_all_day {
+        return Err(FixtureError(format!(
+            "calendar.json /events/{idx}/exceptions: exceptions are supported on timed events only"
+        )));
+    }
+    let SeriesStart::Timed {
+        tz,
+        duration_minutes,
+        ..
+    } = &start
+    else {
+        return Err(FixtureError(format!(
+            "calendar.json /events/{idx}/exceptions: exceptions are supported on timed events only"
+        )));
+    };
+
+    let mut seen = HashSet::with_capacity(raw_exceptions.len());
+    let mut exceptions = Vec::with_capacity(raw_exceptions.len());
+    for (j, raw) in raw_exceptions.iter().enumerate() {
+        let at = format!("calendar.json /events/{idx}/exceptions/{j}");
+        let (original_dt, _) = parse_wall_clock(&raw.original_start_local)
+            .map_err(|msg| FixtureError(format!("{at}/originalStartLocal: {msg}")))?;
+        let (instant, _) = resolve_timed(original_dt, tz, *duration_minutes)
+            .map_err(|msg| FixtureError(format!("{at}/originalStartLocal: {msg}")))?;
+        if index_of_instance_key(&rule, &start, instant).is_none() {
+            return Err(FixtureError(format!(
+                "{at}/originalStartLocal: not an occurrence of the series"
+            )));
+        }
+        let instance_start = format_timestamp_ms(instant);
+        if !seen.insert(instance_start.clone()) {
+            return Err(FixtureError(format!(
+                "{at}/originalStartLocal: duplicate exception for the same occurrence"
+            )));
+        }
+        parse_wall_clock(&raw.start_local)
+            .map_err(|msg| FixtureError(format!("{at}/startLocal: {msg}")))?;
+        if raw.title.trim().is_empty() {
+            return Err(FixtureError(format!("{at}/title: required")));
+        }
+        exceptions.push(ExceptionSpec {
+            instance_start,
+            start_local: raw.start_local.clone(),
+            title: raw.title.clone(),
+        });
+    }
+    Ok((Some(canonical), exceptions))
 }
 
 #[cfg(test)]

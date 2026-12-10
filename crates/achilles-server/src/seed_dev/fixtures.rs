@@ -21,7 +21,9 @@ mod room_media;
 #[path = "fixtures_validate.rs"]
 mod validate;
 
-pub(super) use calendar::{CalendarSettingsSpec, CalendarSpec, EventSpec, HolidaySpec, RoomSpec};
+pub(super) use calendar::{
+    CalendarSettingsSpec, CalendarSpec, EventSpec, ExceptionSpec, HolidaySpec, RoomSpec,
+};
 use calendar::{RawCalendar, validate_calendar};
 pub(super) use chat::{ChatMessageSpec, ConversationSpec};
 use chat::{RawChat, validate_chat};
@@ -674,3 +676,7 @@ mod tests;
 #[cfg(test)]
 #[path = "fixtures_room_media_tests.rs"]
 mod room_media_tests;
+
+#[cfg(test)]
+#[path = "fixtures_calendar_tests.rs"]
+mod calendar_tests;
