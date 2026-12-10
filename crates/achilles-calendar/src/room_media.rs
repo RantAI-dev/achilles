@@ -408,7 +408,8 @@ impl RoomMediaService {
     }
 
     /// Removes one photo or video and closes the gap in positions. The blob, its thumbnail and
-    /// their objects are deleted 24 hours later, unless something else still uses them. Archived rooms allow it.
+    /// their objects are deleted 24 hours later, unless something else still uses them.
+    /// Archived rooms allow it.
     pub async fn remove(
         &self,
         caller: &Caller,
