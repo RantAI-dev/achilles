@@ -35,5 +35,6 @@ done
 [ "$has_org" -eq 1 ] && [ "$has_owner" -eq 1 ] || stg_die "usage: bootstrap.sh --org <name> --owner <email>"
 
 stg_compose up -d --wait postgres >/dev/null
-stg_compose run --rm --no-deps server bootstrap "$@"
+# compose run reads stdin; nothing here needs it.
+stg_compose run --rm --no-deps server bootstrap "$@" </dev/null
 stg_log "treat the invite link above as a secret; it is shown only once."

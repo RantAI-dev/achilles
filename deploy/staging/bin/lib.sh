@@ -73,6 +73,19 @@ stg_compose() {
     --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
+# The compose network every service joins (compose.yaml, networks.achilles).
+STG_NETWORK="${STG_PROJECT}_achilles"
+
+# True when container $2 answers to service name $1 on the compose network. Compose 2.40.3, when it
+# recreates the network for a changed IPAM, reattaches a running container without its service
+# alias, so the name stops resolving although the container runs (docs/staging.md, "Changing the
+# network").
+stg_container_has_dns_name() {
+  docker inspect --format '{{json .NetworkSettings.Networks}}' "$2" 2>/dev/null \
+    | jq -e --arg net "$STG_NETWORK" --arg svc "$1" \
+      '.[$net] | ((.DNSNames // []) + (.Aliases // [])) | index($svc) != null' >/dev/null 2>&1
+}
+
 # Appends the server log's mail-delivery lines to $STG_MAIL_LINKS: whole lines, deduplicated
 # against what is already kept and pruned past the invite TTL, so the file cannot grow forever.
 # Called before every `up` that can recreate the server container. It never fails the caller and
