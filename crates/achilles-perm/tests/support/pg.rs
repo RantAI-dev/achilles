@@ -95,8 +95,8 @@ pub async fn migrated_template(admin: &PgPool, options: &PgConnectOptions) -> St
 /// Each builder builds under `<name>_b_<8 random hex>`, so no builder ever drops another's build,
 /// whichever database its TEST_DATABASE_URL names. The advisory lock is per database: it stops
 /// builders that share a database from doing the work twice. When two builders on different
-/// databases finish, the first rename wins; the second finds `name` taken (SQLSTATE 42P04),
-/// drops its own build and uses the template that exists.
+/// databases finish, the first rename wins; the second finds `name` taken, drops its own build
+/// and uses the template that exists.
 pub async fn build_template(
     admin: &PgPool,
     options: &PgConnectOptions,
@@ -145,9 +145,9 @@ pub async fn build_template(
 
 /// Applies `files` to this builder's build database `building` and renames it to `name`. `Err`
 /// carries the panic message, and the caller drops `building` before panicking: every failure
-/// after the CREATE DATABASE must clean up this builder's own build. Losing the rename race
-/// (SQLSTATE 42P04) is success: another builder published `name`, this one drops its own build
-/// and uses the published template.
+/// after the CREATE DATABASE must clean up this builder's own build. Losing the rename race is
+/// success: another builder published `name`, this one drops its own build and uses the
+/// published template.
 async fn apply_and_publish(
     conn: &mut sqlx::PgConnection,
     options: &PgConnectOptions,
@@ -189,8 +189,22 @@ async fn apply_and_publish(
     .await;
     match renamed {
         Ok(_) => Ok(()),
-        // Another builder on another database published `name` first; use its template.
-        Err(err) if err.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P04") => {
+        Err(err) => {
+            // Another builder on another database may have published `name` first; use its
+            // template. A rename that arrives after the winner commits fails with 42P04, but
+            // two renames in flight together pass the existence check and collide on
+            // pg_database_datname_index (23505), so the SQLSTATE alone cannot tell a lost race
+            // from a real failure. `name` only appears through a finished builder's rename, so
+            // an existing `name` after a failed rename means the race was lost.
+            let published: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
+                    .bind(name)
+                    .fetch_one(&mut *conn)
+                    .await
+                    .unwrap_or(false);
+            if !published {
+                return Err(format!("publish the template {name}: {err}"));
+            }
             sqlx::raw_sql(AssertSqlSafe(format!(
                 "DROP DATABASE IF EXISTS \"{building}\" WITH (FORCE)"
             )))
@@ -199,7 +213,6 @@ async fn apply_and_publish(
             .map(|_| ())
             .map_err(|err| format!("drop the template build that lost the race: {err}"))
         }
-        Err(err) => Err(format!("publish the template {name}: {err}")),
     }
 }
 
