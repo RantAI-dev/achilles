@@ -92,7 +92,7 @@ impl Subscriber for LogSink {
     fn record_follows_from(&self, _id: &Id, _follows: &Id) {}
 
     fn event(&self, event: &Event<'_>) {
-        let mut line = FieldLine(format!("{:?} ", event.metadata().level()));
+        let mut line = FieldLine(format!("{} ", event.metadata().level()));
         event.record(&mut line);
         self.0.lock().unwrap().push(line.0);
     }
@@ -302,7 +302,7 @@ async fn a_handler_panic_is_logged_with_the_row_and_message_but_not_the_payload(
     let error_line = lines
         .iter()
         .find(|line| {
-            line.contains("ERROR") && line.contains("panic=boom") && line.contains(&id_text)
+            line.contains("ERROR") && line.contains("panic_msg=boom") && line.contains(&id_text)
         })
         .expect("the panic is logged at error level with the outbox id and message");
     assert!(
@@ -335,6 +335,7 @@ async fn the_pool_stays_usable_after_a_handler_panic() {
         Some((org, user)),
         json!({ "hello": "again" }),
     );
+    insert(&db.pool, &ordinary).await;
     let fanout = RecordingFanout::default();
     let router = panic_router();
 
