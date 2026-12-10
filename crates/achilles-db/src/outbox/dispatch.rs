@@ -87,8 +87,9 @@ pub async fn run_dispatcher(
 
 /// Claims and processes a single due pending row in its own transaction.
 ///
-/// Returns `Ok(true)` if a row was claimed (delivered, scheduled for retry, or failed closed), or
-/// `Ok(false)` when no pending row is currently due.
+/// Returns `Ok(true)` if a row was claimed (delivered, scheduled for retry, failed closed, or
+/// set aside with nothing recorded because its outcome could not be written), or `Ok(false)` when
+/// no pending row is currently due.
 pub async fn process_one_outbox_row(
     pool: &PgPool,
     router: &OutboxRouter,
