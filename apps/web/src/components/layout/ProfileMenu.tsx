@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { BookOpen, Check, ChevronRight, LogOut, Moon, RotateCcw, Sun, UserRoundCog } from 'lucide-react';
+import { BookOpen, Check, ChevronRight, LogOut, Monitor, Moon, RotateCcw, Sun, UserRoundCog } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useSession } from '../../auth/SessionContext';
 import { getPersonaRoleBadge, isAnyTeamLead } from '../../lib/permissions';
 import { orgRoleLabel } from '../../lib/orgRoleLabel';
 import { useAchilles } from '../../store/AchillesContext';
+import { setThemePreference, useThemePreference } from '../../store/themePreference';
 import type { PresenceStatus, Team, UserProfile } from '../../types/achilles';
 import { Tooltip } from '../ui/tooltip';
 import { STATUS_LABELS, UserAvatar } from '../ui/UserAvatar';
@@ -42,12 +43,12 @@ export const ProfileMenu: React.FC = () => {
     resetDemoData,
     setCurrentUserStatus,
     darkMode,
-    toggleDarkMode,
     appMode,
     setAppMode,
   } = useAchilles();
   const { canSwitchPersona, canResetDemo, canSignOut, canAccess } = useAccess();
   const { signOut } = useSession();
+  const themePref = useThemePreference(darkMode);
   const [open, setOpen] = useState(false);
   const [personasOpen, setPersonasOpen] = useState(false);
 
@@ -112,20 +113,19 @@ export const ProfileMenu: React.FC = () => {
               <div role="group" aria-label="Theme" className="inline-flex h-8 gap-0.5 rounded-lg bg-muted p-0.5">
                 {(
                   [
-                    { dark: false, label: 'Light', Icon: Sun },
-                    { dark: true, label: 'Dark', Icon: Moon },
+                    { pref: 'light', label: 'Light', Icon: Sun },
+                    { pref: 'dark', label: 'Dark', Icon: Moon },
+                    { pref: 'system', label: 'Match system', Icon: Monitor },
                   ] as const
-                ).map(({ dark, label, Icon }) => {
-                  const on = darkMode === dark;
+                ).map(({ pref, label, Icon }) => {
+                  const on = themePref === pref;
                   return (
+                    <Tooltip key={pref} content={label} side="bottom">
                     <button
-                      key={label}
                       type="button"
                       aria-label={label}
                       aria-pressed={on}
-                      onClick={() => {
-                        if (!on) toggleDarkMode();
-                      }}
+                      onClick={() => setThemePreference(pref)}
                       className={`h-7 w-8 grid place-items-center rounded-md transition-[background-color,color,box-shadow] duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                         on
                           ? 'bg-background text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.08),0_0_0_1px_var(--border)]'
@@ -134,6 +134,7 @@ export const ProfileMenu: React.FC = () => {
                     >
                       <Icon className="h-3.5 w-3.5" />
                     </button>
+                    </Tooltip>
                   );
                 })}
               </div>
