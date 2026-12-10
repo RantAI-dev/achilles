@@ -53,6 +53,10 @@ function mountMeetings(
   userId = ALEX_ID,
   extra?: React.ReactNode
 ) {
+  // Every mount starts with no persisted workspace. A provider that stayed 400 ms without a state
+  // change saved its currentUserId, and a later mount in the same test would reopen as that user
+  // instead of `userId`; on a loaded machine that happened between the Jordan and Alex mounts.
+  clearPersistedWorkspace();
   demo.fetch.setActingUser(userId);
   const runtime = createAppRuntime(
     { mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' },
@@ -180,9 +184,12 @@ beforeEach(() => {
   focusManager.setFocused(true);
 });
 
+const DEFAULT_POLL = { ...detailPollConfig };
+
 afterEach(async () => {
   cleanup();
   resetAllStores();
+  Object.assign(detailPollConfig, DEFAULT_POLL);
   environmentManager.setIsServer(() => typeof window === 'undefined' || 'Deno' in globalThis);
   focusManager.setFocused(undefined);
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -293,10 +300,6 @@ describe('MeetingsModule on the demo door', () => {
     // (reserved for a live lobby rejection) must not show.
     cleanup();
     resetAllStores();
-    // The host mount persisted the workspace with Alex's currentUserId; the
-    // new provider would otherwise reopen as Alex (host join bypasses the
-    // rejected check), so the remount starts with no persisted state.
-    clearPersistedWorkspace();
     setActiveMeetingId(created.id);
     mountMeetings(demo, JORDAN_ID);
     expect(
@@ -405,6 +408,9 @@ describe('MeetingsModule on the demo door', () => {
   }, 15000);
 
   it('host Mute shows muted notice, Remove shows removed view, and End meeting for all shows ended view', async () => {
+    // Each step waits for the next detail poll (5 s while connected); afterEach restores the cadence.
+    detailPollConfig.fastMs = 100;
+    detailPollConfig.slowMs = 200;
     const user = userEvent.setup();
     const demo = createDemoRuntime();
     const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
