@@ -197,26 +197,26 @@ describe('MeetingsModule on the demo door', () => {
     const newBtns = await screen.findAllByRole('button', { name: 'New Meeting' });
     await user.click(newBtns[0]);
 
-    const titleInput = await screen.findByLabelText('Meeting Title');
+    const titleInput = await screen.findByLabelText('Meeting Title', ASYNC_FIND_TIMEOUT);
     await user.type(titleInput, 'Architecture Review');
-    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Create Meeting' }, ASYNC_FIND_TIMEOUT));
 
     expect(await screen.findByRole('heading', { name: 'Architecture Review' })).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Raise hand' }));
+    await user.click(await screen.findByRole('button', { name: 'Raise hand' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Lower hand' })).toBeTruthy();
-    expect(await screen.findByLabelText(`${ALEX_NAME} raised hand`)).toBeTruthy();
+    expect(await screen.findByLabelText(`${ALEX_NAME} raised hand`, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'React' }));
+    await user.click(await screen.findByRole('button', { name: 'React' }, ASYNC_FIND_TIMEOUT));
     await user.click(await screen.findByRole('menuitem', { name: '👍' }));
-    expect(await screen.findByLabelText(`${ALEX_NAME} reacted 👍`)).toBeTruthy();
+    expect(await screen.findByLabelText(`${ALEX_NAME} reacted 👍`, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Leave meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-  }, 15000);
+  }, 30000); // Many sequential waits under load; a 15 s budget ran out at load 30 to 40.
 
   it('lobby flow: invitee waits, host admits, invitee connects without a click', async () => {
     const savedFastMs = detailPollConfig.fastMs;
@@ -239,7 +239,7 @@ describe('MeetingsModule on the demo door', () => {
       const { qc } = mountMeetings(demo, JORDAN_ID);
 
       expect(await screen.findByRole('heading', { name: 'Lobby Sync' })).toBeTruthy();
-      await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
       expect(
         await screen.findByRole('heading', { name: 'Waiting for the host to let you in' }, ASYNC_FIND_TIMEOUT)
       ).toBeTruthy();
@@ -302,7 +302,7 @@ describe('MeetingsModule on the demo door', () => {
     expect(
       await screen.findByRole('heading', { name: 'Private Review' }, ASYNC_FIND_TIMEOUT)
     ).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(
       await screen.findByRole(
         'heading',
@@ -327,7 +327,7 @@ describe('MeetingsModule on the demo door', () => {
     setActiveMeetingId(created.id);
     mountMeetings(demo, JORDAN_ID);
     expect(await screen.findByRole('heading', { name: 'Rejoin Room' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
     await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/kick`);
 
@@ -339,8 +339,8 @@ describe('MeetingsModule on the demo door', () => {
     // The kick moved the demo acting user to the host; restore Jordan before
     // the next UI join, which goes through the shared transport.
     demo.fetch.setActingUser(JORDAN_ID);
-    await user.click(screen.getByRole('button', { name: 'Back to room details' }));
-    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Back to room details' }, ASYNC_FIND_TIMEOUT));
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(
       await screen.findByRole(
         'heading',
@@ -372,7 +372,7 @@ describe('MeetingsModule on the demo door', () => {
     // The host joins; Jordan is on the simulated stage with his mic on. Scope the mic
     // assertions to Jordan's roster row: the stage or the host's own row also carries mic
     // labels, so a global query would pass without proving Jordan's status.
-    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
     const roster = screen.getByText(/Participants \(/).parentElement!;
     const jordanRow = within(roster)
@@ -426,7 +426,7 @@ describe('MeetingsModule on the demo door', () => {
     expect(screen.queryByRole('button', { name: 'End meeting for all' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Host controls' })).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
     // Jordan is not the host: no Host controls after join either.
@@ -449,7 +449,9 @@ describe('MeetingsModule on the demo door', () => {
     setActiveMeetingId(created.id);
     mountMeetings(demo, ALEX_ID);
     expect(await screen.findByRole('heading', { name: 'Standup Room' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    // The heading renders before the host controls, so wait for the button rather than query it.
+    // Host controls appear once the detail fetch lands, which can take several seconds on a loaded machine.
+    await user.click(await screen.findByRole('button', { name: 'Host controls' }, { timeout: 12000 }));
     await user.click(await screen.findByRole('menuitem', { name: 'End meeting for all' }));
 
     await waitFor(() => {
@@ -467,12 +469,12 @@ describe('MeetingsModule on the demo door', () => {
     setActiveMeetingId(created2.id);
     mountMeetings(demo, ALEX_ID);
     expect(await screen.findByRole('heading', { name: 'Closing Sync' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('button', { name: 'Host controls' }, ASYNC_FIND_TIMEOUT));
     await user.click(await screen.findByRole('menuitem', { name: 'End meeting for all' }));
     expect(await screen.findByRole('heading', { name: 'This meeting has ended' })).toBeTruthy();
-  }, 15000);
+  }, 30000); // Host controls and the ended view each wait on a detail fetch; a 15 s budget ran out at load 30 to 40.
 
   it('opening a meeting whose detail is already ended shows the ended view with its reason', async () => {
     const demo = createDemoRuntime();
@@ -525,7 +527,7 @@ describe('MeetingsModule on the demo door', () => {
     const user = userEvent.setup();
     const { qc } = mountMeetings(demo, ALEX_ID, <BridgeProbe />);
 
-    await user.click(screen.getByRole('button', { name: 'Probe Bridge' }));
+    await user.click(await screen.findByRole('button', { name: 'Probe Bridge' }, ASYNC_FIND_TIMEOUT));
     expect(bridgeResult).toBeNull();
 
     const initialCount = Number(screen.getByTestId('bridge-count').textContent);
@@ -608,7 +610,7 @@ describe('MeetingControlBar media failures', () => {
     const user = userEvent.setup();
     mountFailingControlBar();
 
-    await user.click(screen.getByRole('button', { name: 'Share screen' }));
+    await user.click(await screen.findByRole('button', { name: 'Share screen' }, ASYNC_FIND_TIMEOUT));
 
     expect(await screen.findByText('Could not share your screen')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Share screen' })).toBeTruthy();
@@ -618,7 +620,7 @@ describe('MeetingControlBar media failures', () => {
     const user = userEvent.setup();
     mountFailingControlBar();
 
-    await user.click(screen.getByRole('button', { name: 'Turn off microphone' }));
+    await user.click(await screen.findByRole('button', { name: 'Turn off microphone' }, ASYNC_FIND_TIMEOUT));
 
     expect(await screen.findByText('Could not update your microphone')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Turn off microphone' })).toBeTruthy();
@@ -628,7 +630,7 @@ describe('MeetingControlBar media failures', () => {
     const user = userEvent.setup();
     mountFailingControlBar();
 
-    await user.click(screen.getByRole('button', { name: 'Turn off camera' }));
+    await user.click(await screen.findByRole('button', { name: 'Turn off camera' }, ASYNC_FIND_TIMEOUT));
 
     expect(await screen.findByText('Could not update your camera')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Turn off camera' })).toBeTruthy();
@@ -638,7 +640,7 @@ describe('MeetingControlBar media failures', () => {
     const user = userEvent.setup();
     mountFailingControlBar();
 
-    await user.click(screen.getByRole('button', { name: 'Raise hand' }));
+    await user.click(await screen.findByRole('button', { name: 'Raise hand' }, ASYNC_FIND_TIMEOUT));
 
     expect(await screen.findByText('Could not update your hand')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Raise hand' })).toBeTruthy();
@@ -648,7 +650,7 @@ describe('MeetingControlBar media failures', () => {
     const user = userEvent.setup();
     mountFailingControlBar();
 
-    await user.click(screen.getByRole('button', { name: 'React' }));
+    await user.click(await screen.findByRole('button', { name: 'React' }, ASYNC_FIND_TIMEOUT));
     await user.click(await screen.findByRole('menuitem', { name: '👍' }));
 
     expect(await screen.findByText('Could not send your reaction')).toBeTruthy();
@@ -693,9 +695,9 @@ describe('Meetings plan scenarios', () => {
       await new Promise((resolve) => setTimeout(resolve, 400));
       expect(joins.calls).toBe(manualJoins + 1);
 
-      await user.click(screen.getByRole('button', { name: 'Leave meeting' }));
+      await user.click(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT));
       expect(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-      await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
       expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
       expect(joins.calls).toBe(manualJoins + 2);
     });
@@ -848,7 +850,7 @@ describe('Meetings plan scenarios', () => {
       expect(screen.getByTestId('pushed-task-count').textContent).toBe('1');
     }, POLL_WAIT);
 
-    await user.click(screen.getByRole('button', { name: 'Pushed to Tasks' }));
+    await user.click(await screen.findByRole('button', { name: 'Pushed to Tasks' }, ASYNC_FIND_TIMEOUT));
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(screen.getByTestId('pushed-task-count').textContent).toBe('1');
 
@@ -899,26 +901,26 @@ describe('Meetings plan scenarios', () => {
     await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('button', { name: 'Host controls' }, ASYNC_FIND_TIMEOUT));
     await user.click(await screen.findByRole('menuitem', { name: 'Lock meeting' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLocked).toBe(true);
     }, POLL_WAIT);
-    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('button', { name: 'Host controls' }, ASYNC_FIND_TIMEOUT));
     await user.click(await screen.findByRole('menuitem', { name: 'Unlock meeting' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLocked).toBe(false);
     }, POLL_WAIT);
 
-    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('button', { name: 'Host controls' }, ASYNC_FIND_TIMEOUT));
     await user.click(await screen.findByRole('menuitem', { name: 'Turn on lobby' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.isLobbyEnabled).toBe(true);
     }, POLL_WAIT);
-    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('button', { name: 'Host controls' }, ASYNC_FIND_TIMEOUT));
     await user.click(await screen.findByRole('menuitem', { name: 'Turn off lobby' }));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
@@ -926,14 +928,14 @@ describe('Meetings plan scenarios', () => {
     }, POLL_WAIT);
 
     // Mute-all mutes the only remote invitee on the host's stage.
-    await user.click(screen.getByRole('button', { name: 'Host controls' }));
+    await user.click(await screen.findByRole('button', { name: 'Host controls' }, ASYNC_FIND_TIMEOUT));
     await user.click(await screen.findByRole('menuitem', { name: 'Mute everyone' }));
-    expect(await screen.findByLabelText(`${JORDAN_NAME} muted`)).toBeTruthy();
+    expect(await screen.findByLabelText(`${JORDAN_NAME} muted`, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
     // With Jordan's mic off, the panel offers no Mute for him (it only shows
     // while his mic is on), so the per-person Mute click is gone; remove him.
     expect(screen.queryByRole('button', { name: `Mute ${JORDAN_NAME}` })).toBeNull();
-    await user.click(screen.getByRole('button', { name: `Remove ${JORDAN_NAME}` }));
+    await user.click(await screen.findByRole('button', { name: `Remove ${JORDAN_NAME}` }, ASYNC_FIND_TIMEOUT));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
       expect(detail.participants.find((p) => p.userId === JORDAN_ID)?.admissionState).toBe(
@@ -955,28 +957,28 @@ describe('Meetings plan scenarios', () => {
     await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Turn off microphone' }));
-    expect(await screen.findByLabelText(`${ALEX_NAME} muted`)).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'Turn off microphone' }, ASYNC_FIND_TIMEOUT));
+    expect(await screen.findByLabelText(`${ALEX_NAME} muted`, ASYNC_FIND_TIMEOUT)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Turn on microphone' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Turn on microphone' }));
+    await user.click(await screen.findByRole('button', { name: 'Turn on microphone' }, ASYNC_FIND_TIMEOUT));
     await waitFor(() => {
       expect(screen.queryByLabelText(`${ALEX_NAME} muted`)).toBeNull();
     }, POLL_WAIT);
 
-    await user.click(screen.getByRole('button', { name: 'Turn off camera' }));
+    await user.click(await screen.findByRole('button', { name: 'Turn off camera' }, ASYNC_FIND_TIMEOUT));
     expect(screen.getByRole('button', { name: 'Turn on camera' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Turn on camera' }));
+    await user.click(await screen.findByRole('button', { name: 'Turn on camera' }, ASYNC_FIND_TIMEOUT));
     expect(screen.getByRole('button', { name: 'Turn off camera' })).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Share screen' }));
+    await user.click(await screen.findByRole('button', { name: 'Share screen' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByText('Sharing screen')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Stop sharing' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Stop sharing' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop sharing' }, ASYNC_FIND_TIMEOUT));
     expect(screen.getByRole('button', { name: 'Share screen' })).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Raise hand' }));
-    expect(await screen.findByLabelText(`${ALEX_NAME} raised hand`)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Lower hand' }));
+    await user.click(await screen.findByRole('button', { name: 'Raise hand' }, ASYNC_FIND_TIMEOUT));
+    expect(await screen.findByLabelText(`${ALEX_NAME} raised hand`, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'Lower hand' }, ASYNC_FIND_TIMEOUT));
     await waitFor(() => {
       expect(screen.queryByLabelText(`${ALEX_NAME} raised hand`)).toBeNull();
     }, POLL_WAIT);

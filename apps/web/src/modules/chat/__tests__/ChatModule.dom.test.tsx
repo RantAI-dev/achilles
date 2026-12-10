@@ -123,7 +123,7 @@ describe('ChatModule on the demo door', () => {
     await waitFor(() => {
       expect(screen.getAllByText('Hello from chat DOM test').length).toBe(1);
     });
-  });
+  }, 15000); // Mount, two dialogs and two waits can pass bun's 5 s on a loaded machine.
 
   it('opens an ext_dm for an accepted external contact and dm for an org member (B7)', async () => {
     const user = userEvent.setup();
@@ -172,7 +172,7 @@ describe('ChatModule on the demo door', () => {
       expect(post?.body).toEqual({ kind: 'dm', userId: JORDAN_ID });
     });
     expect(await screen.findByRole('heading', { level: 1, name: JORDAN_NAME })).toBeTruthy();
-  });
+  }, 15000); // Two dialogs, two POST waits and a 1 s wait for the fixture; see the test above.
 
   it('uploads a file attachment via blobs and sends it with attachmentIds', async () => {
     const user = userEvent.setup();
@@ -197,7 +197,7 @@ describe('ChatModule on the demo door', () => {
       expect(screen.getAllByText('With attachment').length).toBe(1);
       expect(screen.getAllByText('spec-note.txt').length).toBeGreaterThanOrEqual(1);
     });
-  });
+  }, 15000); // Upload, blob completion and send are three round trips; see the first test above.
 
   it('sends the read cursor only once the tab is visible', async () => {
     // happy-dom defines visibilityState on the prototype; shadow it with an own property and drop it after.
@@ -219,5 +219,5 @@ describe('ChatModule on the demo door', () => {
     } finally {
       delete (document as unknown as Record<string, unknown>).visibilityState;
     }
-  });
+  }, 15000); // Sleeps 1.2 s on purpose, then waits up to 3 s: that alone is 4.2 s before the mount.
 });

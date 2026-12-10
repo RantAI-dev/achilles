@@ -104,13 +104,13 @@ describe('ProfileMenu gating', () => {
     });
 
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
-    expect(screen.getByText('Reset Demo Data')).toBeTruthy();
-    expect(screen.getByText('Sign out')).toBeTruthy();
+    expect(await screen.findByText('Reset Demo Data')).toBeTruthy();
+    expect(await screen.findByText('Sign out')).toBeTruthy();
     expect(screen.queryByText(OTHER_PERSONA)).toBeNull();
 
     await userEvent.click(screen.getByText('Sign out'));
     expect(signOut).toHaveBeenCalledTimes(1);
-  });
+  }, 15000); // A cold first mount of the whole shell plus two popovers can pass bun's 5 s under load.
 
   it('hides presence dot and presence selector when presence is hidden, and shows them when enabled', async () => {
     const view = mountShell({ config: API_ONLY, features: ['tasks'] });
@@ -126,18 +126,18 @@ describe('ProfileMenu gating', () => {
     expect(within(trigger2).getByTitle('Available')).toBeTruthy();
 
     await userEvent.click(trigger2);
-    expect(screen.getByText('Presence')).toBeTruthy();
-  });
+    expect(await screen.findByText('Presence')).toBeTruthy();
+  }, 15000); // Mounts the shell twice; see the hybrid test above for the load budget.
 
   it('labels the guest persona Guest, the same name the Users table uses', async () => {
     // The Preview-as-Role list only exists in demo mode, where persona switching is allowed.
     mountShell({ config: { mode: 'demo', hybrid: false }, features: ['tasks'] });
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
-    await userEvent.click(screen.getByRole('button', { name: /Switch persona/ }));
+    await userEvent.click(await screen.findByRole('button', { name: /Switch persona/ }));
     expect(screen.queryByText('External Guest')).toBeNull();
-    const guestRow = screen.getByText(GUEST.name).closest('button');
+    const guestRow = (await screen.findByText(GUEST.name)).closest('button');
     expect(within(guestRow!).getByText(/· Guest/)).toBeTruthy();
-  });
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('labels the owner with the same role name the Users table uses, not Org Admin', async () => {
     // The seeded caller is the organization owner. The popover badge and the persona list read the same label.
@@ -145,8 +145,8 @@ describe('ProfileMenu gating', () => {
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
     expect(screen.queryByText('Org Admin')).toBeNull();
     expect(screen.queryByText('Org Owner')).toBeNull();
-    expect(screen.getAllByText('Owner').length).toBeGreaterThan(0);
-  });
+    expect((await screen.findAllByText('Owner')).length).toBeGreaterThan(0);
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('shows email in profile subtitle when role and departmentName are both empty', async () => {
     const dataSource = withUserPatch({
@@ -157,8 +157,8 @@ describe('ProfileMenu gating', () => {
     mountShell({ config: API_ONLY, features: ['tasks'], dataSource });
 
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
-    expect(screen.getByText('alice.only@example.com')).toBeTruthy();
-  });
+    expect(await screen.findByText('alice.only@example.com')).toBeTruthy();
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 });
 
 describe('Palette quick actions gating', () => {
@@ -183,7 +183,7 @@ describe('Palette quick actions gating', () => {
       dataSource: asUser(GUEST.id),
     });
     expect(await quickActionLabels()).toEqual(['New Issue', 'New Direct Message']);
-  });
+  }, 15000); // Three shell mounts and three palette opens in one test; see the hybrid test above.
 });
 
 describe('TopBar, AdminModule and docs fallback gating', () => {
@@ -193,14 +193,14 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
 
     await userEvent.click(screen.getByLabelText('Achilles Home'));
     expect(screen.getByText('Nothing is available here yet.')).toBeTruthy();
-  });
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('redirects /docs/architecture to first visible module when docs is hidden', async () => {
     mountShell({ path: '/docs/architecture', config: API_ONLY, features: ['tasks'] });
     expect(screen.queryByText('Nothing is available here yet.')).toBeNull();
     expect(screen.queryByText('Requirements & Architecture')).toBeNull();
     expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeTruthy();
-  });
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   // The docs viewer has no module menu, so the rail shows the logo. With Home hidden, the logo
   // leaves the docs and opens the first visible module (Tasks), not the module the docs were opened from.
@@ -216,19 +216,23 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     mountShell({ path: '/contacts', config: API_ONLY, features: ['tasks', 'contacts', 'docs'], children: <OpenDocsFromContacts /> });
     expect(await screen.findByLabelText('Achilles Home')).toBeTruthy();
     await userEvent.click(screen.getByLabelText('Achilles Home'));
-    const rail = screen.getByRole('navigation', { name: 'Primary navigation' });
-    await waitFor(() => expect(within(rail).getByRole('button', { name: 'Tasks' }).getAttribute('aria-current')).toBe('page'));
-  });
+    // The rail lives in the shell, which re-renders while the lazy module loads, so wait for it.
+    const rail = await screen.findByRole('navigation', { name: 'Primary navigation' }, { timeout: 8000 });
+    await waitFor(
+      () => expect(within(rail).getByRole('button', { name: 'Tasks' }).getAttribute('aria-current')).toBe('page'),
+      { timeout: 8000 }
+    );
+  }, 30000); // Lazy-loads the Tasks module and the docs viewer; both can take 15 s or more at load 30 to 40.
 
   it('turns the mark into the module-menu toggle inside a module', async () => {
     mountShell({ path: '/contacts', config: API_ONLY, features: ['tasks', 'contacts'] });
-    const rail = screen.getByRole('navigation', { name: 'Primary navigation' });
+    const rail = await screen.findByRole('navigation', { name: 'Primary navigation' });
     expect(within(rail).getByRole('button', { name: 'Contacts' }).getAttribute('aria-current')).toBe('page');
     expect(screen.queryByLabelText('Achilles Home')).toBeNull();
     await userEvent.click(screen.getByLabelText('Hide module menu'));
     expect(screen.getByLabelText('Show module menu').getAttribute('aria-pressed')).toBe('false');
     expect(within(rail).getByRole('button', { name: 'Contacts' }).getAttribute('aria-current')).toBe('page');
-  });
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('opens Admin on ai_gov before teams and keeps AI Governance link visible on Teams', async () => {
     mountShell({
@@ -236,34 +240,34 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
       config: API_ONLY,
       features: ['admin', 'admin.teams', 'admin.ai_gov'],
     });
-    expect(await screen.findByRole('heading', { name: /AI Governance/ })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /AI Governance/ }, { timeout: 8000 })).toBeTruthy();
 
-    await userEvent.click(screen.getByRole('button', { name: /Teams & Spaces/ }));
-    expect(await screen.findByRole('heading', { name: 'Teams & Spaces' })).toBeTruthy();
+    await userEvent.click(await screen.findByRole('button', { name: /Teams & Spaces/ }));
+    expect(await screen.findByRole('heading', { name: 'Teams & Spaces' }, { timeout: 8000 })).toBeTruthy();
     expect(within(screen.getByRole('main')).getByRole('button', { name: /AI Governance/ })).toBeTruthy();
-  });
+  }, 15000); // The Admin module lazy-renders each tab; one heading can take over 4 s on a loaded machine.
 
   it('keeps an admin on AI Governance when an agent name is clicked and agents is hidden', async () => {
     mountShell({ path: '/admin', config: API_ONLY, features: ['tasks', 'admin', 'admin.ai_gov'] });
-    expect(await screen.findByRole('heading', { name: /AI Governance/ })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /AI Governance/ }, { timeout: 8000 })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Policy & Onboarding Helper' }));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.queryByRole('heading', { name: 'Tasks' })).toBeNull();
     expect(screen.getByRole('heading', { name: /AI Governance/ })).toBeTruthy();
-  });
+  }, 15000); // Same Admin mount as the test above.
 
   it('opens the Copilot drawer from the top bar when copilot is the only feature', async () => {
     mountShell({ path: '/', config: API_ONLY, features: ['copilot'] });
     expect(screen.getByText('Nothing is available here yet.')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /^Copilot/ }));
     await expectExpandedCopilotFocused();
-  });
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('opens the Copilot drawer with Ctrl+J when copilot is the only feature', async () => {
     mountShell({ path: '/', config: API_ONLY, features: ['copilot'] });
     await userEvent.keyboard('{Control>}j{/Control}');
     await expectExpandedCopilotFocused();
-  });
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('shows the Admin empty notice when no admin tab is accessible', async () => {
     mountShell({
@@ -272,7 +276,7 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
       features: ['admin'],
     });
     expect(await screen.findByText('No admin sections are enabled on the server.')).toBeTruthy();
-  });
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('gates the TopBar watermark pill on dlp', async () => {
     const WatermarkEnabler = () => {
@@ -300,5 +304,5 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
       children: <WatermarkEnabler />,
     });
     expect(await screen.findByText('Watermark Active')).toBeTruthy();
-  });
+  }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 });
