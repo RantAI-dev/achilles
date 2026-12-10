@@ -441,18 +441,6 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
     }
   }
 
-  if (meeting.status === 'idle') {
-    meeting.status = 'live';
-    meeting.startedAtMs = nowMs;
-    meeting.emptySinceMs = nowMs;
-    meeting.reapEpoch += 1;
-    meeting.updatedAt = nowIso;
-  } else if (meeting.status === 'live' && !ctx.store.meetings.anyConnected(meeting)) {
-    meeting.emptySinceMs = nowMs;
-    meeting.reapEpoch += 1;
-    meeting.updatedAt = nowIso;
-  }
-
   const nowSecs = Math.floor(Date.now() / 1000);
   // A cross-org call's LiveKit metadata names no org: the room shows it to everyone in it.
   const metadata = JSON.stringify(
@@ -460,6 +448,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
       ? { meetingId: meeting.id, userId: auth.caller.userId }
       : { meetingId: meeting.id, userId: auth.caller.userId, orgId: auth.caller.orgId }
   );
+  // Mint before any state change, so a failed mint (no secure context) leaves the meeting untouched.
   let signed: Awaited<ReturnType<typeof signJoinToken>>;
   try {
     signed = await signJoinToken(
@@ -474,9 +463,22 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
   } catch (err) {
     // Without a secure context the browser exposes no Web Crypto, so the token cannot be signed.
     if (isSecureContextError(err)) {
+      // invalid_request because no client branches on this; the message is the fix (docs/conventions.md).
       return errorResponse('invalid_request', ctx.requestId, { message: SECURE_CONTEXT_MESSAGE });
     }
     throw err;
+  }
+
+  if (meeting.status === 'idle') {
+    meeting.status = 'live';
+    meeting.startedAtMs = nowMs;
+    meeting.emptySinceMs = nowMs;
+    meeting.reapEpoch += 1;
+    meeting.updatedAt = nowIso;
+  } else if (meeting.status === 'live' && !ctx.store.meetings.anyConnected(meeting)) {
+    meeting.emptySinceMs = nowMs;
+    meeting.reapEpoch += 1;
+    meeting.updatedAt = nowIso;
   }
 
   const response: JoinMeetingResponse = {

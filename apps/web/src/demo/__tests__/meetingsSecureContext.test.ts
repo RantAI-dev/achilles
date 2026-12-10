@@ -61,4 +61,39 @@ describe('join token minting without crypto.subtle', () => {
       restore();
     }
   });
+
+  it('a failed token mint leaves the meeting status and reap epoch unchanged', async () => {
+    const restore = withoutSubtle();
+    try {
+      const store = new DemoStore();
+      const demoFetch = createDemoFetchWithStore(store, { browserSession: false });
+      const fixtures = store.contractFixtures();
+      const orgId = await fixtures.createOrg('Demo Org');
+      const { userId } = await fixtures.createUser({ orgId });
+      const token = `session-${userId}`;
+      store.createSession(token, userId, orgId);
+      const cookie = `achilles_session=${token}`;
+
+      const created = await demoFetch('/v1/meetings', {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'instant', title: 'Mint order check', participantIds: [] }),
+      });
+      expect(created.status).toBe(201);
+      const { id } = (await created.json()) as { id: string };
+
+      // The join handler only mutates a meeting that is idle or live; force the mutating branch.
+      const meeting = store.meetings.meetings.get(id)!;
+      meeting.status = 'idle';
+      const reapEpochBefore = meeting.reapEpoch;
+
+      const joined = await demoFetch(`/v1/meetings/${id}/join`, { method: 'POST', headers: { cookie } });
+      expect(joined.status).toBe(400);
+
+      expect(store.meetings.meetings.get(id)!.status).toBe('idle');
+      expect(store.meetings.meetings.get(id)!.reapEpoch).toBe(reapEpochBefore);
+    } finally {
+      restore();
+    }
+  });
 });
