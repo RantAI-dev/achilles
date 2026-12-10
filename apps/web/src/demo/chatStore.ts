@@ -158,6 +158,8 @@ function idempotencyMapKey(conversationId: string, senderId: string, key: string
 export class ChatStore {
   conversations = new Map<string, ConversationRecord>();
   conversationsByDmKey = new Map<string, string>();
+  /** A channel create's `Idempotency-Key` (W3-32) to the conversation it made, per org and creator. */
+  channelsByRequestKey = new Map<string, string>();
   messagesByConversation = new Map<string, MessageRecord[]>();
   idempotency = new Map<string, IdempotencyRecord>();
   blobs = new Map<string, BlobRecord>();
@@ -178,6 +180,7 @@ export class ChatStore {
   reset(store: DemoStore): void {
     this.conversations.clear();
     this.conversationsByDmKey.clear();
+    this.channelsByRequestKey.clear();
     this.messagesByConversation.clear();
     this.idempotency.clear();
     this.blobs.clear();
@@ -307,6 +310,14 @@ export class ChatStore {
         member.lastReadSeq = Math.max(0, conv.lastSeq - unread);
       }
     }
+  }
+
+  getChannelByRequestKey(orgId: string, creatorId: string, key: string): string | undefined {
+    return this.channelsByRequestKey.get(`${orgId}:${creatorId}:${key}`);
+  }
+
+  setChannelByRequestKey(orgId: string, creatorId: string, key: string, conversationId: string): void {
+    this.channelsByRequestKey.set(`${orgId}:${creatorId}:${key}`, conversationId);
   }
 
   getIdempotency(conversationId: string, senderId: string, key: string): IdempotencyRecord | undefined {
