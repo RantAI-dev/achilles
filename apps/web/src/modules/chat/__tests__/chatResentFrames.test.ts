@@ -8,6 +8,7 @@ import { chatKeys } from '../../../api/queries/chatKeys';
 import { createFakeBrowserWs, tick, type FakeBrowserWs } from '../../../api/__tests__/fakeSocket';
 import { createChatSync } from '../state/chatSync';
 import type { MessageLog } from '../state/messageLog';
+import { pinsQueryKey, type PinsLog } from '../state/threadLog';
 import { pendingBuzzesQueryKey } from '../state/pendingBuzzes';
 
 const EPOCH = 1;
@@ -90,6 +91,7 @@ interface SetupOpts {
   loadLatest?: boolean;
   members?: Member[];
   pendingBuzzes?: PendingBuzz[];
+  pins?: PinsLog;
 }
 
 interface Harness {
@@ -149,6 +151,7 @@ async function setup(opts: SetupOpts = {}): Promise<Harness> {
   if (opts.cacheConv) qc.setQueryData(chatKeys.conversations(EPOCH), [opts.cacheConv]);
   if (opts.members) qc.setQueryData(chatKeys.members(EPOCH, 'c1'), opts.members);
   if (opts.pendingBuzzes) qc.setQueryData(pendingBuzzesQueryKey(EPOCH), opts.pendingBuzzes);
+  if (opts.pins) qc.setQueryData(pinsQueryKey(EPOCH, 'c1'), opts.pins);
   requests.length = 0;
   invalidations.length = 0;
   return { qc, fake, sync, requests, invalidations };
@@ -175,6 +178,11 @@ interface Snapshot {
   conversationListFetches: number;
   memberInvalidations: number;
   conversationInvalidations: number;
+  pinsInvalidations: number;
+  /** Every transport request as `method path`, so run B cannot hide an extra fetch. */
+  allRequests: string[];
+  /** Every invalidateQueries queryKey, so run B cannot hide an extra invalidation of any key. */
+  allInvalidations: string[];
   toastTitles: string[];
 }
 
@@ -208,6 +216,9 @@ function observe(h: Harness, toastTitles: string[]): Snapshot {
     conversationListFetches: h.requests.filter((r) => r.path.startsWith('/v1/conversations?')).length,
     memberInvalidations: countKey(chatKeys.members(EPOCH, 'c1')),
     conversationInvalidations: countKey(chatKeys.conversations(EPOCH)),
+    pinsInvalidations: countKey(pinsQueryKey(EPOCH, 'c1')),
+    allRequests: h.requests.map((r) => `${r.method} ${r.path}`),
+    allInvalidations: h.invalidations.map((k) => JSON.stringify(k)),
     toastTitles,
   };
 }
@@ -270,13 +281,20 @@ const CASES: ResentCase[] = [
   },
   {
     type: 'message.updated',
-    setup: { loadLatest: true, initialMessages: [makeMsg('c1', 1, OTHER, 'orig')] },
+    setup: {
+      loadLatest: true,
+      initialMessages: [makeMsg('c1', 1, OTHER, 'orig')],
+      // Loaded pins cache without the message: a pinned update invalidates the pins key
+      // (chatEvents.ts handleMessageUpdated), and run B must not invalidate it twice.
+      pins: { pins: [], nextCursor: null, loaded: true },
+    },
     data: {
       conversationId: 'c1',
-      message: { ...makeMsg('c1', 1, OTHER, 'edited'), rev: 1 },
+      message: { ...makeMsg('c1', 1, OTHER, 'edited'), rev: 1, pinnedAt: AT },
     },
     check: (snap) => {
       expect(snap.messageBodies).toEqual(['edited']);
+      expect(snap.pinsInvalidations).toBe(1);
     },
   },
   {
@@ -416,12 +434,22 @@ const CASES: ResentCase[] = [
   },
 ];
 
+/** One delivery must never invalidate a key twice or repeat a request: a doubled call inside a
+ * handler looks identical in run A and run B (the resend is dropped before the handler), so only
+ * an absolute per-run count catches it. */
+function assertNoDuplicateSideEffects(snap: Snapshot): void {
+  expect(new Set(snap.allInvalidations).size).toBe(snap.allInvalidations.length);
+  expect(new Set(snap.allRequests).size).toBe(snap.allRequests.length);
+}
+
 describe('chat resent frames (same event.id twice changes nothing)', () => {
   for (const c of CASES) {
     it(`${c.type}: sent twice has the same effect as sent once`, async () => {
       const once = await runOnce(c.setup ?? {}, c.type, c.data, 1);
       const twice = await runOnce(c.setup ?? {}, c.type, c.data, 2);
       expect(twice).toEqual(once);
+      assertNoDuplicateSideEffects(once);
+      assertNoDuplicateSideEffects(twice);
       c.check(twice);
     });
   }
