@@ -23,3 +23,52 @@ contract_pg_binaries() {
   jq -r 'select(.reason == "compiler-artifact" and .profile.test == true and .executable != null)
     | "\(.manifest_path | rtrimstr("/Cargo.toml"))\t\(.executable)"' "$1"
 }
+
+# contract_free_port: a port the OS just reported free. Another process can take it before the server
+# binds, so contract_start_server checks the bind instead of trusting this.
+contract_free_port() {
+  bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true);'
+}
+
+# contract_owns_port <log> <pid> <port>: true when process <pid> is alive, its log says it started on
+# <port>, and /health on that port answers. /health alone is not proof: on a taken port another
+# process answers while this server exits at the bind. The same three proofs as startServer in
+# tests/contract/seed-fixtures.ts.
+contract_owns_port() {
+  kill -0 "$2" 2>/dev/null || return 1
+  jq -Rne --argjson port "$3" 'any(inputs | fromjson? | objects; .msg == "server started" and .port == $port)' \
+    "$1" >/dev/null || return 1
+  curl -fsS -o /dev/null --max-time 1 "http://127.0.0.1:$3/health" 2>/dev/null && kill -0 "$2" 2>/dev/null
+}
+
+# contract_start_server <log> <launch> [port]: runs `<launch> <port>` in the background with its output
+# in <log>, and returns 0 once the process owns the port, with pid, port and base set. Without [port]
+# it takes a fresh free port and tries up to three times while the bind fails; an explicit port gets
+# one attempt, so a taken port fails loudly. On failure it prints why and the log's tail. <launch>
+# must exec the server, or pid names a subshell that a kill would not stop.
+contract_start_server() {
+  local log="$1" launch="$2" want="${3:-}" attempt attempts=3
+  [ -n "$want" ] && attempts=1
+  for attempt in $(seq "$attempts"); do
+    port="${want:-$(contract_free_port)}" || { echo "contract: could not find a free port"; return 1; }
+    # shellcheck disable=SC2034 # read by the caller, which sources this file
+    base="http://127.0.0.1:$port"
+    : >"$log"
+    "$launch" "$port" >"$log" 2>&1 &
+    pid=$!
+    for _ in $(seq 150); do
+      contract_owns_port "$log" "$pid" "$port" && return 0
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null
+      echo "contract: achilles-server did not prove it owns port $port within 15 s. Its log:"; tail -n 40 "$log"; return 1
+    fi
+    wait "$pid" 2>/dev/null
+    if grep -q 'failed to bind listener' "$log" && [ "$attempt" -lt "$attempts" ]; then
+      echo "contract: port $port was taken before the server bound it; trying another"; continue
+    fi
+    echo "contract: achilles-server exited before it proved it owns port $port. Its log:"; tail -n 40 "$log"; return 1
+  done
+}

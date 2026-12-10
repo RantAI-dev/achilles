@@ -51,5 +51,56 @@ check "runner lists binaries with the helper" 1 "$(grep -c 'contract_pg_binaries
 check "runner classifies with the helper" 1 "$(grep -c 'if contract_is_solo "\$f"' "$root/scripts/contract.sh")"
 check "runner counts with the helper" 1 "$(grep -c 'contract_count_fails "\$out.log"' "$root/scripts/contract.sh")"
 
+# contract_start_server: the main contract server counts as up only once its own process proves it
+# owns the port. fake_server stands in for achilles-server: it binds after a short start-up, logs
+# "server started" with its port, and exits with the server's bind error when the port is taken.
+fake_server() {
+  exec bun -e '
+    const port = Number(process.argv[1]);
+    await Bun.sleep(300);
+    try {
+      Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("ok") });
+    } catch (e) {
+      console.error(`failed to bind listener: ${e}`);
+      process.exit(1);
+    }
+    console.log(JSON.stringify({ level: "INFO", msg: "server started", host: "127.0.0.1", port }));
+  ' "$1"
+}
+started=()
+stop_started() { local p; for p in "${started[@]}"; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done; }
+trap 'stop_started; rm -rf "$work"' EXIT
+bun -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("impostor") }); console.log(s.port);' \
+  >"$work/impostor.port" 2>&1 &
+started+=($!)
+for _ in $(seq 50); do [ -s "$work/impostor.port" ] && break; sleep 0.1; done
+taken="$(head -n 1 "$work/impostor.port")"
+pid=""; port=""; base=""
+contract_start_server "$work/server.log" fake_server "$taken" >"$work/start.out" 2>&1; rc=$?
+[ -n "$pid" ] && started+=("$pid")
+check "taken port: start fails" 1 "$rc"
+check "taken port: says the server exited" 1 "$(grep -c "exited before it proved it owns port $taken" "$work/start.out")"
+check "taken port: shows the bind error" 1 "$(grep -c 'failed to bind listener' "$work/start.out")"
+
+pid=""; port=""; base=""
+contract_start_server "$work/server.log" fake_server >"$work/start.out" 2>&1; rc=$?
+[ -n "$pid" ] && started+=("$pid")
+check "free port: start succeeds" 0 "$rc"
+check "free port: base names the port" "http://127.0.0.1:$port" "$base"
+check "free port: the server answers" ok "$(curl -fsS --max-time 2 "$base/health" 2>/dev/null)"
+
+# A free port lost to another process between the probe and the bind is retried on a fresh port.
+racy() {
+  if [ ! -e "$work/raced" ]; then : >"$work/raced"; echo "failed to bind listener: address in use"; exit 1; fi
+  fake_server "$1"
+}
+pid=""; port=""; base=""
+contract_start_server "$work/server.log" racy >"$work/start.out" 2>&1; rc=$?
+[ -n "$pid" ] && started+=("$pid")
+check "lost race: start succeeds" 0 "$rc"
+check "lost race: says it retried" 1 "$(grep -c 'trying another' "$work/start.out")"
+check "runner starts the server with the helper" 1 "$(grep -c 'contract_start_server "\$log" launch_server' "$root/scripts/contract.sh")"
+check "runner execs the server" 1 "$(grep -c '^  exec env -i' "$root/scripts/contract.sh")"
+
 echo "contract files: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]

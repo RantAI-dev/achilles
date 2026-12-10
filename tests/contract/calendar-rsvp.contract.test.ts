@@ -335,6 +335,24 @@ describeContract("calendar.rsvp", (target) => {
     expect(rowsAfter[0].n).toBe(0);
   });
 
+  test("a spawned server on a taken port fails instead of talking to whatever answers there", async () => {
+    if (target().name !== "server") return;
+    const impostor = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (request) =>
+        new URL(request.url).pathname === "/health" ? new Response("impostor") : new Response("not found", { status: 404 }),
+    });
+    try {
+      const attempt = spawnServer(target(), {}, { port: impostor.port });
+      // On a pass this pushes nothing; on the old start it would hand back the impostor, so stop it.
+      attempt.then((server) => spawned.push(server), () => {});
+      await expect(attempt).rejects.toThrow(/failed to bind listener/);
+    } finally {
+      impostor.stop(true);
+    }
+  });
+
   test("without a media plane the conference routes answer 503 after the guest check and before the path is read", async () => {
     if (target().name !== "server") return;
     const org = await orgWithRoles(target());
