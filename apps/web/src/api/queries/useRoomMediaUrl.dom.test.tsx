@@ -34,7 +34,7 @@ let bumpConsumer: (() => void) | null = null;
 
 function Consumer() {
   seenClient = useCalendarQueryClient();
-  useRoomMediaUrl(DEMO_ROOM_A_ID, { id: COVER_ID, contentType: 'image/webp' });
+  useRoomMediaUrl(DEMO_ROOM_A_ID, COVER_ID);
   return null;
 }
 
@@ -43,7 +43,7 @@ function SelfRerenderingConsumer() {
   const [, setN] = useState(0);
   bumpConsumer = () => setN((v) => v + 1);
   seenClient = useCalendarQueryClient();
-  useRoomMediaUrl(DEMO_ROOM_A_ID, { id: COVER_ID, contentType: 'image/webp' });
+  useRoomMediaUrl(DEMO_ROOM_A_ID, COVER_ID);
   return null;
 }
 

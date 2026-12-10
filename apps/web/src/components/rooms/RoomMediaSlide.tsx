@@ -16,7 +16,7 @@ interface RoomMediaSlideProps {
 /** One photo or video of the gallery. Images load for every slide; a video only while active. */
 export function RoomMediaSlide({ room, item, position, count, active, reduceMotion }: RoomMediaSlideProps) {
   const isVideo = item.kind === 'video';
-  const { url, isError } = useRoomMediaUrl(room.id, item, !isVideo || active);
+  const { url, isError } = useRoomMediaUrl(room.id, item.id, !isVideo || active);
   const noun = isVideo ? 'video' : 'photo';
 
   if (isError) {

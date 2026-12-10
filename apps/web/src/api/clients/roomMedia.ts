@@ -25,10 +25,22 @@ export function listRoomMedia(t: Transport, roomId: string, signal?: AbortSignal
   return fetchAllPages<RoomMedia>(t, mediaPath(roomId), 50, signal);
 }
 
-/** Attaches a ready blob as the room's last item; the server reads the type from the blob's bytes. */
-export function attachRoomMedia(t: Transport, roomId: string, blobId: string): Promise<RoomMedia> {
-  return t.request<RoomMedia>({ method: 'POST', path: mediaPath(roomId), body: { blobId } });
+/**
+ * Attaches a ready blob as the room's last item; the server reads the type from the blob's bytes.
+ * `thumbnailBlobId` is the small copy of a photo, sent only when given.
+ */
+export function attachRoomMedia(
+  t: Transport,
+  roomId: string,
+  blobId: string,
+  thumbnailBlobId?: string
+): Promise<RoomMedia> {
+  const body = thumbnailBlobId === undefined ? { blobId } : { blobId, thumbnailBlobId };
+  return t.request<RoomMedia>({ method: 'POST', path: mediaPath(roomId), body });
 }
+
+/** `thumbnail` is the small copy of a photo; a photo without one, or a video, serves the original. */
+export type RoomMediaVariant = 'original' | 'thumbnail';
 
 /** Sets the order to exactly the room's current ids; the returned page is the new order. */
 export function reorderRoomMedia(t: Transport, roomId: string, mediaIds: readonly string[]): Promise<RoomMediaPage> {
@@ -43,10 +55,19 @@ export function removeRoomMedia(t: Transport, roomId: string, mediaId: string): 
   return t.request<void>({ method: 'DELETE', path: `${mediaPath(roomId)}/${enc(mediaId)}` });
 }
 
-/** The download descriptor; the bytes come from `fetchDownload` (clients/blobs.ts). */
-export function getRoomMediaDownload(t: Transport, roomId: string, mediaId: string): Promise<DownloadBlobResponse> {
+/**
+ * The download descriptor; the bytes come from `fetchDownload` (clients/blobs.ts). The `variant` query
+ * is sent only when given.
+ */
+export function getRoomMediaDownload(
+  t: Transport,
+  roomId: string,
+  mediaId: string,
+  variant?: RoomMediaVariant
+): Promise<DownloadBlobResponse> {
+  const query = variant === undefined ? '' : `?variant=${enc(variant)}`;
   return t.request<DownloadBlobResponse>({
     method: 'GET',
-    path: `${mediaPath(roomId)}/${enc(mediaId)}/download`,
+    path: `${mediaPath(roomId)}/${enc(mediaId)}/download${query}`,
   });
 }
