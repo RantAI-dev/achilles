@@ -2,11 +2,15 @@
 //! each by its `delivery_mode` in id order, retries a failed delivery with backoff, and commits the
 //! batch once.
 //!
+//! A row whose outcome cannot be recorded even outside the batch is set aside in memory and
+//! skipped by `claim` until its hold expires, so the rows behind it still go out. It stays
+//! `pending`, so a restart or the expiry tries it again.
+//!
 //! One commit per row cost a WAL flush per event, and on a busy disk the dispatcher fell many seconds
 //! behind (W3-15: 40 to 95 rows/s on staging under disk load, most of the time in COMMIT).
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use achilles_core::time::system_time_from_epoch_ms;
 use sqlx::{Acquire, PgExecutor, PgPool, Postgres, Row, Transaction};
@@ -15,12 +19,14 @@ use uuid::Uuid;
 
 use super::catch_panic::CatchUnwind;
 use super::router::{ClaimedOutboxRow, Delivery, OutboxRouter};
+use super::set_aside::SetAside;
 use super::{DeliveryMode, Fanout, OutboxError, RealtimeEvent};
 use crate::retry::retry_backoff_secs;
 
 const DISPATCH_BATCH_LIMIT: usize = 100;
 const DISPATCH_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_OUTBOX_ATTEMPTS: i32 = 10;
+const SET_ASIDE_FOR: Duration = Duration::from_secs(600);
 
 /// Runs the background outbox dispatcher until `shutdown` becomes `true`.
 ///
@@ -36,25 +42,32 @@ pub async fn run_dispatcher(
     fanout: Arc<dyn Fanout>,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let mut set_aside = SetAside::new(SET_ASIDE_FOR);
     loop {
         if *shutdown.borrow() {
             break;
         }
 
-        let drained_full_batch =
-            match process_outbox_batch(&pool, &router, fanout.as_ref(), DISPATCH_BATCH_LIMIT).await
-            {
-                Ok(count) => {
-                    if count > 0 {
-                        claimed.notify_one();
-                    }
-                    count == DISPATCH_BATCH_LIMIT
+        let drained_full_batch = match process_outbox_batch_with(
+            &pool,
+            &router,
+            fanout.as_ref(),
+            DISPATCH_BATCH_LIMIT,
+            &mut set_aside,
+        )
+        .await
+        {
+            Ok(count) => {
+                if count > 0 {
+                    claimed.notify_one();
                 }
-                Err(err) => {
-                    tracing::warn!(error = %err, "outbox dispatcher batch error");
-                    false
-                }
-            };
+                count == DISPATCH_BATCH_LIMIT
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "outbox dispatcher batch error");
+                false
+            }
+        };
 
         if drained_full_batch {
             continue;
@@ -94,14 +107,40 @@ pub async fn process_one_outbox_row(
 /// marks the rollback undid, are then recorded on their own, so a row that always fails still
 /// reaches the attempt limit instead of stopping every batch behind it. Rows after it were never
 /// sent.
+///
+/// A row whose outcome cannot be recorded even outside the batch is set aside for this call only:
+/// it stays `pending` with nothing recorded, and the next call claims it first again like any
+/// other row. Callers that keep one `SetAside` across calls (as `run_dispatcher` does) skip it
+/// until its hold expires instead, so it cannot stall the rows behind it.
 pub async fn process_outbox_batch(
     pool: &PgPool,
     router: &OutboxRouter,
     fanout: &dyn Fanout,
     limit: usize,
 ) -> Result<usize, OutboxError> {
+    process_outbox_batch_with(
+        pool,
+        router,
+        fanout,
+        limit,
+        &mut SetAside::new(Duration::ZERO),
+    )
+    .await
+}
+
+/// Like [`process_outbox_batch`], but rows held in `set_aside` are excluded from the claim until
+/// their hold expires, and a row whose outcome cannot be recorded outside the batch is set aside
+/// in it. Expired entries are dropped at the start of the batch.
+pub async fn process_outbox_batch_with(
+    pool: &PgPool,
+    router: &OutboxRouter,
+    fanout: &dyn Fanout,
+    limit: usize,
+    set_aside: &mut SetAside,
+) -> Result<usize, OutboxError> {
+    let excluded = set_aside.active_ids(Instant::now());
     let mut tx = pool.begin().await?;
-    let rows = claim(&mut tx, limit).await?;
+    let rows = claim(&mut tx, limit, &excluded).await?;
     if rows.is_empty() {
         return Ok(0);
     }
@@ -118,7 +157,7 @@ pub async fn process_outbox_batch(
                     error = %err,
                     "outbox delivery broke the batch transaction; scheduling retry"
                 );
-                abandon_batch(pool, tx, recorded, Outcome::Retry(row, err)).await?;
+                abandon_batch(pool, tx, recorded, Outcome::Retry(row, err), set_aside).await?;
                 return Ok(rows.len());
             }
             Err(panic_msg) => {
@@ -129,7 +168,7 @@ pub async fn process_outbox_batch(
                     "outbox delivery panicked; scheduling retry"
                 );
                 let outcome = Outcome::Retry(row, OutboxError::HandlerPanicked(panic_msg));
-                abandon_batch(pool, tx, recorded, outcome).await?;
+                abandon_batch(pool, tx, recorded, outcome, set_aside).await?;
                 return Ok(rows.len());
             }
         };
@@ -154,7 +193,7 @@ pub async fn process_outbox_batch(
                 error = %err,
                 "recording an outbox retry broke the batch transaction"
             );
-            abandon_batch(pool, tx, recorded, outcome).await?;
+            abandon_batch(pool, tx, recorded, outcome, set_aside).await?;
             return Ok(rows.len());
         }
         recorded.push(outcome);
@@ -196,27 +235,35 @@ impl Outcome<'_> {
 }
 
 /// Rolls the batch back and records, outside it, what the rollback undid plus `last`.
+///
+/// A write that fails even here sets its row aside in `set_aside` and is logged once at error:
+/// PostgreSQL cannot store anything about a row no UPDATE of which succeeds, and returning the
+/// error would leave the row first in every later claim, stalling the rows behind it. Every
+/// failed write here leads to a set-aside, so this returns `Ok` and the caller carries on with
+/// the next batch; the set-aside row stays `pending`, so a restart or its hold expiring tries
+/// it again.
 async fn abandon_batch(
     pool: &PgPool,
     tx: Transaction<'_, Postgres>,
     mut recorded: Vec<Outcome<'_>>,
     last: Outcome<'_>,
+    set_aside: &mut SetAside,
 ) -> Result<(), OutboxError> {
     drop(tx);
     recorded.push(last);
     // Every write is tried: one failure must not leave the rows after it without their attempt.
-    let mut first_err = None;
     for outcome in &recorded {
         if let Err(err) = outcome.record(pool).await {
+            let id = outcome.row().id;
             tracing::error!(
-                outbox_id = %outcome.row().id,
+                outbox_id = %id,
                 error = %err,
-                "could not record an outbox retry after the batch rolled back"
+                "outbox row set aside: its outcome could not be recorded"
             );
-            first_err.get_or_insert(err);
+            set_aside.set_aside(id, Instant::now());
         }
     }
-    first_err.map_or(Ok(()), Err)
+    Ok(())
 }
 
 /// How a row's delivery failed: `Row` leaves the batch's transaction usable, `Aborted` does not.
@@ -232,6 +279,7 @@ fn aborted(err: impl Into<OutboxError>) -> DeliverError {
 async fn claim(
     tx: &mut Transaction<'_, Postgres>,
     limit: usize,
+    excluded: &[Uuid],
 ) -> Result<Vec<ClaimedOutboxRow>, OutboxError> {
     let rows = sqlx::query(
         "SELECT id, org_id, event_type, aggregate_type, aggregate_id, delivery_mode, \
@@ -239,11 +287,13 @@ async fn claim(
                 trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms \
          FROM outbox_events \
          WHERE status = 'pending' AND available_at <= now() \
+           AND NOT (id = ANY($2::uuid[])) \
          ORDER BY id ASC \
          LIMIT $1 \
          FOR UPDATE SKIP LOCKED",
     )
     .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+    .bind(excluded)
     .fetch_all(&mut **tx)
     .await?;
 
