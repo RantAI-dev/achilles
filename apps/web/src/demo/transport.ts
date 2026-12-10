@@ -425,7 +425,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
         if (pathname === '/v1/calendar/rooms' || pathname.startsWith('/v1/calendar/rooms/')) {
           // As the server: the room the path names, or the nil id (no object) when it names none.
           const roomId = parseUuid(pathname.split('/')[4] ?? '') ?? '00000000-0000-0000-0000-000000000000';
-          store.audit(auth.caller.orgId, 'calendar.room_booking_blocked', 'room', roomId);
+          store.audit(auth.caller.orgId, 'calendar.room_booking_blocked', 'meeting_room', roomId);
           return errorResponse('permission_denied', requestId);
         }
         if (

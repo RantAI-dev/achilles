@@ -219,7 +219,7 @@ export async function handleAttachRoomMedia(ctx: RequestContext): Promise<Respon
     updatedAt: now,
   };
   ctx.store.calendar.roomMedia.set(item.id, item);
-  ctx.store.audit(auth.caller.orgId, 'calendar.room_media_added', 'room', room.id);
+  ctx.store.audit(auth.caller.orgId, 'calendar.room_media_added', 'meeting_room', room.id);
   const cover = coverMediaIdFor(mediaItemsForRoom(ctx.store.calendar, room.id));
   return jsonResponse(toRoomMediaResponse(item, cover), 201, ctx.requestId);
 }
@@ -264,7 +264,7 @@ export async function handleReorderRoomMedia(ctx: RequestContext): Promise<Respo
   }
 
   renumberMedia(ctx.store.calendar, room.id, ids, ctx.store.nowIso());
-  ctx.store.audit(auth.caller.orgId, 'calendar.room_media_reordered', 'room', room.id);
+  ctx.store.audit(auth.caller.orgId, 'calendar.room_media_reordered', 'meeting_room', room.id);
   const reordered = mediaItemsForRoom(ctx.store.calendar, room.id);
   const cover = coverMediaIdFor(reordered);
   return jsonResponse(
@@ -288,7 +288,7 @@ export function handleRemoveRoomMedia(ctx: RequestContext): Response {
   calendar.roomMedia.delete(mediaRes.item.id);
   const remaining = mediaItemsForRoom(calendar, roomRes.room.id);
   renumberMedia(calendar, roomRes.room.id, remaining.map((i) => i.id), ctx.store.nowIso());
-  ctx.store.audit(auth.caller.orgId, 'calendar.room_media_removed', 'room', roomRes.room.id);
+  ctx.store.audit(auth.caller.orgId, 'calendar.room_media_removed', 'meeting_room', roomRes.room.id);
   return noContentResponse(ctx.requestId);
 }
 
