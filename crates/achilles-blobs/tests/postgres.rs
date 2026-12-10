@@ -3,6 +3,8 @@
 //! PostgreSQL integration tests for `achilles-blobs` (`--features pg-tests`).
 //! Uses an in-process fake `ObjectStore` and a per-test migrated PostgreSQL database.
 
+#[path = "postgres/create_ready.rs"]
+mod create_ready;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
@@ -53,6 +55,18 @@ struct FakeState {
     fail_delete: Option<StoreError>,
     copy_delay: Duration,
     copy_barrier: Option<Arc<Barrier>>,
+    /// Inserted as a ready row during the next `put`, so a racing writer's row is in place first.
+    put_race: Option<RaceRow>,
+}
+
+#[derive(Clone)]
+struct RaceRow {
+    pool: sqlx::PgPool,
+    org_id: Uuid,
+    id: Uuid,
+    user_id: Uuid,
+    filename: &'static str,
+    bytes: &'static [u8],
 }
 
 #[derive(Clone, Default)]
@@ -72,6 +86,10 @@ impl FakeStore {
         );
     }
 
+    fn arm_put_race(&self, race: RaceRow) {
+        self.state.lock().unwrap().put_race = Some(race);
+    }
+
     fn keys(&self) -> Vec<String> {
         let mut keys: Vec<String> = self.state.lock().unwrap().objects.keys().cloned().collect();
         keys.sort();
@@ -89,6 +107,47 @@ impl FakeStore {
 }
 
 impl ObjectStore for FakeStore {
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: bytes::Bytes,
+        content_type: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let race = {
+                let mut g = self.state.lock().unwrap();
+                g.objects.insert(
+                    key.to_owned(),
+                    FakeObject {
+                        bytes: bytes.to_vec(),
+                        content_type: Some(content_type.to_owned()),
+                        content_disposition: None,
+                    },
+                );
+                g.put_race.take()
+            };
+            if let Some(race) = race {
+                sqlx::query(
+                    "INSERT INTO blobs \
+                     (id, org_id, sha256, size, content_type, filename, uploaded_by, status, \
+                      storage_key, detected_type, uploaded_at, expires_at) \
+                     VALUES ($1, $2, $3, $4, 'image/png', $5, $6, 'ready', 'race/key', \
+                      'image/png', now(), now() + interval '1 hour')",
+                )
+                .bind(race.id)
+                .bind(race.org_id)
+                .bind(Sha256::digest(race.bytes).as_slice())
+                .bind(i64::try_from(race.bytes.len()).unwrap())
+                .bind(race.filename)
+                .bind(race.user_id)
+                .execute(&race.pool)
+                .await
+                .expect("insert the racing row");
+            }
+            Ok(())
+        })
+    }
+
     fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
         Box::pin(async move {
             let mut g = self.state.lock().unwrap();
