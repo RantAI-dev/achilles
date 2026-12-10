@@ -187,7 +187,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             {editing ? (
               <>
-                <button type="button" onClick={() => setGalleryOpen(true)} className={GHOST_BTN}>
+                <button type="button" data-home-add onClick={() => setGalleryOpen(true)} className={GHOST_BTN}>
                   <Plus className="h-3.5 w-3.5" />
                   Add widget
                 </button>
@@ -257,7 +257,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               <h3 className="text-[15px] font-semibold text-foreground">Your Home is empty</h3>
               <p className="mb-3.5 mt-1 text-[13px]">Add the widgets you check every day.</p>
               <div className="flex justify-center gap-2">
-                <button type="button" onClick={() => setGalleryOpen(true)} className={PRIMARY_BTN}>
+                <button type="button" data-home-add onClick={() => setGalleryOpen(true)} className={PRIMARY_BTN}>
                   <Plus className="h-3.5 w-3.5" />
                   Add widget
                 </button>
