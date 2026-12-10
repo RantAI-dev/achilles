@@ -201,6 +201,30 @@ impl RoomMediaService {
         room_id: Uuid,
         blob_id: Uuid,
     ) -> Result<RoomMedia, ContactsError> {
+        self.attach(caller, room_id, blob_id, None).await
+    }
+
+    /// Attaches an already stored ready blob under a deterministic id and position (for `seed-dev`
+    /// only). The checks and the audit row are the same as `add`, and both commit with the row.
+    pub async fn seed_with_id(
+        &self,
+        caller: &Caller,
+        id: Uuid,
+        room_id: Uuid,
+        blob_id: Uuid,
+        position: i32,
+    ) -> Result<RoomMedia, ContactsError> {
+        self.attach(caller, room_id, blob_id, Some((id, position)))
+            .await
+    }
+
+    async fn attach(
+        &self,
+        caller: &Caller,
+        room_id: Uuid,
+        blob_id: Uuid,
+        fixed: Option<(Uuid, i32)>,
+    ) -> Result<RoomMedia, ContactsError> {
         caller.require_org_admin()?;
         let mut tx = self.pool.begin().await?;
         caller.recheck(&mut tx).await?;
@@ -247,9 +271,14 @@ impl RoomMediaService {
             return Err(ContactsError::PayloadTooLarge);
         }
 
-        let id = Uuid::now_v7();
         // Gap-free positions under the room lock: the next position is the current count.
-        let position = i32::try_from(count).map_err(|_| ContactsError::RoomMediaLimitReached)?;
+        let (id, position) = match fixed {
+            Some(placed) => placed,
+            None => (
+                Uuid::now_v7(),
+                i32::try_from(count).map_err(|_| ContactsError::RoomMediaLimitReached)?,
+            ),
+        };
         sqlx::query(
             "INSERT INTO meeting_room_media \
                (id, org_id, room_id, blob_id, kind, position, created_by) \
