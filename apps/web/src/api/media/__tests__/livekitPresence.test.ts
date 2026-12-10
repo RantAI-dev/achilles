@@ -279,6 +279,8 @@ describe('presence hints in livekitSession', () => {
     expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(true);
     jest.advanceTimersByTime(PRESENCE_TTL_MS);
     expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(false);
+    // leave() pauses on a real timer so the goodbye packet can flush.
+    jest.useRealTimers();
     await session.leave();
   });
 });
