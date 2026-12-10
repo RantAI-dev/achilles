@@ -290,9 +290,15 @@ async fn a_handler_panic_is_logged_with_the_row_and_message_but_not_the_payload(
     insert(&db.pool, &ev).await;
     let fanout = RecordingFanout::default();
     let sink = LogSink::default();
+    let dispatch = tracing::Dispatch::new(sink.clone());
+    // With one live dispatcher, tracing-core computes a callsite's interest from the default of
+    // whichever test thread hits it first, which is a no-op here, and caches `never`. A second
+    // live dispatcher moves it to the registered-dispatchers path; the rebuild clears old entries.
+    let _second_dispatch = tracing::Dispatch::new(LogSink::default());
+    tracing::callsite::rebuild_interest_cache();
 
     let outcome = process_one_outbox_row(&db.pool, &panic_router(), &fanout)
-        .with_subscriber(sink.clone())
+        .with_subscriber(dispatch)
         .await
         .unwrap();
     assert!(outcome);
@@ -304,7 +310,9 @@ async fn a_handler_panic_is_logged_with_the_row_and_message_but_not_the_payload(
         .find(|line| {
             line.contains("ERROR") && line.contains("panic_msg=boom") && line.contains(&id_text)
         })
-        .expect("the panic is logged at error level with the outbox id and message");
+        .unwrap_or_else(|| {
+            panic!("the panic is logged at error level with the outbox id and message: {lines:?}")
+        });
     assert!(
         error_line.contains("event_type=widget.changed"),
         "the error line carries the event type: {error_line}"
