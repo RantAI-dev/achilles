@@ -10,6 +10,7 @@ import {
   stubMediaBrowser,
 } from '../../../components/rooms/__tests__/demoRoomHarness';
 import { tick } from '../../../auth/__tests__/fakeServer';
+import { SECURE_CONTEXT_MESSAGE } from '../../../lib/subtleCrypto';
 import { RoomsFormDialog } from '../RoomsFormDialog';
 import { RoomMediaEditor } from '../RoomMediaEditor';
 
@@ -153,6 +154,28 @@ describe('RoomMediaEditor upload failures', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('A room can have up to 10 photos and videos.');
     expect(alert.textContent).not.toContain('SQLSTATE');
+  });
+
+  it('keeps the HTTPS message when the browser has no Web Crypto', async () => {
+    const user = userEvent.setup();
+    const { container } = renderOnDemo(<RoomMediaEditor room={demoRoomA()} />);
+    await screen.findByText('2 of 10');
+    const original = globalThis.crypto;
+    Object.defineProperty(globalThis, 'crypto', {
+      value: {
+        getRandomValues: original.getRandomValues.bind(original),
+        randomUUID: original.randomUUID.bind(original),
+      },
+      configurable: true,
+    });
+    try {
+      await user.upload(container.querySelector('input[type="file"]') as HTMLInputElement, pngFile('lobby.png'));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(SECURE_CONTEXT_MESSAGE);
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { value: original, configurable: true });
+    }
   });
 });
 
