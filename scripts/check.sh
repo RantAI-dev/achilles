@@ -34,11 +34,14 @@ web_early() {
   (cd apps/web && bun run sync-docs) && \
     git diff --exit-code -- apps/web/src/content && \
     schema_current && \
-    (cd apps/web && bun run typecheck)
+    (cd apps/web && bun run typecheck) && \
+    (cd apps/web && nice -n 10 bun run build)
 }
 # The unit tests run in the late group, alone: each has bun's 5 s timeout, and beside the Rust
-# compile and the PostgreSQL tests a test that takes 2 s on an idle machine crossed it.
-web_late() { scripts/web-test.sh && (cd apps/web && bun run build); }
+# compile and the PostgreSQL tests a test that takes 2 s on an idle machine crossed it. The
+# production build has no timeout, so it runs in the early group under nice: alone after the tests
+# it added about 35 s to every gate.
+web_late() { scripts/web-test.sh; }
 # schema.gen.ts must be what openapi-typescript writes from openapi.json. A subshell keeps this
 # script's own EXIT trap.
 schema_current() (
