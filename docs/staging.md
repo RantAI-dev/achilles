@@ -499,9 +499,13 @@ sudo bash -c '. /opt/achilles-staging/bin/lib.sh && new="$(stg_release_sha)" \
   && stg_state_set last-deploy "$(date -u +%Y-%m-%dT%H:%M:%SZ) $new ok"' _ "$OLD"
 ```
 
-With the check in `deploy.sh` this is no longer needed. Use it only when step 8 fails with
-`postgres failed to start` or `migrate failed` and `recreate-network.sh --check` reports a container
-that does not answer to its service name; otherwise roll back.
+Both blocks need `OLD` in the shell; in a new one, load it first with
+`eval "$(sudo cat /root/network-change.txt)"`. With the check in `deploy.sh` this is no longer
+needed. Use it only when step 8 fails with `migrate failed`, `release.env` names the new release
+(`sudo cat /opt/achilles-staging/state/release.env`), and `recreate-network.sh --check` reports a
+container that does not answer to its service name. Any other failure, `postgres failed to start`
+included, goes to the rollback at once: by then `deploy.sh` has already put `OLD` back in
+`release.env` and started `OLD`'s stack, with LiveKit's `.240` unfiltered.
 
 If the service failed or `current-sha` is still `$OLD`, start the rollback at once. A failure before
 `deploy.sh` starts `OLD`'s PostgreSQL (a pull or the fetch) leaves the stack down. A failure after
