@@ -358,9 +358,10 @@ a 30-minute window for the checks.
 
 **Who.** The owner, on the VM, with sudo. Every command below is meant to be copied as it stands.
 Run the blocks in one shell, one line at a time, and stop at the first command that fails: a later
-line can open a port that the failed one was meant to close. Step 1 and 2 save `OLD`, `TARGET` and
-Caddy's volume names to `/root/network-change.txt`; in a new shell, load them again with
-`eval "$(sudo cat /root/network-change.txt)"`.
+line can open a port that the failed one was meant to close. Steps 1 and 2 save `OLD` and `TARGET`
+to `/root/network-change.txt`; in a new shell, load them again with
+`eval "$(sudo cat /root/network-change.txt)"`. Step 1 also appends Caddy's volume names to
+`/root/network-change-volumes.txt`, which a retry keeps.
 
 **0. Before the pull request merges: stop the deploy timer.**
 
@@ -375,8 +376,8 @@ Then merge, and wait until the `staging-images` workflow for the merge commit ha
 
 ```bash
 OLD="$(sudo cat /opt/achilles-staging/state/current-sha)"
-CADDY_VOLUMES="$(sudo docker inspect achilles-staging-caddy-1 --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}')"
-printf 'OLD=%s\nCADDY_VOLUMES="%s"\n' "$OLD" "$CADDY_VOLUMES" | sudo tee /root/network-change.txt
+echo "OLD=$OLD" | sudo tee /root/network-change.txt
+sudo docker inspect achilles-staging-caddy-1 --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}' | sudo tee -a /root/network-change-volumes.txt
 sudo ls /opt/achilles-staging/state/      # neither pinned nor failed-sha may be there (see Rollback for a retry)
 sudo docker network inspect achilles-staging_achilles --format '{{json .IPAM.Config}}'
 sudo docker ps --format '{{.Names}} {{.Status}}'
@@ -431,9 +432,13 @@ and the network and keeps every volume. Go on only when its last line says the s
 **7. Install the scripts and the firewall for LiveKit's new address.**
 
 ```bash
-sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh   # no --start: the timer stays stopped
-sudo /opt/achilles-staging/bin/firewall.sh --check
+[ -z "$(sudo docker ps -q --filter label=com.docker.compose.project=achilles-staging)" ] \
+  && sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh \
+  && sudo /opt/achilles-staging/bin/firewall.sh --check
 ```
+
+The first line refuses to go on while any container of the stack still runs. `install.sh` gets no
+`--start`, so the timer stays stopped.
 
 The stack is down here, so on the way forward LiveKit's ports are never open without a filter: the
 old jumps for `.240` go away while nothing listens there, and the jumps for `.11` exist before LiveKit
@@ -472,7 +477,7 @@ sudo /opt/achilles-staging/bin/firewall.sh --check
 
 Then sign in at `https://192.168.18.171:8443` from a LAN machine and open a chat.
 
-**10. Start the timer again.**
+**10. Start the timer again,** only after every check in step 9 passed.
 
 ```bash
 sudo systemctl start achilles-staging-deploy.timer
@@ -492,8 +497,12 @@ sudo git -C /opt/achilles-staging/repo checkout --detach "$OLD" \
 sudo /opt/achilles-staging/bin/recreate-network.sh --check      # every line "ok" for OLD's plan
 sudo /opt/achilles-staging/bin/smoke-s3.sh
 sudo /opt/achilles-staging/bin/firewall.sh --check
-sudo systemctl start achilles-staging-deploy.timer              # rollback.sh pinned OLD, so nothing deploys
+sudo test -s /opt/achilles-staging/state/pinned && sudo systemctl start achilles-staging-deploy.timer
 ```
+
+The timer starts only when `rollback.sh` wrote `pinned`, so it deploys nothing. If the chain stopped
+early, `pinned` is missing and the timer stays stopped: fix the failed command and run the chain
+again.
 
 The four commands are chained so that the first failure stops the rest. `recreate-network.sh` takes
 the stack down when it runs the new plan (a failed step 9) and does nothing when `deploy.sh` already
@@ -511,8 +520,8 @@ described at the top of this section. To try again, run this runbook from step 1
 **After the change.** Every later deploy uses a `compose.yaml` with the same plan, so `deploy.sh`
 needs nothing special. The `down` in step 6 leaves the old Caddy container's anonymous volumes
 behind: its image declares `VOLUME /data /config`, which this stack does not use (Caddy's CA is in
-`caddy-data`). They are the 64-character hex names in `CADDY_VOLUMES` from step 1 (saved in
-`/root/network-change.txt`); once step 9 passed, `sudo docker volume rm <name>` removes each. Never
-remove a volume whose name starts with `achilles-staging_`: those hold the database, the uploads and
-Caddy's CA. A rollback to a commit from before this change is a network change too: use
+`caddy-data`). They are the 64-character hex names in `/root/network-change-volumes.txt` from step 1;
+once step 9 passed, `sudo docker volume rm <name>` removes each. Never remove a volume whose name
+starts with `achilles-staging_` (the file lists Caddy's two named ones too): those hold the database,
+the uploads and Caddy's CA. A rollback to a commit from before this change is a network change too: use
 the rollback above, not `rollback.sh` alone. The backup timer kept running through the window.
