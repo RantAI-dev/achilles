@@ -123,6 +123,40 @@ fn media_field_error(field: &str, message: &str) -> ApiError {
     }])
 }
 
+/// Every bad reorder field in one response (docs/conventions.md): each unknown key names itself as
+/// `/<pointer>`, and a missing or non-list `mediaIds` adds its own error beside them.
+fn reorder_field_errors(value: &serde_json::Value) -> Vec<FieldError> {
+    let mut errors = Vec::new();
+    if let Some(obj) = value.as_object() {
+        for key in obj.keys() {
+            if key.as_str() == "mediaIds" {
+                continue;
+            }
+            let pointer = key.replace('~', "~0").replace('/', "~1");
+            errors.push(FieldError {
+                field: format!("/{pointer}"),
+                code: "invalid".to_owned(),
+                message: "This field is not allowed.".to_owned(),
+            });
+        }
+    }
+    let media_ids_list = value
+        .as_object()
+        .and_then(|obj| obj.get("mediaIds"))
+        .is_some_and(|v| {
+            v.as_array()
+                .is_some_and(|ids| ids.iter().all(|id| id.is_string()))
+        });
+    if !media_ids_list {
+        errors.push(FieldError {
+            field: "/mediaIds".to_owned(),
+            code: "invalid".to_owned(),
+            message: "Send mediaIds as a list of ids.".to_owned(),
+        });
+    }
+    errors
+}
+
 fn blob_service(state: &OrgState) -> Result<std::sync::Arc<achilles_blobs::BlobService>, ApiError> {
     state.blobs().ok_or_else(|| {
         ApiError::new(ErrorCode::Unavailable)
@@ -314,14 +348,10 @@ pub(crate) async fn reorder_media(
         Ok(v) => v,
         Err(err) => return err.into_response(),
     };
-    // An unknown key names itself; anything else wrong with the body is about `mediaIds`.
-    if let Some(unknown) = value
-        .as_object()
-        .and_then(|obj| obj.keys().find(|key| key.as_str() != "mediaIds"))
-    {
-        let pointer = unknown.replace('~', "~0").replace('/', "~1");
-        return media_field_error(&format!("/{pointer}"), "This field is not allowed.")
-            .into_response();
+    // One 400 names every bad field, not only the first (docs/conventions.md).
+    let errors = reorder_field_errors(&value);
+    if !errors.is_empty() {
+        return ApiError::invalid(errors).into_response();
     }
     let request: ReorderMediaRequest = match serde_json::from_value(value) {
         Ok(r) => r,
