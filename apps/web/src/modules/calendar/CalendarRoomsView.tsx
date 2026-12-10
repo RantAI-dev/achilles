@@ -182,11 +182,15 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
         </div>
       ) : (
         <div className="flex-1 overflow-auto bg-background pb-24">
-          <div className="min-w-[920px]" style={{ minWidth: `${220 + hours.length * 92}px` }}>
+          {/* --rooms-col is the room column width. The header and the rows share it, so they stay aligned. */}
+          <div
+            className="min-w-[920px] [--rooms-col:160px] sm:[--rooms-col:220px]"
+            style={{ minWidth: `calc(var(--rooms-col) + ${hours.length * 92}px)` }}
+          >
             <div
               className="sticky top-0 z-20 grid border-b border-border bg-card/95 backdrop-blur-xs"
               style={{
-                gridTemplateColumns: `220px repeat(${hours.length}, minmax(92px, 1fr))`,
+                gridTemplateColumns: `var(--rooms-col) repeat(${hours.length}, minmax(92px, 1fr))`,
               }}
             >
               <div className="sticky left-0 z-30 bg-card px-4 py-2.5 border-r border-border flex items-center justify-between">
@@ -224,12 +228,15 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                   <div
                     key={room.id}
                     className="grid border-b border-border min-h-[84px]"
-                    style={{ gridTemplateColumns: `220px minmax(0, 1fr)` }}
+                    style={{ gridTemplateColumns: `var(--rooms-col) minmax(0, 1fr)` }}
                   >
-                    <div className="sticky left-0 z-10 bg-card px-4 py-3 border-r border-border flex flex-col justify-between gap-1.5">
+                    <div className="sticky left-0 z-10 bg-card px-3 sm:px-4 py-3 border-r border-border flex flex-col justify-between gap-1.5">
                       <div className="min-w-0">
                         <div className="flex items-start justify-between gap-2">
-                          <span className="text-sm font-semibold text-foreground line-clamp-2 break-words">
+                          <span
+                            title={room.name}
+                            className="text-sm font-semibold text-foreground line-clamp-2 break-words"
+                          >
                             {room.name}
                           </span>
                           <span className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
@@ -261,7 +268,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                           <RoomPhotosButton room={room} onOpen={() => setGalleryRoom(room)} />
                         </div>
                       </div>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="hidden flex-wrap gap-1 sm:flex">
                         {room.equipment.slice(0, 3).map((eq) => (
                           <span
                             key={eq}
@@ -290,6 +297,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                             key={h}
                             type="button"
                             aria-label={`Book ${room.name} at ${formatHour(h)}`}
+                            style={{ scrollMarginLeft: 'var(--rooms-col)' }}
                             onClick={() =>
                               onOpenCreateModal({
                                 date: selectedDate,
