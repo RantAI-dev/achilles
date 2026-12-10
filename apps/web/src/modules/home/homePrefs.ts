@@ -68,33 +68,16 @@ export function useHomePrefs(userId: string) {
       setArtState((s) => ({ ...s, art }));
       write(artKey(userId), art);
     },
-    /** Stores an uploaded background (already shrunk to a data URL). Returns false if it could not be kept. */
+    /**
+     * Stores an uploaded background (already shrunk to a data URL) and switches to it. The image is saved
+     * first: if the browser refuses, nothing changes (state and storage keep the previous background) and
+     * this returns false.
+     */
     setImage: (dataUrl: string): boolean => {
-      setArtState({ art: 'custom', image: dataUrl });
+      if (!write(imageKey(userId), dataUrl)) return false;
       write(artKey(userId), 'custom');
-      return write(imageKey(userId), dataUrl);
+      setArtState({ art: 'custom', image: dataUrl });
+      return true;
     },
   };
-}
-
-/** Shrinks an uploaded picture to at most 1600 px wide as a JPEG, so it fits in local storage. */
-export function shrinkImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, 1600 / img.naturalWidth);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.naturalWidth * scale);
-      canvas.height = Math.round(img.naturalHeight * scale);
-      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      resolve(canvas.toDataURL('image/jpeg', 0.82));
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('unreadable image'));
-    };
-    img.src = url;
-  });
 }
