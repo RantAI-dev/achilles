@@ -101,6 +101,7 @@ pub(crate) async fn list_conversations(
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Caller is a guest (for channel/ext_dm) or origin disallowed", body = ErrorEnvelope),
         (status = 404, description = "DM/ext_dm target not found or ineligible", body = ErrorEnvelope),
+        (status = 409, description = "Idempotency-Key reused with another channel request, or a DM/ext_dm conflict", body = ErrorEnvelope),
     )
 )]
 pub(crate) async fn create_conversation(
