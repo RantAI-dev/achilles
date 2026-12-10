@@ -60,11 +60,11 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
   onDismissFocusUnavailable,
 }) => (
   <>
-  <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0 overflow-x-auto">
-    {/* The toolbar content is wider than a phone page; scrolling here keeps focus from sliding the
-        whole page sideways inside main's overflow-hidden box. Below md the left group keeps its
-        width, so the date buttons scroll with the header instead of sliding under the view switcher. */}
-    <div className="flex items-center gap-3 min-w-0 max-md:shrink-0">
+  <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0 overflow-x-auto max-md:h-auto max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-2">
+    {/* Below md the toolbar takes two rows: the date and its buttons, then the view switch and the
+        actions. One row was wider than a phone, so the date or New Event sat off screen. Each row
+        still scrolls rather than sliding the page sideways inside main's overflow-hidden box. */}
+    <div className="flex items-center gap-3 min-w-0 max-md:w-full">
       <div className="flex items-center gap-1 shrink-0">
         <Button
           variant="outline"
@@ -98,13 +98,15 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
 
     </div>
 
-    <div className="flex items-center gap-2 shrink-0">
+    <div className="flex items-center gap-2 shrink-0 max-md:w-full max-md:justify-between max-md:overflow-x-auto max-sm:gap-1.5">
+      {/* Tighter segments below sm leave room for both actions beside the switch at 390 px. */}
       <SegmentedControl<CalendarViewMode>
         value={effectiveViewMode}
         onValueChange={onViewModeChange}
         options={viewModeOptions}
         size="md"
         ariaLabel="Calendar view mode"
+        className="max-sm:[&>button]:px-2"
       />
 
       <Button
@@ -112,11 +114,11 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
         size="md"
         disabled={Boolean(smartScheduledLabel)}
         onClick={onSmartSchedule}
-        className={
+        className={`max-sm:px-2.5 ${
           smartScheduledLabel
             ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 opacity-100'
             : ''
-        }
+        }`}
       >
         {smartScheduledLabel ? (
           <Check className="h-4 w-4 shrink-0" />
@@ -126,12 +128,12 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
         <span className="hidden lg:inline">
           {smartScheduledLabel ? `Smart Slot (${smartScheduledLabel})` : 'Copilot Smart Schedule'}
         </span>
-        <span className="lg:hidden">{smartScheduledLabel ? 'Booked' : 'Smart'}</span>
+        <span className="lg:hidden max-sm:sr-only">{smartScheduledLabel ? 'Booked' : 'Smart'}</span>
       </Button>
 
-      <Button variant="default" size="md" onClick={onNewEvent} className="shrink-0">
+      <Button variant="default" size="md" onClick={onNewEvent} className="shrink-0 max-sm:px-2.5">
         <Plus className="h-4 w-4" />
-        <span>New Event</span>
+        <span className="max-sm:sr-only">New Event</span>
       </Button>
     </div>
   </header>
