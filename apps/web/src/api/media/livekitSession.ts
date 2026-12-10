@@ -252,9 +252,12 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.ParticipantConnected, (participant) => {
-        // The server's own update supersedes the announced hint; a left hint stays until it expires.
+        // The server's own update supersedes both hints; a rejoined guest whose joined packet was
+        // lost must not stay hidden behind a stale left mark for the rest of its ttl.
         presence.forgetAnnounced(participant.identity);
+        presence.forgetLeft(participant.identity);
         clearPresenceTimer(announcedTimers, participant.identity);
+        clearPresenceTimer(leftTimers, participant.identity);
         if (handRaisedByIdentity.has(options.identity)) {
           const payload = encoder.encode(JSON.stringify({ raised: true }));
           void room.localParticipant
