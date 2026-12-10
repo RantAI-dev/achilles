@@ -48,6 +48,12 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   const micOnByUserId = new Map(
     (snapshot?.participants ?? []).map((p) => [p.userId, p.micOn] as const)
   );
+  // The detail refreshes every few seconds and LiveKit's webhook writes its presence, so it lags the
+  // room. While this client is in the room, the room's own participant list is the live answer.
+  const roomUserIds =
+    snapshot?.connection === 'connected' ? new Set(snapshot.participants.map((p) => p.userId)) : null;
+  const isInRoom = (p: { userId: string; isConnected: boolean }) =>
+    roomUserIds ? roomUserIds.has(p.userId) : p.isConnected;
 
   return (
     <div className="space-y-4">
@@ -142,7 +148,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
                       {isParticipantHost ? ' (Host)' : ''}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {p.isConnected ? 'Connected' : isParticipantHost ? 'Not joined' : 'Invited'}
+                      {isInRoom(p) ? 'Connected' : isParticipantHost ? 'Not joined' : 'Invited'}
                     </p>
                   </div>
                 </div>
