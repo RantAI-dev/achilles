@@ -3,6 +3,8 @@ import { cn } from '../../lib/cn';
 import { WIDGETS, type PlacedWidget, type WidgetId, type WidgetSize } from './homeLayout';
 import { GRID_COLS, resolveLayout, spotsToSave, type Box, type Narrow, type Spot } from './homePlacement';
 import { HomeWidgetToolbar } from './HomeWidgetToolbar';
+import { needsHold, startHold, type Hold } from './homeHold';
+import { focusAfterRemoval, neighbourOf } from './homeFocus';
 
 const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
 /** Grid rows are 4 px; a widget spans as many as it is tall. Its pb-8 is the space under it. */
@@ -47,6 +49,9 @@ interface Drag {
   x: number;
   y: number;
   active: boolean;
+  /** A finger may drag only once its press has armed; a mouse or pen always can. */
+  armed: boolean;
+  hold?: Hold;
   raf: number;
 }
 
@@ -56,6 +61,10 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
   const before = useRef<Map<WidgetId, DOMRect> | null>(null);
   const drag = useRef<Drag | null>(null);
   const justDragged = useRef(false);
+  /** After a remove: the widget to focus once the layout has dropped the removed one. */
+  const refocus = useRef<{ removed: WidgetId; to: WidgetId | null } | null>(null);
+  /** The widget a long press has just armed (it lifts a little). */
+  const [pressed, setPressed] = useState<WidgetId | null>(null);
   const [heights, setHeights] = useState<Partial<Record<WidgetId, number>>>({});
   const [narrow, setNarrow] = useState<Narrow>(false);
   /** While dragging: the layout pinned at drag start, and the spot the pointer is over. */
@@ -199,6 +208,14 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
       if (!d || e.pointerId !== d.pointerId) return;
       d.x = e.clientX;
       d.y = e.clientY;
+      if (!d.armed) {
+        // Before the press arms, drifting past the slop means the finger is scrolling the page.
+        if (d.hold?.move(d.x, d.y) === 'cancelled') {
+          drag.current = null;
+          setPressed(null);
+        }
+        return;
+      }
       if (!d.active) {
         if (Math.hypot(d.x - d.startX, d.y - d.startY) < 5) return;
         d.active = true;
@@ -217,6 +234,8 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
       const d = drag.current;
       if (!d || e.pointerId !== d.pointerId) return;
       drag.current = null;
+      d.hold?.cancel();
+      setPressed(null);
       if (!d.active) return;
       cancelAnimationFrame(d.raf);
       document.body.style.cursor = '';
@@ -235,7 +254,13 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    // A pointermove cannot stop the page from scrolling, a touchmove can. Only an armed finger does.
+    const onTouchMove = (e: TouchEvent) => {
+      if (drag.current?.armed && e.cancelable) e.preventDefault();
+    };
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
     return () => {
+      window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -246,7 +271,14 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
     if (!editing || e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button:not([data-grip])')) return;
     const r = e.currentTarget.getBoundingClientRect();
-    drag.current = { id, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, grabX: e.clientX - r.left, grabY: e.clientY - r.top, x: e.clientX, y: e.clientY, active: false, raf: 0 };
+    const d: Drag = { id, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, grabX: e.clientX - r.left, grabY: e.clientY - r.top, x: e.clientX, y: e.clientY, active: false, armed: !needsHold(e.pointerType), raf: 0 };
+    if (!d.armed) {
+      d.hold = startHold(e.clientX, e.clientY, () => {
+        d.armed = true;
+        setPressed(id);
+      });
+    }
+    drag.current = d;
   };
 
   /** Left and Right move a column. Up and Down pass the next widget in the way, or move a step. */
@@ -273,6 +305,22 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
     const at = next.find((b) => b.id === id)!;
     setAnnounce(`${WIDGETS[id].name}: column ${at.x + 1}, ${at.y === 0 ? 'top row' : `${Math.round((at.y * ROW) / 10) * 10} px from the top`}`);
   };
+
+  // Focus must not fall to <body> when the widget it was on goes away.
+  useEffect(() => {
+    const r = refocus.current;
+    if (!r || layout.some((w) => w.id === r.removed)) return;
+    refocus.current = null;
+    focusAfterRemoval(gridRef.current, r.to);
+  }, [layout]);
+
+  // Removing the last widget unmounts the grid for the empty state; focus goes to its "Add widget" then.
+  useEffect(
+    () => () => {
+      if (refocus.current) queueMicrotask(() => focusAfterRemoval(null, null));
+    },
+    []
+  );
 
   const lifted = target?.id ?? null;
   const ghost = lifted ? byId.get(lifted) : undefined;
@@ -312,7 +360,9 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
             style={area(box)}
             className={cn(
               'group/wg relative isolate min-w-0 self-start',
-              editing && 'cursor-grab touch-none [&_[data-home-action]]:invisible',
+              editing && 'cursor-grab [-webkit-touch-callout:none] [&_[data-home-action]]:invisible',
+              pressed === w.id && !isLifted && 'motion-safe:scale-[1.02]',
+              'transition-[scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
               isLifted && 'z-20 cursor-grabbing'
             )}
           >
@@ -338,6 +388,7 @@ export const HomeWidgetGrid: React.FC<HomeWidgetGridProps> = ({ layout, editing,
                 }}
                 onRemove={() => {
                   snapshot();
+                  refocus.current = { removed: w.id, to: neighbourOf(boxes, w.id) };
                   onRemove(w.id);
                 }}
               />
