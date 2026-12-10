@@ -7,7 +7,7 @@ use sqlx::PgConnection;
 use sqlx::types::Uuid;
 
 use super::super::fixtures::{
-    CalendarSettingsSpec, CalendarSpec, EventSpec, HolidaySpec, RoomSpec,
+    CalendarSettingsSpec, CalendarSpec, EventSpec, ExceptionSpec, HolidaySpec, RoomSpec,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub(crate) struct CalendarPlan {
     pub holidays: Vec<CalendarAction>,
     pub rooms: Vec<CalendarAction>,
     pub events: Vec<CalendarAction>,
+    /// Per event, one action for each of its exceptions, in fixture order.
+    pub exceptions: Vec<Vec<CalendarAction>>,
 }
 
 impl CalendarPlan {
@@ -40,6 +42,10 @@ impl CalendarPlan {
             + self
                 .events
                 .iter()
+                .filter(|a| matches!(a, CalendarAction::Create))
+                .count()
+            + self
+                .exception_actions()
                 .filter(|a| matches!(a, CalendarAction::Create))
                 .count()
     }
@@ -61,6 +67,14 @@ impl CalendarPlan {
                 .iter()
                 .filter(|a| matches!(a, CalendarAction::Skip))
                 .count()
+            + self
+                .exception_actions()
+                .filter(|a| matches!(a, CalendarAction::Skip))
+                .count()
+    }
+
+    fn exception_actions(&self) -> impl Iterator<Item = &CalendarAction> {
+        self.exceptions.iter().flatten()
     }
 }
 
@@ -85,8 +99,14 @@ pub(super) async fn plan_calendar(
     }
 
     let mut events = Vec::with_capacity(spec.events.len());
+    let mut exceptions = Vec::with_capacity(spec.events.len());
     for ev in &spec.events {
         events.push(classify_event(conn, spec.org_id, ev).await?);
+        let mut actions = Vec::with_capacity(ev.exceptions.len());
+        for ex in &ev.exceptions {
+            actions.push(classify_exception(conn, ev.id, ex).await?);
+        }
+        exceptions.push(actions);
     }
 
     Ok(CalendarPlan {
@@ -94,6 +114,7 @@ pub(super) async fn plan_calendar(
         holidays,
         rooms,
         events,
+        exceptions,
     })
 }
 
@@ -268,6 +289,7 @@ async fn classify_room(
 struct ExistingEventRow {
     org_id: Uuid,
     organizer_id: Uuid,
+    rrule: Option<String>,
     layer: String,
     team_id: Option<Uuid>,
     kind: String,
@@ -295,7 +317,7 @@ async fn classify_event(
     spec: &EventSpec,
 ) -> Result<CalendarAction, String> {
     let existing: Option<ExistingEventRow> = sqlx::query_as(
-        "SELECT org_id, organizer_id, layer, team_id, kind, show_as, visibility, title, \
+        "SELECT org_id, organizer_id, rrule, layer, team_id, kind, show_as, visibility, title, \
                 description, location, color, room_id, conference, agenda_doc_id, is_all_day, \
                 to_char(start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
                 time_zone, duration_minutes, \
@@ -314,6 +336,7 @@ async fn classify_event(
         let same_row = row.org_id == org_id
             && !row.is_cancelled
             && row.organizer_id == spec.organizer_id
+            && row.rrule == spec.canonical_rrule
             && row.layer == v.layer
             && row.team_id == v.team_id
             && row.kind == v.kind
@@ -411,6 +434,47 @@ async fn classify_event(
     Ok(CalendarAction::Create)
 }
 
+#[derive(sqlx::FromRow)]
+struct ExistingExceptionRow {
+    title: String,
+    start_local: Option<String>,
+    is_cancelled: bool,
+}
+
+/// An exception is one row per replaced occurrence, keyed by the master and the occurrence's instant.
+async fn classify_exception(
+    conn: &mut PgConnection,
+    master_id: Uuid,
+    spec: &ExceptionSpec,
+) -> Result<CalendarAction, String> {
+    let existing: Option<ExistingExceptionRow> = sqlx::query_as(
+        "SELECT title, \
+                to_char(start_local, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS start_local, \
+                (cancelled_at IS NOT NULL) AS is_cancelled \
+         FROM calendar_events \
+         WHERE series_id = $1 AND recurrence_instance_start = $2::timestamptz",
+    )
+    .bind(master_id)
+    .bind(&spec.instance_start)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| err.to_string())?;
+
+    let Some(row) = existing else {
+        return Ok(CalendarAction::Create);
+    };
+    if row.is_cancelled
+        || row.title != spec.title
+        || row.start_local.as_deref() != Some(spec.start_local.as_str())
+    {
+        return Err(format!(
+            "conflict: calendar event {master_id} already has an exception at {} with different values",
+            spec.instance_start
+        ));
+    }
+    Ok(CalendarAction::Skip)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,9 +490,10 @@ mod tests {
                 CalendarAction::Create,
             ],
             events: vec![CalendarAction::Create, CalendarAction::Skip],
+            exceptions: vec![vec![CalendarAction::Create], vec![CalendarAction::Skip]],
         };
-        assert_eq!(plan.created_count(), 4);
-        assert_eq!(plan.skipped_count(), 4);
+        assert_eq!(plan.created_count(), 5);
+        assert_eq!(plan.skipped_count(), 5);
         assert_eq!(CalendarPlan::default().created_count(), 0);
         assert_eq!(CalendarPlan::default().skipped_count(), 0);
     }
