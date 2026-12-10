@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! `seed-dev` writes the fixture's recurring "Platform team weekly sync" through the calendar
+//! `seed-dev` writes the fixture's recurring "Leadership weekly sync" through the calendar
 //! service, and the service lists it back: the Monday occurrences, and the 2026-12-21 occurrence
 //! moved to 13:00 by an exception. Needs `--features pg-tests` and `TEST_DATABASE_URL`;
 //! `scripts/contract.sh` enables it there. The demo transport asserts the same rows in
@@ -161,7 +161,7 @@ async fn seeded_weekly_sync_lists_its_monday_occurrences_and_the_moved_one() {
     let mut rows: Vec<(String, String)> = page
         .data
         .iter()
-        .filter(|e| e.title.starts_with("Platform team weekly sync"))
+        .filter(|e| e.title.starts_with("Leadership weekly sync"))
         .map(|e| (e.start_at.clone(), e.title.clone()))
         .collect();
     rows.sort();
@@ -171,19 +171,19 @@ async fn seeded_weekly_sync_lists_its_monday_occurrences_and_the_moved_one() {
         vec![
             (
                 "2026-12-07T02:30:00.000Z".to_owned(),
-                "Platform team weekly sync".to_owned()
+                "Leadership weekly sync".to_owned()
             ),
             (
                 "2026-12-14T02:30:00.000Z".to_owned(),
-                "Platform team weekly sync".to_owned()
+                "Leadership weekly sync".to_owned()
             ),
             (
                 "2026-12-21T06:00:00.000Z".to_owned(),
-                "Platform team weekly sync (moved for the release review)".to_owned()
+                "Leadership weekly sync (moved for the release review)".to_owned()
             ),
             (
                 "2026-12-28T02:30:00.000Z".to_owned(),
-                "Platform team weekly sync".to_owned()
+                "Leadership weekly sync".to_owned()
             ),
         ]
     );
