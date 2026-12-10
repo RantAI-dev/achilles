@@ -60,7 +60,9 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
   onDismissFocusUnavailable,
 }) => (
   <>
-  <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
+  <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0 overflow-x-auto">
+    {/* The toolbar content is wider than a phone page; scrolling here keeps focus from sliding the
+        whole page sideways inside main's overflow-hidden box. */}
     <div className="flex items-center gap-3 min-w-0">
       <div className="flex items-center gap-1 shrink-0">
         <Button
