@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
       match="$2"
       shift
       ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) awk 'NR == 1 { next } /^#/ { print; next } { exit }' "$0"; exit 0 ;;
     *) echo "usage: scripts/test-db-clean.sh [--drop] [--match REGEX]" >&2; exit 2 ;;
   esac
   shift
