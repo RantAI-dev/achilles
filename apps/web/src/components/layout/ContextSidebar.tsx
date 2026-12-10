@@ -68,7 +68,7 @@ import {
 } from '../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 
-export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) => {
+export const ContextSidebar: React.FC<{ className?: string; sheet?: boolean }> = ({ className, sheet = false }) => {
   const {
     activeModule: liveModule,
     sidebarOpen,
@@ -122,7 +122,7 @@ export const ContextSidebar: React.FC<{ className?: string }> = ({ className }) 
   } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
-  const open = sidebarOpen && liveModule !== 'home' && shellModules.includes(liveModule);
+  const open = (sidebarOpen || sheet) && liveModule !== 'home' && shellModules.includes(liveModule);
   // While the frame slides shut, keep showing the section it was showing instead of going blank.
   const shownRef = useRef(liveModule);
   const everOpen = useRef(false);
