@@ -8,6 +8,7 @@ import { SQL } from "bun";
 import { resolve } from "node:path";
 
 import { PASSWORD, WEB_ORIGIN } from "./fixtures.ts";
+import { startServer } from "./seed-fixtures.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const BIN = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? "target", "debug", "achilles-server");
@@ -81,29 +82,6 @@ async function query<T>(databaseUrl: string, text: string, ...params: unknown[])
   } finally {
     await db.close();
   }
-}
-
-/** Starts a server on a free port against `databaseUrl`; returns its base URL and a stop function. */
-async function startServer(databaseUrl: string): Promise<{ base: string; stop: () => void }> {
-  const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-  const port = probe.port;
-  probe.stop(true);
-  const proc = Bun.spawn([BIN], {
-    env: { ...env(databaseUrl), ACHILLES_HOST: "127.0.0.1", PORT: String(port) },
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 150; i++) {
-    try {
-      if ((await fetch(`${base}/health`)).ok) return { base, stop: () => proc.kill() };
-    } catch {
-      // not up yet
-    }
-    await Bun.sleep(100);
-  }
-  proc.kill();
-  throw new Error("the bootstrap test server did not answer /health within 15 s");
 }
 
 const UNREACHABLE = "postgres://nobody:s3cret-pw@127.0.0.1:1/none";
