@@ -147,6 +147,36 @@ expect_rc_nonzero; expect_state failed-sha "$C"; expect_state current-sha "$B"; 
 expect_release "$C"; lacks "^up sha"
 teardown
 
+setup "a failed migrate puts its error in the journal and reads no stdin"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"; failing migrate
+PATH="$T/fakebin:$PATH" bash "$BIN/deploy.sh" >"$T/out" 2>&1 <<<"a line the caller typed"; echo $? >"$T/rc"
+expect_rc_nonzero; expect_state failed-sha "$C"
+grep -q "achilles-staging: migrate: migrate error: .*Temporary failure in name resolution" "$T/out" \
+  || fail "migrate's error is not in the output: $(cat "$T/out")"
+lacks "migrate-read-stdin"
+teardown
+
+setup "postgres that lost its service name when the network was recreated is recreated before migrate"
+# Compose 2.40.3 reattaches a running container without its alias when TARGET's compose.yaml
+# recreates the network (docs/staging.md, "Changing the network").
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"; echo "sha-$C" >"$FAKE_DIR/lose-alias-on"
+run deploy.sh
+expect_rc 0; expect_state current-sha "$C"
+before "up-postgres sha-$C" "recreate-postgres sha-$C"; before "recreate-postgres sha-$C" "migrate sha-$C"
+grep -q "postgres is not reachable by its service name; recreating its container" "$T/out" || fail "no log line for the recreate: $(cat "$T/out")"
+teardown
+
+setup "postgres with its service name is not recreated"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"; run deploy.sh
+expect_rc 0; lacks "^recreate-postgres"; has "inspect-dns postgres"
+teardown
+
+setup "postgres that stays without its service name stops the deploy before migrate"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"; echo "sha-$C" >"$FAKE_DIR/lose-alias-on"; : >"$FAKE_DIR/no-alias-sticky"
+run deploy.sh
+expect_rc_nonzero; lacks "^migrate"; expect_state failed-sha "<absent>"; expect_state current-sha "$B"; expect_release "$B"
+teardown
+
 setup "ready probe failure marks the SHA failed"
 deployed "$B"; ancestor "$B" "$C"; revision "$C"; failing ready; run deploy.sh
 expect_rc_nonzero; expect_state failed-sha "$C"; expect_state current-sha "$B"
@@ -615,6 +645,14 @@ expect_rc 1
 grep -q "MISMATCH achilles-staging-postgres-1 is running but has no address" "$T/out" || fail "a detached postgres passed: $(cat "$T/out")"
 grep -q "MISMATCH achilles-staging-caddy-1 has 10.203.71.67, compose.yaml gives it 10.203.71.10" "$T/out" \
   || fail "Caddy off its static address passed: $(cat "$T/out")"
+teardown
+
+net_setup "recreate-network --check fails on a container that does not answer to its service name"
+live_planned; echo postgres >"$FAKE_DIR/no-alias"; run recreate-network.sh --check
+expect_rc 1
+grep -q "MISMATCH achilles-staging-postgres-1 does not answer to its service name postgres" "$T/out" \
+  || fail "a postgres without its alias passed: $(cat "$T/out")"
+[ "$(grep -c MISMATCH "$T/out")" -eq 1 ] || fail "other containers were reported: $(cat "$T/out")"
 teardown
 
 net_setup "recreate-network --dry-run prints the steps and changes nothing"

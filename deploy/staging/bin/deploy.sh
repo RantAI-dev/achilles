@@ -9,6 +9,21 @@ env_val() {
   sed -n "s/^$1=//p" "$STG_ENV_FILE" | head -n1 | tr -d '\r'
 }
 
+# Starts PostgreSQL and makes sure the service name `postgres` resolves to it. When this up
+# recreates the network (an IPAM change, docs/staging.md), Compose reattaches the running container
+# without its alias and migrate cannot find the database; recreating the container brings it back.
+up_postgres() {
+  local id
+  stg_compose up -d --wait postgres >/dev/null 2>&1 || return 1
+  id="$(stg_compose ps -q postgres 2>/dev/null | head -n1)"
+  [ -n "$id" ] || return 1
+  stg_container_has_dns_name postgres "$id" && return 0
+  stg_log "postgres is not reachable by its service name; recreating its container"
+  stg_compose up -d --wait --no-deps --force-recreate postgres >/dev/null 2>&1 || return 1
+  id="$(stg_compose ps -q postgres 2>/dev/null | head -n1)"
+  [ -n "$id" ] && stg_container_has_dns_name postgres "$id"
+}
+
 restore_pre_migrate() {
   local sha="$1"
   if [ -n "$sha" ]; then
@@ -148,7 +163,7 @@ docker pull "$STG_WEB_IMAGE:sha-$target_sha" >/dev/null || stg_die "failed to pu
 if [ -n "$current_sha" ]; then
   stg_release_set "$current_sha"
   git -C "$STG_REPO" checkout --detach "$current_sha" >/dev/null 2>&1 || stg_die "failed to checkout $current_sha"
-  if ! stg_compose up -d --wait postgres >/dev/null 2>&1; then
+  if ! up_postgres; then
     restore_pre_migrate "$current_sha"
     stg_die "postgres failed to start on $current_sha before pre-deploy dump"
   fi
@@ -167,16 +182,23 @@ if ! git -C "$STG_REPO" checkout --detach "$target_sha" >/dev/null 2>&1; then
   stg_die "failed to checkout $target_sha"
 fi
 
-if ! stg_compose up -d --wait postgres >/dev/null 2>&1; then
+if ! up_postgres; then
   restore_pre_migrate "$current_sha"
   stg_die "postgres failed to start for $target_sha"
 fi
 
 stg_log "running migrations for $target_sha"
-if ! stg_compose run --rm --no-deps server migrate >/dev/null 2>&1; then
+# compose run reads stdin, so it gets /dev/null. On failure the last lines of migrate's own output
+# reach the journal: they are the error and the migrations log, never the DSN (it rides the
+# environment) and never a mail link (only `serve` sends mail).
+migrate_out="$(mktemp)"
+if ! stg_compose run --rm --no-deps server migrate </dev/null >"$migrate_out" 2>&1; then
+  tail -n 20 "$migrate_out" | sed 's/^/achilles-staging: migrate: /' >&2
+  rm -f "$migrate_out"
   mark_failed "$target_sha" "fail-migrate"
   stg_die "migrate failed for $target_sha"
 fi
+rm -f "$migrate_out"
 
 stg_log "starting stack for $target_sha"
 if ! stg_up -d --wait --remove-orphans; then

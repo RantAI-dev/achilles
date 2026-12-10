@@ -82,6 +82,10 @@ if live="$(docker network inspect "$net" 2>/dev/null)"; then
     # achilles-staging-caddy-1 and achilles-staging-server-run-0a1b2c are services caddy and server.
     svc="${name#"$STG_PROJECT"-}"
     svc="$(sed -E 's/-(run-[0-9a-f]+|[0-9]+)$//' <<<"$svc")"
+    # A service container must answer to its service name: other containers reach it by that name.
+    if [[ "$name" != *-run-* ]] && ! stg_container_has_dns_name "$svc" "$name"; then
+      problem "$name does not answer to its service name $svc on $net"
+    fi
     want="$(awk -v s="$svc" '$1 == s { print $2 }' <<<"$statics")"
     if [ -n "$want" ]; then
       if [ "$addr" = "$want" ]; then report "ok       $name $addr (static)"; else problem "$name has $addr, compose.yaml gives it $want"; fi

@@ -102,6 +102,20 @@ fake_docker() {
     pull)
       log "pull ${2:-}"; fails pull && { echo "fake: pull failed" >&2; exit 1; }; exit 0 ;;
     inspect|image)
+      if [[ " $* " == *NetworkSettings.Networks* ]]; then
+        # A container's networks. It answers to its service name (fake-postgres and
+        # achilles-staging-caddy-1 are postgres and caddy) unless that service is a line in
+        # $FAKE_DIR/no-alias, the state Compose leaves after it recreates the network.
+        local c="${*: -1}" svc
+        svc="${c#fake-}"; svc="${svc#achilles-staging-}"; svc="${svc%-[0-9]*}"
+        log "inspect-dns $svc"
+        if [ -f "$FAKE_DIR/no-alias" ] && grep -qx "$svc" "$FAKE_DIR/no-alias"; then
+          printf '{"achilles-staging_achilles":{"DNSNames":["%s","0123abcd"],"Aliases":null}}\n' "$c"
+        else
+          printf '{"achilles-staging_achilles":{"DNSNames":["%s","%s","0123abcd"],"Aliases":["%s","%s"]}}\n' "$c" "$svc" "$c" "$svc"
+        fi
+        exit 0
+      fi
       if printf '%s ' "$@" | grep -q revision; then
         log "inspect-revision"; cat "$FAKE_DIR/revision"; exit 0
       fi
@@ -175,6 +189,7 @@ fake_docker() {
         # A service's containers. Ids are printed only while $FAKE_DIR/server-running exists, so a
         # test chooses whether the server was running before a restore.
         log "ps ${*: -1}"
+        if [ "${*: -1}" = postgres ]; then echo fake-postgres; exit 0; fi
         [ -f "$FAKE_DIR/server-running" ] && echo fakecontainerid
         exit 0
       elif [[ "$args" == *" config "* ]]; then
@@ -186,9 +201,28 @@ fake_docker() {
       elif [[ "$args" == *" stop "* ]]; then
         log "stop ${*: -1}"; exit 0
       elif [[ "$args" == *" migrate "* ]]; then
-        log "migrate $tag"; fails migrate && exit 1; exit 0
+        # compose run hands its stdin to the container; record when migrate could read the caller's.
+        if IFS= read -r -t 1 _ 2>/dev/null; then log "migrate-read-stdin"; fi
+        log "migrate $tag"
+        if fails migrate; then
+          echo 'migrate error: database error: error communicating with database: failed to lookup address information: Temporary failure in name resolution' >&2
+          exit 1
+        fi
+        exit 0
       elif [[ "$args" == *" up "* ]]; then
-        if [[ "$args" == *" postgres "* ]]; then log "up-postgres $tag"; exit 0; fi
+        if [[ "$args" == *" postgres "* ]]; then
+          if [[ "$args" == *" --force-recreate "* ]]; then
+            # A recreated container joins the network with its alias, unless the test made the
+            # loss stick ($FAKE_DIR/no-alias-sticky).
+            log "recreate-postgres $tag"
+            [ -f "$FAKE_DIR/no-alias-sticky" ] || rm -f "$FAKE_DIR/no-alias"
+            exit 0
+          fi
+          log "up-postgres $tag"
+          # The up that recreates the network: the release named in $FAKE_DIR/lose-alias-on.
+          [ "$(cat "$FAKE_DIR/lose-alias-on" 2>/dev/null)" = "$tag" ] && echo postgres >"$FAKE_DIR/no-alias"
+          exit 0
+        fi
         log "up $tag"; fails up && exit 1; exit 0
       elif [[ "$args" == *" cp "* ]]; then
         local last="${*: -1}"; log "cp"; mkdir -p "$(dirname "$last")"; echo FAKECERT >"$last"; exit 0
