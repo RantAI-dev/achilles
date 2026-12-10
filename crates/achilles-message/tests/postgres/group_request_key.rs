@@ -57,17 +57,24 @@ async fn same_key_from_the_same_creator_returns_the_first_group() {
     assert!(matches!(first, ConversationOutcome::Created(_)));
     let first_id = id_of(&first);
 
-    // The retry's body is not compared: its name is ignored and the first group comes back.
+    // The same body under the same key replays the first group and writes nothing.
     let again = f
         .service
-        .create_channel_with_key(&c, group("Something else"), Some("retry-key-1"))
+        .create_channel_with_key(&c, group("Planning"), Some("retry-key-1"))
         .await
         .unwrap();
     assert!(matches!(again, ConversationOutcome::Existing(_)));
     assert_eq!(id_of(&again), first_id);
-    match again {
-        ConversationOutcome::Existing(conv) => assert_eq!(conv.name.as_deref(), Some("Planning")),
-        ConversationOutcome::Created(_) => panic!("a repeated key created a second group"),
+
+    // Another body under the same key is a conflict and writes nothing.
+    match f
+        .service
+        .create_channel_with_key(&c, group("Something else"), Some("retry-key-1"))
+        .await
+    {
+        Err(MessageError::Conflict(_)) => {}
+        Err(other) => panic!("expected a conflict, got {other:?}"),
+        Ok(_) => panic!("a reused key with another body created or replayed a group"),
     }
 
     assert_eq!(rows_named(&f, org_id, "Planning").await, 1);
@@ -173,5 +180,84 @@ async fn malformed_key_is_a_field_error_and_writes_nothing() {
     }
 
     assert_eq!(rows_named(&f, org_id, "Ops").await, 0);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_reused_key_with_another_member_list_is_a_conflict() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let bob = f.create_user(org_id, "member", "Bob").await;
+    let c = caller(org_id, alice, OrgRole::Member);
+    let with_bob = |ids: Vec<Uuid>| CreateChannelInput {
+        name: "Hiring loop".to_owned(),
+        description: String::new(),
+        member_ids: ids.iter().map(Uuid::to_string).collect(),
+        is_external: false,
+    };
+
+    let first = f
+        .service
+        .create_channel_with_key(&c, with_bob(vec![bob]), Some("roster-key-1"))
+        .await
+        .unwrap();
+    let first_id = id_of(&first);
+    // The member list is part of the request: the same key with no member is a conflict.
+    match f
+        .service
+        .create_channel_with_key(&c, with_bob(Vec::new()), Some("roster-key-1"))
+        .await
+    {
+        Err(MessageError::Conflict(_)) => {}
+        Err(other) => panic!("expected a conflict, got {other:?}"),
+        Ok(_) => panic!("a reused key with another member list was accepted"),
+    }
+    // The original body still replays the first group.
+    let again = f
+        .service
+        .create_channel_with_key(&c, with_bob(vec![bob]), Some("roster-key-1"))
+        .await
+        .unwrap();
+    assert_eq!(id_of(&again), first_id);
+    assert_eq!(rows_named(&f, org_id, "Hiring loop").await, 1);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn concurrent_requests_with_one_key_and_other_bodies_make_one_group() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let alice = f.create_user(org_id, "member", "Alice").await;
+    let c = caller(org_id, alice, OrgRole::Member);
+
+    let mut handles = Vec::with_capacity(2);
+    for name in ["Roadmap A", "Roadmap B"] {
+        let svc = f.service.clone();
+        let who = c.clone();
+        handles.push(tokio::spawn(async move {
+            svc.create_channel_with_key(&who, group(name), Some("concurrent-conflict-1"))
+                .await
+        }));
+    }
+    let mut created = 0;
+    let mut conflicts = 0;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(ConversationOutcome::Created(_)) => created += 1,
+            Ok(ConversationOutcome::Existing(_)) => panic!("the other body replayed"),
+            Err(MessageError::Conflict(_)) => conflicts += 1,
+            Err(other) => panic!("unexpected error {other:?}"),
+        }
+    }
+    assert_eq!((created, conflicts), (1, 1));
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM conversations WHERE org_id = $1 AND request_key = 'concurrent-conflict-1'",
+    )
+    .bind(org_id)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1);
     f.finish().await;
 }

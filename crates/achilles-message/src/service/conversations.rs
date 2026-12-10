@@ -28,8 +28,8 @@ use crate::types::{
     Conversation, ConversationKind, ConversationOutcome, CreateChannelInput, Member, Page,
 };
 use crate::validation::{
-    MAX_ADD_MEMBERS_INPUT, MAX_CHANNEL_MEMBERS_INPUT, field_error, validate_channel_text,
-    validate_idempotency_key,
+    MAX_ADD_MEMBERS_INPUT, MAX_CHANNEL_MEMBERS_INPUT, compute_channel_request_hash, field_error,
+    validate_channel_text, validate_idempotency_key,
 };
 
 #[derive(Serialize)]
@@ -53,6 +53,8 @@ pub struct PreparedChannel {
     contact_inputs: Vec<(usize, Uuid, Uuid)>,
     /// The validated `Idempotency-Key` of a keyed group create; `None` for every other create.
     request_key: Option<String>,
+    /// The request hash stored with `request_key` (W3-32); `None` exactly when there is no key.
+    request_hash: Option<[u8; 32]>,
 }
 
 impl MessageService {
@@ -282,6 +284,16 @@ impl MessageService {
                 )
             })
             .collect();
+        // The hash covers the request as sent (W3-32): a repeat of the key must match it.
+        let request_hash = match request_key {
+            Some(_) => Some(compute_channel_request_hash(
+                &name,
+                &description,
+                input.is_external,
+                &input.member_ids,
+            )?),
+            None => None,
+        };
         Ok(PreparedChannel {
             name,
             description,
@@ -289,6 +301,7 @@ impl MessageService {
             members,
             contact_inputs,
             request_key,
+            request_hash,
         })
     }
 
@@ -532,6 +545,7 @@ async fn create_channel_core(
         members,
         contact_inputs,
         request_key,
+        request_hash,
     } = prepared;
     let caller_role = find_active_org_member(&mut **tx, caller.org_id, caller.user_id)
         .await?
@@ -568,8 +582,8 @@ async fn create_channel_core(
     // no row inserted and loads the committed conversation (the same pattern as dm_key).
     let inserted_id = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO conversations \
-         (id, org_id, kind, name, description, dm_key, created_by, is_external, request_key) \
-         VALUES ($1, $2, 'channel', $3, $4, NULL, $5, $6, $7) \
+         (id, org_id, kind, name, description, dm_key, created_by, is_external, request_key, request_hash) \
+         VALUES ($1, $2, 'channel', $3, $4, NULL, $5, $6, $7, $8) \
          ON CONFLICT (org_id, created_by, request_key) WHERE request_key IS NOT NULL DO NOTHING \
          RETURNING id",
     )
@@ -580,12 +594,14 @@ async fn create_channel_core(
     .bind(caller.user_id)
     .bind(is_external)
     .bind(request_key.as_deref())
+    .bind(request_hash.as_ref().map(|hash| hash.as_slice()))
     .fetch_optional(&mut **tx)
     .await?;
 
     if inserted_id.is_none() {
-        let existing_id = sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM conversations \
+        // A concurrent loser reads the winner's committed hash here, so it compares like a later repeat.
+        let (existing_id, stored_hash) = sqlx::query_as::<_, (Uuid, Option<Vec<u8>>)>(
+            "SELECT id, request_hash FROM conversations \
              WHERE org_id = $1 AND created_by = $2 AND request_key = $3",
         )
         .bind(caller.org_id)
@@ -596,6 +612,11 @@ async fn create_channel_core(
         .ok_or_else(|| {
             MessageError::Internal("no conversation for a request key that conflicted".to_owned())
         })?;
+        if stored_hash.as_deref() != request_hash.as_ref().map(|hash| hash.as_slice()) {
+            return Err(MessageError::Conflict(
+                "Idempotency-Key was already used for a different request.",
+            ));
+        }
         let conv = fetch_conversation(&mut **tx, existing_id, caller.org_id, caller.user_id)
             .await?
             .ok_or(MessageError::NotFound)?;
