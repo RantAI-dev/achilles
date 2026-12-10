@@ -395,6 +395,24 @@ describe('presence hints in livekitSession', () => {
     await session.leave();
   });
 
+  it('clears announced hints when the room disconnects', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'guest-user-1' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(true);
+    room.emit(RoomEvent.Disconnected, DisconnectReason.CLIENT_INITIATED);
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(false);
+    await session.leave();
+  });
+
   it('drops an announced hint after the ttl', async () => {
     jest.useFakeTimers();
     const session = await createLiveKitAdapter().connect(baseOptions);

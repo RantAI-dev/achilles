@@ -16,6 +16,7 @@ export interface PresenceHints {
   forgetAnnounced(identity: string): void;
   forgetLeft(identity: string): void;
   forget(identity: string): void;
+  clear(): void;
   liveAnnounced(): AnnouncedPresence[];
   hasLeft(identity: string): boolean;
   liveLeft(): string[];
@@ -61,6 +62,10 @@ export function createPresenceHints(
     forget(identity) {
       announced.delete(identity);
       left.delete(identity);
+    },
+    clear() {
+      announced.clear();
+      left.clear();
     },
     liveAnnounced() {
       prune();
