@@ -501,27 +501,32 @@ async fn agree_on_random_tuple_set(seed: u64) {
 
 /// Two processes whose TEST_DATABASE_URL names different databases on one server each build the
 /// template at once. The advisory lock is per database, so neither waits for the other. The old
-/// build dropped a fixed `_building` name, which killed the other's build.
+/// build dropped a fixed `_building` name, which killed the other's build; the second builder's
+/// admin session parks on a scratch database this test creates and drops, never on template1 or
+/// template0, whose use by any session fails every CREATE DATABASE that copies template1.
 #[tokio::test]
 async fn two_builders_on_different_databases_build_one_template_without_dropping_each_other() {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
     let options = PgConnectOptions::from_str(&url).expect("TEST_DATABASE_URL parses");
-    let other_db = if options.get_database() == Some("postgres") {
-        "template1"
-    } else {
-        "postgres"
-    };
-    let other = options.clone().database(other_db);
     let admin_a = PgPoolOptions::new()
         .max_connections(1)
         .connect_with(options.clone())
         .await
         .expect("connect to TEST_DATABASE_URL");
+    // The second builder parks on its own scratch database, never on template1 or template0: any
+    // session on those fails every CREATE DATABASE that copies template1 on this server (55006)
+    // while it lasts.
+    let scratch = format!("achilles_tmpl_race_scratch_{}", Uuid::now_v7().simple());
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{scratch}\"")))
+        .execute(&admin_a)
+        .await
+        .expect("create the scratch database");
+    let other = options.clone().database(&scratch);
     let admin_b = PgPoolOptions::new()
         .max_connections(1)
         .connect_with(other.clone())
         .await
-        .expect("connect to the second database");
+        .expect("connect to the scratch database");
     let name = format!("achilles_tmpl_race_{}", Uuid::now_v7().simple());
     // The sleep keeps both builds open at once, so the rename race really happens.
     let files = vec![
@@ -534,27 +539,43 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
             "SELECT pg_sleep(1);".to_owned(),
         ),
     ];
-    let (a, b) = tokio::join!(
-        build_template(&admin_a, &options, &name, files.clone()),
-        build_template(&admin_b, &other, &name, files),
-    );
-    // Read the template before dropping it: a template accepts no connections until it is opened.
-    sqlx::raw_sql(AssertSqlSafe(format!(
-        "ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS true"
-    )))
-    .execute(&admin_a)
-    .await
-    .expect("open the template for reading");
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect_with(options.clone().database(&name))
+    // Spawned, so one builder's panic cannot drop the other mid-build, and the cleanup below
+    // always runs before the panics are reported.
+    let a = tokio::spawn({
+        let admin = admin_a.clone();
+        let options = options.clone();
+        let name = name.clone();
+        let files = files.clone();
+        async move { build_template(&admin, &options, &name, files).await }
+    })
+    .await;
+    let b = tokio::spawn({
+        let admin = admin_b.clone();
+        let options = other.clone();
+        let name = name.clone();
+        async move { build_template(&admin, &options, &name, files).await }
+    })
+    .await;
+    let mut has_table = false;
+    if a.is_ok() && b.is_ok() {
+        // Read the template before dropping it: a template accepts no connections until it is opened.
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS true"
+        )))
+        .execute(&admin_a)
         .await
-        .expect("connect to the template");
-    let has_table: bool = sqlx::query_scalar("SELECT to_regclass('race_marker') IS NOT NULL")
-        .fetch_one(&pool)
-        .await
-        .expect("look for the table");
-    pool.close().await;
+        .expect("open the template for reading");
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone().database(&name))
+            .await
+            .expect("connect to the template");
+        has_table = sqlx::query_scalar("SELECT to_regclass('race_marker') IS NOT NULL")
+            .fetch_one(&pool)
+            .await
+            .expect("look for the table");
+        pool.close().await;
+    }
     let prefix = format!("{name}_b_");
     let leftovers: Vec<String> = sqlx::query_scalar("SELECT datname::text FROM pg_database")
         .fetch_all(&admin_a)
@@ -569,8 +590,20 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
     .execute(&admin_a)
     .await
     .expect("drop the synthetic template");
-    assert_eq!(a, name, "builder on TEST_DATABASE_URL");
-    assert_eq!(b, name, "builder on the second database");
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS \"{scratch}\" WITH (FORCE)"
+    )))
+    .execute(&admin_a)
+    .await
+    .expect("drop the scratch database");
+    if let Err(err) = a {
+        std::panic::resume_unwind(err.into_panic());
+    }
+    if let Err(err) = b {
+        std::panic::resume_unwind(err.into_panic());
+    }
+    assert_eq!(a.unwrap(), name, "builder on TEST_DATABASE_URL");
+    assert_eq!(b.unwrap(), name, "builder on the scratch database");
     assert!(
         has_table,
         "the template holds the table from the first migration"
