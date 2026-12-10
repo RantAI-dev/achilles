@@ -105,7 +105,9 @@ export const AppRail: React.FC = () => {
           onKeyDown={
             reorderable
               ? (e) => {
-                  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+                  // Alt alone: Ctrl+Alt+Up/Down is an OS shortcut on GNOME and some Windows drivers.
+                  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
                   e.preventDefault();
                   moveByKey(id, e.key === 'ArrowUp' ? -1 : 1);
                 }
