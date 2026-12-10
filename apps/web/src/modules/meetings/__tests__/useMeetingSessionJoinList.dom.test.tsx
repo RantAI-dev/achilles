@@ -3,7 +3,7 @@
 // guard that stops the abandoned session may not stop the invalidation with it.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
