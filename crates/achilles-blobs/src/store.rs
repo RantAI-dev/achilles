@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use achilles_core::s3_config::S3Config;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, Uri};
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
@@ -66,12 +66,27 @@ pub trait ObjectStore: Send + Sync {
     /// Deletes `key`. S3 answers a missing key with success, so a 404 here (no such bucket) is an
     /// error, never "already deleted".
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>>;
+
+    /// Writes `bytes` to `key` with `content_type`. Stores that cannot write return an error, so
+    /// implementors that only read or copy need not change.
+    fn put<'a>(
+        &'a self,
+        _key: &'a str,
+        _bytes: Bytes,
+        _content_type: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async {
+            Err(StoreError::Upstream(
+                "put is not supported by this object store".to_owned(),
+            ))
+        })
+    }
 }
 
 /// Real S3 client over `hyper`, `hyper-util`, and `hyper-rustls` (ring + webpki-roots).
 /// Redirects are never followed.
 pub struct S3ObjectStore {
-    client: Client<HttpsConnector<HttpConnector>, Empty<Bytes>>,
+    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     endpoint: String,
     bucket: String,
     creds: Credentials,
@@ -135,6 +150,18 @@ impl S3ObjectStore {
         path: &str,
         extra_headers: &[(&str, &str)],
     ) -> Result<http::Response<Incoming>, StoreError> {
+        self.send_signed_body(method, path, extra_headers, Bytes::new())
+            .await
+    }
+
+    async fn send_signed_body(
+        &self,
+        method: Method,
+        path: &str,
+        extra_headers: &[(&str, &str)],
+        body: Bytes,
+    ) -> Result<http::Response<Incoming>, StoreError> {
+        let payload_sha256 = hex::encode(Sha256::digest(&body));
         let sig_req = sigv4::Request {
             method: method.as_str(),
             endpoint: &self.endpoint,
@@ -142,14 +169,20 @@ impl S3ObjectStore {
             query: &[],
             headers: extra_headers,
         };
-        let signed_headers = sigv4::sign_headers(&self.creds, &sig_req, SystemTime::now());
+        let signed_headers = sigv4::sign_headers_with_payload(
+            &self.creds,
+            &sig_req,
+            SystemTime::now(),
+            &payload_sha256,
+        );
         let full_uri: Uri = format!("{}{}", self.endpoint, sigv4::encode_path(path))
             .parse()
             .map_err(|err| StoreError::Upstream(format!("invalid request uri: {err}")))?;
 
         // A bodiless PUT (CopyObject) needs an explicit length: AWS S3 answers 411 without one, and
-        // hyper sends no Content-Length for an empty body.
-        let bodiless_put = method == Method::PUT;
+        // hyper sends no Content-Length for an empty body. A PUT with bytes names its length in
+        // `extra_headers`, so it is not sent twice.
+        let bodiless_put = method == Method::PUT && body.is_empty();
         let mut builder = Request::builder().method(method).uri(full_uri);
         if bodiless_put {
             builder = builder.header(http::header::CONTENT_LENGTH, HeaderValue::from_static("0"));
@@ -172,7 +205,7 @@ impl S3ObjectStore {
         }
 
         let request = builder
-            .body(Empty::<Bytes>::new())
+            .body(Full::new(body))
             .map_err(|err| StoreError::Upstream(format!("build request failed: {err}")))?;
 
         self.client
@@ -284,6 +317,36 @@ impl ObjectStore for S3ObjectStore {
                 content_type,
                 content_disposition,
             })
+        })
+    }
+
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        content_type: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let path = self.object_path(key);
+            let length = bytes.len().to_string();
+            let res = self
+                .send_signed_body(
+                    Method::PUT,
+                    &path,
+                    &[
+                        ("content-type", content_type),
+                        ("content-length", length.as_str()),
+                    ],
+                    bytes,
+                )
+                .await?;
+            let status = res.status();
+            if status.is_success() {
+                return Ok(());
+            }
+            // The error body names the cause for the log; it is never returned to a client.
+            let _body = read_bounded_body(res.into_body(), MAX_ERROR_BODY_BYTES).await?;
+            Err(StoreError::Upstream(format!("PUT returned {status}")))
         })
     }
 
@@ -477,5 +540,127 @@ mod tests {
             test_store(truncated_ep).read_verified("k", 20).await,
             Err(StoreError::Upstream(_))
         ));
+    }
+
+    /// Serves one request with `response` and yields the raw bytes the client sent.
+    async fn capture_one(response: &'static [u8]) -> (String, tokio::task::JoinHandle<Vec<u8>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(chunk.get(..n).unwrap_or_default());
+                if request_complete(&raw) {
+                    break;
+                }
+            }
+            let _ = sock.write_all(response).await;
+            let _ = sock.shutdown().await;
+            raw
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    /// True once the headers and the `Content-Length` bytes of the body have arrived.
+    fn request_complete(raw: &[u8]) -> bool {
+        let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+            return false;
+        };
+        let head = String::from_utf8_lossy(raw.get(..end).unwrap_or_default()).to_ascii_lowercase();
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        raw.len() >= end + 4 + length
+    }
+
+    #[tokio::test]
+    async fn put_sends_the_bytes_with_their_digest_and_type() {
+        let body = b"RIFF\x00\x00\x00\x00WEBPVP8 demo".to_vec();
+        let (ep, captured) = capture_one(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").await;
+        test_store(ep)
+            .put("blobs/o/i/a", Bytes::from(body.clone()), "image/webp")
+            .await
+            .unwrap();
+
+        let raw = captured.await.unwrap();
+        let head = String::from_utf8_lossy(&raw).to_string();
+        assert!(
+            head.starts_with("PUT /b/blobs/o/i/a HTTP/1.1\r\n"),
+            "{head}"
+        );
+        assert!(head.contains("content-type: image/webp\r\n"), "{head}");
+        assert!(
+            head.contains(&format!("content-length: {}\r\n", body.len())),
+            "{head}"
+        );
+        let digest = hex::encode(Sha256::digest(&body));
+        assert!(
+            head.contains(&format!("x-amz-content-sha256: {digest}\r\n")),
+            "the signed payload hash is the body's digest: {head}"
+        );
+        assert!(head.contains("authorization: AWS4-HMAC-SHA256 "), "{head}");
+        assert!(raw.ends_with(&body), "the body follows the headers");
+    }
+
+    #[tokio::test]
+    async fn put_maps_a_refused_write_to_upstream() {
+        let (ep, _captured) =
+            capture_one(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await;
+        let err = test_store(ep)
+            .put("k", Bytes::from_static(b"x"), "image/webp")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Upstream(_)), "{err:?}");
+    }
+
+    struct ReadOnly;
+
+    impl ObjectStore for ReadOnly {
+        fn head<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn copy<'a>(
+            &'a self,
+            _from: &'a str,
+            _to: &'a str,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            Box::pin(async { Err(StoreError::Missing) })
+        }
+
+        fn read_verified<'a>(
+            &'a self,
+            _key: &'a str,
+            _max_bytes: u64,
+        ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
+            Box::pin(async { Err(StoreError::Missing) })
+        }
+
+        fn delete<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn default_put_reports_unsupported_without_writing() {
+        let err = ReadOnly
+            .put("k", Bytes::from_static(b"x"), "image/webp")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            StoreError::Upstream("put is not supported by this object store".to_owned())
+        );
     }
 }

@@ -97,13 +97,24 @@ pub fn sign_headers(
     req: &Request<'_>,
     now: SystemTime,
 ) -> Vec<(String, String)> {
+    sign_headers_with_payload(creds, req, now, EMPTY_SHA256)
+}
+
+/// Like [`sign_headers`], for a body whose SHA-256 hex digest is `payload_sha256`.
+#[must_use]
+pub fn sign_headers_with_payload(
+    creds: &Credentials,
+    req: &Request<'_>,
+    now: SystemTime,
+    payload_sha256: &str,
+) -> Vec<(String, String)> {
     let (date_stamp, amz_date) = format_amz_dates(now);
     let scope = format!("{date_stamp}/{}/s3/aws4_request", creds.region);
     let credential = format!("{}/{scope}", creds.access_key_id);
 
     let amz_headers = [
         ("x-amz-date", amz_date.as_str()),
-        ("x-amz-content-sha256", EMPTY_SHA256),
+        ("x-amz-content-sha256", payload_sha256),
     ];
     let (canonical_headers, signed_headers) =
         canonicalize_headers(req.endpoint, req.headers, &amz_headers);
@@ -111,7 +122,7 @@ pub fn sign_headers(
     let canonical_uri = encode_path(req.path);
 
     let canonical_request = format!(
-        "{}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{EMPTY_SHA256}",
+        "{}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_sha256}",
         req.method
     );
     let signature =
@@ -122,7 +133,7 @@ pub fn sign_headers(
 
     vec![
         ("x-amz-date".to_owned(), amz_date),
-        ("x-amz-content-sha256".to_owned(), EMPTY_SHA256.to_owned()),
+        ("x-amz-content-sha256".to_owned(), payload_sha256.to_owned()),
         ("authorization".to_owned(), authorization),
     ]
 }
