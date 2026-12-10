@@ -195,7 +195,7 @@ export function roomClashes(
   const clash = candidates.some(
     (c) => findHoldConflicts(ctx.store.calendar.events.values(), orgId, roomId, c.startAtMs, c.endAtMs, ignore).length > 0,
   );
-  if (clash) ctx.store.audit(orgId, 'calendar.room_booking_conflict', 'room', roomId);
+  if (clash) ctx.store.audit(orgId, 'calendar.room_booking_conflict', 'meeting_room', roomId);
   return clash;
 }
 
