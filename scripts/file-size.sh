@@ -36,15 +36,15 @@ if [ -f "$base" ]; then while IFS=$'\t' read -r p n; do [ -n "${p:-}" ] && froze
 declare -A lines=() is_test=()
 files_present="$(while IFS= read -r f; do [ -n "$f" ] && [ -f "$f" ] && printf '%s\n' "$f"; done <<< "$files")"
 while IFS=$'\t' read -r n f; do [ -n "${f:-}" ] && lines["$f"]="$n"; done < <(
-  printf '%s\n' "$files_present" | grep -v '\.rs$' | tr '\n' '\0' \
+  printf '%s\n' "$files_present" | grep -v -e '\.rs$' -e '^$' | tr '\n' '\0' \
     | xargs -0 -r -n 500 sh -c 'wc -l -- "$@" /dev/null' _ \
     | awk 'skip { skip = 0; next } { n = $1; sub(/^[[:space:]]*[0-9]+ /, "") } $0 == "/dev/null" { skip = 1; next } { print n "\t" $0 }')
-# Rust files: lines up to the inline `#[cfg(test)]` module. A file whose first line is that module
-# prints nothing and keeps length 0 below.
+# Rust files: lines up to the inline `#[cfg(test)]` module. An empty file prints nothing and keeps
+# length 0 below. The ./ prefix stops awk from reading a name like a=b.rs as a variable assignment.
 while IFS=$'\t' read -r n f; do [ -n "${f:-}" ] && lines["$f"]="$n"; done < <(
-  printf '%s\n' "$files_present" | grep '\.rs$' | tr '\n' '\0' \
+  printf '%s\n' "$files_present" | grep '\.rs$' | sed 's|^|./|' | tr '\n' '\0' \
     | xargs -0 -r -n 500 awk '
-        FNR == 1 { if (cur != "") print c "\t" cur; cur = FILENAME; c = 0; done = 0 }
+        FNR == 1 { if (cur != "") print c "\t" cur; cur = substr(FILENAME, 3); c = 0; done = 0 }
         !done && /^[[:space:]]*#\[cfg\(test\)\]/ { done = 1 }
         !done { c++ }
         END { if (cur != "") print c "\t" cur }')

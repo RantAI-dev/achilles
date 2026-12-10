@@ -58,5 +58,20 @@ check "check: a frozen file may shrink" 0 "$rc"
 echo "src/over\\.ts" > "$work/.agents/size-exempt"
 check "exempt: list drops it" 0 "$(run --list | grep -c 'src/over.ts')"
 
+# A name awk could read as an assignment is still counted.
+lines 25 "$work/a=b.rs"
+check "a=b.rs is counted" 1 "$(run --list | grep -c $'^25\ta=b.rs$')"
+
+# More files than one xargs batch (500): the over-limit file in the second batch is still found.
+big="$(mktemp -d)"; git -C "$big" init -q
+for i in $(seq 510); do printf 'x\n' > "$big/f$i.ts"; done
+xs 11 > "$big/f509.ts"
+check "second batch is counted" 1 "$(cd "$big" && FILE_MAX_LINES=10 bash "$script" --list 2>&1 | grep -c $'^11\tf509.ts$')"
+
+# A repository with no source files prints nothing on stderr.
+rs_only="$(mktemp -d)"; git -C "$rs_only" init -q; xs 3 > "$rs_only/README.md"
+check "no stderr without source files" "" "$(cd "$rs_only" && bash "$script" --list 2>&1 >/dev/null)"
+rm -rf "$big" "$rs_only"
+
 if [ "$failures" -gt 0 ]; then echo "file_size_test: $failures failed, $passed passed"; exit 1; fi
 echo "file_size_test: $passed passed"
