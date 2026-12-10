@@ -134,8 +134,9 @@ describe('ProfileMenu gating', () => {
     mountShell({ config: { mode: 'demo', hybrid: false }, features: ['tasks'] });
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
     await userEvent.click(await screen.findByRole('button', { name: /Switch persona/ }));
-    expect(screen.queryByText('External Guest')).toBeNull();
     const guestRow = (await screen.findByText(GUEST.name)).closest('button');
+    // After the findBy, so the list has rendered and the absence means something.
+    expect(screen.queryByText('External Guest')).toBeNull();
     expect(within(guestRow!).getByText(/· Guest/)).toBeTruthy();
   }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
@@ -143,9 +144,10 @@ describe('ProfileMenu gating', () => {
     // The seeded caller is the organization owner. The popover badge and the persona list read the same label.
     mountShell({ config: API_ONLY, features: ['tasks'] });
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
+    expect((await screen.findAllByText('Owner')).length).toBeGreaterThan(0);
+    // After the findBy, so the popover has rendered and the absence means something.
     expect(screen.queryByText('Org Admin')).toBeNull();
     expect(screen.queryByText('Org Owner')).toBeNull();
-    expect((await screen.findAllByText('Owner')).length).toBeGreaterThan(0);
   }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('shows email in profile subtitle when role and departmentName are both empty', async () => {
