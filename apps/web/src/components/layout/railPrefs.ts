@@ -71,3 +71,24 @@ export function useRailPrefs(userId: string, available: ModuleId[]) {
     reset: () => save(null),
   };
 }
+
+/** Moves one shown app by `delta` places; null when it is not shown or already at that end. */
+export function moveShownApp(shown: ModuleId[], id: ModuleId, delta: number): ModuleId[] | null {
+  const from = shown.indexOf(id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= shown.length) return null;
+  const next = [...shown];
+  next.splice(from, 1);
+  next.splice(to, 0, id);
+  return next;
+}
+
+/**
+ * Where to go when the open app is hidden from the rail: Home, else the first other module the
+ * user can open (shown apps first, so the landing page has a rail item).
+ */
+export function moduleAfterHiding(hiddenId: ModuleId, available: ModuleId[], shown: ModuleId[]): ModuleId | null {
+  if (hiddenId !== 'home' && available.includes('home')) return 'home';
+  const others = available.filter((id) => id !== hiddenId);
+  return shown.find((id) => id !== hiddenId && others.includes(id)) ?? others[0] ?? null;
+}
