@@ -7,6 +7,23 @@ use crate::events::time::{project_all_day, resolve_timed};
 
 const MAX_EXPAND_DATE: Date = Date::constant(2099, 12, 31);
 
+// Test-only count of expansion periods visited, so tests can assert on the
+// algorithm's shape (one pass, no restart per index) instead of wall-clock time.
+#[cfg(test)]
+thread_local! {
+    static PERIOD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_period_count() {
+    PERIOD_COUNT.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn period_count() -> usize {
+    PERIOD_COUNT.with(|c| c.get())
+}
+
 /// Expands `rule` from `start`, optionally filtered to `window`.
 ///
 /// Returns an empty `Vec` when `window` is `None` and the rule is unbounded.
@@ -195,6 +212,8 @@ fn expand_with_skip<F>(
             break;
         }
         period += 1;
+        #[cfg(test)]
+        PERIOD_COUNT.with(|c| c.set(c.get() + 1));
 
         for &date in &candidates {
             if date < dtstart_date {
@@ -515,7 +534,6 @@ pub(crate) fn nth_weekday_in_month(
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
     use std::collections::HashSet;
-    use std::time::Instant;
 
     use super::*;
     use crate::events::rrule::parse_rule;
@@ -533,12 +551,15 @@ mod tests {
         let skip_first: Timestamp = "2099-06-16T09:00:00Z".parse().unwrap();
         let replaced = HashSet::from([skip_first]);
 
-        let t0 = Instant::now();
+        reset_period_count();
         let next = next_occurrence_after(&rule, &start, after, &tz, |k| replaced.contains(&k))
             .expect("unbounded rule must yield an occurrence in 2099");
+        // The jump lands near `after` (48 h slack), so only the few periods
+        // from the jump to the answer are visited, not 36k from year 2000.
         assert!(
-            t0.elapsed().as_millis() < 250,
-            "initial_period should jump without scanning from 2000"
+            period_count() <= 8,
+            "initial_period should jump without scanning from 2000 (visited {} periods)",
+            period_count()
         );
         assert_eq!(
             next.instance_key(),

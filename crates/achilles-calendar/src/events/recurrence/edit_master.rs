@@ -877,15 +877,13 @@ fn validated_matches_existing(valid: &ValidatedEvent, existing: &ExistingEventVa
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
-    use std::time::Instant;
-
     use jiff::tz::TimeZone;
 
     use super::super::super::rrule::index_of_instance_key;
     use super::*;
 
     #[test]
-    fn following_split_at_2099_on_unbounded_daily_2000_series_is_under_250ms() {
+    fn following_split_at_2099_on_unbounded_daily_2000_series_scans_the_series_once() {
         let start = SeriesStart::Timed {
             start_local: "2000-01-01T09:00:00".parse().unwrap(),
             tz: TimeZone::get("Europe/London").unwrap(),
@@ -894,17 +892,17 @@ mod tests {
         let rule = parse_rule("FREQ=DAILY", &start, false).unwrap();
         let target_key: Timestamp = "2099-06-15T08:00:00Z".parse().unwrap();
 
-        let t0 = Instant::now();
+        super::super::super::rrule::reset_period_count();
         let k = index_of_instance_key(&rule, &start, target_key).unwrap();
         let capped = rule.cap_before(&start, k).unwrap();
-        let elapsed = t0.elapsed();
+        let periods = super::super::super::rrule::period_count();
 
         assert!(k > 36_000);
         assert_eq!(capped.canonical(), "FREQ=DAILY;UNTIL=20990614T080000Z");
+        // One pass per lookup: k + 1 periods for the index and k for the cap.
         assert!(
-            elapsed.as_millis() < 250,
-            "2099 split took {:?} (>= 250 ms)",
-            elapsed
+            periods <= 2 * k + 2,
+            "2099 split visited {periods} periods for k = {k} (expected one pass per lookup)"
         );
     }
 }
