@@ -210,7 +210,11 @@ impl SeedPlan {
     }
 }
 
-pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result<SeedPlan, String> {
+pub(super) async fn build(
+    pool: &PgPool,
+    fixtures: &ValidatedFixtures,
+    skip_room_media: bool,
+) -> Result<SeedPlan, String> {
     let mut conn = pool.acquire().await.map_err(|err| err.to_string())?;
 
     let mut org_actions = Vec::with_capacity(fixtures.orgs.len());
@@ -270,7 +274,11 @@ pub(super) async fn build(pool: &PgPool, fixtures: &ValidatedFixtures) -> Result
 
     let mut room_media_actions = Vec::with_capacity(fixtures.room_media.len());
     for item in &fixtures.room_media {
-        room_media_actions.push(classify_room_media(&mut conn, item).await?);
+        room_media_actions.push(if skip_room_media {
+            RoomMediaAction::Skip
+        } else {
+            classify_room_media(&mut conn, item).await?
+        });
     }
 
     Ok(SeedPlan {
