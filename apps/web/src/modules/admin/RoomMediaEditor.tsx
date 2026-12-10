@@ -11,6 +11,7 @@ import {
 import { RoomMediaRejectedError } from '../../api/queries/roomMediaUpload';
 import { Button } from '../../components/ui/button';
 import { MAX_ROOM_MEDIA, type RoomMediaRejection } from '../../lib/roomMediaLimits';
+import { isSecureContextError } from '../../lib/subtleCrypto';
 import { LABEL_CLASS } from './adminFormStyles';
 import { RoomMediaEditorRow } from './RoomMediaEditorRow';
 
@@ -41,6 +42,7 @@ const CODE_TEXT: Partial<Record<string, string>> = {
 
 function mediaErrorText(err: unknown, fallback: string): string {
   if (err instanceof RoomMediaRejectedError) return REJECTION_TEXT[err.reason];
+  if (isSecureContextError(err)) return err.message;
   return (isApiError(err) && CODE_TEXT[err.code]) || fallback;
 }
 
