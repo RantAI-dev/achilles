@@ -143,6 +143,10 @@ function presencePayload(data: unknown): Uint8Array {
   return encoder.encode(JSON.stringify(data));
 }
 
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+}
+
 describe('presence hints in livekitSession', () => {
   afterEach(() => {
     jest.useRealTimers();
@@ -310,6 +314,66 @@ describe('presence hints in livekitSession', () => {
     expect(JSON.parse(decoder.decode(left[0].payload))).toEqual({ state: 'left' });
     const publishIdx = room.events.lastIndexOf(`publishData:${MEDIA_TOPICS.presence}`);
     expect(publishIdx).toBeLessThan(room.events.indexOf('disconnect'));
+  });
+
+  it('waits for the flush after publishData resolves before disconnecting on leave', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    jest.useFakeTimers();
+    try {
+      const leaving = session.leave();
+      await flushMicrotasks();
+      expect(room.disconnectCalls).toBe(0);
+      jest.advanceTimersByTime(149);
+      await flushMicrotasks();
+      expect(room.disconnectCalls).toBe(0);
+      jest.advanceTimersByTime(1);
+      await flushMicrotasks();
+      expect(room.disconnectCalls).toBe(1);
+      jest.useRealTimers();
+      await leaving;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('disconnects after the goodbye budget when publishData never resolves', async () => {
+    const original = FakeLocalParticipant.prototype.publishData;
+    FakeLocalParticipant.prototype.publishData = () => new Promise<void>(() => {});
+    try {
+      const session = await createLiveKitAdapter().connect(baseOptions);
+      const room = FakeRoom.lastInstance!;
+      jest.useFakeTimers();
+      const leaving = session.leave();
+      await flushMicrotasks();
+      expect(room.disconnectCalls).toBe(0);
+      jest.advanceTimersByTime(449);
+      await flushMicrotasks();
+      expect(room.disconnectCalls).toBe(0);
+      jest.advanceTimersByTime(1);
+      await flushMicrotasks();
+      expect(room.disconnectCalls).toBe(1);
+      jest.useRealTimers();
+      await leaving;
+    } finally {
+      FakeLocalParticipant.prototype.publishData = original;
+      jest.useRealTimers();
+    }
+  });
+
+  it('disconnects on leave when publishData rejects', async () => {
+    const original = FakeLocalParticipant.prototype.publishData;
+    FakeLocalParticipant.prototype.publishData = async () => {
+      throw new Error('data channel closed');
+    };
+    try {
+      const session = await createLiveKitAdapter().connect(baseOptions);
+      const room = FakeRoom.lastInstance!;
+      await session.leave();
+      expect(room.disconnectCalls).toBe(1);
+    } finally {
+      FakeLocalParticipant.prototype.publishData = original;
+    }
   });
 
   it('ignores a presence packet claiming the local identity', async () => {
