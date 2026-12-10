@@ -20,6 +20,7 @@ import {
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { publishConversationCreated } from './chatEvents';
 import { IDEMPOTENCY_KEY_MESSAGE, isValidIdempotencyKey } from './chatIdempotencyKey';
+import { stableJsonString } from '../chatStoreCards';
 import {
   resolveExternalCreatorIds,
   type ExternalMemberAddition,
@@ -261,12 +262,26 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     return errorResponse('invalid_request', ctx.requestId, { errors });
   }
 
+  // The request as sent, canonical: a repeat of the key must carry the same body (W3-32).
+  const requestBody = stableJsonString({
+    name,
+    description,
+    isExternal,
+    memberIds: [...new Set(rawMemberIds)].sort(),
+  });
   // A repeat of a key this creator already used returns the first channel and writes nothing.
   if (requestKey !== null) {
-    const firstId = ctx.store.chat.getChannelByRequestKey(caller.orgId, caller.userId, requestKey);
-    const first = firstId === undefined ? undefined : ctx.store.chat.conversations.get(firstId);
-    if (first !== undefined) {
-      return jsonResponse(renderConversation(ctx.store, first, caller.orgId, caller.userId), 201, ctx.requestId);
+    const firstRecord = ctx.store.chat.getChannelByRequestKey(caller.orgId, caller.userId, requestKey);
+    if (firstRecord !== undefined) {
+      if (firstRecord.requestBody !== requestBody) {
+        return errorResponse('conflict', ctx.requestId, {
+          message: 'Idempotency-Key was already used for a different request.',
+        });
+      }
+      const first = ctx.store.chat.conversations.get(firstRecord.conversationId);
+      if (first !== undefined) {
+        return jsonResponse(renderConversation(ctx.store, first, caller.orgId, caller.userId), 201, ctx.requestId);
+      }
     }
   }
 
@@ -326,7 +341,10 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
   ctx.store.chat.conversations.set(conv.id, conv);
   ctx.store.chat.messagesByConversation.set(conv.id, []);
   if (requestKey !== null) {
-    ctx.store.chat.setChannelByRequestKey(caller.orgId, caller.userId, requestKey, conv.id);
+    ctx.store.chat.setChannelByRequestKey(caller.orgId, caller.userId, requestKey, {
+      conversationId: conv.id,
+      requestBody,
+    });
   }
   publishConversationCreated(ctx.store, conv);
 

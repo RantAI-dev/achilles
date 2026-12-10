@@ -155,11 +155,17 @@ function idempotencyMapKey(conversationId: string, senderId: string, key: string
   return `${conversationId}:${senderId}:${key}`;
 }
 
+/** A channel create's first request under one `Idempotency-Key` (W3-32): its group and canonical body. */
+export interface ChannelRequestRecord {
+  conversationId: string;
+  requestBody: string;
+}
+
 export class ChatStore {
   conversations = new Map<string, ConversationRecord>();
   conversationsByDmKey = new Map<string, string>();
   /** A channel create's `Idempotency-Key` (W3-32) to the conversation it made, per org and creator. */
-  channelsByRequestKey = new Map<string, string>();
+  channelsByRequestKey = new Map<string, ChannelRequestRecord>();
   messagesByConversation = new Map<string, MessageRecord[]>();
   idempotency = new Map<string, IdempotencyRecord>();
   blobs = new Map<string, BlobRecord>();
@@ -312,12 +318,12 @@ export class ChatStore {
     }
   }
 
-  getChannelByRequestKey(orgId: string, creatorId: string, key: string): string | undefined {
+  getChannelByRequestKey(orgId: string, creatorId: string, key: string): ChannelRequestRecord | undefined {
     return this.channelsByRequestKey.get(`${orgId}:${creatorId}:${key}`);
   }
 
-  setChannelByRequestKey(orgId: string, creatorId: string, key: string, conversationId: string): void {
-    this.channelsByRequestKey.set(`${orgId}:${creatorId}:${key}`, conversationId);
+  setChannelByRequestKey(orgId: string, creatorId: string, key: string, record: ChannelRequestRecord): void {
+    this.channelsByRequestKey.set(`${orgId}:${creatorId}:${key}`, record);
   }
 
   getIdempotency(conversationId: string, senderId: string, key: string): IdempotencyRecord | undefined {
