@@ -82,10 +82,7 @@ fn rejects_an_exception_whose_original_start_is_not_an_occurrence() {
         cal["events"][idx]["exceptions"][0]["originalStartLocal"] =
             serde_json::json!("2026-12-22T09:30:00");
     });
-    let err = res
-        .err()
-        .expect("a Tuesday is not an occurrence")
-        .to_string();
+    let err = res.expect_err("a Tuesday is not an occurrence").to_string();
     assert!(
         err.starts_with(&format!(
             "calendar.json /events/{idx}/exceptions/0/originalStartLocal:"
@@ -99,7 +96,7 @@ fn rejects_an_exception_whose_original_start_is_not_an_occurrence() {
 fn rejects_an_exception_on_an_event_without_an_rrule() {
     let idx = sync_index();
     let res = load_edited(|cal| set_sync_field(cal, "rrule", serde_json::Value::Null));
-    let err = res.err().expect("exceptions need an rrule").to_string();
+    let err = res.expect_err("exceptions need an rrule").to_string();
     assert!(
         err.starts_with(&format!("calendar.json /events/{idx}/exceptions:")),
         "got '{err}'"
@@ -116,7 +113,7 @@ fn rejects_two_exceptions_for_the_same_occurrence() {
             .expect("exceptions array")
             .push(copy);
     });
-    let err = res.err().expect("duplicate occurrence").to_string();
+    let err = res.expect_err("duplicate occurrence").to_string();
     assert!(
         err.starts_with(&format!(
             "calendar.json /events/{idx}/exceptions/1/originalStartLocal:"
@@ -131,7 +128,7 @@ fn rejects_an_exception_with_an_unreadable_moved_start() {
     let res = load_edited(|cal| {
         cal["events"][idx]["exceptions"][0]["startLocal"] = serde_json::json!("13:00");
     });
-    let err = res.err().expect("bad startLocal").to_string();
+    let err = res.expect_err("bad startLocal").to_string();
     assert!(
         err.starts_with(&format!(
             "calendar.json /events/{idx}/exceptions/0/startLocal:"
