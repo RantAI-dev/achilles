@@ -357,6 +357,10 @@ seconds on the VM (journal, 2026-12-10). This one also stops every container and
 a 30-minute window for the checks.
 
 **Who.** The owner, on the VM, with sudo. Every command below is meant to be copied as it stands.
+Run the blocks in one shell, one line at a time, and stop at the first command that fails: a later
+line can open a port that the failed one was meant to close. Step 1 and 2 save `OLD`, `TARGET` and
+Caddy's volume names to `/root/network-change.txt`; in a new shell, load them again with
+`eval "$(sudo cat /root/network-change.txt)"`.
 
 **0. Before the pull request merges: stop the deploy timer.**
 
@@ -370,11 +374,12 @@ Then merge, and wait until the `staging-images` workflow for the merge commit ha
 **1. Record the current state.**
 
 ```bash
-OLD="$(sudo cat /opt/achilles-staging/state/current-sha)"; echo "OLD=$OLD"
-sudo ls /opt/achilles-staging/state/      # neither pinned nor failed-sha may be there
+OLD="$(sudo cat /opt/achilles-staging/state/current-sha)"
+CADDY_VOLUMES="$(sudo docker inspect achilles-staging-caddy-1 --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}')"
+printf 'OLD=%s\nCADDY_VOLUMES="%s"\n' "$OLD" "$CADDY_VOLUMES" | sudo tee /root/network-change.txt
+sudo ls /opt/achilles-staging/state/      # neither pinned nor failed-sha may be there (see Rollback for a retry)
 sudo docker network inspect achilles-staging_achilles --format '{{json .IPAM.Config}}'
 sudo docker ps --format '{{.Names}} {{.Status}}'
-sudo docker inspect achilles-staging-caddy-1 --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}'
 sudo /opt/achilles-staging/bin/firewall.sh --check
 ```
 
@@ -384,7 +389,7 @@ sudo /opt/achilles-staging/bin/firewall.sh --check
 df -h / /var/backups/achilles-staging     # at least 5 GB free
 sudo docker pull ghcr.io/rantai-dev/achilles-server:staging >/dev/null
 TARGET="$(sudo docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/rantai-dev/achilles-server:staging)"
-echo "TARGET=$TARGET"                     # the merge commit or a later main commit, never $OLD
+echo "TARGET=$TARGET" | sudo tee -a /root/network-change.txt   # the merge commit or a later main commit, never $OLD
 sudo docker pull "ghcr.io/rantai-dev/achilles-server:sha-$TARGET" >/dev/null   # pulled now, not during the downtime
 sudo docker pull "ghcr.io/rantai-dev/achilles-web:sha-$TARGET" >/dev/null
 ```
@@ -396,7 +401,7 @@ down.
 
 ```bash
 sudo systemctl start achilles-staging-backup.service   # dumps, then restore-tests the dump
-sudo cat /opt/achilles-staging/state/last-backup        # today's time and "ok"
+sudo cat /opt/achilles-staging/state/last-backup        # today's time and result=ok
 ```
 
 **4. Check out the target commit and preview.**
@@ -420,7 +425,8 @@ sudo /opt/achilles-staging/repo/deploy/staging/bin/recreate-network.sh
 ```
 
 It saves the invite links, then runs `compose down --remove-orphans`, which removes the containers
-and the network and keeps every volume.
+and the network and keeps every volume. Go on only when its last line says the stack is down: if the
+`down` failed, step 7 would move the firewall off `.240` while `OLD`'s LiveKit still listens there.
 
 **7. Install the scripts and the firewall for LiveKit's new address.**
 
@@ -445,14 +451,15 @@ The deploy took effect only when `current-sha` moved away from `$OLD`: an old `o
 `last-deploy` when the deploy stops early. The sha may be a main commit newer than `$TARGET` if main
 moved after step 2; that is fine, it contains this change.
 
-If the service failed or `current-sha` is still `$OLD`, start the rollback at once. When `deploy.sh`
-fails before `migrate`, it brings `OLD`'s stack back up by itself, with LiveKit on `.240`, and the
-firewall from step 7 does not filter `.240`: LiveKit's media ports are open to every source until the
-rollback's `install.sh` line runs.
-
 `deploy.sh` runs as on any tick. It starts PostgreSQL on `OLD`'s `compose.yaml`, takes the pre-deploy
 dump, then starts PostgreSQL on `TARGET`'s `compose.yaml`, which recreates the network with the plan
 (only PostgreSQL uses it at that moment), migrates and starts the rest.
+
+If the service failed or `current-sha` is still `$OLD`, start the rollback at once. A failure before
+`deploy.sh` starts `OLD`'s PostgreSQL (a pull or the fetch) leaves the stack down. A failure after
+that and before `migrate` (the dump, the checkout of `TARGET`, `TARGET`'s PostgreSQL) brings `OLD`'s
+whole stack back up by itself, with LiveKit on `.240`, which the firewall from step 7 does not filter:
+LiveKit's media ports are open to every source until the rollback's `install.sh` line runs.
 
 **9. Verify.**
 
@@ -478,24 +485,34 @@ not fixed within 15 minutes.
 **Rollback.**
 
 ```bash
-sudo git -C /opt/achilles-staging/repo checkout --detach "$OLD"
-sudo /opt/achilles-staging/bin/recreate-network.sh              # down, unless the stack already runs OLD's plan
-sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh   # OLD's scripts: the firewall back on .240
-sudo /opt/achilles-staging/bin/rollback.sh "$OLD"
+sudo git -C /opt/achilles-staging/repo checkout --detach "$OLD" \
+  && sudo /opt/achilles-staging/bin/recreate-network.sh \
+  && sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh \
+  && sudo /opt/achilles-staging/bin/rollback.sh "$OLD"
 sudo /opt/achilles-staging/bin/recreate-network.sh --check      # every line "ok" for OLD's plan
 sudo /opt/achilles-staging/bin/smoke-s3.sh
 sudo /opt/achilles-staging/bin/firewall.sh --check
 sudo systemctl start achilles-staging-deploy.timer              # rollback.sh pinned OLD, so nothing deploys
 ```
 
-The `down` comes first for the same reason as in step 6: `rollback.sh` alone would bring Caddy back
-on a dynamic address. `rollback.sh` writes `pinned` and marks `TARGET` in `failed-sha`. The database
-keeps any migration `TARGET` ran; see "Roll back" for when to restore the pre-deploy dump. Tell the
-desk, which reopens the ticket.
+The four commands are chained so that the first failure stops the rest. `recreate-network.sh` takes
+the stack down when it runs the new plan (a failed step 9) and does nothing when `deploy.sh` already
+brought `OLD` back (a failed step 8). The `down` comes first for the same reason as in step 6:
+`rollback.sh` alone would bring Caddy back on a dynamic address. `install.sh` puts `OLD`'s firewall
+back on `.240` while LiveKit is down or already on `.240`. `rollback.sh` writes `pinned`.
+
+Leave `pinned` in place. `rollback.sh` marks `TARGET` in `failed-sha` only when `TARGET` was running,
+and with the pin gone the next tick would deploy the network change onto the live stack, the failure
+described at the top of this section. To try again, run this runbook from step 1 (step 1 then shows
+`pinned`), and right before step 8 run `sudo /opt/achilles-staging/bin/deploy.sh --unpin` and
+`sudo /opt/achilles-staging/bin/deploy.sh --retry`. The database keeps any migration `TARGET` ran; see
+"Roll back" for when to restore the pre-deploy dump. Tell the desk, which reopens the ticket.
 
 **After the change.** Every later deploy uses a `compose.yaml` with the same plan, so `deploy.sh`
 needs nothing special. The `down` in step 6 leaves the old Caddy container's anonymous volumes
 behind: its image declares `VOLUME /data /config`, which this stack does not use (Caddy's CA is in
-`caddy-data`). They are the names from step 1 other than `achilles-staging_caddy-data` and
-`achilles-staging_caddy-config`, and `sudo docker volume rm <name>` removes them once step 9 passed. A rollback to a commit from before this change is a network change too: use
+`caddy-data`). They are the 64-character hex names in `CADDY_VOLUMES` from step 1 (saved in
+`/root/network-change.txt`); once step 9 passed, `sudo docker volume rm <name>` removes each. Never
+remove a volume whose name starts with `achilles-staging_`: those hold the database, the uploads and
+Caddy's CA. A rollback to a commit from before this change is a network change too: use
 the rollback above, not `rollback.sh` alone. The backup timer kept running through the window.
