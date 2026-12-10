@@ -131,7 +131,7 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
   };
 
   return (
-    <div role="table" aria-label="Timeline" className="relative overflow-x-auto">
+    <div role="table" aria-label="Timeline" className="relative min-h-0 flex-1 overflow-auto">
       <div className="relative" style={{ minWidth: NAME_COL + window.totalDays * DAY_MIN }}>
         {/* Header: months over days, pinned above the rows. */}
         <div role="row" className="sticky top-0 z-30 flex bg-background shadow-[inset_0_-1px_0_var(--border)]">
