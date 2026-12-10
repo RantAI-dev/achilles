@@ -34,6 +34,9 @@ const CODE_TEXT: Partial<Record<string, string>> = {
   unsupported_media_type: REJECTION_TEXT.type,
   payload_too_large: REJECTION_TEXT.size,
   room_media_limit_reached: REJECTION_TEXT.count,
+  // The server says conflict for a file already in this room and for an archived room.
+  conflict: 'This file is already in the room, or the room is archived.',
+  unavailable: 'Photo and video storage is not available right now. Try again later.',
   permission_denied: 'Only an org admin can change room photos and videos.',
   not_found: 'This room or photo no longer exists. Reload the page.',
   rate_limited: 'Too many changes at once. Wait a moment and try again.',
