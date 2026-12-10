@@ -177,6 +177,12 @@ fake_docker() {
         log "ps ${*: -1}"
         [ -f "$FAKE_DIR/server-running" ] && echo fakecontainerid
         exit 0
+      elif [[ "$args" == *" config "* ]]; then
+        # recreate-network.sh: the resolved compose file, from $FAKE_DIR/compose-config.json.
+        log "config $tag"; cat "$FAKE_DIR/compose-config.json"; exit 0
+      elif [[ "$args" == *" down "* ]]; then
+        # Logged with its flags, so a test can hold the line that volumes are never removed.
+        local rest="${args#* down }"; log "down ${rest% }"; rm -f "$FAKE_DIR/network.json"; exit 0
       elif [[ "$args" == *" stop "* ]]; then
         log "stop ${*: -1}"; exit 0
       elif [[ "$args" == *" migrate "* ]]; then
@@ -189,6 +195,15 @@ fake_docker() {
       else
         log "compose-other $tag"; exit 0
       fi ;;
+    network)
+      # recreate-network.sh: `docker network inspect` prints $FAKE_DIR/network.json, the live
+      # network; without that file the network does not exist.
+      log "docker $*"
+      [ -f "$FAKE_DIR/network.json" ] || { echo "Error: No such network: ${*: -1}" >&2; exit 1; }
+      cat "$FAKE_DIR/network.json"; exit 0 ;;
+    ps)
+      # Running containers of the project, one name per line, from $FAKE_DIR/containers.
+      log "docker ps"; cat "$FAKE_DIR/containers" 2>/dev/null; exit 0 ;;
     exec)
       # The restore-test container. psql prints $FAKE_DIR/test-psql (default 1), and a row count
       # query prints $FAKE_DIR/test-count when it exists.

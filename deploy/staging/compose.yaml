@@ -80,7 +80,7 @@ services:
       DATABASE_URL: postgres://achilles:${POSTGRES_PASSWORD}@postgres:5432/achilles
       ACHILLES_WEB_ORIGIN: ${ACHILLES_WEB_ORIGIN}
       ACHILLES_COOKIE_SECURE: "true"
-      # Caddy's fixed address on the network below; no other X-Forwarded-For is trusted.
+      # Caddy's static address (address plan below); no other X-Forwarded-For is trusted.
       ACHILLES_TRUSTED_PROXIES: 10.203.71.10/32
       ACHILLES_S3_ENDPOINT: http://seaweedfs:8333
       ACHILLES_S3_PUBLIC_ENDPOINT: ${ACHILLES_S3_PUBLIC_ENDPOINT:?set in staging.env}
@@ -146,7 +146,7 @@ services:
       - "${ACHILLES_STAGING_HOST}:7882:7882/udp"
     networks:
       achilles:
-        ipv4_address: 10.203.71.240
+        ipv4_address: 10.203.71.11
     restart: unless-stopped
     logging: *logging
     cap_drop: [ALL]
@@ -158,11 +158,19 @@ services:
       retries: 20
       start_period: 5s
 
+# Address plan (docs/staging.md, "Address plan"): gateway .1; static block .0/27 (.2 to .31) for the
+# containers the host or a config reaches by IP, today Caddy .10 (ACHILLES_TRUSTED_PROXIES and the
+# firewall) and LiveKit .11 (the firewall); dynamic pool ip_range .64/26 for every other container;
+# .32 to .63 and .128 to .254 free. Docker hands out dynamic addresses only from ip_range, so it never
+# gives a static address to another container. Compose cannot change the IPAM of a network in use:
+# a change here needs bin/recreate-network.sh and the runbook in docs/staging.md, not a plain deploy.
 networks:
   achilles:
     ipam:
       config:
         - subnet: 10.203.71.0/24
+          ip_range: 10.203.71.64/26
+          gateway: 10.203.71.1
 
 volumes:
   postgres-data:

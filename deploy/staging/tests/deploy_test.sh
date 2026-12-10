@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Acceptance tests for the staging updater, rollback, firewall and installer re-run (plan W1-10,
-# items E1-E3, F1; W3-0b; W3-0c). Runs the scripts against fake docker, git, curl, iptables, systemctl and
+# items E1-E3, F1; W3-0b; W3-0c; W3-12). Runs the scripts against fake docker, git, curl, iptables, systemctl and
 # ufw (tests/fakebin/fake) in a temporary directory, and checks the state files and the order of
 # steps. No Docker and no root needed.
 #
@@ -349,8 +349,8 @@ fw_jump_lines() { grep -E -- '^-A DOCKER-USER .*-j ACHILLES-STAGING$' "$FAKE_DIR
 # The DOCKER-USER jumps firewall.sh keeps, in order: Caddy's two published TCP ports, then LiveKit's
 # TCP and UDP media ports on its fixed compose address.
 FW_CADDY='-d 10.203.71.10 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING'
-FW_LK_TCP='-d 10.203.71.240 -p tcp -m multiport --dports 7881 -j ACHILLES-STAGING'
-FW_LK_UDP='-d 10.203.71.240 -p udp -m multiport --dports 7882 -j ACHILLES-STAGING'
+FW_LK_TCP='-d 10.203.71.11 -p tcp -m multiport --dports 7881 -j ACHILLES-STAGING'
+FW_LK_UDP='-d 10.203.71.11 -p udp -m multiport --dports 7882 -j ACHILLES-STAGING'
 fw_want_jumps() { printf -- '-A DOCKER-USER %s\n' "$FW_CADDY" "$FW_LK_TCP" "$FW_LK_UDP"; }
 # The first three DOCKER-USER rules must be exactly the three jumps, in order, and no other rule in
 # DOCKER-USER may jump to the chain.
@@ -493,6 +493,163 @@ fw_unit_run ExecStart
 [ "$fw_unit_runs" -ge 1 ] || fail "the unit has no ExecStart that applies the rules"
 [ "$fw_unit_runs" -ge 1 ] && expect_rc 0
 fw_expect_closed "after docker is back"
+teardown
+
+setup "the firewall moves LiveKit's jumps from the old .240 to its static address"
+# A VM from before the address plan: LiveKit at 10.203.71.240.
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -d 10.203.71.10 -p tcp -m multiport --dports 8443,8444 -j ACHILLES-STAGING\n-A DOCKER-USER -d 10.203.71.240 -p tcp -m multiport --dports 7881 -j ACHILLES-STAGING\n-A DOCKER-USER -d 10.203.71.240 -p udp -m multiport --dports 7882 -j ACHILLES-STAGING\n-A DOCKER-USER -j RETURN\n-N ACHILLES-STAGING\n-A ACHILLES-STAGING -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n-A ACHILLES-STAGING -s 192.168.18.0/24 -j RETURN\n-A ACHILLES-STAGING -s 10.203.71.0/24 -j RETURN\n-A ACHILLES-STAGING -j DROP\n' >"$FAKE_DIR/iptables"
+fw_env
+run firewall.sh --check; expect_rc_nonzero
+run firewall.sh; expect_rc 0
+fw_expect_jumps
+grep -q -- '10\.203\.71\.240' "$FAKE_DIR/iptables" && fail "a jump to the old LiveKit address is left: $(fw_jump_lines | tr '\n' '|')"
+run firewall.sh --check; expect_rc 0
+teardown
+
+# --- the address plan and recreate-network.sh --------------------------------------------------
+
+COMPOSE="$here/../compose.yaml"
+ip_int() { local a b c d; IFS=. read -r a b c d <<<"$1"; echo $(((a << 24) + (b << 16) + (c << 8) + d)); }
+in_cidr() { # ip cidr
+  local mask=$(((0xffffffff << (32 - ${2#*/})) & 0xffffffff))
+  [ $(($(ip_int "$1") & mask)) -eq $(($(ip_int "${2%/*}") & mask)) ]
+}
+# The plan as compose.yaml writes it: "subnet", "ip_range", "gateway" lines, then one
+# "static <service> <address>" line per service with an ipv4_address.
+plan() {
+  awk '
+    /^services:/ { in_svc = 1; next }
+    /^[a-z]/ { in_svc = 0 }
+    in_svc && /^  [a-z0-9-]+:[[:space:]]*$/ { svc = $1; sub(":", "", svc) }
+    /ipv4_address:/ { print "static", svc, $2 }
+    /- subnet:/ { print "subnet", $3 }
+    /^ +ip_range:/ { print "ip_range", $2 }
+    /^ +gateway:/ { print "gateway", $2 }
+  ' "$COMPOSE"
+}
+plan_get() { plan | awk -v k="$1" '$1 == k { print $2 }'; }
+static_of() { plan | awk -v s="$1" '$1 == "static" && $2 == s { print $3 }'; }
+# compose config --format json for the plan above, the shape recreate-network.sh reads.
+plan_json() {
+  plan | jq -Rn '[inputs | split(" ")] as $l
+    | def get(k): [$l[] | select(.[0] == k) | .[1]][0];
+    { networks: { achilles: { name: "achilles-staging_achilles",
+        ipam: { config: [ { subnet: get("subnet"), ip_range: get("ip_range"), gateway: get("gateway") } ] } } },
+      services: (([ "postgres", "seaweedfs", "server" ] | map({ (.): { networks: { achilles: null } } }) | add)
+        + ([ $l[] | select(.[0] == "static") | { (.[1]): { networks: { achilles: { ipv4_address: .[2] } } } } ] | add)) }'
+}
+# live_net SUBNET IP_RANGE GATEWAY [NAME=ADDRESS ...]: the network as `docker network inspect`
+# prints it, with the named containers attached; each name is also a running project container.
+live_net() {
+  local subnet="$1" range="$2" gw="$3" pair; shift 3
+  : >"$FAKE_DIR/containers"
+  for pair in "$@"; do printf '%s\n' "achilles-staging-${pair%%=*}" >>"$FAKE_DIR/containers"; done
+  printf '%s\n' "$@" | jq -Rn --arg s "$subnet" --arg r "$range" --arg g "$gw" '
+    [{ Name: "achilles-staging_achilles",
+       IPAM: { Config: [ { Subnet: $s, IPRange: $r, Gateway: $g } ] },
+       Containers: ([ inputs | select(. != "") | split("=") | select(.[1] != "")
+         | { ("id-" + .[0]): { Name: ("achilles-staging-" + .[0]), IPv4Address: (.[1] + "/24") } } ] | add // {}) }]' \
+    >"$FAKE_DIR/network.json"
+}
+# The stack as it runs once the plan is applied, and as it ran on the VM before it.
+live_planned() {
+  live_net 10.203.71.0/24 10.203.71.64/26 10.203.71.1 postgres-1=10.203.71.64 seaweedfs-1=10.203.71.65 \
+    server-1=10.203.71.66 caddy-1=10.203.71.10 livekit-1=10.203.71.11
+}
+live_before_plan() {
+  live_net 10.203.71.0/24 "" 10.203.71.1 postgres-1=10.203.71.2 seaweedfs-1=10.203.71.3 \
+    server-1=10.203.71.4 caddy-1=10.203.71.10 livekit-1=10.203.71.240
+}
+net_setup() { setup "$1"; deployed "$C"; plan_json >"$FAKE_DIR/compose-config.json"; }
+
+setup "the address plan: static addresses in the static block, outside the dynamic pool"
+subnet="$(plan_get subnet)"; range="$(plan_get ip_range)"; gw="$(plan_get gateway)"
+[ "$subnet" = 10.203.71.0/24 ] || fail "subnet is '$subnet', want 10.203.71.0/24"
+[ "$gw" = 10.203.71.1 ] || fail "gateway is '$gw', want 10.203.71.1"
+if [ -z "$range" ] || ! in_cidr "${range%/*}" "$subnet"; then fail "ip_range '$range' is not inside $subnet"; fi
+statics="$(plan | awk '$1 == "static" { print $2 " " $3 }')"
+[ "$(awk '{ print $1 }' <<<"$statics" | sort | tr '\n' ' ')" = "caddy livekit " ] \
+  || fail "only Caddy and LiveKit need a static address, got: $(tr '\n' '|' <<<"$statics")"
+while read -r svc addr; do
+  [ -n "$svc" ] || continue
+  if ! in_cidr "$addr" 10.203.71.0/27 || [ "$addr" = 10.203.71.0 ] || [ "$addr" = "$gw" ]; then
+    fail "$svc's $addr is outside the static block .2 to .31"
+  fi
+  in_cidr "$addr" "$range" && fail "$svc's $addr is inside the dynamic pool $range"
+done <<<"$statics"
+[ "$(awk '{ print $2 }' <<<"$statics" | sort -u | wc -l)" -eq "$(wc -l <<<"$statics")" ] || fail "two services share a static address"
+teardown
+
+setup "the firewall and the trusted proxy use the static addresses in compose.yaml"
+grep -qF "ACHILLES_TRUSTED_PROXIES: $(static_of caddy)/32" "$COMPOSE" \
+  || fail "ACHILLES_TRUSTED_PROXIES is not Caddy's static $(static_of caddy)/32"
+fw_addrs="$(sed -nE 's/^  "([0-9.]+) (tcp|udp) .*"$/\1/p' "$BIN/firewall.sh" | sort -u | tr '\n' ' ')"
+want_addrs="$(printf '%s\n' "$(static_of caddy)" "$(static_of livekit)" | sort -u | tr '\n' ' ')"
+[ "$fw_addrs" = "$want_addrs" ] || fail "firewall.sh targets '$fw_addrs', compose.yaml has '$want_addrs'"
+grep -qF "BRIDGE_CIDR=\"$(plan_get subnet)\"" "$BIN/firewall.sh" || fail "firewall.sh BRIDGE_CIDR is not the compose subnet"
+teardown
+
+net_setup "recreate-network --check passes on a stack that follows the plan"
+live_planned; run recreate-network.sh --check
+expect_rc 0; lacks "^down"
+grep -q "nothing to do" "$T/out" || fail "no all-clear line: $(cat "$T/out")"
+teardown
+
+net_setup "recreate-network --check names every difference on the stack from before the plan"
+live_before_plan; run recreate-network.sh --check
+expect_rc 1; lacks "^down"
+grep -q "MISMATCH network achilles-staging_achilles: .*ip_range -" "$T/out" || fail "the missing ip_range is not reported: $(cat "$T/out")"
+grep -q "MISMATCH achilles-staging-livekit-1 has 10.203.71.240, compose.yaml gives it 10.203.71.11" "$T/out" \
+  || fail "LiveKit's old address is not reported: $(cat "$T/out")"
+grep -q "MISMATCH achilles-staging-postgres-1 has 10.203.71.2, outside the dynamic pool" "$T/out" \
+  || fail "postgres outside the pool is not reported: $(cat "$T/out")"
+teardown
+
+net_setup "recreate-network --check fails on a container with no address and on a moved static one"
+# What `compose up` leaves when it tries to change the IPAM of a network in use (docs/staging.md).
+live_planned
+live_net 10.203.71.0/24 10.203.71.64/26 10.203.71.1 postgres-1= server-1=10.203.71.66 caddy-1=10.203.71.67 \
+  livekit-1=10.203.71.11
+run recreate-network.sh --check
+expect_rc 1
+grep -q "MISMATCH achilles-staging-postgres-1 is running but has no address" "$T/out" || fail "a detached postgres passed: $(cat "$T/out")"
+grep -q "MISMATCH achilles-staging-caddy-1 has 10.203.71.67, compose.yaml gives it 10.203.71.10" "$T/out" \
+  || fail "Caddy off its static address passed: $(cat "$T/out")"
+teardown
+
+net_setup "recreate-network --dry-run prints the steps and changes nothing"
+live_before_plan; run recreate-network.sh --dry-run
+expect_rc 0; lacks "^down"; lacks "^logs"
+grep -q "would: docker compose -p achilles-staging down --remove-orphans" "$T/out" || fail "no down step printed: $(cat "$T/out")"
+teardown
+
+net_setup "recreate-network saves the mail links, then takes the stack down without removing volumes"
+live_before_plan; run recreate-network.sh
+expect_rc 0
+before "logs server" "down --remove-orphans"; lacks "^down.*-v"; lacks "^down.*--volumes"; lacks "^up"
+# Run again with the stack down: the network is gone, so it reports that and stays harmless.
+: >"$FAKE_DIR/log"; : >"$FAKE_DIR/containers"; run recreate-network.sh
+expect_rc 0; grep -q "does not exist" "$T/out" || fail "a second run did not see the stack down: $(cat "$T/out")"
+lacks "^up"
+teardown
+
+net_setup "recreate-network --check accepts the plan from before, for a rollback to such a commit"
+# compose.yaml as it was before the address plan: no ip_range or gateway, LiveKit at .240.
+jq '.networks.achilles.ipam.config[0] |= { subnet } | .services.livekit.networks.achilles.ipv4_address = "10.203.71.240"' \
+  <(plan_json) >"$FAKE_DIR/compose-config.json"
+live_net 10.203.71.0/24 "" 10.203.71.1 postgres-1=10.203.71.2 seaweedfs-1=10.203.71.3 \
+  server-1=10.203.71.4 caddy-1=10.203.71.10 livekit-1=10.203.71.240
+run recreate-network.sh --check
+expect_rc 0
+grep -q MISMATCH "$T/out" && fail "a stack on the old plan was reported: $(cat "$T/out")"
+# The new plan against that same stack still names the network and LiveKit.
+plan_json >"$FAKE_DIR/compose-config.json"; run recreate-network.sh --check
+expect_rc 1
+teardown
+
+net_setup "recreate-network leaves a stack that follows the plan alone"
+live_planned; run recreate-network.sh
+expect_rc 0; lacks "^down"; lacks "^logs"
 teardown
 
 # --- install.sh, re-run on an installed VM -----------------------------------------------------
