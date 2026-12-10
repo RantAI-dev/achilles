@@ -115,9 +115,9 @@ export function useMeetingSession(
     async (targetMeetingId: string, opts: { micOn: boolean; cameraOn: boolean }) => {
       const requestEpoch = epochRef.current;
       const joined = await joinMeeting(transport, targetMeetingId);
-      // The join committed the move to live on the server and no frame announces it, so the
-      // shared list cache would keep saying idle. Refresh it even when this session was abandoned
-      // meanwhile; only a new sign-in (epoch) makes the old key irrelevant.
+      // A join from idle moved the meeting to live on the server and no frame announces it, so the
+      // shared list cache would keep saying idle (a join to an already live meeting changes nothing).
+      // Refresh it even when this session was abandoned meanwhile; only a new epoch (sign-in, persona switch, demo reset) makes the old key irrelevant.
       if (epochRef.current === requestEpoch) {
         void queryClient.invalidateQueries({ queryKey: meetingKeys.list(requestEpoch) });
       }
