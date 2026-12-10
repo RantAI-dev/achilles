@@ -153,8 +153,9 @@ export const AchillesShell: React.FC = () => {
               <TopBar />
               <div className="flex-1 min-h-0 flex pr-2 pb-2 max-md:p-0">
                 {/* A real border, not an outer ring: the rail and top bar stack above the panel and hid
-                    an outer ring's straight edges, leaving only the corner curve visible. */}
-                <div className="flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none max-md:border-0 border border-panel-ring bg-background">
+                    an outer ring's straight edges, leaving only the corner curve visible. `relative`
+                    anchors the calendar phone drawer, which floats over the page below `md`. */}
+                <div className="relative flex-1 min-w-0 h-full flex overflow-hidden rounded-2xl max-md:rounded-none max-md:border-0 border border-panel-ring bg-background">
                   {effectiveAppMode === 'prototype' ? (
                     <>
                       <ContextSidebar className={panes.sidebar} />

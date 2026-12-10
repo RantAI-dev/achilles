@@ -32,8 +32,15 @@ describe('mobilePaneClasses', () => {
     });
   });
 
+  it('calendar floats the module menu over the page as a phone drawer, keeping the page full width', () => {
+    expect(mobilePaneClasses('calendar', NONE)).toEqual({
+      sidebar: 'max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg',
+      main: '',
+    });
+  });
+
   it('ignores the chat and meeting state for other modules', () => {
-    expect(mobilePaneClasses('calendar', { chatConversationOpen: true, meetingOpen: true })).toEqual({
+    expect(mobilePaneClasses('tasks', { chatConversationOpen: true, meetingOpen: true })).toEqual({
       sidebar: undefined,
       main: '',
     });
