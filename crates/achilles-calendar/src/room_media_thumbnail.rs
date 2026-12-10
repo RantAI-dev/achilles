@@ -1,13 +1,13 @@
-//! The small copy of a room photo that the browser uploads next to it, and the variant a download
-//! picks. The thumbnail is an ordinary blob: the server checks its bytes and size, nothing decodes
+//! The small copy of a room photo that the browser uploads next to it, and the lookup a download
+//! makes to pick the photo or its copy. The thumbnail is an ordinary blob: the server checks its bytes and size, nothing decodes
 //! it.
 
-use achilles_contacts::ContactsError;
+use achilles_contacts::{Caller, ContactsError};
 use achilles_core::error::FieldError;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::room_media::MediaKind;
+use crate::room_media::{MediaKind, RoomMediaService};
 
 /// Largest accepted thumbnail, in bytes (256 KiB).
 pub const MAX_THUMBNAIL_BYTES: i64 = 262_144;
@@ -57,4 +57,34 @@ pub fn thumbnail_field_error(message: &str) -> ContactsError {
         code: "invalid".to_owned(),
         message: message.to_owned(),
     }])
+}
+
+impl RoomMediaService {
+    /// The blob behind one of a room's media items, for the download route. The thumbnail variant
+    /// falls back to the photo when the item has none. The room check is the authorization.
+    /// Guests are rejected.
+    pub async fn blob_for_download(
+        &self,
+        caller: &Caller,
+        room_id: Uuid,
+        media_id: Uuid,
+        variant: DownloadVariant,
+    ) -> Result<Uuid, ContactsError> {
+        caller.require_not_guest()?;
+        let (blob_id, thumbnail_blob_id): (Uuid, Option<Uuid>) = sqlx::query_as(
+            "SELECT m.blob_id, m.thumbnail_blob_id FROM meeting_room_media m \
+             JOIN meeting_rooms r ON r.org_id = m.org_id AND r.id = m.room_id \
+             WHERE m.org_id = $1 AND m.room_id = $2 AND m.id = $3",
+        )
+        .bind(caller.org_id)
+        .bind(room_id)
+        .bind(media_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(ContactsError::NotFound)?;
+        Ok(match (variant, thumbnail_blob_id) {
+            (DownloadVariant::Thumbnail, Some(thumbnail)) => thumbnail,
+            _ => blob_id,
+        })
+    }
 }
