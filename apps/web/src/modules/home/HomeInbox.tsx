@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Inbox as InboxIcon } from 'lucide-react';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -42,6 +42,12 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
     if (i.unread) i.setRead(true);
     setSeen((prev) => new Set(prev).add(seenKey(i)));
   };
+  // A message that lands while its chat is open in the peek has been seen too.
+  useEffect(() => {
+    if (!peek || peek.app !== 'Chat') return;
+    if (peek.unread) peek.setRead(true);
+    setSeen((prev) => (prev.has(seenKey(peek)) ? prev : new Set(prev).add(seenKey(peek))));
+  }, [peek]);
   const isUnread = (i: InboxItem) => i.unread && !(i.app === 'Chat' && seen.has(seenKey(i)));
 
   const shownApprovals = filter === 'mentions' ? [] : filter === 'all' ? approvals.slice(0, maxRows) : approvals;
