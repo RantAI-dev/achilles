@@ -118,7 +118,7 @@ impl OutboxAggregateHandler for CalmHandler {
     }
 }
 
-fn targeted(org: Uuid, user: Uuid, stream: Uuid, seq: usize) -> NewOutboxEvent {
+pub(crate) fn targeted(org: Uuid, user: Uuid, stream: Uuid, seq: usize) -> NewOutboxEvent {
     let mut ev = event(
         DeliveryMode::Targeted,
         "widget",
@@ -144,7 +144,7 @@ async fn retry_state(pool: &PgPool, id: Uuid) -> (String, i32, String, bool) {
     .unwrap()
 }
 
-fn sent_ids(fanout: &RecordingFanout) -> Vec<Uuid> {
+pub(crate) fn sent_ids(fanout: &RecordingFanout) -> Vec<Uuid> {
     fanout.take().into_iter().map(|(_, _, e)| e.id).collect()
 }
 
