@@ -5,14 +5,17 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use achilles_db::outbox::{OutboxRouter, SetAside, process_outbox_batch_with, run_dispatcher};
+use achilles_db::outbox::{
+    DeliveryMode, NewOutboxEvent, OutboxRouter, SetAside, process_outbox_batch_with, run_dispatcher,
+};
+use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use crate::outbox_batch::{sent_ids, targeted};
 use crate::pg::TestDb;
-use crate::{RecordingFanout, insert, row_state};
+use crate::{RecordingFanout, event, insert, row_state, widget_router};
 
 /// Makes every UPDATE of `id` fail, as a trigger or constraint rejecting that row would.
 async fn refuse_every_update_of(pool: &PgPool, id: Uuid) {
@@ -25,6 +28,31 @@ async fn refuse_every_update_of(pool: &PgPool, id: Uuid) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// An aggregate row X; `fail` makes the widget handler refuse it.
+fn aggregate_x(org: Uuid, aggregate_type: &str, fail: bool) -> NewOutboxEvent {
+    event(
+        DeliveryMode::Aggregate,
+        aggregate_type,
+        org,
+        None,
+        json!({ "fail": fail, "users": [] }),
+    )
+}
+
+/// The two targeted rows behind X: ids just after X's, so `claim` takes X first.
+fn behind_pair(
+    org: Uuid,
+    user: Uuid,
+    stream: Uuid,
+    base: Uuid,
+) -> (NewOutboxEvent, NewOutboxEvent) {
+    let mut one = targeted(org, user, stream, 1);
+    one.id = Uuid::from_u128(base.as_u128() + 1);
+    let mut two = targeted(org, user, stream, 2);
+    two.id = Uuid::from_u128(base.as_u128() + 2);
+    (one, two)
 }
 
 #[tokio::test]
@@ -163,6 +191,88 @@ async fn a_set_aside_row_is_skipped_until_its_hold_expires() {
     assert_eq!(
         row_state(&db.pool, stuck.id).await,
         ("pending".to_owned(), 0, "targeted".to_owned(), false)
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_fail_closed_row_that_cannot_be_marked_does_not_stall_the_rows_behind_it() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    // No handler is registered for this aggregate type, so the row fails closed.
+    let stuck = aggregate_x(org, "no_such_aggregate", false);
+    let (behind_one, behind_two) = behind_pair(org, user, Uuid::now_v7(), stuck.id);
+    assert!(stuck.id < behind_one.id && behind_one.id < behind_two.id);
+    for ev in [&stuck, &behind_one, &behind_two] {
+        insert(&db.pool, ev).await;
+    }
+    refuse_every_update_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = widget_router();
+    let mut set_aside = SetAside::new(Duration::from_secs(600));
+
+    // The fail-closed UPDATE is refused in the batch and again outside it, so X is set aside.
+    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(claimed, 3);
+    assert!(sent_ids(&fanout).is_empty());
+
+    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(claimed, 2, "only the rows behind the stuck row are claimed");
+    assert_eq!(sent_ids(&fanout), vec![behind_one.id, behind_two.id]);
+    assert_eq!(row_state(&db.pool, behind_one.id).await.0, "published");
+    assert_eq!(row_state(&db.pool, behind_two.id).await.0, "published");
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("pending".to_owned(), 0, "aggregate".to_owned(), false),
+        "the stuck row stays pending with no attempt recorded"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_permanently_failed_row_that_cannot_be_marked_does_not_stall_the_rows_behind_it() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    // The widget handler refuses this row, and at attempt 9 the retry is a permanent failure.
+    let stuck = aggregate_x(org, "widget", true);
+    let (behind_one, behind_two) = behind_pair(org, user, Uuid::now_v7(), stuck.id);
+    assert!(stuck.id < behind_one.id && behind_one.id < behind_two.id);
+    for ev in [&stuck, &behind_one, &behind_two] {
+        insert(&db.pool, ev).await;
+    }
+    // Before the trigger goes on: it would refuse this UPDATE too.
+    sqlx::query("UPDATE outbox_events SET attempts = 9 WHERE id = $1")
+        .bind(stuck.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    refuse_every_update_of(&db.pool, stuck.id).await;
+    let fanout = RecordingFanout::default();
+    let router = widget_router();
+    let mut set_aside = SetAside::new(Duration::from_secs(600));
+
+    // The permanent-failed UPDATE is refused in the batch and again outside it, so X is set aside.
+    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(claimed, 3);
+    assert!(sent_ids(&fanout).is_empty());
+
+    let claimed = process_outbox_batch_with(&db.pool, &router, &fanout, 100, &mut set_aside)
+        .await
+        .unwrap();
+    assert_eq!(claimed, 2, "only the rows behind the stuck row are claimed");
+    assert_eq!(sent_ids(&fanout), vec![behind_one.id, behind_two.id]);
+    assert_eq!(row_state(&db.pool, behind_one.id).await.0, "published");
+    assert_eq!(row_state(&db.pool, behind_two.id).await.0, "published");
+    assert_eq!(
+        row_state(&db.pool, stuck.id).await,
+        ("pending".to_owned(), 9, "aggregate".to_owned(), false),
+        "the stuck row stays pending with its attempts unchanged"
     );
     db.finish().await;
 }
