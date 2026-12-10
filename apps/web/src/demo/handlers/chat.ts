@@ -267,7 +267,7 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
     name,
     description,
     isExternal,
-    memberIds: [...new Set(rawMemberIds)].sort(),
+    memberIds: [...new Set(rawMemberIds.map((raw) => parseUuid(raw) ?? raw))].sort(),
   });
   // A repeat of a key this creator already used returns the first channel and writes nothing.
   if (requestKey !== null) {
@@ -278,10 +278,13 @@ function handleCreateChannel(ctx: RequestContext, caller: CallerContext, obj: Re
           message: 'Idempotency-Key was already used for a different request.',
         });
       }
+      // A replay never creates a second channel: a channel the caller no longer sees is 404.
       const first = ctx.store.chat.conversations.get(firstRecord.conversationId);
-      if (first !== undefined) {
-        return jsonResponse(renderConversation(ctx.store, first, caller.orgId, caller.userId), 201, ctx.requestId);
-      }
+      const rendered = first
+        ? renderConversation(ctx.store, first, caller.orgId, caller.userId)
+        : null;
+      if (rendered === null) return errorResponse('not_found', ctx.requestId);
+      return jsonResponse(rendered, 201, ctx.requestId);
     }
   }
 
