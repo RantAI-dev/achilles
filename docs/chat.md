@@ -52,10 +52,15 @@ control character is `400` on `/body`, and length over 4,000 characters is `400`
    a malformed key is `400` with field `Idempotency-Key`, alongside the other field errors. With a key,
    the same creator repeating it in the same org, with the same request, gets `201` with the first
    channel; nothing is written, no outbox event is sent and no notification is sent. The request is
-   `name`, `description`, `isExternal` and the distinct `memberIds` (sorted); its sha256 is stored in
-   `conversations.request_hash`. The same key with another request is `409 conflict` and writes
-   nothing, as in route 8; a concurrent repeat is compared the same way. The header is ignored for
-   `dm` and `ext_dm`.
+   `name`, `description`, `isExternal` and `memberIds` as sent, deduplicated and sorted (UUIDs are
+   compared in lowercase form), including the caller's own id if sent. So a retry that switches
+   between `[bob]` and `[you, bob]` is `409`. Its sha256 is stored in `conversations.request_hash`.
+   The same key with another request is `409 conflict` and writes nothing, as in route 8; a
+   concurrent repeat is compared the same way. A replay checks the request first: a member who is no
+   longer active makes it `400`, as message send does. A replay returns the channel as it is now,
+   not a stored copy of the first response. If the caller has since left or the channel was
+   dissolved, the replay is `404 not_found` and writes nothing. The header is ignored for `dm` and
+   `ext_dm`.
 3. `POST /v1/conversations` with `{ kind: "dm", userId }` -> `201` (new) or `200` (existing) `Conversation`
    `userId` missing, malformed, or equal to caller -> `400 /userId`; nil or non-member -> `404`.
    A guest caller may start a DM only with an active non-guest member of the same org who already
