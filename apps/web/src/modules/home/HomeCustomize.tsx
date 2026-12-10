@@ -57,7 +57,7 @@ export const TemplatesMenu: React.FC<{ layout: PlacedWidget[]; onApply: (id: Tem
                 }}
                 className={TILE}
               >
-                <span className={cn(PREVIEW, 'block bg-[linear-gradient(#eaf3fa,var(--muted))] dark:bg-[linear-gradient(#16222b,var(--muted))]', on && PREVIEW_ON)}>
+                <span className={cn(PREVIEW, 'block bg-[linear-gradient(var(--art-sky),var(--muted))]', on && PREVIEW_ON)}>
                   <span aria-hidden="true" className="absolute inset-x-[9px] inset-y-1.5 grid grid-flow-row-dense auto-rows-[1.5px] grid-cols-12 gap-x-[3px] overflow-hidden">
                     {t.widgets.map((w) => (
                       <React.Fragment key={w.id}>
