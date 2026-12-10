@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::pg::TestDb;
-use crate::{RecordingFanout, WidgetHandler, event, insert, row_state, widget_router};
+use crate::{RecordingFanout, WidgetHandler, event, insert, widget_router};
 
 /// Panics inside `deliveries`, like a handler with a bug.
 struct PanickingHandler;
@@ -130,6 +130,20 @@ fn targeted(org: Uuid, user: Uuid, stream: Uuid, seq: usize) -> NewOutboxEvent {
     ev
 }
 
+/// `(status, attempts, delivery_mode, a retry is scheduled)` of one outbox row. A retry sets
+/// `available_at` to the claim time plus the backoff, so it is always after `created_at`; comparing
+/// with `now()` instead fails once a loaded machine takes longer than the first 1 s backoff.
+async fn retry_state(pool: &PgPool, id: Uuid) -> (String, i32, String, bool) {
+    sqlx::query_as(
+        "SELECT status, attempts, delivery_mode, available_at > created_at \
+         FROM outbox_events WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 fn sent_ids(fanout: &RecordingFanout) -> Vec<Uuid> {
     fanout.take().into_iter().map(|(_, _, e)| e.id).collect()
 }
@@ -205,10 +219,10 @@ async fn a_failing_row_mid_batch_is_retried_alone_and_the_rest_of_the_batch_comm
 
     assert_eq!(claimed, 3);
     assert_eq!(sent_ids(&fanout), vec![before.id, after.id]);
-    assert_eq!(row_state(&db.pool, before.id).await.0, "published");
-    assert_eq!(row_state(&db.pool, after.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, before.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, after.id).await.0, "published");
     assert_eq!(
-        row_state(&db.pool, failing.id).await,
+        retry_state(&db.pool, failing.id).await,
         ("pending".to_owned(), 1, "aggregate".to_owned(), true)
     );
     assert_eq!(distinct_published_at(&db.pool).await, 1);
@@ -244,15 +258,15 @@ async fn a_panic_mid_batch_leaves_the_batch_pending_and_the_next_batch_redeliver
     assert_eq!(claimed, 3);
     assert_eq!(sent_ids(&fanout), vec![before.id]);
     assert_eq!(
-        row_state(&db.pool, before.id).await,
+        retry_state(&db.pool, before.id).await,
         ("pending".to_owned(), 0, "targeted".to_owned(), false)
     );
     assert_eq!(
-        row_state(&db.pool, panicking.id).await,
+        retry_state(&db.pool, panicking.id).await,
         ("pending".to_owned(), 1, "aggregate".to_owned(), true)
     );
     assert_eq!(
-        row_state(&db.pool, after.id).await,
+        retry_state(&db.pool, after.id).await,
         ("pending".to_owned(), 0, "targeted".to_owned(), false)
     );
 
@@ -260,8 +274,8 @@ async fn a_panic_mid_batch_leaves_the_batch_pending_and_the_next_batch_redeliver
 
     // `before` reaches its user a second time; the stream's order holds.
     assert_eq!(sent_ids(&fanout), vec![before.id, after.id]);
-    assert_eq!(row_state(&db.pool, before.id).await.0, "published");
-    assert_eq!(row_state(&db.pool, after.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, before.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, after.id).await.0, "published");
     db.finish().await;
 }
 
@@ -325,8 +339,8 @@ async fn a_crash_mid_batch_leaves_the_batch_pending_and_a_restart_redelivers_it(
     }
 
     for id in [before.id, stalling.id, after.id] {
-        assert_eq!(row_state(&db.pool, id).await.0, "pending");
-        assert_eq!(row_state(&db.pool, id).await.1, 0);
+        assert_eq!(retry_state(&db.pool, id).await.0, "pending");
+        assert_eq!(retry_state(&db.pool, id).await.1, 0);
     }
 
     let restarted = OutboxRouter::new().register(Arc::new(CalmHandler)).unwrap();
@@ -335,7 +349,7 @@ async fn a_crash_mid_batch_leaves_the_batch_pending_and_a_restart_redelivers_it(
     // Every row arrives after the restart, in the stream's order; `before` arrives twice in all.
     assert_eq!(sent_ids(&fanout), vec![before.id, stalling.id, after.id]);
     for id in [before.id, stalling.id, after.id] {
-        assert_eq!(row_state(&db.pool, id).await.0, "published");
+        assert_eq!(retry_state(&db.pool, id).await.0, "published");
     }
     db.finish().await;
 }
@@ -403,7 +417,7 @@ async fn a_panic_keeps_the_retries_recorded_earlier_in_the_batch() {
 
     for id in [failing.id, panicking.id] {
         assert_eq!(
-            row_state(&db.pool, id).await,
+            retry_state(&db.pool, id).await,
             ("pending".to_owned(), 1, "aggregate".to_owned(), true)
         );
     }
@@ -436,10 +450,10 @@ async fn a_row_that_always_breaks_the_batch_is_retried_and_the_rows_behind_it_go
 
     assert_eq!(sent_ids(&fanout), vec![poison.id, behind.id]);
     assert_eq!(
-        row_state(&db.pool, poison.id).await,
+        retry_state(&db.pool, poison.id).await,
         ("pending".to_owned(), 1, "targeted".to_owned(), true)
     );
-    assert_eq!(row_state(&db.pool, behind.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, behind.id).await.0, "published");
     db.finish().await;
 }
 
@@ -472,11 +486,11 @@ async fn a_panic_keeps_a_fail_closed_mark_made_earlier_in_the_batch() {
         .unwrap();
 
     assert_eq!(
-        row_state(&db.pool, unroutable.id).await,
+        retry_state(&db.pool, unroutable.id).await,
         ("failed".to_owned(), 1, "aggregate".to_owned(), false)
     );
     assert_eq!(
-        row_state(&db.pool, panicking.id).await,
+        retry_state(&db.pool, panicking.id).await,
         ("pending".to_owned(), 1, "aggregate".to_owned(), true)
     );
     db.finish().await;
