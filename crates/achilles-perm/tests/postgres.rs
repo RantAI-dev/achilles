@@ -585,12 +585,7 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
         .into_iter()
         .filter(|db: &String| db.starts_with(&prefix))
         .collect();
-    assert!(
-        leftovers.is_empty(),
-        "build databases left behind: {leftovers:?}"
-    );
-    // The drops run before the later asserts and resume_unwind, so a failing run leaves nothing
-    // but the databases the assert above already named.
+    // Drop everything before any assert or resume_unwind, so a failing run leaves no database.
     for leftover in &leftovers {
         sqlx::raw_sql(AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS \"{leftover}\" WITH (FORCE)"
@@ -611,6 +606,10 @@ async fn two_builders_on_different_databases_build_one_template_without_dropping
     .execute(&admin_a)
     .await
     .expect("drop the scratch database");
+    assert!(
+        leftovers.is_empty(),
+        "build databases left behind: {leftovers:?}"
+    );
     if let Err(err) = a {
         std::panic::resume_unwind(err.into_panic());
     }
