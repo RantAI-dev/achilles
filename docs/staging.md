@@ -35,7 +35,14 @@ GitHub never connects to the VM. The VM pulls with a read-only registry login.
 
 A deploy that fails before `migrate` puts the previous release back and retries on the next tick.
 A deploy that fails at or after `migrate` leaves the new release running, writes the commit to
-`state/failed-sha`, and is not retried. The service shows as failed in `systemctl --failed`.
+`state/failed-sha`, and is not retried. The service shows as failed in `systemctl --failed`. A failed
+`migrate` also writes its last 20 lines to the journal, prefixed `achilles-staging: migrate:`: the
+error and the migrations log, never the database URL (it reaches the container through the
+environment) and never an invite link (only the running server sends mail).
+
+Every scripted `docker compose run` gets `</dev/null`: `compose run` hands its stdin to the
+container, so a script run from a terminal or a pipe would otherwise pass that input to `migrate` or
+`bootstrap`.
 
 ## First install
 
@@ -271,8 +278,9 @@ IPs" ([Compose networks, `ipam`](https://docs.docker.com/reference/compose-file/
 ([`ipv4_address`](https://docs.docker.com/reference/compose-file/container-spec/)).
 
 `sudo /opt/achilles-staging/bin/recreate-network.sh --check` compares the live network and every
-running container with this plan. It prints one `ok` or `MISMATCH` line per item and exits 0 only when
-all of them match.
+running container with this plan, and checks that each service container answers to its service
+name on the network. It prints one `ok` or `MISMATCH` line per item and exits 0 only when all of them
+match.
 
 Browsers send a cookie to every port of a host, so another project served from the same IP would
 receive `achilles_session`. Give a second project its own host name before it shares this VM.
@@ -335,6 +343,9 @@ does one of these, and none of them fails cleanly:
 - A full `up` or `rollback.sh` on the running stack recreates the network, but containers whose own
   settings did not change are only reconnected, and Caddy comes back with a dynamic address instead
   of `10.203.71.10`.
+- Any `up` that recreates the network reattaches a container that is already running without its
+  service alias: the container keeps running, but its service name no longer resolves. This is what
+  happened in the W3-12 change (below): PostgreSQL lost the name `postgres` and `migrate` failed.
 
 Only a `down` followed by a deploy creates every container on the new network with its planned
 address. So a change to the network in `compose.yaml` ships with the deploy timer stopped and goes
@@ -458,7 +469,39 @@ moved after step 2; that is fine, it contains this change.
 
 `deploy.sh` runs as on any tick. It starts PostgreSQL on `OLD`'s `compose.yaml`, takes the pre-deploy
 dump, then starts PostgreSQL on `TARGET`'s `compose.yaml`, which recreates the network with the plan
-(only PostgreSQL uses it at that moment), migrates and starts the rest.
+(only PostgreSQL uses it at that moment), migrates and starts the rest. Recreating the network
+reattaches the running PostgreSQL container without its alias `postgres`, so `deploy.sh` checks the
+name after every PostgreSQL start and recreates the container when the name is missing; the journal
+then shows `postgres is not reachable by its service name; recreating its container`. Step 7
+installed that `deploy.sh`, from `TARGET`.
+
+What happened when this runbook first ran (W3-12, 2026-12-10): the `deploy.sh` of that commit did
+not have the check yet. Step 8 failed twice with `fail-migrate` (the journal said only `migrate
+failed`; the error was "failed to lookup address information: Temporary failure in name
+resolution"), because PostgreSQL's `DNSNames` held only its container name and id. It was recovered
+by hand on `TARGET`'s `compose.yaml`: recreate PostgreSQL, migrate, start the stack, then write the
+state the way `deploy.sh` does:
+
+```bash
+sudo bash -c '. /opt/achilles-staging/bin/lib.sh && stg_lock \
+  && stg_compose up -d --wait --no-deps --force-recreate postgres </dev/null \
+  && stg_compose run --rm --no-deps server migrate </dev/null \
+  && stg_up -d --wait --remove-orphans'
+sudo /opt/achilles-staging/bin/recreate-network.sh --check   # every line "ok"
+```
+
+Then the state was written the way a successful `deploy.sh` writes it, for the release in
+`release.env`, and step 9 ran:
+
+```bash
+sudo bash -c '. /opt/achilles-staging/bin/lib.sh && new="$(stg_release_sha)" \
+  && stg_state_set previous-sha "$1" && stg_state_set current-sha "$new" && stg_state_clear failed-sha \
+  && stg_state_set last-deploy "$(date -u +%Y-%m-%dT%H:%M:%SZ) $new ok"' _ "$OLD"
+```
+
+With the check in `deploy.sh` this is no longer needed. Use it only when step 8 fails with
+`postgres failed to start` or `migrate failed` and `recreate-network.sh --check` reports a container
+that does not answer to its service name; otherwise roll back.
 
 If the service failed or `current-sha` is still `$OLD`, start the rollback at once. A failure before
 `deploy.sh` starts `OLD`'s PostgreSQL (a pull or the fetch) leaves the stack down. A failure after
