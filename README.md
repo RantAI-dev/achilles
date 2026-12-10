@@ -61,7 +61,7 @@ AchillesContext (store) ◄── permissions.ts · schedule.ts · taskDates.ts
 | [`apps/web/src/components`](apps/web/src/components) | Shell layout (`AppRail`, `ContextSidebar`, `TopBar`), global overlays, and shared UI primitives (`DatePicker`, `Calendar`, `Select`, `Dialog`, `SegmentedControl`). |
 | [`docs`](docs) | Product requirements (`REQUIREMENTS.md`, v1.7) and system architecture (`ARCHITECTURE.md`, v1.7). |
 
-**Stack:** Bun · Vite 6 · React 19 · TypeScript 5.8 · Tailwind CSS v4 · Base UI · react-day-picker · cmdk · Motion · Sonner · Vaul · NumberFlow · Mermaid
+**Stack:** Bun · Vite 6 · React 19 · TypeScript 7 · Tailwind CSS v4 · Base UI · react-day-picker · cmdk · Motion · Sonner · Vaul · NumberFlow · Mermaid
 
 ## Getting started
 
@@ -80,11 +80,19 @@ Run inside `apps/web`:
 | Command | Description |
 | --- | --- |
 | `bun run dev` | Sync `docs/` into the in-app viewer and start the Vite dev server |
-| `bun run build` | Sync `docs/`, run `tsc -b`, and build for production into `dist/` |
+| `bun run build` | Sync `docs/`, run TypeScript 7 `tsc -b`, and build for production into `dist/` |
 | `bun run preview` | Preview the production build locally |
 | `bun run sync-docs` | Mirror `docs/REQUIREMENTS.md` and `docs/ARCHITECTURE.md` into `src/content/` |
-| `bun run typecheck` | Run strict app TypeScript typecheck (`tsconfig.app.json`, test files excluded) |
+| `bun run typecheck` | Run strict app TypeScript 7 typecheck (`tsconfig.app.json`, test files excluded) |
 | `bun test` | Run unit tests under `src/lib/__tests__/` with `bun:test` |
+
+The typecheck and the build run the native TypeScript 7 compiler from the `typescript7` package
+(`node_modules/typescript7/bin/tsc`). The `typescript` 5 package stays only because
+`openapi-typescript` imports the compiler's JavaScript API, which TypeScript 7.0 does not ship;
+removing it breaks `scripts/gen-api.sh` and the `schema.gen.ts` check. `node_modules/.bin/tsc` and
+the editor's built-in TypeScript are still version 5, so run the package scripts, not `tsc` directly.
+TypeScript 7 also defaults `types` to `[]`: a global from an `@types` package that no file imports
+fails the typecheck.
 
 ## Deployment
 

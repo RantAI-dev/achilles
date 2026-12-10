@@ -2,7 +2,7 @@
 
 Achilles is an all-in-one AI-native workspace suite (Docs, Wiki, Base, Tasks, Calendar, Chat, Email,
 Meetings, Office, Admin/RBAC, AI Agents). Currently an in-memory SPA prototype in `apps/web` (React
-19, Vite 6, TypeScript 5.8, Tailwind CSS v4, Bun); the Wave 1+ Rust Modular Monolith backend
+19, Vite 6, TypeScript 7, Tailwind CSS v4, Bun); the Wave 1+ Rust Modular Monolith backend
 (`crates/`, PostgreSQL, S3) is specified in `docs/ARCHITECTURE.md` and `docs/REQUIREMENTS.md`.
 
 ## Commands
