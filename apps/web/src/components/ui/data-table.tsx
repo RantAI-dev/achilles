@@ -14,8 +14,13 @@ export interface DataColumn<T> {
   hideHeader?: boolean;
   /** Show an icon in place of the header text (narrow columns); the text becomes its tooltip. */
   iconHeader?: React.ReactNode;
-  /** Makes the header a sort button. Strings sort by locale, numbers numerically. */
+  /** Makes the header a sort button. Numbers sort numerically; strings by locale, with the digits
+   * inside them read as numbers, so `WEB-9` comes before `WEB-10`. */
   sortValue?: (row: T) => string | number;
+  /** Rows that stay at the bottom in both directions, such as tasks with no due date. */
+  sortLast?: (row: T) => boolean;
+  /** Breaks ties in `sortValue`, always ascending whichever way the column is sorted. */
+  sortThen?: (row: T) => string | number;
   cell: (row: T) => React.ReactNode;
   className?: string;
 }
@@ -29,12 +34,16 @@ export interface DataTableProps<T> {
   selectedKey?: string | null;
   rowClassName?: (row: T) => string | undefined;
   empty?: React.ReactNode;
-  /** Leave the header out, for a table stacked under another with the same columns. */
+  /** Leave the header out, for a table stacked under another with the same columns. Its labels stay
+   * for screen readers as plain text, out of the tab order: the visible table sorts. */
   headerless?: boolean;
   className?: string;
 }
 
 type Sort = { id: string; dir: 1 | -1 } | null;
+
+const compareValues = (a: string | number, b: string | number) =>
+  typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true });
 
 /**
  * The one list table of the app: borderless, one-line rows of 44 px, a quiet header whose labels
@@ -47,12 +56,13 @@ export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, sel
   const sorted = useMemo(() => {
     const col = sort && columns.find((c) => c.id === sort.id);
     if (!col?.sortValue || !sort) return rows;
-    const value = col.sortValue;
+    const { sortValue, sortLast, sortThen } = col;
     return [...rows].sort((a, b) => {
-      const va = value(a);
-      const vb = value(b);
-      const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb));
-      return cmp * sort.dir;
+      const lastA = sortLast?.(a) ?? false;
+      const lastB = sortLast?.(b) ?? false;
+      if (lastA !== lastB) return lastA ? 1 : -1;
+      const cmp = compareValues(sortValue(a), sortValue(b)) * sort.dir;
+      return cmp !== 0 || !sortThen ? cmp : compareValues(sortThen(a), sortThen(b));
     });
   }, [rows, columns, sort]);
 
@@ -85,7 +95,7 @@ export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, sel
               >
                 {c.hideHeader ? (
                   <span className="sr-only">{c.header}</span>
-                ) : c.sortValue ? (
+                ) : c.sortValue && !headerless ? (
                   <button
                     type="button"
                     onClick={() => cycle(c.id)}
