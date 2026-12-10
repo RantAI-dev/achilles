@@ -1028,4 +1028,28 @@ describe('Meetings plan scenarios', () => {
       expect(Number(screen.getByTestId('bridge-length').textContent)).toBeGreaterThan(0);
     }, POLL_WAIT);
   }, 15000);
+
+  it('the host list flips the meeting to Live when the host joins it', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const created = await createDemoMeetingViaApi(demo, ALEX_ID, {
+      title: 'Host List Live',
+      kind: 'instant',
+      participantIds: [],
+    });
+
+    setActiveMeetingId(created.id);
+    mountMeetings(demo, ALEX_ID);
+
+    const row = await screen.findByRole('button', { name: /Host List Live/ }, ASYNC_FIND_TIMEOUT);
+    expect(within(row).getByText('Not started')).toBeTruthy();
+
+    await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
+    expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+
+    await waitFor(() => {
+      const current = screen.getByRole('button', { name: /Host List Live/ });
+      expect(within(current).getByText('Live')).toBeTruthy();
+    }, POLL_WAIT);
+  }, 15000);
 });
