@@ -6,7 +6,14 @@ import { occurrenceKeyMs, splitRuleAt } from '../../lib/rrule/split';
 import { adoptOccurrenceAnswers, moveOccurrenceAnswers } from '../calendarAnswers';
 import { type CalendarEventRecord, newCalendarId } from '../calendarStore';
 import { conferenceMeetingId, provisionMeeting } from './calendarConference';
-import { hasRule, isExceptionRecord, occurrenceKey, seriesStartOf as recordSeriesStart, wallClockIn } from '../calendarSeriesRows';
+import {
+  exceptionRecordOf,
+  hasRule,
+  isExceptionRecord,
+  occurrenceKey,
+  seriesStartOf as recordSeriesStart,
+  wallClockIn,
+} from '../calendarSeriesRows';
 import { parseRfc3339Instant, resolveTimedSlot } from '../calendarTime';
 import {
   errorResponse,
@@ -268,13 +275,7 @@ export function handleSeriesPatch(
       applyValidated(view, v, now);
       return respond(view);
     }
-    const exception: CalendarEventRecord = {
-      ...cloneRecord(event, now),
-      id: newCalendarId(),
-      rrule: null,
-      seriesId: event.id,
-      recurrenceInstanceStart: thisKey,
-    };
+    const exception = exceptionRecordOf(event, thisKey, newCalendarId(), newCalendarId(), now);
     if (thisKey !== null) adoptOccurrenceAnswers(ctx.store, event.id, thisKey, exception);
     applyValidated(exception, v, now);
     events.set(exception.id, exception);

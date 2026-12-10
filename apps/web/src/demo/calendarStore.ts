@@ -5,7 +5,7 @@ import {
   resolveTimedSlot,
 } from './calendarTime';
 import type { WorkingHours } from './directoryStore';
-import type { SeriesRow } from './calendarSeriesRows';
+import { exceptionRecordOf, type SeriesRow } from './calendarSeriesRows';
 import { findHoldConflicts, type RoomHold } from './calendarHolds';
 import { type AttendeeAnswer, rowAnswers } from './calendarAnswers';
 import calendarFixture from './fixtures/calendar.json';
@@ -143,6 +143,35 @@ interface CalendarFixtureEvent {
   durationMinutes?: number;
   startOn?: string;
   endOn?: string;
+  rrule?: string;
+  exceptions?: CalendarFixtureException[];
+}
+
+/** One occurrence of a fixture series moved to a new start; `originalStartLocal` names the occurrence. */
+interface CalendarFixtureException {
+  originalStartLocal: string;
+  startLocal: string;
+  title: string;
+}
+
+/**
+ * The exception record a fixture moves one occurrence of `master` with. Null when either wall clock does
+ * not resolve in the master's zone, which the server's fixture validation rejects before seeding.
+ */
+function seedException(master: CalendarEventRecord, ex: CalendarFixtureException, now: string): CalendarEventRecord | null {
+  if (!master.timeZone || master.durationMinutes === null) return null;
+  const original = resolveTimedSlot(ex.originalStartLocal, master.timeZone, master.durationMinutes);
+  const moved = resolveTimedSlot(ex.startLocal, master.timeZone, master.durationMinutes);
+  if (!original || !moved) return null;
+  return {
+    ...exceptionRecordOf(master, original.startAt, newCalendarId(), newCalendarId(), now),
+    title: ex.title,
+    startLocal: ex.startLocal,
+    startAt: moved.startAt,
+    endAt: moved.endAt,
+    startAtMs: moved.startAtMs,
+    endAtMs: moved.endAtMs,
+  };
 }
 
 function defaultSettings(): CalendarSettingsRecord {
@@ -361,7 +390,7 @@ export class CalendarStore {
         endOn: e.isAllDay ? (e.endOn ?? e.startOn ?? null) : null,
         attendees,
         cancelledAt: null,
-        rrule: null,
+        rrule: e.rrule ?? null,
         seriesId: null,
         recurrenceInstanceStart: null,
         reminderMinutes: null,
@@ -370,6 +399,10 @@ export class CalendarStore {
         updatedAt: now,
       };
       this.events.set(record.id, record);
+      for (const ex of e.exceptions ?? []) {
+        const moved = seedException(record, ex, now);
+        if (moved) this.events.set(moved.id, moved);
+      }
     }
   }
 
