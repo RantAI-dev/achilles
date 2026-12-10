@@ -166,6 +166,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             isSpeaking: false,
             handRaised: false,
           });
+          knownUserIds.add(hint.userId);
         }
         return {
           connection,
