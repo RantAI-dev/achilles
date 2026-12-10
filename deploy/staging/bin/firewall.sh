@@ -8,11 +8,12 @@ CHAIN="ACHILLES-STAGING"
 # The compose network's own subnet (compose.yaml); containers reach Caddy's published ports
 # through the host (the server dials the S3 public endpoint), so their traffic must RETURN too.
 BRIDGE_CIDR="10.203.71.0/24"
-# Ordered jump targets as "ip proto ports"; Caddy first, then LiveKit TCP and UDP.
+# Ordered jump targets as "ip proto ports"; Caddy first, then LiveKit TCP and UDP. The addresses are
+# the static ones in compose.yaml (address plan); deploy_test.sh fails when they drift apart.
 TARGETS=(
   "10.203.71.10 tcp 8443,8444"
-  "10.203.71.240 tcp 7881"
-  "10.203.71.240 udp 7882"
+  "10.203.71.11 tcp 7881"
+  "10.203.71.11 udp 7882"
 )
 
 mode="apply"

@@ -225,8 +225,8 @@ first three rules of `DOCKER-USER`, one per target:
 | Target | Address | Ports |
 | :--- | :--- | :--- |
 | Caddy | `10.203.71.10` | TCP 8443, 8444 |
-| LiveKit media over TCP, when UDP is blocked | `10.203.71.240` | TCP 7881 |
-| LiveKit media over UDP | `10.203.71.240` | UDP 7882 |
+| LiveKit media over TCP, when UDP is blocked | `10.203.71.11` | TCP 7881 |
+| LiveKit media over UDP | `10.203.71.11` | UDP 7882 |
 
 The jumps match every interface, so traffic arriving on a future VPN or a second NIC is filtered too, and inside the
 chain only established or related traffic, `192.168.18.0/24`, and the compose network's own subnet
@@ -245,11 +245,34 @@ the few seconds between docker starting its containers and the unit starting. Pr
 and 443 stay free for another project's staging, and SSH never matches the jump. Check the rules
 with `sudo /opt/achilles-staging/bin/firewall.sh --check`.
 
-Caddy has the fixed address `10.203.71.10` and LiveKit `10.203.71.240`; every other container gets the
-lowest free address from `.2` up, so neither fixed address is handed out while the stack has fewer
-than eight other containers. The network does not pin an `ip_range`: Compose cannot change the
-IPAM settings of a network that has running containers, so a deploy that changed them would fail
-and leave PostgreSQL stopped. Pinning one needs a `down` and `up` of the whole stack by hand.
+### Address plan
+
+The compose network `achilles-staging_achilles` is `10.203.71.0/24`. It is laid out the way a LAN
+keeps static reservations outside its DHCP pool: one block for the addresses that something outside
+Docker's DNS depends on, one dynamic pool for everything else, and the rest left free.
+
+| Address or range | Holder | Fixed or dynamic, and why |
+| :--- | :--- | :--- |
+| `10.203.71.1` | Gateway (the host's bridge) | Fixed by `gateway` in `compose.yaml`. |
+| `10.203.71.2` to `.31` (`.0/27`) | Static block | Never handed out by Docker: it lies outside `ip_range`. |
+| `10.203.71.10` | Caddy | Static. `ACHILLES_TRUSTED_PROXIES` trusts `X-Forwarded-For` only from this address, and the firewall jumps match it as the destination after Docker's DNAT. |
+| `10.203.71.11` | LiveKit | Static. The firewall jumps for media ports 7881 and 7882 match it as the destination after Docker's DNAT. LiveKit advertises the host address (`rtc.node_ip`), not this one. |
+| `10.203.71.64` to `.127` (`.64/26`) | Dynamic pool (`ip_range`) | PostgreSQL, SeaweedFS, `seaweedfs-init`, the server and one-off `compose run` containers such as `migrate`. Containers reach each other by service name, so these addresses may change on every recreate. |
+| `.32` to `.63`, `.128` to `.254` | Free | Room to grow the block or the pool. |
+
+Only Caddy and LiveKit have a static address. Nothing else is reached by IP: the server dials
+`postgres`, `seaweedfs` and `livekit` by service name, and Caddy proxies to `server` and `livekit` by
+name. `deploy/staging/tests/deploy_test.sh` fails when a static address leaves the block, falls inside
+the pool, or no longer matches `firewall.sh` or `ACHILLES_TRUSTED_PROXIES`.
+
+This follows Docker's IPAM settings: `ip_range` is the "range of IPs from which to allocate container
+IPs" ([Compose networks, `ipam`](https://docs.docker.com/reference/compose-file/networks/)), and an
+`ipv4_address` needs a subnet that covers it, not the range
+([`ipv4_address`](https://docs.docker.com/reference/compose-file/container-spec/)).
+
+`sudo /opt/achilles-staging/bin/recreate-network.sh --check` compares the live network and every
+running container with this plan. It prints one `ok` or `MISMATCH` line per item and exits 0 only when
+all of them match.
 
 Browsers send a cookie to every port of a host, so another project served from the same IP would
 receive `achilles_session`. Give a second project its own host name before it shares this VM.
@@ -257,7 +280,7 @@ receive `achilles_session`. Give a second project its own host name before it sh
 ## LiveKit
 
 LiveKit (`livekit/livekit-server`, pinned in `compose.yaml`) runs as uid `ACHILLES_LIVEKIT_UID`
-(10003) at `10.203.71.240` and reads `/etc/achilles-staging/livekit.yaml` read-only. `install.sh`
+(10003) at `10.203.71.11` and reads `/etc/achilles-staging/livekit.yaml` read-only. `install.sh`
 renders that file from `staging.env`: the API key and secret, `rtc.node_ip` set to the staging host
 address, media on TCP 7881 and UDP 7882, and the webhook `http://server:8080/internal/webhooks/livekit`.
 Only the LiveKit server runs: no egress, ingress, TURN or Redis. At idle it uses about 15 to 35 MiB.
@@ -292,9 +315,172 @@ mounts the file. A changed `livekit.yaml` takes effect after
 ## Changing the stack
 
 `compose.yaml`, `Caddyfile` and `deploy/local/init-s3.sh` are read from the deployed commit, so a
-change to them reaches staging with the next deploy. The scripts in `/opt/achilles-staging/bin/` and
+change to them reaches staging with the next deploy. A change to the network in `compose.yaml` is the
+exception: it needs a `down` first (see "Changing the network"). The scripts in `/opt/achilles-staging/bin/` and
 the systemd units change only when the owner runs `install.sh` again from `repo/`:
 
 ```bash
 sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh --start
 ```
+
+## Changing the network
+
+Compose cannot change the IPAM settings (subnet, `ip_range`, `gateway`, a static `ipv4_address`) of
+a network that containers use. Tried on Docker Compose 2.40.3, the version on the VM, a plain deploy
+does one of these, and none of them fails cleanly:
+
+- `deploy.sh` runs `up postgres` first. Compose stops PostgreSQL, cannot remove the network because
+  the other containers still use it, and the rollback `up` that follows starts PostgreSQL with no
+  address on the network while its health check still passes.
+- A full `up` or `rollback.sh` on the running stack recreates the network, but containers whose own
+  settings did not change are only reconnected, and Caddy comes back with a dynamic address instead
+  of `10.203.71.10`.
+
+Only a `down` followed by a deploy creates every container on the new network with its planned
+address. So a change to the network in `compose.yaml` ships with the deploy timer stopped and goes
+through the runbook below. The runbook follows the usual shape of a change record: purpose, risk,
+impact, pre-checks, steps, verification and a rollback plan (ITIL 4 change enablement), with the
+rollback trigger written down before the change (Google SRE book, "Managing change": roll back
+safely when problems arise).
+
+### Runbook: apply the address plan (W3-12)
+
+**Purpose.** Move the running network from no `ip_range` to the address plan above: dynamic pool
+`.64/26`, LiveKit from `.240` to `.11`.
+
+**Risk.** Medium. Every container is recreated. Volumes stay (`down` never gets `-v`), so the
+database, the uploads and Caddy's CA are kept. A failed deploy leaves staging down until the rollback
+below runs.
+
+**Expected downtime.** About 2 minutes: from step 6 to the end of step 8. A normal deploy takes 22
+seconds on the VM (journal, 2026-12-10). This one also stops every container and starts it cold. Book
+a 30-minute window for the checks.
+
+**Who.** The owner, on the VM, with sudo. Every command below is meant to be copied as it stands.
+
+**0. Before the pull request merges: stop the deploy timer.**
+
+```bash
+sudo systemctl stop achilles-staging-deploy.timer
+systemctl is-active achilles-staging-deploy.service   # wait until it prints "inactive"
+```
+
+Then merge, and wait until the `staging-images` workflow for the merge commit has passed.
+
+**1. Record the current state.**
+
+```bash
+OLD="$(sudo cat /opt/achilles-staging/state/current-sha)"; echo "OLD=$OLD"
+sudo ls /opt/achilles-staging/state/      # neither pinned nor failed-sha may be there
+sudo docker network inspect achilles-staging_achilles --format '{{json .IPAM.Config}}'
+sudo docker ps --format '{{.Names}} {{.Status}}'
+sudo /opt/achilles-staging/bin/firewall.sh --check
+```
+
+**2. Pre-checks.** Each must hold before you go on.
+
+```bash
+df -h / /var/backups/achilles-staging     # at least 5 GB free
+sudo docker pull ghcr.io/rantai-dev/achilles-server:staging >/dev/null
+TARGET="$(sudo docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/rantai-dev/achilles-server:staging)"
+echo "TARGET=$TARGET"                     # the merge commit or a later main commit, never $OLD
+sudo docker pull "ghcr.io/rantai-dev/achilles-server:sha-$TARGET" >/dev/null   # pulled now, not during the downtime
+sudo docker pull "ghcr.io/rantai-dev/achilles-web:sha-$TARGET" >/dev/null
+```
+
+If `TARGET` equals `OLD`, stop here: the deploy in step 8 would find nothing new and leave the stack
+down.
+
+**3. Back up.**
+
+```bash
+sudo systemctl start achilles-staging-backup.service   # dumps, then restore-tests the dump
+sudo cat /opt/achilles-staging/state/last-backup        # today's time and "ok"
+```
+
+**4. Check out the target commit and preview.**
+
+```bash
+sudo git -C /opt/achilles-staging/repo fetch origin
+sudo git -C /opt/achilles-staging/repo checkout --detach "$TARGET"
+sudo /opt/achilles-staging/repo/deploy/staging/bin/recreate-network.sh --dry-run
+```
+
+The preview lists `MISMATCH` lines (no `ip_range`, LiveKit at `.240`, PostgreSQL at `.2`) and the
+`down` it would run.
+
+**5. Nothing else may run.** Step 0 stopped the timer, and the script takes the deploy lock. Do not
+start a deploy, rollback, restore or backup by hand until step 8 is done.
+
+**6. Take the stack down (downtime starts).**
+
+```bash
+sudo /opt/achilles-staging/repo/deploy/staging/bin/recreate-network.sh
+```
+
+It saves the invite links, then runs `compose down --remove-orphans`, which removes the containers
+and the network and keeps every volume.
+
+**7. Install the scripts and the firewall for LiveKit's new address.**
+
+```bash
+sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh   # no --start: the timer stays stopped
+sudo /opt/achilles-staging/bin/firewall.sh --check
+```
+
+The stack is down here, so LiveKit's ports are never open without a filter: the old jumps for `.240`
+go away while nothing listens there, and the jumps for `.11` exist before LiveKit starts.
+
+**8. Deploy (downtime ends).**
+
+```bash
+sudo systemctl start achilles-staging-deploy.service    # returns when the deploy is done
+sudo cat /opt/achilles-staging/state/last-deploy        # "<time> $TARGET ok"
+```
+
+`deploy.sh` runs as on any tick. It starts PostgreSQL on `OLD`'s `compose.yaml`, takes the pre-deploy
+dump, then starts PostgreSQL on `TARGET`'s `compose.yaml`, which recreates the network with the plan
+(only PostgreSQL uses it at that moment), migrates and starts the rest.
+
+**9. Verify.**
+
+```bash
+sudo /opt/achilles-staging/bin/recreate-network.sh --check   # every line "ok", exit 0
+sudo /opt/achilles-staging/bin/smoke-s3.sh                    # S3 through :8444 and /ready on :8443
+sudo /opt/achilles-staging/bin/smoke-livekit.sh               # media through the new address
+sudo /opt/achilles-staging/bin/firewall.sh --check
+```
+
+Then sign in at `https://192.168.18.171:8443` from a LAN machine and open a chat.
+
+**10. Start the timer again.**
+
+```bash
+sudo systemctl start achilles-staging-deploy.timer
+systemctl list-timers 'achilles-staging-*'
+```
+
+**Rollback trigger.** Roll back if step 8 does not end in `ok`, or if a check in step 9 fails and is
+not fixed within 15 minutes.
+
+**Rollback.**
+
+```bash
+sudo git -C /opt/achilles-staging/repo checkout --detach "$OLD"
+sudo /opt/achilles-staging/bin/recreate-network.sh              # down again, against OLD's compose.yaml
+sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh   # OLD's scripts: the firewall back on .240
+sudo /opt/achilles-staging/bin/rollback.sh "$OLD"
+sudo /opt/achilles-staging/bin/recreate-network.sh --check      # every line "ok" for OLD's plan
+sudo /opt/achilles-staging/bin/smoke-s3.sh
+sudo /opt/achilles-staging/bin/firewall.sh --check
+sudo systemctl start achilles-staging-deploy.timer              # rollback.sh pinned OLD, so nothing deploys
+```
+
+The `down` comes first for the same reason as in step 6: `rollback.sh` alone would bring Caddy back
+on a dynamic address. `rollback.sh` writes `pinned` and marks `TARGET` in `failed-sha`. The database
+keeps any migration `TARGET` ran; see "Roll back" for when to restore the pre-deploy dump. Tell the
+desk, which reopens the ticket.
+
+**After the change.** Every later deploy uses a `compose.yaml` with the same plan, so `deploy.sh`
+needs nothing special. A rollback to a commit from before this change is a network change too: use
+the rollback above, not `rollback.sh` alone. The backup timer kept running through the window.
