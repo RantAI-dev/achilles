@@ -1,6 +1,6 @@
 //! The small copy of a room photo that the browser uploads next to it, and the lookup a download
-//! makes to pick the photo or its copy. The thumbnail is an ordinary blob: the server checks its bytes and size, nothing decodes
-//! it.
+//! makes to pick the photo or its copy. The thumbnail is an ordinary blob: the server checks its
+//! bytes and size, nothing decodes it.
 
 use achilles_contacts::{Caller, ContactsError};
 use achilles_core::error::FieldError;
