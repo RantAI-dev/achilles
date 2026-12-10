@@ -20,8 +20,8 @@ const Preview: React.FC<{ type: WorkspaceAssetType }> = ({ type }) => {
   }
   if (type === 'slide') {
     return (
-      <div className="absolute inset-x-4 inset-y-3.5 grid content-center rounded-md bg-[#1f2a44] px-2.5">
-        <b className="mb-1.5 block h-1.5 w-[55%] rounded-sm bg-[#f3c98b]" />
+      <div className="absolute inset-x-4 inset-y-3.5 grid content-center rounded-md bg-[var(--art-slide)] px-2.5">
+        <b className="mb-1.5 block h-1.5 w-[55%] rounded-sm bg-[var(--art-slide-accent)]" />
         <i className="block h-1 w-4/5 rounded-sm bg-white/35" />
       </div>
     );

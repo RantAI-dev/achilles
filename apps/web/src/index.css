@@ -81,6 +81,10 @@
   --ok: #0c7d4d;
   --tip: #161616;
   --tip-foreground: #f4f4f4;
+  /* Illustration colours: the Home scene's sky (preview tiles) and the slide thumbnail. */
+  --art-sky: #eaf3fa;
+  --art-slide: #1f2a44;
+  --art-slide-accent: #f3c98b;
 
   --sidebar: #fafafa;
   --sidebar-foreground: #111111;
@@ -139,6 +143,9 @@
   --ok: #3dbb82;
   --tip: #f1f1f1;
   --tip-foreground: #141414;
+  --art-sky: #16222b;
+  --art-slide: #1f2a44;
+  --art-slide-accent: #f3c98b;
 
   --sidebar: #121212;
   --sidebar-foreground: #ededed;
