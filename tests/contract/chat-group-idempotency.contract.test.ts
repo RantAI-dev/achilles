@@ -1,9 +1,9 @@
 // Idempotent group create: POST /v1/conversations with kind "channel" takes an optional
-// Idempotency-Key header. The same key from the same creator returns the first group; it never makes
-// a second one. Written by the lead before the build; do not edit to make them pass.
+// Idempotency-Key header. The same key and body from the same creator returns the first group; it never
+// makes a second one. The same key with another body is 409 conflict (docs/conventions.md). Written by the lead before the build; do not edit to make them pass.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
-import { describeContract } from "./harness.ts";
+import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { json, orgWithRoles, type Person } from "./org-fixtures.ts";
 import { type Conversation, fields, key, listAll } from "./chat-fixtures.ts";
 import type { ContractTarget } from "./harness.ts";
@@ -61,6 +61,19 @@ describeContract("chat", (target) => {
     const noKey2 = await json<Conversation>(await createGroup(target(), org.member, body, null), 201);
     const ids = new Set([first.id, otherKey.id, otherCreator.id, noKey1.id, noKey2.id]);
     expect(ids.size).toBe(5);
+  });
+
+  test("group create: the same key with another body is a conflict and makes nothing", async () => {
+    const org = await orgWithRoles(target());
+    const k = key();
+    const body = { kind: "channel", name: "Hiring loop", memberIds: [org.admin.userId] };
+    const first = await json<Conversation>(await createGroup(target(), org.member, body, k), 201);
+    await expectErrorEnvelope(await createGroup(target(), org.member, { ...body, name: "Hiring loop 2026" }, k), "conflict");
+    await expectErrorEnvelope(await createGroup(target(), org.member, { ...body, memberIds: [org.owner.userId] }, k), "conflict");
+    const again = await json<Conversation>(await createGroup(target(), org.member, body, k), 201);
+    expect(again.id).toBe(first.id);
+    const mine = (await listAll(target(), org.member)).filter((c) => c.name?.startsWith("Hiring loop"));
+    expect(mine.map((c) => c.id)).toEqual([first.id]);
   });
 
   test("group create: a malformed Idempotency-Key is a field error", async () => {
