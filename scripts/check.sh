@@ -52,8 +52,10 @@ schema_current() (
 )
 web_fast() { (cd apps/web && bun run sync-docs && bun run typecheck); }
 
-# openapi.json is written by achilles-server; tests/openapi_export.rs fails when it is stale.
-rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$'
+# openapi.json is written by achilles-server; tests/openapi_export.rs fails when it is stale. The
+# fixtures and reactionSet.ts are files outside crates/ that Rust code reads; tests/scripts/
+# rust_reads_test.sh fails when a crate starts reading another one that this list does not name.
+rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$|^apps/web/src/lib/__tests__/fixtures/|^apps/web/src/demo/fixtures/|^apps/web/src/modules/chat/reactionSet\.ts$'
 rust_full() {
   [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
   # Compiling runs under nice, so it yields the CPU to the other parts beside it; it once starved
@@ -328,9 +330,10 @@ if [ -z "$only" ] || [ "$only" = repo ]; then
     if bash tests/hooks/commit_msg_test.sh >"$log" 2>&1; then echo "check: hooks ok"; else cat "$log"; failed+=("hooks"); fi
     ran+=("hooks")
   fi
-  # The contract runner's file checks and the size check's own cases. No -f guard: a deleted test
-  # must fail the gate.
-  if bash tests/scripts/contract_files_test.sh >"$log" 2>&1 && bash tests/scripts/file_size_test.sh >>"$log" 2>&1; then
+  # The contract runner's file checks, the size check's own cases and the rust part's paths. No -f
+  # guard: a deleted test must fail the gate.
+  if bash tests/scripts/contract_files_test.sh >"$log" 2>&1 && bash tests/scripts/file_size_test.sh >>"$log" 2>&1 \
+    && bash tests/scripts/rust_reads_test.sh >>"$log" 2>&1; then
     echo "check: scripts ok"; else cat "$log"; failed+=("scripts"); fi
   ran+=("scripts")
 
