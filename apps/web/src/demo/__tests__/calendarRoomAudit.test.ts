@@ -141,3 +141,27 @@ describe('a guest booking a room records the room the body names', () => {
     expect(rows).toEqual([{ action: 'calendar.room_booking_conflict', objectType: 'meeting_room', objectId: room.id }]);
   });
 });
+
+describe('room lifecycle audit rows name the room a meeting_room', () => {
+  test('create, update, archive and unarchive each write one meeting_room row', async () => {
+    const store = new DemoStore();
+    const fetch = createDemoFetchWithStore(store, { browserSession: false });
+    const fx: Fixtures = store.contractFixtures();
+    const orgId = await fx.createOrg();
+    const admin = await fx.createUser({ orgId, role: 'admin' });
+    const cookie = await login(fetch, admin.email, admin.password);
+    const room = await createRoom(fetch, cookie);
+
+    expect((await call(fetch, cookie, 'PATCH', `/v1/calendar/rooms/${room.id}`, { capacity: 10 })).status).toBe(200);
+    expect((await call(fetch, cookie, 'POST', `/v1/calendar/rooms/${room.id}/archive`)).status).toBe(200);
+    expect((await call(fetch, cookie, 'POST', `/v1/calendar/rooms/${room.id}/unarchive`)).status).toBe(200);
+
+    const rows = (await fx.auditRows(orgId)).filter((row) => row.objectId === room.id);
+    expect(rows).toEqual([
+      { action: 'calendar.room_created', objectType: 'meeting_room', objectId: room.id },
+      { action: 'calendar.room_updated', objectType: 'meeting_room', objectId: room.id },
+      { action: 'calendar.room_archived', objectType: 'meeting_room', objectId: room.id },
+      { action: 'calendar.room_unarchived', objectType: 'meeting_room', objectId: room.id },
+    ]);
+  });
+});
