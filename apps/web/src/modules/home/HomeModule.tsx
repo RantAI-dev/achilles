@@ -431,13 +431,13 @@ export const HomeModule: React.FC = () => {
           aria-label={dndEnabled ? 'Disable Do Not Disturb' : 'Enable Do Not Disturb'}
           className={cn(
             'h-8 rounded-md border inline-flex items-center justify-center gap-1.5 text-[13px] font-medium transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer',
-            showLabel ? 'w-8 sm:w-auto sm:px-3' : 'w-8',
+            showLabel ? 'w-8 max-md:h-10 max-md:w-10 sm:w-auto sm:px-3' : 'w-8',
             dndEnabled
               ? 'cal-tone-orange border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)] hover:bg-[var(--ce-bg-hover)]'
               : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
           )}
         >
-          {dndEnabled ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+          {dndEnabled ? <BellOff className="h-3.5 w-3.5 max-md:h-[18px] max-md:w-[18px]" /> : <Bell className="h-3.5 w-3.5 max-md:h-[18px] max-md:w-[18px]" />}
           {showLabel && <span className="hidden sm:inline">Do not disturb</span>}
         </button>
       </Tooltip>
@@ -471,10 +471,10 @@ export const HomeModule: React.FC = () => {
   const renderNewMenu = () => (
     <Menu.Root>
       <Menu.Trigger
-        className={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'h-8 px-3 text-[13px]')}
+        className={cn(buttonVariants({ variant: 'default', size: 'sm' }), 'h-8 px-3 text-[13px] max-md:h-10 max-md:w-10 max-md:px-0')}
       >
-        <Plus className="h-3.5 w-3.5" />
-        <span>New</span>
+        <Plus className="h-3.5 w-3.5 max-md:h-[18px] max-md:w-[18px]" />
+        <span className="max-md:sr-only">New</span>
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner sideOffset={6} align="end" className="z-50">
