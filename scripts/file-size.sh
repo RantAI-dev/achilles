@@ -30,12 +30,32 @@ fi
 declare -A frozen=()
 if [ -f "$base" ]; then while IFS=$'\t' read -r p n; do [ -n "${p:-}" ] && frozen["$p"]="$n"; done < "$base"; fi
 
+# Lengths for every file in a few processes, not three per file: per-file wc, awk and grep took 23 s
+# of the pre-commit check at load average 20. Non-Rust files: `wc -l` (newlines, as the baseline was
+# measured). /dev/null in each batch makes wc always print a total line, which is then dropped.
+declare -A lines=() is_test=()
+files_present="$(while IFS= read -r f; do [ -n "$f" ] && [ -f "$f" ] && printf '%s\n' "$f"; done <<< "$files")"
+while IFS=$'\t' read -r n f; do [ -n "${f:-}" ] && lines["$f"]="$n"; done < <(
+  printf '%s\n' "$files_present" | grep -v '\.rs$' | tr '\n' '\0' \
+    | xargs -0 -r -n 500 sh -c 'wc -l -- "$@" /dev/null' _ \
+    | awk 'skip { skip = 0; next } { n = $1; sub(/^[[:space:]]*[0-9]+ /, "") } $0 == "/dev/null" { skip = 1; next } { print n "\t" $0 }')
+# Rust files: lines up to the inline `#[cfg(test)]` module. A file whose first line is that module
+# prints nothing and keeps length 0 below.
+while IFS=$'\t' read -r n f; do [ -n "${f:-}" ] && lines["$f"]="$n"; done < <(
+  printf '%s\n' "$files_present" | grep '\.rs$' | tr '\n' '\0' \
+    | xargs -0 -r -n 500 awk '
+        FNR == 1 { if (cur != "") print c "\t" cur; cur = FILENAME; c = 0; done = 0 }
+        !done && /^[[:space:]]*#\[cfg\(test\)\]/ { done = 1 }
+        !done { c++ }
+        END { if (cur != "") print c "\t" cur }')
+while IFS= read -r f; do [ -n "$f" ] && is_test["$f"]=1; done < <(printf '%s\n' "$files_present" | grep -E "$tests" || true)
+
 over=""; fail=0
 while IFS= read -r f; do
-  [ -n "$f" ] && [ -f "$f" ] || continue
-  n=$(wc -l < "$f"); lim=$max
-  case "$f" in *.rs) lim=$max_rs; n=$(awk '/^[[:space:]]*#\[cfg\(test\)\]/ { exit } { c++ } END { print c + 0 }' "$f") ;; esac
-  printf '%s\n' "$f" | grep -qE "$tests" && lim=$((lim * 2))
+  [ -n "$f" ] || continue
+  n="${lines[$f]:-0}"; lim=$max
+  case "$f" in *.rs) lim=$max_rs ;; esac
+  [ -n "${is_test[$f]:-}" ] && lim=$((lim * 2))
   [ "$n" -gt "$lim" ] || continue
   over+="$n"$'\t'"$f"$'\n'
   [ "$mode" = check ] || continue
@@ -47,7 +67,7 @@ while IFS= read -r f; do
     echo "size: $f grew from $was to $n lines. It was already over the limit, so it may only shrink. Put the new code in its own module, or move something out first."
     fail=1
   fi
-done <<< "$files"
+done <<< "$files_present"
 
 sorted="$(printf '%s' "$over" | sort -rn)"
 case "$mode" in
