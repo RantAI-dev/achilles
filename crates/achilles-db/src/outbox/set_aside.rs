@@ -39,3 +39,32 @@ impl SetAside {
         self.until.keys().copied().collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_aside_id_is_listed_until_its_hold_passes_then_dropped() {
+        let mut set_aside = SetAside::new(Duration::from_secs(600));
+        let start = Instant::now();
+        let id = Uuid::from_u128(42);
+        set_aside.set_aside(id, start);
+
+        assert_eq!(
+            set_aside.active_ids(start + Duration::from_secs(599)),
+            vec![id]
+        );
+        assert!(
+            set_aside
+                .active_ids(start + Duration::from_secs(600))
+                .is_empty()
+        );
+        assert!(set_aside.until.is_empty(), "the expired entry is dropped");
+        assert!(
+            set_aside
+                .active_ids(start + Duration::from_secs(601))
+                .is_empty()
+        );
+    }
+}
