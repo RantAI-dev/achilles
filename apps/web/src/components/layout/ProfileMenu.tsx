@@ -8,6 +8,7 @@ import { orgRoleLabel } from '../../lib/orgRoleLabel';
 import { useAchilles } from '../../store/AchillesContext';
 import { setThemePreference, useThemePreference } from '../../store/themePreference';
 import type { PresenceStatus, Team, UserProfile } from '../../types/achilles';
+import { usePortalContainer } from '../ui/portalContainer';
 import { Tooltip } from '../ui/tooltip';
 import { STATUS_LABELS, UserAvatar } from '../ui/UserAvatar';
 
@@ -34,7 +35,10 @@ const SEPARATOR = 'my-1 -mx-1 h-px bg-border';
 const GROUP_LABEL = 'px-2 pt-1.5 pb-1 text-xs font-medium text-fg-3';
 
 /** The one profile entry: the avatar at the bottom of the rail. Theme, presence, persona preview, docs and sign out live here. */
-export const ProfileMenu: React.FC = () => {
+/** `drawer` is the phone's side drawer: a row with the name, and the menu drops below it. */
+export const ProfileMenu: React.FC<{ variant?: 'rail' | 'drawer' }> = ({ variant = 'rail' }) => {
+  const drawer = variant === 'drawer';
+  const container = usePortalContainer();
   const {
     currentUser,
     switchCurrentUser,
@@ -76,22 +80,36 @@ export const ProfileMenu: React.FC = () => {
         if (!next) setPersonasOpen(false);
       }}
     >
-      <Tooltip content={tooltipContent} side="right" sideOffset={4} disabled={open}>
+      {drawer ? (
         <Popover.Trigger
           aria-label="Profile, theme and persona switcher"
-          className="mt-1.5 h-10 w-10 shrink-0 grid place-items-center rounded-full transition-[box-shadow,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:shadow-[0_0_0_3px_var(--rail-on)] data-[popup-open]:shadow-[0_0_0_3px_var(--rail-on)] active:scale-[0.96] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="min-w-0 flex-1 h-14 flex items-center gap-2.5 rounded-xl px-2 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.98] active:bg-canvas-hover data-[popup-open]:bg-canvas-hover cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <UserAvatar
-            user={currentUser}
-            size="sm"
-            showPresence={canPresence}
-            className="[&>div:first-child]:h-8 [&>div:first-child]:w-8 [&>div:first-child]:text-xs [&>span]:ring-canvas"
-          />
+          <UserAvatar user={currentUser} size="md" showPresence={canPresence} className="[&>span]:ring-sidebar" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-semibold text-foreground">{currentUser.name}</span>
+            <span className="block truncate text-[13px] text-fg-3">{subtitle}</span>
+          </span>
+          <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-fg-3" />
         </Popover.Trigger>
-      </Tooltip>
+      ) : (
+        <Tooltip content={tooltipContent} side="right" sideOffset={4} disabled={open}>
+          <Popover.Trigger
+            aria-label="Profile, theme and persona switcher"
+            className="mt-1.5 h-10 w-10 shrink-0 grid place-items-center rounded-full transition-[box-shadow,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:shadow-[0_0_0_3px_var(--rail-on)] data-[popup-open]:shadow-[0_0_0_3px_var(--rail-on)] active:scale-[0.96] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <UserAvatar
+              user={currentUser}
+              size="sm"
+              showPresence={canPresence}
+              className="[&>div:first-child]:h-8 [&>div:first-child]:w-8 [&>div:first-child]:text-xs [&>span]:ring-canvas"
+            />
+          </Popover.Trigger>
+        </Tooltip>
+      )}
 
-      <Popover.Portal>
-        <Popover.Positioner side="top" align="start" sideOffset={8} alignOffset={4} className="z-50">
+      <Popover.Portal container={container ?? undefined}>
+        <Popover.Positioner side={drawer ? 'bottom' : 'top'} align="start" sideOffset={8} alignOffset={4} collisionPadding={8} className="z-50">
           <Popover.Popup className="w-[288px] max-h-[calc(100vh-72px)] overflow-y-auto rounded-[10px] bg-popover text-popover-foreground p-1 outline-none shadow-[0_0_0_1px_var(--border),0_16px_40px_-12px_rgb(16_24_40/0.28),0_2px_6px_-2px_rgb(16_24_40/0.08)] origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.97]">
             <div className="flex items-center gap-2.5 p-2">
               <UserAvatar user={currentUser} size="md" />
