@@ -34,7 +34,7 @@ deterministic UUID. Door 1 serves them in the browser.
 
 `achilles-server seed-dev <path>` loads the same people, org, teams, and channels into local PostgreSQL,
 through the domain services. It runs in development only. Room photos (`room-media.json`) go through
-blob storage, so photos need the `ACHILLES_S3_*` variables. Without them, `seed-dev` skips the photos, prints one `seed-dev warning:` line, and still seeds everything else.
+blob storage. Photos attach to calendar rooms, so they need `calendar.json` and the `ACHILLES_S3_*` variables. Without either, `seed-dev` skips the photos, prints one `seed-dev warning:` line that names the missing reason, and still seeds everything else.
 
 Production never runs `seed-dev`, and it never copies a development database. It starts empty. The
 owner runs `achilles-server bootstrap --org <name> --owner <email>` once, then invites everyone else.
