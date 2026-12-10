@@ -9,6 +9,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
+use super::catch_panic::CatchUnwind;
 use super::router::{ClaimedOutboxRow, Delivery, OutboxRouter};
 use super::{DeliveryMode, Fanout, OutboxError, RealtimeEvent};
 use crate::retry::retry_backoff_secs;
@@ -87,7 +88,20 @@ pub async fn process_one_outbox_row(
         return Ok(false);
     };
 
-    match deliver(&mut tx, &row, router, fanout).await {
+    let outcome = match CatchUnwind::wrap(deliver(&mut tx, &row, router, fanout)).await {
+        Ok(result) => result,
+        Err(panic_msg) => {
+            tracing::error!(
+                outbox_id = %row.id,
+                event_type = %row.event_type,
+                panic_msg = %panic_msg,
+                "outbox delivery panicked; scheduling retry"
+            );
+            Err(OutboxError::HandlerPanicked(panic_msg))
+        }
+    };
+
+    match outcome {
         Ok(()) => {
             tx.commit().await?;
         }

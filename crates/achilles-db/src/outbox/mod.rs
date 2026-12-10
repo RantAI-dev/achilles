@@ -5,6 +5,7 @@
 //! recipients the handler registered for their `aggregate_type` returns, `targeted` rows go to their
 //! target only, and `consumer_only` rows reach no socket (only outbox consumers read them).
 
+mod catch_panic;
 mod dispatch;
 mod router;
 mod writer;
@@ -45,6 +46,10 @@ pub enum OutboxError {
     /// A handler could not resolve or hydrate a row; the dispatcher retries it with backoff.
     #[error("outbox handler failed: {0}")]
     Handler(String),
+    /// A handler or the `Fanout` panicked while the row was delivered; the dispatcher logs the
+    /// panic message and retries the row like a handler error.
+    #[error("outbox handler panicked: {0}")]
+    HandlerPanicked(String),
     /// An `aggregate` row whose aggregate type has no handler; the dispatcher fails it closed.
     #[error("no outbox handler for aggregate type {0}")]
     UnknownAggregate(String),
