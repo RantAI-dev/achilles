@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { cancelBlob, uploadFile, type BlobResource } from '../../../api/clients/blobs';
-import { formatUserFacingError, isApiError } from '../../../api/errors';
+import { formatUserFacingError, GENERIC_ERROR_TEXT, isApiError } from '../../../api/errors';
 import type { FetchLike, Transport } from '../../../api/http';
 import { registerStoreReset } from '../../../store/resetRegistry';
 
@@ -131,7 +131,7 @@ function startAttachmentUpload(
           ...cur,
           attachments: cur.attachments.map((a) =>
             a.localId === localId
-              ? { ...a, status: 'failed', error: formatUserFacingError(err, 'Something went wrong. Try again.') }
+              ? { ...a, status: 'failed', error: formatUserFacingError(err, GENERIC_ERROR_TEXT) }
               : a
           ),
         };
@@ -201,7 +201,7 @@ export function stageFiles(conversationId: string, files: File[], deps?: DraftUp
       localId: `att-${attachmentSeq}`,
       file,
       status: resolved ? 'uploading' : 'failed',
-      error: resolved ? undefined : 'Upload transport is unavailable.',
+      error: resolved ? undefined : GENERIC_ERROR_TEXT,
     };
   });
 

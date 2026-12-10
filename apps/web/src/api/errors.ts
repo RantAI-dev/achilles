@@ -2,6 +2,9 @@ import { isSecureContextError } from '../lib/subtleCrypto';
 import type { ErrorCode } from './error-codes.gen';
 import type { components } from './schema.gen';
 
+/** The one fallback text for a failed call whose cause is not a user-facing error. */
+export const GENERIC_ERROR_TEXT = 'Something went wrong. Try again.';
+
 export type FieldError = components['schemas']['FieldError'];
 export type ErrorEnvelope = components['schemas']['ErrorEnvelope'];
 
@@ -46,7 +49,7 @@ export function formatMutationError(err: unknown): string {
   if (err instanceof Error && err.message) {
     return err.message;
   }
-  return 'Something went wrong. Try again.';
+  return GENERIC_ERROR_TEXT;
 }
 
 /**
