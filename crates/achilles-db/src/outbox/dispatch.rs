@@ -297,7 +297,15 @@ async fn deliver(
                     deliveries
                 }
                 Err(err) => {
-                    savepoint.rollback().await.map_err(aborted)?;
+                    if let Err(rollback_err) = savepoint.rollback().await {
+                        // The retry records the rollback error; keep the handler's reason too.
+                        tracing::warn!(
+                            outbox_id = %row.id,
+                            error = %err,
+                            "outbox handler failed and its savepoint could not roll back"
+                        );
+                        return Err(aborted(rollback_err));
+                    }
                     return Err(DeliverError::Row(err));
                 }
             }
