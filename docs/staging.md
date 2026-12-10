@@ -501,8 +501,8 @@ sudo test -s /opt/achilles-staging/state/pinned && sudo systemctl start achilles
 ```
 
 The timer starts only when `rollback.sh` wrote `pinned`, so it deploys nothing. If the chain stopped
-early, `pinned` is missing and the timer stays stopped: fix the failed command and run the chain
-again.
+early, `pinned` is missing (unless an earlier rollback left it) and the timer stays stopped: fix the
+failed command and run the chain again.
 
 The four commands are chained so that the first failure stops the rest. `recreate-network.sh` takes
 the stack down when it runs the new plan (a failed step 9) and does nothing when `deploy.sh` already
