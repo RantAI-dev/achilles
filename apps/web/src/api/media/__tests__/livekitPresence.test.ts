@@ -1,0 +1,284 @@
+import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
+import { MEDIA_TOPICS } from '../mediaSession';
+import { PRESENCE_TTL_MS } from '../roomPresence';
+
+const RoomEvent = {
+  Connected: 'connected',
+  Reconnecting: 'reconnecting',
+  SignalReconnecting: 'signalReconnecting',
+  Reconnected: 'reconnected',
+  Disconnected: 'disconnected',
+  ConnectionStateChanged: 'connectionStateChanged',
+  ParticipantConnected: 'participantConnected',
+  ParticipantDisconnected: 'participantDisconnected',
+  TrackPublished: 'trackPublished',
+  TrackSubscribed: 'trackSubscribed',
+  TrackUnpublished: 'trackUnpublished',
+  TrackUnsubscribed: 'trackUnsubscribed',
+  TrackMuted: 'trackMuted',
+  TrackUnmuted: 'trackUnmuted',
+  LocalTrackPublished: 'localTrackPublished',
+  LocalTrackUnpublished: 'localTrackUnpublished',
+  ActiveSpeakersChanged: 'activeSpeakersChanged',
+  DataReceived: 'dataReceived',
+} as const;
+
+const ConnectionState = {
+  Disconnected: 'disconnected',
+  Connecting: 'connecting',
+  Connected: 'connected',
+  Reconnecting: 'reconnecting',
+  SignalReconnecting: 'signalReconnecting',
+} as const;
+
+const DisconnectReason = { CLIENT_INITIATED: 1, PARTICIPANT_REMOVED: 4, ROOM_DELETED: 5, SIGNAL_CLOSE: 9 } as const;
+
+const Track = { Source: { Camera: 'camera', Microphone: 'microphone', ScreenShare: 'screen_share' } } as const;
+
+class FakeParticipant {
+  identity: string;
+  metadata?: string;
+  isMicrophoneEnabled = false;
+  isCameraEnabled = false;
+  isScreenShareEnabled = false;
+  isSpeaking = false;
+  constructor(identity: string, metadata?: string) {
+    this.identity = identity;
+    this.metadata = metadata;
+  }
+  getTrackPublication(): undefined {
+    return undefined;
+  }
+}
+
+class FakeLocalParticipant extends FakeParticipant {
+  micCalls: boolean[] = [];
+  camCalls: boolean[] = [];
+  publishedData: Array<{ payload: Uint8Array; options: Record<string, unknown> }> = [];
+  events: string[] = [];
+  async setMicrophoneEnabled(enabled: boolean): Promise<undefined> {
+    this.events.push('setMicrophoneEnabled');
+    this.micCalls.push(enabled);
+    this.isMicrophoneEnabled = enabled;
+    return undefined;
+  }
+  async setCameraEnabled(enabled: boolean): Promise<undefined> {
+    this.camCalls.push(enabled);
+    this.isCameraEnabled = enabled;
+    return undefined;
+  }
+  async setScreenShareEnabled(): Promise<undefined> {
+    return undefined;
+  }
+  async publishData(payload: Uint8Array, options: Record<string, unknown> = {}): Promise<void> {
+    this.events.push(`publishData:${String(options.topic)}`);
+    this.publishedData.push({ payload, options });
+  }
+}
+
+class FakeRoom {
+  static lastInstance: FakeRoom | null = null;
+  state: string = ConnectionState.Disconnected;
+  activeSpeakers: FakeParticipant[] = [];
+  remoteParticipants = new Map<string, FakeParticipant>();
+  localParticipant = new FakeLocalParticipant('alex-morgan');
+  disconnectCalls = 0;
+  events: string[] = [];
+  private handlers = new Map<string, Set<(...args: unknown[]) => void>>();
+
+  constructor(public options: Record<string, unknown>) {
+    FakeRoom.lastInstance = this;
+    this.localParticipant.events = this.events;
+  }
+  on(event: string, fn: (...args: unknown[]) => void): this {
+    let set = this.handlers.get(event);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(event, set);
+    }
+    set.add(fn);
+    return this;
+  }
+  emit(event: string, ...args: unknown[]): void {
+    for (const fn of [...(this.handlers.get(event) ?? [])]) fn(...args);
+  }
+  static async getLocalDevices(): Promise<unknown[]> {
+    return [];
+  }
+  getActiveDevice(): undefined {
+    return undefined;
+  }
+  async switchActiveDevice(): Promise<boolean> {
+    return true;
+  }
+  async connect(): Promise<void> {
+    this.state = ConnectionState.Connected;
+  }
+  async disconnect(): Promise<void> {
+    this.events.push('disconnect');
+    this.disconnectCalls += 1;
+    this.state = ConnectionState.Disconnected;
+    this.emit(RoomEvent.Disconnected, DisconnectReason.CLIENT_INITIATED);
+  }
+}
+
+mock.module('livekit-client', () => ({ Room: FakeRoom, RoomEvent, Track, DisconnectReason, ConnectionState }));
+
+const { createLiveKitAdapter } = await import('../livekitSession');
+
+const baseOptions = {
+  serverUrl: 'wss://livekit.achilles.local',
+  token: 'jwt-token-1',
+  identity: 'alex-morgan',
+  userId: '94bcde57-5863-5a56-8dac-48bc39c90cef',
+  meetingId: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01',
+  micOn: true,
+  cameraOn: false,
+};
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function presencePayload(data: unknown): Uint8Array {
+  return encoder.encode(JSON.stringify(data));
+}
+
+describe('presence hints in livekitSession', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    FakeRoom.lastInstance = null;
+  });
+
+  it('shows a guest from a joined packet whose participant is not yet connected', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'guest-user-1' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    expect(session.getSnapshot().participants).toContainEqual({
+      identity: 'guest-1',
+      userId: 'guest-user-1',
+      isLocal: false,
+      micOn: false,
+      cameraOn: false,
+      screenSharing: false,
+      isSpeaking: false,
+      handRaised: false,
+    });
+    await session.leave();
+  });
+
+  it('has exactly one entry after the real ParticipantConnected arrives', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'guest-user-1' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    const guest = new FakeParticipant('guest-1', JSON.stringify({ userId: 'guest-user-1' }));
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    const matches = session.getSnapshot().participants.filter((p) => p.identity === 'guest-1');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].userId).toBe('guest-user-1');
+    await session.leave();
+  });
+
+  it('removes a connected remote on a left packet before ParticipantDisconnected', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = new FakeParticipant('guest-1', JSON.stringify({ userId: 'guest-user-1' }));
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(true);
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'left' }),
+      guest,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(false);
+    await session.leave();
+  });
+
+  it('publishes joined on connect before enabling the microphone', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const joined = room.localParticipant.publishedData.filter((d) => d.options.topic === MEDIA_TOPICS.presence);
+    expect(joined).toHaveLength(1);
+    expect(joined[0].options.reliable).toBe(true);
+    expect(JSON.parse(decoder.decode(joined[0].payload))).toEqual({
+      state: 'joined',
+      userId: baseOptions.userId,
+    });
+    expect(room.events.indexOf(`publishData:${MEDIA_TOPICS.presence}`)).toBeLessThan(
+      room.events.indexOf('setMicrophoneEnabled')
+    );
+    await session.leave();
+  });
+
+  it('publishes left before disconnect on leave', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const before = room.localParticipant.publishedData.length;
+    await session.leave();
+    const sent = room.localParticipant.publishedData.slice(before);
+    const left = sent.filter((d) => d.options.topic === MEDIA_TOPICS.presence);
+    expect(left).toHaveLength(1);
+    expect(JSON.parse(decoder.decode(left[0].payload))).toEqual({ state: 'left' });
+    const publishIdx = room.events.lastIndexOf(`publishData:${MEDIA_TOPICS.presence}`);
+    expect(publishIdx).toBeLessThan(room.events.indexOf('disconnect'));
+  });
+
+  it('ignores a presence packet claiming the local identity', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'someone-else' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'alex-morgan'
+    );
+    const matches = session.getSnapshot().participants.filter((p) => p.identity === 'alex-morgan');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].isLocal).toBe(true);
+    expect(matches[0].userId).toBe(baseOptions.userId);
+    await session.leave();
+  });
+
+  it('drops an announced hint after the ttl', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(
+      RoomEvent.DataReceived,
+      presencePayload({ state: 'joined', userId: 'guest-user-1' }),
+      undefined,
+      undefined,
+      MEDIA_TOPICS.presence,
+      undefined,
+      'guest-1'
+    );
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(true);
+    jest.advanceTimersByTime(PRESENCE_TTL_MS);
+    expect(session.getSnapshot().participants.some((p) => p.identity === 'guest-1')).toBe(false);
+    await session.leave();
+  });
+});
